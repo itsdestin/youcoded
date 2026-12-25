@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ModelDownloader } from '../src/main/models/model-downloader';
 import type { DownloadProgress, QuantOption } from '../src/shared/model-manager-types';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-')); });
@@ -81,16 +81,13 @@ describe('ModelDownloader', () => {
     const dl = new ModelDownloader(dir, fetchServing(bodies));
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', bad, (p) => events.push(p));
-    await expect(dl.wait(id)).rejects.toThrow(/integrity/);
+    await expect(dl.wait(id)).rejects.toThrow(/arrived damaged/);
     expect(events[events.length - 1].state).toBe('error');
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
   });
 
   it('cancel: stops the stream, emits cancelled, KEEPS the .partial for resume', async () => {
-    // A fetch whose body streams 4 bytes every 20ms until the abort signal
-    // fires. The fake MUST honor init.signal (K3) — real fetch rejects the
-    // in-flight read on abort; without this the loop never breaks and the test
-    // hangs to timeout instead of asserting cancellation.
+    // The fake MUST honor init.signal, or the loop never breaks and the test hangs.
     const fetchImpl = (async (_url: any, init?: any) => {
       const signal: AbortSignal = init.signal;
       return new Response(new ReadableStream({
@@ -109,14 +106,21 @@ describe('ModelDownloader', () => {
     const dl = new ModelDownloader(dir, fetchImpl);
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
-    // WHY a signal, not a 60 ms sleep (final review F55): the cancel must land MID-download;
-    // the first progress event is the proof that it started, however busy the machine is.
-    // WHY 5 s: vi.waitFor defaults to 1 s, which a loaded CI machine can overrun.
+    // The first progress event proves the download started, so cancel lands mid-download; 5 s for loaded CI.
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0), { timeout: 5000 });
     dl.cancel(id);
     await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
     expect(events[events.length - 1].state).toBe('cancelled');
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'))).toBe(true);
+    // Saved, so it still reads as paused after a restart; a resume writes a manifest without it.
+    const manifestPath = path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.download.json');
+    expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pausedAt).toBeTypeOf('number');
+    // The drip's bytes are not the model's, so start the resume from an empty part-file.
+    fs.rmSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'));
+    const again = new ModelDownloader(dir, fetchServing(bodies));
+    const id2 = await again.start('unsloth/M-GGUF', quantOpt(), () => {});
+    expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pausedAt).toBeUndefined();
+    await again.wait(id2);
   });
 
   it('refuses a second concurrent download of the same repo+quant', async () => {
@@ -126,10 +130,7 @@ describe('ModelDownloader', () => {
     await dl.wait(id);
   });
 
-  // A fetch that drips bytes until the abort signal fires. Copied from the
-  // cancel test above for the same reason it exists there: a fake that never
-  // resolves cannot be cancelled, and the test hangs to timeout instead of
-  // asserting anything.
+  // As above: a fake that never resolves cannot be cancelled.
   const dripUntilAbort = (async (_url: any, init?: any) => {
     const signal: AbortSignal = init.signal;
     return new Response(new ReadableStream({
@@ -185,17 +186,31 @@ describe('ModelDownloader', () => {
   });
 
   it('a FINISHED download from another repo is not "already partly downloaded"', async () => {
-    // The old guard fired on the manifest's mere presence. A stamped manifest
-    // means the bytes on disk are WHOLE, so there is no half-fetched file to
-    // protect — the user may take the same filename from a different publisher.
+    // With its files gone, a stamped manifest is only history: another publisher's file may be taken.
     const dl = new ModelDownloader(dir, fetchServing(bodies));
     await dl.wait(await dl.start('unsloth/M-GGUF', quantOpt(), () => {}));
-    let second = '';
-    second = await dl.start('bartowski/M-GGUF', quantOpt(), () => {}); // must not reject
-    await dl.wait(second);
+    for (const n of Object.keys(bodies)) fs.rmSync(path.join(dir, n));
+    await dl.wait(await dl.start('bartowski/M-GGUF', quantOpt(), () => {}));
     const m = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), 'utf8'));
     expect(m.repo).toBe('bartowski/M-GGUF');
     expect(m.visionFile).toBeUndefined();   // and it inherits nothing from unsloth
+  });
+
+  it('refuses a same-named file from another publisher while the first is installed', async () => {
+    // It used to say "done" at once, fetch nothing and record the old file as the new publisher's.
+    const dl = new ModelDownloader(dir, fetchServing(bodies));
+    await dl.wait(await dl.start('unsloth/M-GGUF', quantOpt(), () => {}));
+    await expect(dl.start('bartowski/M-GGUF', quantOpt(), () => {})).rejects.toThrow(
+      'M-UD-Q4_K_XL-00001-of-00002.gguf is already installed from unsloth/M-GGUF. Delete it in Local Models before downloading it from bartowski/M-GGUF.');
+    expect(JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), 'utf8')).repo).toBe('unsloth/M-GGUF');
+  });
+
+  it('refuses when a file of that name but another size is there with no record', async () => {
+    fs.writeFileSync(path.join(dir, 'S-Q4.gguf'), 'someone else');
+    const q = { quant: 'Q4', description: 'x', files: ['S-Q4.gguf'], totalSizeBytes: PART1.length, sha256ByFile: {} };
+    const dl = new ModelDownloader(dir, fetchServing({ 'S-Q4.gguf': PART1 }));
+    await expect(dl.start('o/S-GGUF', q, () => {})).rejects.toThrow('S-Q4.gguf is already installed.');
+    expect(fs.readdirSync(dir)).toEqual(['S-Q4.gguf']);
   });
 
   it('an untraceable record (repo: null) blocks nothing', async () => {
@@ -226,7 +241,7 @@ describe('ModelDownloader', () => {
   });
 
   it('keeps the manifest when the download errors', async () => {
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -234,7 +249,7 @@ describe('ModelDownloader', () => {
   });
 
   it('records the repo and the whole file set, so resume needs no network', async () => {
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -249,7 +264,7 @@ describe('ModelDownloader', () => {
     // Six+ Hugging Face accounts publish byte-identical filenames with different
     // builds (spec §1b). Range-continuing repo A's bytes with repo B's would
     // only be discovered when the integrity check fails at the very end.
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -264,11 +279,8 @@ describe('ModelDownloader', () => {
   });
 });
 
-// ── A vision model downloads BOTH files, in one job, into one folder (§E2) ──
-// Contract R3: a model with a vision file "always downloads its vision file;
-// there is no switch to skip it". One downloadId, totalBytes summed over the
-// pair, both files into <cacheDir>/<id>/ — which is the only layout in which
-// llama-server pairs them (probed on b10665, 2026-09-05).
+// ── A vision model downloads BOTH files, in one job, into one folder ──
+// The only layout in which llama-server pairs them is <cacheDir>/<id>/.
 
 const MMPROJ = Buffer.from('mmproj-bytes-here!');
 
@@ -310,9 +322,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('writes visionFile into the manifest — the only thing that can reach the Add-vision state', async () => {
-    // T15 handoff 1: writeManifest used to carry a projector forward only from
-    // a PRIOR manifest, so a first-ever download of a vision repo recorded none
-    // and `vision: 'available'` was unreachable for the life of that model.
+    // A first-ever download must record the projector, or vision is unreachable for that model.
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
     await dl.wait(await dl.start('unsloth/V-GGUF', visionQuant(), () => {}));
     const written = JSON.parse(
@@ -338,30 +348,36 @@ describe('ModelDownloader — the vision folder', () => {
     expect(typeof written.completedAt).toBe('number');
     expect(written.visionFile.path).toBe('mmproj-F16.gguf');   // -> vision: 'available'
 
-    // The message forwards the REAL failure and adds only what the user cannot
-    // see — that the model itself arrived. Exact string: a substring match here
-    // would stay green if the wrapper were dropped and the bare HTTP error
-    // shown on a model that actually works.
+    // Exact string: a substring match would pass with the wrapper dropped.
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
     expect(last.message).toBe(
-      'The model downloaded, but its vision file did not: Hugging Face responded with HTTP 404. '
+      'The model downloaded, but its vision file did not: This file is no longer on Hugging Face. '
       + "You can add it later from the model's row in Local Models.");
   });
 
+  // A bare "HTTP 401" with a Resume button that can never work told nobody anything.
+  it.each([401, 403])('a model that needs an account says so in words (%i)', async (status) => {
+    const dl = new ModelDownloader(dir, (async () => new Response('no', { status })) as typeof fetch);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/V-GGUF', visionQuant(), (p) => events.push(p));
+    await expect(dl.wait(id)).rejects.toThrow();
+    expect(events[events.length - 1].message).toBe("Hugging Face only gives this file to a signed-in account, which YouCoded can't use yet.");
+  });
+
   it('closes an unpunctuated error before continuing the sentence', async () => {
-    // Node's own network failures read "socket hang up" — no full stop — and the
-    // wrapper adds a sentence after it. Without this the user reads a run-on.
-    const rude = (async (url: any) => {
-      if (String(url).includes('mmproj')) throw new Error('socket hang up');
-      return new Response(new Blob([PART1]).stream(), { status: 200 });
-    }) as typeof fetch;
-    const dl = new ModelDownloader(dir, rude);
+    // The system's own write failures have no full stop, and the wrapper adds a sentence
+    // after them. Without this the user reads a run-on.
+    const serve = (async () => new Response(new Blob([PART1]).stream(), { status: 200 })) as typeof fetch;
+    const dl = new ModelDownloader(dir, serve, (file, opts) => {
+      if (file.includes('mmproj')) throw new Error('EPERM: operation not permitted, open');
+      return fs.createWriteStream(file, opts);
+    });
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/V-GGUF', { ...visionQuant(), sha256ByFile: { 'V-Q4_K_M.gguf': null } }, (p) => events.push(p));
     await expect(dl.wait(id)).rejects.toThrow();
     expect(events[events.length - 1].message).toBe(
-      'The model downloaded, but its vision file did not: socket hang up. '
+      'The model downloaded, but its vision file did not: EPERM: operation not permitted, open. '
       + "You can add it later from the model's row in Local Models.");
   });
 
@@ -374,25 +390,17 @@ describe('ModelDownloader — the vision folder', () => {
     await expect(dl.wait(id)).rejects.toThrow();
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
-    expect(last.message).toBe('Hugging Face responded with HTTP 404.');
+    expect(last.message).toBe('This file is no longer on Hugging Face.');
   });
 
-  // ── The flat/folder name collision, refused from BOTH ends ────────────────
-  // `<cacheDir>/X.gguf` and `<cacheDir>/X/` are ONE model id to the engine: it
-  // serves one of the two and silently drops the other, and WHICH ONE IS NOT
-  // PREDICTABLE (probed on b10665, 2026-09-05 — the same pair created in
-  // opposite orders gave opposite winners on one server). The pair also puts two
-  // rows with the same id in Local Models, where one absorbs the other's
-  // progress and Delete removes only one of them. It can be created from either
-  // end, so both ends refuse.
+    // ── The flat/folder name collision, refused from BOTH ends ────────────────
+    // `X.gguf` and `X/` are ONE model id to the engine, which silently drops one unpredictably; either end can create
+    // the pair.
 
   it('refuses a folder download when the model is already installed FLAT', async () => {
     fs.writeFileSync(path.join(dir, 'V-Q4_K_M.gguf'), PART1);
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
-    // Exact string, and it LEADS WITH DELETE on purpose: "Add vision" only
-    // appears on a row whose manifest names a projector, and every download made
-    // before this feature has no manifest at all — so pointing at that link
-    // first would tell some users to click something that is not on the row.
+    // Leads with delete: "Add vision" only shows on rows whose manifest names a projector, which older downloads lack.
     await expect(dl.start('unsloth/V-GGUF', visionQuant(), () => {})).rejects.toThrow(
       'V-Q4_K_M.gguf is already downloaded without its vision file. '
       + 'Delete it in Local Models and download it again. '
@@ -401,10 +409,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('refuses a TEXT-ONLY download when that filename is already a vision folder', async () => {
-    // Publisher A ships this filename with an mmproj (so it lives in a folder);
-    // publisher B ships the same filename without one (so it would land flat).
-    // The flat path cannot even SEE the folder's manifest — it is inside the
-    // folder — so the different-publisher guard never fires for this pair.
+    // Same filename from another publisher, without an mmproj, would land flat and never see the folder's manifest.
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(path.join(folder(), 'V-Q4_K_M.gguf'), PART1);
     const textOnly = { ...visionQuant(), visionBytes: undefined, visionFile: undefined };
@@ -439,6 +444,24 @@ describe('ModelDownloader — the vision folder', () => {
     const projectorCall = fetchImpl.mock.calls.find((c) => String(c[0]).includes('mmproj'));
     expect((projectorCall![1] as any).headers.Range).toBe('bytes=6-');
   });
+
+  it('keeps a complete .partial when the server answers 416, instead of re-downloading', async () => {
+    const q: QuantOption = {
+      quant: 'Q4', description: 'x', files: ['S-Q4.gguf'], totalSizeBytes: PART1.length,
+      sha256ByFile: { 'S-Q4.gguf': sha(PART1) },
+    };
+    fs.writeFileSync(path.join(dir, 'S-Q4.gguf.partial'), PART1);
+    const calls: any[] = [];
+    const f = (async (_u: any, init?: any) => {
+      calls.push(init?.headers?.Range);
+      return init?.headers?.Range ? new Response(null, { status: 416 }) : new Response(new Blob([new Uint8Array(PART1)]).stream(), { status: 200 });
+    }) as typeof fetch;
+    const dl = new ModelDownloader(dir, f);
+    const id = await dl.start('o/S-GGUF', q, () => {});
+    await dl.wait(id);
+    expect(calls).toEqual([`bytes=${PART1.length}-`]); // no restart from zero
+    expect(fs.readFileSync(path.join(dir, 'S-Q4.gguf'))).toEqual(PART1);
+  });
 });
 
 describe('ModelDownloader when the disk fills up', () => {
@@ -451,8 +474,58 @@ describe('ModelDownloader when the disk fills up', () => {
     const dl = new ModelDownloader(dir, fetchImpl, rig.openWrite);
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
-    await expect(dl.wait(id)).rejects.toThrow(ENOSPC_TEXT);
-    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: ENOSPC_TEXT });
+    await expect(dl.wait(id)).rejects.toThrow('Not enough free space to finish the download.');
+    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: 'Not enough free space to finish the download. The part already downloaded is kept.' });
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
+  });
+});
+
+describe('ModelDownloader on a bad connection', () => {
+  const FAST = { retryDelaysMs: [1], stallMs: 30 };
+
+  it('carries on by itself after a dropped line', async () => {
+    let n = 0;
+    const fetchImpl = (async (_url: any, init?: any) => {
+      const start = Number(/bytes=(\d+)-/.exec(init?.headers?.Range ?? '')?.[1] ?? 0);
+      const drop = ++n === 1;
+      let sent = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (!sent) { sent = true; c.enqueue(new Uint8Array(PART1.subarray(start, drop ? 3 : undefined))); return; }
+          if (drop) c.error(new TypeError('terminated')); else c.close();
+        },
+      }), { status: start ? 206 : 200 });
+    }) as typeof fetch;
+    const dl = new ModelDownloader(dir, fetchImpl, undefined, FAST);
+    const q = { ...visionQuant(), visionFile: undefined, visionBytes: undefined };
+    await dl.wait(await dl.start('unsloth/V-GGUF', q, () => {}));
+    expect(fs.readFileSync(path.join(dir, 'V-Q4_K_M.gguf'))).toEqual(PART1);
+    expect(n).toBe(2);
+  });
+
+  it('a connection that stays down ends in one plain sentence, not the fetch error', async () => {
+    const down = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
+    const dl = new ModelDownloader(dir, down, undefined, FAST);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/M-GGUF', quantOpt(), (p) => events.push(p));
+    await dl.wait(id).catch(() => {});
+    expect(events[events.length - 1].message)
+      .toBe('The download kept failing over the connection. The part already downloaded is kept.');
+  });
+});
+
+describe('ModelDownloader — Pause during the check', () => {
+  it('publishes nothing and keeps the part-file', async () => {
+    const dl = new ModelDownloader(dir, fetchServing(bodies));
+    const events: DownloadProgress[] = [];
+    let id = '';
+    id = await dl.start('unsloth/M-GGUF', quantOpt(), (p) => {
+      events.push(p);
+      if (p.state === 'verifying') dl.cancel(p.downloadId);
+    });
+    await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
+    expect(events.at(-1)?.state).toBe('cancelled');
+    expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'))).toBe(true);
   });
 });

@@ -3,12 +3,9 @@ import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { looksLikeExtension } from '../hooks/useInlineFilepathDetector';
 import { FilepathToken } from './FilepathToken';
 
-// WHY (2026-11-01 phone test): "I created `pancakes.md` in your home directory" showed the name as plain code, while a
-// reply that spelled out a folder ("notes/tacos.md") became a tappable file chip. The path finder
-// (useInlineFilepathDetector) deliberately needs a folder separator, so ordinary words like "plan.md" or "e.g." in
-// prose never turn into buttons. That guess is right in general but wrong when the chat KNOWS the file: it created or
-// edited it this session. So an inline-code span that is only a bare file name becomes the chip when exactly one file
-// with that name is on this session's file list. Anything else stays code, as before.
+// The path finder needs a folder separator so prose words don't become buttons.
+// But a bare inline-code name becomes a file chip when exactly one file of that
+// name is on this session's file list.
 const BARE_NAME_RE = /^[\w][\w.-]*\.([A-Za-z0-9]+)$/;
 
 /** The inline `code` renderer for a chat message that has a session: a bare file name this session worked on is a file chip. */

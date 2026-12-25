@@ -4,6 +4,117 @@ All notable changes to YouCoded are documented in this file.
 
 ## [Unreleased]
 
+Your own assistants and tool connections, Plan mode, a spending pause, real Office files from the assistant, a fuller Pages and Marketplace, an iPhone beta, and a long round of speed and reliability work.
+
+### What's new
+
+#### The assistant does more
+- On YouCoded's own assistant it reads Word, Excel and PowerPoint files and makes real .xlsx, .docx and .pdf files.
+- **Plan mode:** it reads and searches only, shows you a plan, and changes nothing until you approve.
+- **Your own assistants** (name, instructions, what it may use, model) and your own helpers (specialists), made in Settings.
+- **Connections:** add outside tools from Settings, with browser sign-in. Saved keys are kept encrypted; Claude Code asks YouCoded for them, so a keyed connection works in your own terminal only while YouCoded is open.
+- **Other agents:** hand a task to OpenCode, Hermes, Gemini CLI, Codex or Pi if you have them. They follow their own safety rules.
+- Your every-project instructions file, your own slash commands and skills made mid-chat now work with it.
+- Ask for a picture, a sound or a short video (the price is shown first), and pick how hard a model thinks.
+- **Antigravity:** chat on your Google AI plan.
+
+#### You stay in charge
+- **Spending pause:** a reply on a pay-as-you-go model can stop at an amount you choose.
+- **Usage:** see what you used by day, provider and model, plus plan limits and OpenRouter credit.
+- **Earlier versions:** put back a file YouCoded's own assistant changed (kept 30 days).
+- **Continue when it resets** for a chat stopped by a plan limit.
+- Skip permissions is now hidden until you unlock it, and starts off in every new chat.
+- Computer alerts when a reply finishes or needs you, on by default.
+
+#### In the chat
+- Type @ to attach a file; very long pastes become a card.
+- Formulas show as real maths.
+- Copy a reply with one button, or save a whole chat as a document.
+- "Ask about this" from the built-in browser.
+- Read any message aloud, and attach voice recordings.
+- Search past chats by what you said in them.
+- Bring your ChatGPT or Claude chats with you.
+- Open a plain terminal, or another command-line agent, from the new-chat form.
+
+#### Pages
+A new library and settings, a chat beside each page, automations that run while YouCoded is open, and sharing with a link or a file. Someone else's page asks before it may do anything.
+
+#### Marketplace and Library
+See what each thing does, sort, and keep your own lists; install one part of a plugin; see when a listing is marked Caution or Not reviewed; report a listing or hide its maker. Updates show a count and ask first when they add an ability or would replace your changes. Pages have their own tab.
+
+#### Phones
+- **iPhone:** open beta on TestFlight.
+- **Android:** share a photo, file or link into a chat from any app.
+- Phones show "Reconnecting…" and recover on their own after sleep or lost signal.
+
+### Bug fixes and improvements
+- **Speed:** faster to start, smoother while long replies, tables and lists stream, and large chats, documents, spreadsheets and picture folders open without freezing. The computer app takes less space.
+- **Setup:** first launch explains what went wrong (no internet, full disk, a mistyped key) and lets you try again or cancel.
+- **Errors:** provider, sign-in, download and file errors now say what happened in plain words, with a button that helps.
+- **Messages:** attachments and half-written messages are no longer lost when you switch chats, pick a command or a send fails.
+- **Voice:** recordings that cannot be saved are kept to try again, and downloads retry on their own.
+- **Files and Office:** open documents refresh when something else changes them; comments and saves no longer disappear silently.
+- **Browser:** downloads go to your Downloads folder, typing in other languages works, and pages that crash recover.
+- **Backup and sync:** Google sign-in, backup warnings and Back up now are more reliable.
+- **Safety:** the assistant's permission checks on Windows are stricter.
+- **Phone and browser access:** clearer messages when your computer is away, and copy buttons work in a phone browser.
+
+### Known issues
+- Sharing a page with everyone in the Marketplace is not open yet.
+- On Android, pages from other people, and pages that need a key or a program, only open on your computer.
+
+## [1.3.6] — 2026-12-14
+
+A fix for the iPhone app connecting to your computer.
+
+### Bug fixes and improvements
+- The iPhone app can connect to your computer again. YouCoded on the computer was turning it away, and the phone then wrongly told you to update YouCoded on your computer.
+
+## [1.3.5] — 2026-12-13
+
+**Claude Code CLI baseline:** v2.1.346 (desktop review); Android bundles v2.1.346.
+
+A phone layout built for phones, live Claude Code workflows, local models on any drive, a redesigned Context popup, and an app that stays smooth with many chats open.
+
+### What's new
+
+#### The app on a phone
+On a phone the app opens on your last chat, with a full-screen session menu and a bottom bar; swipe the bar up for Games and pinned pages. Swipe right in a chat to open the session menu, and in a phone browser Back closes the top screen instead of leaving the app. Projects and the last message no longer flicker as screens open or the keyboard closes.
+
+#### Claude Code workflows, live
+A running Claude Code workflow shows its steps and helpers live in the chat and in a new Workflow chip, with a Stop button. Messages between your sessions show the session titles and whether each was held, delivered or declined, and a setting controls incoming ones.
+
+#### Local models, anywhere
+- Keep models on an external drive or any folder and choose where downloads go; a drive's models are greyed out while it's unplugged.
+- A newer engine (llama.cpp b13146), picked up automatically at launch; long chats are faster because chat memory is no longer compressed by default (it uses more memory; switch compression back on in Settings if a model no longer fits), and models with their own guess-ahead heads reply faster.
+- Hover or tap a model's fit badge to see the memory it needs, what your computer has, and why; laptops whose graphics borrow system memory get a correct reading.
+- A model that can't load says why once, instead of retrying in a loop.
+
+#### A redesigned Context popup
+A ring shows how full the chat is, with the size switch beside it and Clear and Compact in one place. Each ChatGPT and OpenRouter chat keeps its own context size, changed any time and applied straight away.
+
+#### Smooth with many chats open
+- Far fewer freezes with many Claude Code chats open: the app no longer re-reads your whole chat history each time a chat shows activity.
+- Faster start, most on Android phones (about a fifth quicker); no multi-second freeze when it starts with your Linux computer.
+- Less power in the background: theme particles hold still while another app is in front, and streaming replies redraw at most 30 times a second.
+- Without graphics acceleration, the app offers once to turn on Reduce visual effects, which makes panels solid and keeps it responsive.
+
+### Bug fixes and improvements
+
+- **Messages:** a sent message no longer jumps between the chat and the queue or vanishes for a few seconds; chats with background helpers no longer fill with "No response requested."; a chat resumed after a crash marks the cut-off reply "Interrupted."
+- **Sign-in:** "Sign in again" for Claude works when your login runs out; a failed Claude sign-in says so right away instead of spinning for ten minutes.
+- **Compacting:** no more false warnings that /compact may have failed.
+- **Notices:** every warning and error over a chat sits on one solid band, and none are lost when several arrive at once; a Claude Code question that opens while you have text typed in its terminal box now says the chat is waiting.
+- **The assistant on YouCoded's own engine:** reads and searches it asks for together run at the same time; an edit with nothing to match is refused instead of scrambling the file; long output in other languages or with emoji no longer shows stray � characters.
+- **Comments:** commenting on words next to or inside a highlight highlights them; the new-comment box stays beside its words as the text re-wraps.
+- **Local models:** IQ4 versions are described as good 4-bit quality; a model that failed then loaded no longer keeps a red note; the engine card offers Try again when its status can't load.
+- **Phone:** the built-in Claude Code is updated to the latest version (2.1.346), with security updates to the phone's built-in programs; no crash when a file can't be attached; Appearance's theme cards no longer show through the Browse button.
+- **Everything else:** starred themes show straight away in Appearance; the session menu opens more smoothly with tags and pins at once; games say when and why the server ended them; addresses like localhost:3000 open; the release notes no longer open with a stray heading; security updates to bundled libraries; about 100 smaller fixes to files, games, sync and theme editing.
+
+### Known issues
+- A custom provider whose models don't report their conversation size may show a "conversation too long" error that Summarize and continue can't fix. Start a new conversation or pick a model with a known size.
+- On Android, Assistant settings shows the Local models page, but local models don't run on phones.
+
 ## [1.3.4] — 2026-11-19
 
 **Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.325.

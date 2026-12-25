@@ -1,17 +1,7 @@
 // @vitest-environment jsdom
-// usage-card-native.test.tsx — the /usage card in a native (YouCoded-runtime)
-// session.
-//
-// WHY this file exists: the status bar now HIDES the 5-hour and 7-day
-// subscription chips in a native session, and the Customize menu explains that
-// with "Claude Code sessions only". /usage is the escape hatch those chips
-// point at, so this card has to keep showing the Claude subscription numbers in
-// EVERY kind of session, correctly, and has to say out loud that those numbers
-// are account-wide rather than about this one conversation (spec §10). If this
-// card is empty or misleading here, hiding the chips is indefensible — the two
-// ship together.
+// The /usage card in a native session. The status bar hides the 5h/7d chips there, so this
+// card must show them, and say they are account-wide.
 
-import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -20,10 +10,7 @@ import type { UsageSnapshot } from '../src/renderer/state/chat-types';
 
 afterEach(() => cleanup());
 
-// Subscription utilization arrives as a PERCENT (0-100), not a 0-1 ratio.
-// Verified against the real cache file the main process reads
-// (~/.claude/.usage-cache.json → "utilization": 42) and against StatusBar.tsx,
-// which prints `{usage.five_hour.utilization}%` with no conversion at all.
+// Utilization is a PERCENT (0-100), not a ratio.
 const nativeSnapshot: UsageSnapshot = {
   entryId: 'u1',
   timestamp: 1,
@@ -141,10 +128,7 @@ describe('UsageCard in a Claude Code session', () => {
 });
 
 describe('UsageCard rows that a session either has or genuinely lacks', () => {
-  // Task 26 item 1: a native session at 61% context showed a context pill on the
-  // status bar and NO context row here, because the snapshot only ever carried
-  // Claude Code's statusline figure. Both surfaces now read one source; this
-  // pins that the card actually renders what it is handed.
+  // The card shows the native context figure, not only Claude Code's statusline one.
   it('shows the context row a native session now has', () => {
     render(<UsageCard snapshot={{ ...nativeSnapshot, contextPercent: 61 }} />);
     expect(screen.getByText('Context remaining')).toBeInTheDocument();
@@ -152,11 +136,7 @@ describe('UsageCard rows that a session either has or genuinely lacks', () => {
     expect(screen.getByRole('progressbar', { name: 'Context remaining' })).toHaveAttribute('aria-valuenow', '61');
   });
 
-  // Task 26 item 4: the cache cell used to be gated on `cacheTotal > 0`, which
-  // threw away a real Claude Code zero. The status bar deliberately bails on
-  // null and NOT on falsy for exactly this reason — a cold or expired prompt
-  // cache genuinely read 0 cached tokens, and the bar printed "Cached: 0" while
-  // the card printed nothing. The two surfaces must agree about one session.
+  // A real zero cached tokens must print: bail on null, not on falsy, like the status bar.
   const coldCache: UsageSnapshot = {
     ...nativeSnapshot,
     countsFromSessionTotals: false,
@@ -197,10 +177,7 @@ describe('UsageCard rows that a session either has or genuinely lacks', () => {
 });
 
 describe('UsageCard for a session that has measured nothing', () => {
-  // Task 26 item 3: a brand-new native session with no turn yet and no Claude
-  // subscription cache on disk rendered only the "SESSION USAGE" heading and a
-  // timestamp — a card of pure furniture. One line, so the user knows the card
-  // works and the session simply has no numbers yet.
+  // A new session with no numbers yet gets one line saying so, not an empty card.
   const blank: UsageSnapshot = {
     entryId: 'u-blank',
     timestamp: 1,
@@ -237,18 +214,8 @@ describe('UsageCard for a session that has measured nothing', () => {
   });
 });
 
-// Task 29 item 1: the number in this row is context REMAINING, not used.
-// statusline.sh writes `remaining_percentage` to the .context-* file the main
-// process reads, and the native figure is (window - used) / window as well
-// (StatusBar.tsx: "contextPct is REMAINING context"), and the status bar's own
-// pill says "Context: n% remaining". The card printed that same n as
-// "Context used" and coloured it with the UTILISATION scale (red at 80+), so a
-// session with 90% of its window still free rendered a red bar filled to 90%
-// labelled "used", two clicks from a green pill saying 90% remaining. One
-// number, two opposite readings. These pin the wording AND the direction of the
-// colour, because either alone can go backwards on its own.
-// small-fixes-3#SF3-10: the NUMBERS are the text colour now (status colour never colours words);
-// the bars under them keep the status colour, so each scale is pinned on the bar's fill.
+// The context row is context REMAINING (like the status pill), so wording and colour scale
+// run that way. Colour is pinned on the bar's fill; numbers use the text colour.
 describe('UsageCard context row — remaining, not used', () => {
   const ctx = (pct: number): UsageSnapshot => ({ ...nativeSnapshot, contextPercent: pct });
   // The coloured fill inside the bar (ProgressBar renders track > fill).
@@ -299,12 +266,7 @@ describe('UsageCard context row — remaining, not used', () => {
     expect(fillOf(screen.getByRole('progressbar', { name: '7-day limit' }))).toHaveStyle({ backgroundColor: '#10b981' });
   });
 
-  // Task 29 item 1: the two scales above are OPPOSITE on purpose, and until now
-  // every case sat comfortably inside a band (90 / 35 / 12), so nothing pinned
-  // the edges themselves. `pct < 20` could become `pct <= 20`, or `pct >= 80`
-  // become `pct > 80`, and the whole file stayed green while one boundary value
-  // silently changed colour. These four cases sit exactly ON the thresholds, so
-  // moving a boundary by a single point turns one of them red.
+  // Values exactly ON the thresholds, so moving either boundary by one point fails.
   it('at exactly 20% remaining the context row is amber, not red', () => {
     // 20 is the FIRST value that is no longer critical: red is `< 20`, so 20
     // itself must warn in amber.
@@ -342,5 +304,22 @@ describe('UsageCard context row — remaining, not used', () => {
     expect(fillOf(screen.getByRole('progressbar', { name: '5-hour limit' }))).toHaveStyle({
       backgroundColor: '#f59e0b',
     });
+  });
+});
+
+describe('UsageCard lines-changed total', () => {
+  it('says beside the total when a large change was left out, and nothing when none was', () => {
+    const { container, unmount } = render(<UsageCard snapshot={{ ...nativeSnapshot, largeChangesLeftOut: 1 }} />);
+    expect(container).toHaveTextContent('lines changed · 1 large change not counted');
+    unmount();
+    const two = render(<UsageCard snapshot={{ ...nativeSnapshot, largeChangesLeftOut: 2 }} />);
+    expect(two.container).toHaveTextContent('2 large changes not counted');
+    two.unmount();
+    expect(render(<UsageCard snapshot={nativeSnapshot} />).container).not.toHaveTextContent('not counted');
+  });
+
+  it('shows the total with the note when the only edit was large', () => {
+    const { container } = render(<UsageCard snapshot={{ ...nativeSnapshot, linesAdded: null, linesRemoved: null, largeChangesLeftOut: 1 }} />);
+    expect(container).toHaveTextContent('lines changed · 1 large change not counted');
   });
 });

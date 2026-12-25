@@ -3,21 +3,16 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PNG } from 'pngjs';
-import { runResizeJob, boxDownscale, decodeImage } from '../src/main/image-resize-worker';
+import { runResizeJob, boxDownscale, decodeImage, jpegMemoryCapMB, decodeBytesNeeded } from '../src/main/image-resize-worker';
 import { createResizeService, type WorkerLike } from '../src/main/image-resize-service';
 import { ImagePreparer } from '../src/main/harness/image-prepare';
 import { imageDimensions } from '../src/main/harness/image-support';
 import { IMAGE_LIMITS_DEFAULT } from '../src/main/harness/capability-profile';
-import { writeRealPng, webpVp8Header, pngHeader } from './helpers/image-fixtures';
+import { writeRealPng, webpVp8Header, pngHeader, jpegHeader } from './helpers/image-fixtures';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-/** Writing, decoding, box-filtering and re-encoding an 18-MP PNG in pure JS — CPU work, so it is
- *  budgeted in CPU time, not wall time (test-suite-hygiene.md "Never assert on wall-clock time").
- *  WHY 15 s of CPU: 3× measured, floored at 15 s. The built worker resized the larger 51-MP
- *  incident size (2904×17528 → 1221×7372) in 1.87 s flat / 3.11 s noise (2026-10-07, Linux).
- *  WHY not wall time any more (2026-10-14): alone this test took 2.7 s at load 56, but in the full
- *  suite at load 25-67 on 32 threads it passed its 15 s WALL limit with nothing regressed — the
- *  wall clock measured the machine. The wide wall limit below only catches a hang. */
+/** An 18-MP PNG round trip in pure JS is CPU work, so it is budgeted in CPU time (test-suite-hygiene.md): under load
+ *  wall time measures the machine. 15 s is far above the measured cost; the wall limit only catches a hang. */
 const REAL_PNG_CPU_BUDGET_MS = 15_000;
 
 describe('boxDownscale averages the source block of every destination pixel, channel by channel', () => {
@@ -87,12 +82,12 @@ describe('runResizeJob (the worker body) decodes, shrinks and encodes real pictu
     expect(runResizeJob({ bytes: new Uint8Array([1, 2, 3]), width: 8, height: 8, format: 'png' })).toEqual({ ok: false, reason: 'undecodable' });
   });
 
-  it('a PNG or JPEG whose decode throws (corrupt data, the JPEG memory cap) is a failed shrink, not an undecodable format', () => {
+  it('a PNG or JPEG whose decode throws is a failed shrink, not an undecodable format; the JPEG memory cap is named', () => {
     const truncatedPng = Buffer.concat([pngHeader(64, 64), Buffer.from('not an IDAT')]);
     expect(runResizeJob({ bytes: new Uint8Array(truncatedPng), width: 8, height: 8, format: 'png' })).toEqual({ ok: false, reason: 'failed' });
     const memoryCap = () => { throw new Error('maxMemoryUsageInMB limit exceeded by at least 1MB'); };
     const jpegMagic = new Uint8Array([0xff, 0xd8, 0xff, 0xc0]);
-    expect(runResizeJob({ bytes: jpegMagic, width: 8, height: 8, format: 'jpeg' }, memoryCap)).toEqual({ ok: false, reason: 'failed' });
+    expect(runResizeJob({ bytes: jpegMagic, width: 8, height: 8, format: 'jpeg' }, memoryCap)).toEqual({ ok: false, reason: 'memory' });
   });
 });
 
@@ -147,5 +142,70 @@ describe('createResizeService runs one worker per job, terminates it after, and 
     expect(await p).toEqual({ ok: false, reason: 'timeout', afterMs: 500 });
     expect(w.terminated).toBe(1);
     vi.useRealTimers();
+  });
+});
+
+describe('memory allowed for opening a JPEG', () => {
+  const GB = 1024 ** 3;
+  it('is raised for large phone photos only on a computer with memory to spare', () => {
+    expect(jpegMemoryCapMB(true, 7.7 * GB)).toBe(1024);
+    expect(jpegMemoryCapMB(true, 4 * GB)).toBe(512);
+    expect(jpegMemoryCapMB(false, 12 * GB)).toBe(512); // the phone app
+  });
+});
+
+describe('a photo needing more memory than is allowed here', () => {
+  const overLimit = () => { throw new Error('maxMemoryUsageInMB limit exceeded by at least 96MB'); };
+
+  it('is named as memory by the worker, and passed on by the service', async () => {
+    expect(runResizeJob({ bytes: new Uint8Array(1), width: 1, height: 1, format: 'png' }, overLimit)).toEqual({ ok: false, reason: 'memory' });
+    const { resize } = createResizeService({ spawn: () => ({ on: (e: string, cb: (r: any) => void) => { if (e === 'message') queueMicrotask(() => cb({ ok: false, reason: 'memory' })); }, terminate: () => {} }) });
+    await expect(resize({ bytes: Buffer.alloc(1), width: 1, height: 1, format: 'png' })).resolves.toEqual({ ok: false, reason: 'memory' });
+  });
+
+  it('is refused with that reason, not a vague failure', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imgmem-'));
+    const p = path.join(dir, 'photo.png');
+    fs.writeFileSync(p, pngHeader(8000, 6000));
+    const prep = new ImagePreparer(path.join(dir, 'cache'), async () => ({ ok: false, reason: 'memory' }));
+    const r = await prep.prepare(p, IMAGE_LIMITS_DEFAULT);
+    expect(r).toMatchObject({ kind: 'refused', reason: expect.stringContaining('more memory than YouCoded allows') });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+it('recognises the wording jpeg-js itself uses when over its memory cap', async () => {
+  const jpeg = await import('jpeg-js');
+  const bytes = jpeg.encode({ data: Buffer.alloc(512 * 512 * 4), width: 512, height: 512 }, 90).data;
+  const tiny = () => jpeg.decode(bytes, { useTArray: true, maxMemoryUsageInMB: 1 });
+  expect(runResizeJob({ bytes, width: 8, height: 8, format: 'png' }, tiny)).toEqual({ ok: false, reason: 'memory' });
+});
+
+describe('on the phone, a picture too large to open is refused from its header, before decoding', () => {
+  const job = (bytes: Buffer) => ({ bytes, width: 8, height: 8, format: 'png' as const });
+  const run = (bytes: Buffer, onComputer = false) => {
+    const decoder = vi.fn(() => null);
+    return { reply: runResizeJob(job(bytes), decoder, onComputer), opened: decoder.mock.calls.length > 0 };
+  };
+  const tooLarge = { reply: { ok: false, reason: 'memory' }, opened: false };
+
+  it('PNG (the decoder has no limit of its own)', () => {
+    expect(run(pngHeader(8000, 8000))).toEqual(tooLarge);
+    expect(run(pngHeader(4000, 3000)).opened).toBe(true);
+    expect(run(pngHeader(8000, 8000), true).opened).toBe(true);
+  });
+  it('JPEG, counting how finely its colour is stored', () => {
+    expect(run(jpegHeader(8000, 6000))).toEqual(tooLarge);               // 48 MP
+    expect(run(jpegHeader(4032, 3024, 3)).opened).toBe(true);            // 12 MP behind EXIF
+    expect(run(jpegHeader(6000, 4500, 0, [0x22, 0x11, 0x11])).opened).toBe(true);  // 27 MP, ordinary camera
+    expect(run(jpegHeader(6000, 4500, 0, [0x11, 0x11, 0x11]))).toEqual(tooLarge);  // 27 MP, full colour
+  });
+  it('counts what the JPEG decoder itself counts, so nothing it could open is refused', async () => {
+    const jpeg = await import('jpeg-js');
+    const bytes = jpeg.encode({ data: Buffer.alloc(1024 * 1024 * 4), width: 1024, height: 1024 }, 90).data;
+    const mb = decodeBytesNeeded(bytes) / 1024 ** 2;
+    const open = (limit: number) => () => jpeg.decode(bytes, { useTArray: true, maxMemoryUsageInMB: limit });
+    expect(open(Math.ceil(mb) + 1)).not.toThrow();
+    expect(open(Math.floor(mb) - 1)).toThrow('maxMemoryUsageInMB');
   });
 });

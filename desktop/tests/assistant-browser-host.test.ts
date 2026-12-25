@@ -1,9 +1,6 @@
-// The Browser's worker (browser-host.ts) driven through the main process's
-// BrowserClient over an in-memory message channel — the same messages the real
-// utilityProcess carries — against a REAL Chromium-family browser.
-// Covers: tool calls + the ask round trip, live pictures, show/hide restarts,
-// clearing sign-ins, and My Chrome against a separately started Chrome.
-// Skipped (visibly) when no browser is installed.
+// The Browser worker through BrowserClient over an in-memory channel, against a real Chromium-family
+// browser: tool calls and asks, live pictures, show/hide restarts, clearing sign-ins, My Chrome. Skipped
+// visibly when no browser is installed.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as http from 'http';
 import * as fs from 'fs';

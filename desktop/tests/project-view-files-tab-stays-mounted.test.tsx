@@ -1,25 +1,9 @@
 // @vitest-environment jsdom
-// Pins the tab-thrash fix (perf-lab 2026-09-09): clicking Files → Conversations
-// → Files in Project View must NOT rebuild the Files tab.
-//
-// Before this, ProjectView rendered `tab === 'files' && <FilesTab …>`, so every
-// switch away unmounted the tab and every switch back re-ran the file list AND
-// dropped the main-process project watcher — whose rebuild re-walks the whole
-// project tree on the main thread. Eight rapid clicks cost 7.2-8.0 s of
-// main-process stall on a workspace-sized folder, worst single freeze 338 ms.
-//
-// Two halves, because one alone would pass while the bug is back:
-//   1. FilesTab honours `hidden` by hiding, not by unmounting or refetching.
-//   2. ProjectView actually passes it, instead of conditionally mounting.
-// WHY half 2 is not in this file (Plan B, 2026-09-16): it read ProjectView.tsx as
-// text; it is the ast-grep rule filestab-mounted-with-hidden-prop now
-// (youcoded-dev scripts/ast-grep/rules/). Half 1 is the case below.
-//
-// The redraw cases below (render-cost consolidation, 2026-09-18) pin the other
-// half of keeping it mounted: a HIDDEN tab must not redraw. It holds up to
-// 2,000 cards, and two things used to redraw all of them — every Project View
-// render (each tab click) handing it fresh inline callbacks, and its own read
-// of the app-wide file state, which changes on every file any session writes.
+// Project View keeps the Files tab mounted: unmounting it re-runs the file list and drops the project
+// watcher, whose rebuild re-walks the tree on the main thread. FilesTab hides by `hidden` without
+// refetching; the ast-grep rule filestab-mounted-with-hidden-prop holds ProjectView to passing it.
+// A HIDDEN tab must also not redraw (it holds up to 2,000 cards), whether from inline callbacks or its
+// own read of the app-wide file state.
 import React, { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
@@ -31,12 +15,8 @@ import { isRemoteMode } from '../src/renderer/platform';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 import { findByHint, queryByHint } from './helpers/hint-queries';
 
-// WHY the counter lives on useProjectWatch: FilesTab calls it unconditionally
-// at the top of its body, so every call is one render of the REAL component.
-// A counter wrapped around FilesTab from outside would sit outside its memo
-// boundary and never see a render driven by a context FilesTab reads itself —
-// the exact regression the second case guards. Nothing else Project View
-// renders calls this hook.
+// The render counter sits on useProjectWatch, which FilesTab calls once per render: a wrapper outside
+// its memo would miss renders driven by context FilesTab reads itself.
 const probe = vi.hoisted(() => ({ filesTabRenders: 0 }));
 vi.mock('../src/renderer/hooks/useProjectWatch', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/renderer/hooks/useProjectWatch')>();
@@ -52,8 +32,7 @@ vi.mock('../src/renderer/hooks/useProjectWatch', async (importOriginal) => {
 vi.mock('../src/renderer/components/ScreenBand', () => ({ ScreenBand: () => null }));
 
 const listAllFiles = vi.fn();
-// Folder browsing reads one folder at a time (artifacts:list-folder, Stage 1
-// 2026-09-18); the whole-project list is only fetched for a search.
+// Folder browsing reads one folder at a time (artifacts:list-folder); the whole list is only for search.
 const listFolder = vi.fn();
 
 const FILES = [
@@ -200,32 +179,32 @@ describe('opening a file from the Files tab', () => {
     const view = render(<Harness />);
     fireEvent.click(await findByHint(view.container, 'notes.md'));
     expect(harnessDispatch).toHaveBeenCalledWith({ type: 'ACTIVE_ARTIFACT_SET', sessionId: 'project-view', artifactId: 'f1' });
-    expect(queryByHint(view.container, 'Open with the default app')).toBeNull();
+    expect(queryByHint(document.body, 'Open with the default app')).toBeNull();
     // What App's reducer does with that action.
     act(() => {
       setArtifactState((st: any) => ({ ...st, activeArtifactBySession: { ...st.activeArtifactBySession, 'project-view': 'f1' } }));
     });
-    expect(await findByHint(view.container, 'Open with the default app')).toBeTruthy();
+    expect(await findByHint(document.body, 'Open with the default app')).toBeTruthy();
   });
 });
 
-// "+ Add file" over remote access uploaded the picked file to the computer, then the import
-// failed (the host has no import channel for a phone). The button is not offered there until
-// uploads are their own approved batch; the desktop keeps it.
-describe('"+ Add file" is offered on the computer only', () => {
-  it('shows on the desktop and is absent over remote access', async () => {
+// A computer from before phones could add files does not report `projectWrites`; its button would only be refused.
+describe('"+ Add file"', () => {
+  it.each([
+    ['local', true], ['remote', true], ['remote', false],
+  ] as const)('%s screen, computer accepts files: %s', async (mode, accepts) => {
     const { setConnectionMode } = await import('../src/renderer/platform');
-    const desk = render(<Harness />);
-    await findByHint(desk.container, 'notes.md');
-    expect(desk.queryByRole('button', { name: '+ Add file' })).not.toBeNull();
-    desk.unmount();
-    setConnectionMode('remote');
+    const claude = (window as any).claude;
+    const had = Object.getOwnPropertyDescriptor(claude, 'capabilities')!;
+    Object.defineProperty(claude, 'capabilities', { configurable: true, value: { ...claude.capabilities, projectWrites: accepts } });
+    setConnectionMode(mode);
     try {
-      const phone = render(<Harness />);
-      await findByHint(phone.container, 'notes.md');
-      expect(phone.queryByRole('button', { name: '+ Add file' })).toBeNull();
+      const view = render(<Harness />);
+      await findByHint(view.container, 'notes.md');
+      expect(view.queryAllByRole('button', { name: '+ Add file' })).toHaveLength(accepts ? 1 : 0);
     } finally {
       setConnectionMode('local');
+      Object.defineProperty(claude, 'capabilities', had);
     }
   });
 });
@@ -262,5 +241,67 @@ describe('Project View after a remote reconnect', () => {
     await reconnect();
     await waitFor(() => expect(conversations).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(view.getByRole('button', { name: /Conversations/ }).textContent).toContain('1'));
+  });
+});
+
+// Counting walks every saved folder and reads all chat history, so only the dropdown that shows the numbers asks.
+describe('project counts', () => {
+  it('are not read on open, are read once when the dropdown first opens, and no wrong number shows meanwhile', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const counted = { ...project, stats: { artifactCount: 1 }, fileCount: 40, conversationCount: 7 };
+    const index = vi.fn((opts?: { withCounts?: boolean }) => (opts?.withCounts
+      ? new Promise((r) => { answer = r; })
+      : Promise.resolve({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 } }] })));
+    (window as any).claude.artifacts.listProjectsIndex = index;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(0);
+
+    const trigger = () => view.container.querySelector('button.group') as HTMLElement;
+    fireEvent.click(trigger());
+    await waitFor(() => expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(1));
+    expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
+    await act(async () => { answer({ ok: true, projects: [counted] }); });
+    expect(view.baseElement.querySelector('[data-counts]')?.textContent).toMatch(/40\s*files\s*·\s*7\s*chats/);
+
+    fireEvent.click(view.getByRole('button', { name: 'Close project switcher' }));
+    fireEvent.click(trigger());
+    expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(1);
+  });
+
+  // The view closes while counting and opens again: the old answer must not mark the new list counted.
+  it('ignores counts that arrive after the list was read again', async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const index = vi.fn((opts?: { withCounts?: boolean }) => (opts?.withCounts
+      ? new Promise((r) => { answers.push(r); })
+      : Promise.resolve({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 } }] })));
+    (window as any).claude.artifacts.listProjectsIndex = index;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const trigger = () => view.container.querySelector('button.group') as HTMLElement;
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(view.getByRole('button', { name: 'Close project switcher' }));
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: false })); });
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: true })); });
+    await act(async () => { answers[0]({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 }, fileCount: 40 }] }); });
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
+  });
+});
+
+// "0 files" while still counting read as an empty project.
+describe('the project card while it is still counting', () => {
+  it('shows a dash, not zero', async () => {
+    const never = () => new Promise<never>(() => {});
+    (window as any).claude.artifacts.listAllFiles = never;
+    (window as any).claude.project.listConversations = never;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const hero = view.container.querySelector('[data-guide-anchor="project-hero"]')!;
+    expect(hero.textContent).toContain('— files');
+    expect(hero.textContent).toContain('— conversations');
+    expect(hero.textContent).toContain('— instructions & memories');
   });
 });

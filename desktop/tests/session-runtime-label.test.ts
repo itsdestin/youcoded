@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 
-// The line under a session's name in the All Sessions menu. It replaced the
-// pill's "YouCoded · Coder" badge on 2026-09-02, so this is now the ONLY
-// place a session's runtime is named.
+// The line under a session's name in All Sessions, the ONLY place its runtime is named.
 describe('sessionRuntimeLabel', () => {
   it('names Claude Code and the model class, with the Claude Code mark', () => {
     expect(sessionRuntimeLabel({ provider: 'claude', model: 'sonnet' })).toMatchObject({

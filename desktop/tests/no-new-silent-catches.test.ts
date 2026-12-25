@@ -4,8 +4,7 @@ import path from 'node:path';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { scanSource, scanDir, compare, BASELINE_PATH } from '../scripts/silent-catch-check.mjs';
 
-// R-1 (Destin H-2/H-6): a NEW place that catches a failure and says nothing fails here unless a
-// one-line "// benign: <reason>" sits beside it. Existing ones are on a frozen list that may only shrink.
+// A new catch that says nothing needs "// benign: <reason>" beside it; the frozen list only shrinks.
 describe('silent-catch detector', () => {
   const n = (src: string) => scanSource(src, 'x.ts').length;
   it('flags empty catches and do-nothing .catch handlers', () => {

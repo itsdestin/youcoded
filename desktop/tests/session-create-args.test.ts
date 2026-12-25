@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 
-// The four native/claude conditionals every `session.create` caller used to
-// hand-write. Each bullet below was a real defect in the buddy floater's copy
-// before 2026-09-10, so these are regressions-in-waiting, not documentation.
+// The native/claude conditionals of every `session.create` caller, in one place.
 
 describe('buildSessionCreateArgs', () => {
+  it('a terminal carries its folder and the program to start, and nothing of an assistant', () => {
+    expect(buildSessionCreateArgs({
+      name: 'New Session', cwd: '/p', runtime: 'shell', model: 'codex', skipPermissions: true,
+      binding: { providerId: 'p', modelId: 'm' }, preset: 'coder', initialInput: 'hi',
+    })).toEqual({ name: 'New Session', cwd: '/p', provider: 'shell', skipPermissions: false, startWith: 'codex' });
+    expect(buildSessionCreateArgs({ name: 'New Session', cwd: '/p', runtime: 'shell' }))
+      .toEqual({ name: 'New Session', cwd: '/p', provider: 'shell', skipPermissions: false });
+  });
+
   it('a claude session carries its alias and its skip-permissions flag', () => {
     const args = buildSessionCreateArgs({
       name: 'New Session', cwd: '/p', runtime: 'claude', model: 'opus[1m]', skipPermissions: true,
@@ -66,5 +73,13 @@ describe('buildSessionCreateArgs', () => {
     // session-manager reads it as a boolean; an undefined would be falsy today
     // and is one refactor away from not being.
     expect(buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'claude' }).skipPermissions).toBe(false);
+  });
+
+  // Review fix (task 40): the level picked on an unopened Antigravity chat rides to its resume; the other engines never carry one.
+  it('carries an effort only for Antigravity', () => {
+    expect(buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'antigravity', resumeSessionId: 'r', effort: 'low' }).effort).toBe('low');
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'antigravity' })).toBe(false);
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'claude', effort: 'low' })).toBe(false);
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'native', binding: { providerId: 'p', modelId: 'm' }, effort: 'low' })).toBe(false);
   });
 });

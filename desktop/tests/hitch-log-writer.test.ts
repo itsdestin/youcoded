@@ -100,4 +100,18 @@ describe('RotatingJsonlWriter', () => {
     // WHY waitFor (test-waits guard): the second flush is timer-driven, and a busy machine runs it later than a fixed 60 ms.
     await vi.waitFor(() => expect(readFileSync(join(dir, 'hitches.jsonl'), 'utf8').trim().split('\n')).toHaveLength(2));
   });
+  it('starts a rotated file with the header line, so either file alone says which build it is', async () => {
+    let n = 0;
+    const w = new RotatingJsonlWriter({ dir, maxBytes: 400, header: () => ({ kind: 'startup', packaged: true, copy: true, n: ++n }) });
+    for (let i = 0; i < 20; i++) { w.append({ i, pad: 'x'.repeat(40) }); await w.flush(); }
+    expect(w.rotations).toBeGreaterThan(0);
+    const first = JSON.parse(readFileSync(join(dir, 'hitches.jsonl'), 'utf8').split('\n')[0]);
+    expect(first).toMatchObject({ kind: 'startup', copy: true });
+  });
+
+  it('writes no header line when the header has nothing (before the startup line exists)', async () => {
+    const w = new RotatingJsonlWriter({ dir, maxBytes: 400, header: () => null });
+    for (let i = 0; i < 20; i++) { w.append({ i, pad: 'x'.repeat(40) }); await w.flush(); }
+    expect(JSON.parse(readFileSync(join(dir, 'hitches.jsonl'), 'utf8').split('\n')[0]).i).toBeTypeOf('number');
+  });
 });

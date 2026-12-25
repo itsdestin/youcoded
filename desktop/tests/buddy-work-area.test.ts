@@ -10,28 +10,13 @@ import {
 import type { KdeScreen, KdeSession, KdeCallResult } from '../src/main/kde-dbus';
 import type { Rect } from '../src/shared/buddy-geometry';
 
-/**
- * WHAT THESE TESTS PROVE, AND WHAT THEY DO NOT (design §9).
- *
- * Every multi-screen case below is SYNTHETIC: this file authors both the
- * Electron display inventory and the KDE screen inventory, so it has made the
- * two number sources agree by construction. That is exactly the thing that is
- * in doubt on real hardware. What is proven here is that the mapping, the
- * intersection and the containment check behave correctly GIVEN agreement —
- * plus the parse and failure semantics, which are pure and have no hardware in
- * them at all.
- *
- * Not proven, and only a real two-screen run can settle it (Destin deferred it,
- * 2026-09-04): whether Electron and KWin round a non-primary screen's ORIGIN
- * identically; what coordinate space availableScreenRect answers in on a
- * second screen; what an unknown screen name returns on a multi-screen system.
- * The containment check exists precisely so those unknowns degrade to "the
- * buddy sits 52 px low on the right monitor" instead of "the buddy is pinned to
- * the wrong monitor and cannot be dragged back".
- */
+/** Multi-screen cases are SYNTHETIC: this file authors both Electron's and KDE's screen lists, so only the
+ *  mapping given agreement is proved. Unknown on real hardware: how both round a second screen's origin,
+ *  availableScreenRect's coordinate space there, and unknown screen names; the containment check makes those
+ *  degrade mildly (52 px low), not pin the buddy to the wrong monitor. */
 
 const LITERAL_OK = '[Argument: (iiii) 0, 0, 1707, 1015]\n';
-// Measured verbatim, 2026-09-04: this arrives on STDOUT at exit 0.
+// qdbus prints this on STDOUT with exit 0.
 const STDOUT_ERROR = "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.\n";
 
 describe('parseAvailableScreenRect', () => {
@@ -302,18 +287,8 @@ describe('WorkAreaResolver', () => {
     expect(waits).toEqual([150, 450]);
   });
 
-  // THE MESSAGE qdbus6 ACTUALLY EMITS when a bus name is unclaimed. Measured
-  // 2026-09-04 against a deliberately absent service: stderr, exit 2.
-  //
-  //   $ qdbus6 org.kde.definitelynotarealservice /Foo org.foo.Bar
-  //   Service 'org.kde.definitelynotarealservice' does not exist.
-  //
-  // This constant exists because the first version of this suite asserted
-  // against 'Error: org.freedesktop.DBus.Error.ServiceUnknown' — written from
-  // the DBus spec, emitted by qdbus6 never. The test passed, the branch was
-  // dead, and on a real plasmashell-less desktop the resolver would have paid
-  // 600 ms of backoff at the start of every drag. Do not replace this with a
-  // prettier string; it is a transcript.
+  // The exact text qdbus6 emits for an unclaimed bus name (stderr, exit 2). Keep it verbatim: a spec-style
+  // DBus error name never appears, leaving the branch dead and drags paying retry backoff.
   const QDBUS_SERVICE_MISSING = "Service 'org.kde.plasmashell' does not exist.";
 
   it('stops retrying once plasmashell has been shown to be absent from this session', async () => {
@@ -344,10 +319,7 @@ describe('WorkAreaResolver', () => {
   });
 
   it('does not latch "no plasmashell" when the only failure never reached a DBus call', async () => {
-    // A display KDE reports nothing for is a MATCH failure, not a call failure.
-    // Counting it would let one unmatched screen close the latch on a session
-    // that does have plasmashell — and then a real answer would never be sought
-    // with retries again.
+    // A display KDE reports nothing for is a match failure, not a call failure, and must not close the latch.
     const wait = vi.fn(async () => {});
     const resolver = makeResolver({
       // KDE knows only the laptop; Electron reports a second display too.
@@ -460,11 +432,8 @@ describe('WorkAreaResolver', () => {
     const callScreenRect = vi.fn(async () => ({ ok: true, stdout: LITERAL_OK }) as KdeCallResult);
     const resolver = makeResolver({ callScreenRect });
     await Promise.all([resolver.refresh(), resolver.refresh(), resolver.refresh()]);
-    // Two, not one, and not three: requests arriving during a pass are answered
-    // from that pass's display snapshot, so one trailing re-run is scheduled no
-    // matter how many arrive. Without it, a monitor plugged in mid-resolve would
-    // stay unresolved until some later gesture; with a re-run per request, KWin's
-    // measured three-events-in-200 ms burst would cost three passes.
+    // Requests during a pass share one trailing re-run: none would lose a monitor plugged in mid-resolve, one
+    // each would cost a pass per event in KWin's bursts.
     expect(callScreenRect).toHaveBeenCalledTimes(2);
   });
 

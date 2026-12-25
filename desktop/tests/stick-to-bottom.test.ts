@@ -6,10 +6,7 @@ import {
   useStickToBottom, isAtBottom, distanceFromBottom, RESTICK_THRESHOLD_PX, REARM_IDLE_MS, JUMP_GLIDE_MS, HOLD_COAST_MS,
 } from '../src/renderer/hooks/use-stick-to-bottom';
 
-// jsdom doesn't lay out, so scrollHeight/clientHeight are always 0 and scrollTop
-// never clamps. Define them ourselves to model a real scroll container: content
-// CONTENT_H tall in a viewport VIEW_H tall, with scrollTop clamped like a
-// browser's. That is enough to exercise every branch of the stick logic.
+// jsdom does no layout, so model a scroll container: fixed sizes and a clamped scrollTop.
 const CONTENT_H = 2000;
 const VIEW_H = 500;
 const MAX_SCROLL = CONTENT_H - VIEW_H; // 1500
@@ -97,11 +94,8 @@ describe('useStickToBottom', () => {
     expect(el.scrollTop).toBe(MAX_SCROLL);
   });
 
-  // The regression this whole hook exists for: during a native-runtime turn the
-  // content grows every few ms, and the growth handler re-pins to the bottom. A
-  // single upward wheel notch must unstick SYNCHRONOUSLY — before that frame's
-  // layout and observer callbacks — or the re-pin swallows the user's scroll and
-  // they can never leave the bottom.
+  // While content streams the growth handler re-pins constantly, so one upward notch must
+  // unstick SYNCHRONOUSLY.
   it('unsticks on the first upward wheel notch, before any re-pin can run', () => {
     const { result } = renderHook(() => useStickToBottom(ref));
     act(() => { result.current.scrollToBottom(); });
@@ -158,10 +152,8 @@ describe('useStickToBottom', () => {
     expect(result.current.atBottom).toBe(false);
   });
 
-  // Perf regression guard. The first dogfood build measured the scroll position
-  // inline in the scroll handler, which forces a synchronous layout flush. While
-  // the model streams, the DOM is dirty every frame, so that turned each scroll
-  // event into a full reflow of the transcript and made scrolling feel laggy.
+  // Reading scroll position in the scroll handler forces a layout flush on every event while
+  // streaming.
   describe('does not force layout on the scroll hot path', () => {
     it('reads nothing at all while pinned to the bottom', () => {
       const { result } = renderHook(() => useStickToBottom(ref));
@@ -423,5 +415,16 @@ describe('useStickToBottom', () => {
       settle();
       expect(result.current.stickRef.current).toBe(true);
     });
+  });
+});
+
+// iOS: a bounce past the top of a short chat must not raise "Jump to bottom".
+describe('a bounce past either end is not a scroll away', () => {
+  it('reads a short chat pulled past its top as at the bottom', async () => {
+    const { distanceFromBottom, isAtBottom } = await import('../src/renderer/hooks/use-stick-to-bottom');
+    expect(distanceFromBottom({ scrollHeight: 764, clientHeight: 763, scrollTop: -80 })).toBe(1);
+    expect(isAtBottom({ scrollHeight: 764, clientHeight: 763, scrollTop: -80 })).toBe(true);
+    expect(distanceFromBottom({ scrollHeight: 3000, clientHeight: 763, scrollTop: 2300 })).toBe(0);
+    expect(distanceFromBottom({ scrollHeight: 3000, clientHeight: 763, scrollTop: 1000 })).toBe(1237);
   });
 });

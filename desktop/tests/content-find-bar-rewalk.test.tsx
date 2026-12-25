@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Find-in-document walks the text nodes when the QUERY changes, not when the
-// user steps to the next match (2026-09-16 audit W22). On a fully read
-// conversation the walk is ~1.4M nodes, so a next-match that re-walked cost as
-// much as retyping the search.
+// Find-in-document walks the text nodes when the QUERY changes, not on each next-match step: the walk can be
+// about 1.4M nodes.
 import React, { useRef, useState } from 'react';
 import { resolveBodyRanges } from '../src/renderer/components/chat-message-find';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

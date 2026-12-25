@@ -18,8 +18,8 @@ export function setNativeStartup(id: string, state: NativeStartupState): void {
   const gone = closed.get(id);
   if (gone?.hostId === state.hostId && state.generation <= gone.generation) return;
   const previous = states.get(id);
-  // WHY version all facts: a delayed page fill must not relock a ready chat or
-  // overwrite the state of a new incarnation of the same conversation ID.
+  // Versioned: a delayed page fill must not relock a ready chat or overwrite a newer
+  // incarnation of the same conversation id.
   if (previous?.hostId === state.hostId && (state.generation < previous.generation ||
       (state.generation === previous.generation && state.revision <= previous.revision))) return;
   closed.delete(id);
@@ -29,7 +29,7 @@ export function setNativeStartup(id: string, state: NativeStartupState): void {
 export function forgetNativeStartup(id: string): void {
   const previous = states.get(id);
   if (previous) closed.set(id, { hostId: previous.hostId, generation: previous.generation });
-  // Tombstones fence late replies but must not grow for the lifetime of the app.
+  // Tombstones fence late replies, capped.
   if (closed.size > 1000) closed.delete(closed.keys().next().value!);
   if (states.delete(id)) notify(id);
 }

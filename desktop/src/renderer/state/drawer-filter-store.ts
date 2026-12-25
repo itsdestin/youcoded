@@ -1,27 +1,31 @@
 import { useSyncExternalStore } from 'react';
 
-/** The command drawer's slash-search text ("/abc" → "abc"), held OUTSIDE React state.
- *
- * WHY: this used to be a `useState` in App, so every letter typed after "/" re-rendered
- * the whole App shell — header, session strip, chat pane and all — just to hand one
- * string to the command drawer. Now InputBar writes here and ONLY the drawer
- * subscribes, so a keystroke re-renders the drawer alone. The value is read
- * synchronously (useSyncExternalStore), so the filtered list updates in the same
- * frame it did before — no debounce, no delay.
- *
- * One store per App instance (created in App with `useState(createDrawerFilterStore)`),
- * not a module global, so two App trees (tests, detached windows) never share a filter. */
+/** The command drawer's slash-search text, outside React state so a keystroke re-renders
+ *  only the drawer. One store per App instance, so two App trees never share a filter. */
+/** Keys the message box hands to the open "/" list. */
+export type DrawerKey = 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Tab';
+
 export interface DrawerFilterStore {
   get: () => string | undefined;
   /** Stable identity — safe to pass straight down as InputBar's `onDrawerSearch`. */
   set: (value: string | undefined) => void;
   subscribe: (listener: () => void) => () => void;
+  /** Stable identity (InputBar's `onDrawerKey`). True = the list took the key. */
+  key: (k: DrawerKey) => boolean;
+  /** The open list's key handler; returns the un-register. */
+  onKey: (handler: (k: DrawerKey) => boolean) => () => void;
 }
 
 export function createDrawerFilterStore(): DrawerFilterStore {
   let value: string | undefined;
   const listeners = new Set<() => void>();
+  let keys: ((k: DrawerKey) => boolean) | null = null;
   return {
+    key: (k) => keys?.(k) ?? false,
+    onKey: (handler) => {
+      keys = handler;
+      return () => { if (keys === handler) keys = null; };
+    },
     get: () => value,
     set: (next) => {
       if (next === value) return;
@@ -37,8 +41,7 @@ export function createDrawerFilterStore(): DrawerFilterStore {
 
 const noStore = { subscribe: () => () => {}, get: () => undefined };
 
-/** Read the filter. With no store (older callers/tests passing `externalFilter`
- *  directly), returns undefined and subscribes to nothing. */
+/** With no store, returns undefined and subscribes to nothing. */
 export function useDrawerFilter(store: DrawerFilterStore | undefined): string | undefined {
   const s = store ?? noStore;
   return useSyncExternalStore(s.subscribe, s.get, s.get);

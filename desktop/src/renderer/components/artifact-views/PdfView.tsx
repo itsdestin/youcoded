@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BinaryContent, CenterNote } from './BinaryContent';
+import { BinaryContent } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import * as pdfjs from 'pdfjs-dist';
-// Fix: pdfjs-dist v5+ ships ESM-only workers (.mjs, not .js). Import via Vite's
-// `?url` suffix so it's treated as a static asset URL rather than a bundled
-// module — Vite can't bundle the worker as a regular import because rolldown
-// can't resolve the .js path that no longer exists in the package.
+// pdfjs ships an ESM-only worker (.mjs): import it with Vite's `?url` as a static asset;
+// Vite cannot bundle it as a module.
 // @ts-ignore — Vite ?url query suffix is not typed in this tsconfig (moduleResolution: node)
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl as string;
@@ -12,19 +11,19 @@ import type { ArtifactViewProps } from './types';
 import { ZoomPill } from '../ui';
 import { Loupe, ZOOM_RUNGS } from './zoom';
 import { useEscClose } from '../../hooks/use-esc-close';
+import { PdfPageNumber } from './PdfPageNumber';
+import { useNarrowByRef } from '../../hooks/use-container-narrow';
+import { onPdfPageRequest, takePdfPage } from './pdf-page-request';
 
-/** The base render scale, unchanged from before zoom existed. 100% on the pill. */
+/** The base render scale: 100% on the zoom pill. */
 const BASE_SCALE = 1.5;
 
-/** Chrome accepts an oversized canvas, reports the requested width, paints
- *  NOTHING, and throws no exception — so a pre-emptive cap is the only defense
- *  that exists here. "Render and catch" is not available. */
+/** Chrome accepts an oversized canvas and paints nothing without throwing, so only a cap
+ *  applied beforehand works. */
 export const PDF_MAX_MEGAPIXELS = 16;
 export const PDF_MAX_DIMENSION = 16384;
 
-/** Largest scale a page of this size can be drawn at before the canvas silently
- *  stops painting. Capped by area AND by a single dimension — a very long page
- *  hits the dimension limit first. */
+/** Largest scale this page can be drawn at, capped by area and by a single dimension. */
 export function pdfScaleCeiling(pageW: number, pageH: number): number {
   if (!(pageW > 0) || !(pageH > 0)) return 1;
   const byArea = Math.sqrt((PDF_MAX_MEGAPIXELS * 1_000_000) / (pageW * pageH));
@@ -32,28 +31,35 @@ export function pdfScaleCeiling(pageW: number, pageH: number): number {
   return Math.max(1, Math.min(byArea, byDim));
 }
 
-export function PdfView({ absolutePath, findBarOpen }: ArtifactViewProps) {
-  // BinaryContent owns loading/error for the byte read; PdfPages only ever
-  // mounts with real bytes (and is remounted per file, resetting its state).
+export function PdfView({ absolutePath, artifactId, findBarOpen }: ArtifactViewProps) {
+  // BinaryContent owns the byte read; PdfPages remounts per file.
   return (
     <BinaryContent absolutePath={absolutePath} noun="PDF">
-      {(bytes) => <PdfPages bytes={bytes} findBarOpen={findBarOpen} />}
+      {(bytes) => <PdfPages bytes={bytes} absolutePath={absolutePath} artifactId={artifactId} findBarOpen={findBarOpen} />}
     </BinaryContent>
   );
 }
 
-function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boolean }) {
+function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uint8Array; absolutePath: string; artifactId?: string; findBarOpen?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  // The document is held in a ref, NOT re-fetched per scale: putting `scale` in
-  // the loading effect's deps would re-run getDocument() and destroy() on every
-  // click of "+", re-parsing the whole file to draw it slightly bigger.
+  // Too narrow for the page counter and zoom control side by side (the file list open beside the chat).
+  const narrow = useNarrowByRef(rootRef, 290);
+  // The page at the top of the view, and a page still waiting to be jumped to.
+  const [current, setCurrent] = useState(1);
+  const goalRef = useRef<number | null>(null);
+  const sizedRef = useRef(new Set<number>());
+  // Where the last jump left the view: the number stays on the page asked for until the person scrolls, even when
+  // several short pages (slides) or the end of the file are in view.
+  const landedRef = useRef<number | null>(null);
+  // Held in a ref: `scale` in the loading effect's deps would re-parse the file on every zoom.
   const docRef = useRef<any>(null);
   const [numPages, setNumPages] = useState(0);
-  const [parseError, setParseError] = useState<string | null>(null);
+  // Raised per loaded document, so pages already on screen draw again from a changed file.
+  const [version, setVersion] = useState(0);
+  const [parseError, setParseError] = useState<{ name?: string; message: string } | null>(null);
   const [pageSize, setPageSize] = useState({ w: 0, h: 0 });
 
-  // `zoom` here is a multiplier on BASE_SCALE, so 1 = exactly what this viewer
-  // showed before zoom existed.
+  // Multiplier on BASE_SCALE.
   const [zoom, setZoom] = useState(1);
   const [loupeOn, setLoupeOn] = useState(false);
 
@@ -62,29 +68,27 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
 
   useEffect(() => {
     let cancelled = false;
-    // Copy into a fresh Uint8Array — pdfjs takes ownership of (detaches) the
-    // buffer it's handed, which would break a re-render off the same bytes.
+    // Copy: pdfjs detaches the buffer it is handed.
     const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
     loadingTask.promise.then(async (pdf: any) => {
       if (cancelled) { pdf.destroy?.(); return; }
       docRef.current = pdf;
       setNumPages(pdf.numPages);
-      // First page's intrinsic size drives the ceiling, so "+" can be disabled
-      // with a reason BEFORE a click produces a blank canvas.
+      setVersion((v) => v + 1);
+      setParseError(null);
+      // The first page's size drives the ceiling, so "+" disables before a blank canvas.
       const first = await pdf.getPage(1);
       if (cancelled) return;
       const vp = first.getViewport({ scale: 1 });
       setPageSize({ w: vp.width, h: vp.height });
     }).catch((e: any) => {
-      // Corrupt/encrypted PDFs reject here — surface a message instead of an
-      // unhandled rejection + permanently blank pane.
-      if (!cancelled) setParseError(String(e?.message ?? e));
+      // Corrupt or encrypted PDFs reject here.
+      if (!cancelled) setParseError({ name: e?.name, message: String(e?.message ?? e) });
     });
     return () => {
       cancelled = true;
-      // destroy() aborts an in-flight load AND frees the worker transport for a
-      // finished one — without it every file switch leaked the previous
-      // document's memory in the pdf.js worker.
+      docRef.current = null; // no page may draw from a destroyed document
+      // destroy() aborts an in-flight load and frees the worker transport of a finished one.
       loadingTask.destroy().catch(() => {});
     };
   }, [bytes]);
@@ -106,10 +110,53 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
 
   useEscClose(loupeOn, () => setLoupeOn(false));
 
-  // A PDF is one canvas PER PAGE and the page under the cursor changes as the
-  // list scrolls, so the lens hit-tests the rendered canvases by their rects.
-  // (document.elementFromPoint would be the obvious tool and is not implemented
-  // in jsdom, which would make this untestable.)
+  // A jump waits until every page above its target has its true size, or it would land short.
+  const tryJump = useCallback(() => {
+    const root = rootRef.current;
+    const goal = goalRef.current;
+    if (!root || !goal) return;
+    const canvases = root.querySelectorAll('canvas');
+    if (!canvases.length) return;
+    const target = Math.min(goal, canvases.length);
+    for (let i = 1; i <= target; i++) if (!sizedRef.current.has(i)) return;
+    goalRef.current = null;
+    root.scrollTop += canvases[target - 1].getBoundingClientRect().top - root.getBoundingClientRect().top - 8;
+    landedRef.current = root.scrollTop;
+    setCurrent(target);
+  }, []);
+  const jumpTo = useCallback((page: number) => { goalRef.current = page; tryJump(); }, [tryJump]);
+  const onSized = useCallback((page: number) => { sizedRef.current.add(page); tryJump(); }, [tryJump]);
+
+  // A citation's page, asked before the file opened or while it is already showing.
+  useEffect(() => {
+    if (!artifactId) return;
+    const take = () => { const page = takePdfPage(artifactId); if (page) jumpTo(page); };
+    take();
+    return onPdfPageRequest(take);
+  }, [artifactId, jumpTo]);
+
+  // The page number follows the scroll: the first page still showing below the top third, or with half of itself on
+  // screen when pages are shorter than that.
+  const onScroll = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (landedRef.current !== null && Math.abs(root.scrollTop - landedRef.current) < 2) return;
+    landedRef.current = null;
+    const canvases = root.querySelectorAll('canvas');
+    const box = root.getBoundingClientRect();
+    let lo = 0;
+    let hi = canvases.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const r = canvases[mid].getBoundingClientRect();
+      if (r.bottom - box.top > Math.min(box.height / 3, r.height / 2)) hi = mid;
+      else lo = mid + 1;
+    }
+    const atEnd = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+    setCurrent(atEnd ? canvases.length : lo + 1);
+  }, []);
+
+  // One canvas per page, so the lens hit-tests them by rect (elementFromPoint is missing in jsdom).
   const resolveSource = useCallback((cx: number, cy: number) => {
     const root = rootRef.current;
     if (!root) return null;
@@ -122,23 +169,26 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
     return null;   // between pages — the lens hides itself
   }, []);
 
-  if (parseError) return <CenterNote>Couldn’t open this PDF. It may be corrupt or password-protected.</CenterNote>;
+  if (parseError) {
+    return parseError.name === 'PasswordException'
+      ? <UnreadableFile absolutePath={absolutePath} message="This PDF is password-protected." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this PDF" unknownCause={parseError.message} />;
+  }
 
-  // The pill lives OUTSIDE the scrolling element, not inside it: an absolutely
-  // positioned child of a scroll container scrolls away with the content, and
-  // `fixed` would pin it to the WINDOW — wrong the moment the pane is not where
-  // the window corner is (Project View, a resized drawer, a narrow window).
+  // The pill sits outside the scroller: inside it would scroll away, `fixed` would pin it to
+  // the window.
   return (
     <div data-zoomable className="relative h-full">
-      <div ref={rootRef} className="scroll-mask absolute inset-0 overflow-auto p-4">
+      <div ref={rootRef} onScroll={onScroll} className="scroll-mask absolute inset-0 overflow-auto p-4">
         {Array.from({ length: numPages }, (_, i) => (
-          <PdfPage key={i} doc={docRef} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} />
+          <PdfPage key={i} doc={docRef} version={version} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} onSized={onSized} />
         ))}
       </div>
 
+      {numPages > 1 && <PdfPageNumber page={current} count={numPages} onJump={jumpTo} below={narrow && !findBarOpen} />}
+
       <ZoomPill
-        // Same corner and the same find-bar dodge as the image viewer, so the
-        // control does not move when you switch between a picture and a PDF.
+        // Same corner and find-bar dodge as the image viewer.
         className={findBarOpen ? 'absolute top-14 right-2' : 'absolute top-2 right-2'}
         percent={Math.round(zoom * 100)}
         canZoomIn={canZoomIn}
@@ -155,55 +205,91 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
   );
 }
 
-/** One page, owning its own canvas and its own render task.
- *
- *  The render task is the point of this component. The previous imperative loop
- *  never called RenderTask.cancel() anywhere — it only had a `cancelled` flag
- *  gating the LOOP — so it could not re-render at all: a second render into a
- *  live canvas is the pdf.js "Cannot use the same canvas during multiple
- *  render() operations" error. */
-function PdfPage({ doc, index, scale, fitWidth }: {
+/** One page, owning its canvas and render task. The task must be cancelled before redrawing:
+ *  pdf.js refuses two render() calls on one canvas. */
+function PdfPage({ doc, version, index, scale, fitWidth, scroller, onSized }: {
+  onSized: (page: number) => void;
   doc: React.MutableRefObject<any>;
+  version: number;
+  /** The scrolling list: a page draws only while it is within about a screen of what is shown. */
+  scroller: React.RefObject<HTMLDivElement | null>;
   index: number;
   scale: number;
-  /** At rest the page is capped to the pane width, exactly as this viewer has
-   *  always shown a PDF. Once zoomed that cap has to come OFF, or "+" only makes
-   *  the text sharper at the same size — which is not what a plus button means.
-   *  The container scrolls to reach the rest of the page. */
+  /** At rest the page is capped to the pane width. Once zoomed the cap must come off, or "+"
+   *  only sharpens at the same size. */
   fitWidth: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const taskRef = useRef<any>(null);
-  // Card #134 round 4: a page that failed to load or draw used to stay a blank gap. `failed` is set only by a REAL failure of the
-  // newest draw (a cancelled render — scale change, unmount — is the expected path and never counts) and cleared by the next
-  // successful draw.
+  // `failed` is set only by a real failure of the newest draw (a cancelled render is normal).
   const [failed, setFailed] = useState(false);
-
+  // Pages draw only within about a screen of the view (hundreds at once freeze the window).
+  // Each takes its size up front, so nothing jumps. No IntersectionObserver (old WebView,
+  // tests): all draw.
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
+  const drawnRef = useRef<string>('');
   useEffect(() => {
+    const el = canvasRef.current;
+    if (typeof IntersectionObserver === 'undefined' || !el) return;
+    // One batch can hold "gone" then "here"; only the newest is true.
+    const io = new IntersectionObserver((es) => setNear(es[es.length - 1].isIntersecting), { root: scroller.current, rootMargin: '100% 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [scroller]);
+
+  // A far page still takes its size at the current zoom (which clears an old drawing), so the
+  // list keeps its true length.
+  useEffect(() => {
+    const want = `${version}|${scale}|${fitWidth}`;
+    if (near || drawnRef.current === want) return;
     let cancelled = false;
     (async () => {
       const pdf = doc.current;
       const canvas = canvasRef.current;
       if (!pdf || !canvas) return;
-      // Cancel the previous render for THIS canvas before touching it again.
-      taskRef.current?.cancel?.();
       let page: any;
-      try { page = await pdf.getPage(index); }
-      catch (e) { if (!cancelled) { console.warn(`[pdf] page ${index} failed to load:`, e); setFailed(true); } return; }
+      try { page = await pdf.getPage(index); } catch { return; } // the drawing effect reports a page that fails to load
       if (cancelled) return;
+      drawnRef.current = '';
       const viewport = page.getViewport({ scale });
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       canvas.style.maxWidth = fitWidth ? '100%' : 'none';
       canvas.style.marginBottom = '8px';
+      onSized(index);
+    })();
+    return () => { cancelled = true; };
+  }, [doc, version, index, scale, fitWidth, near, onSized]);
+
+  useEffect(() => {
+    const want = `${version}|${scale}|${fitWidth}`;
+    if (!near || drawnRef.current === want) return;
+    let cancelled = false;
+    (async () => {
+      const pdf = doc.current;
+      const canvas = canvasRef.current;
+      if (!pdf || !canvas) return;
+      // Cancel the previous render of this canvas first.
+      taskRef.current?.cancel?.();
+      let page: any;
+      try { page = await pdf.getPage(index); }
+      catch (e) { if (!cancelled) { console.warn(`[pdf] page ${index} failed to load:`, e); setFailed(true); onSized(index); } return; }
+      if (cancelled) return;
+      // Resizing clears the canvas, so nothing counts as drawn until this finishes.
+      drawnRef.current = '';
+      const viewport = page.getViewport({ scale });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      canvas.style.maxWidth = fitWidth ? '100%' : 'none';
+      canvas.style.marginBottom = '8px';
+      onSized(index);
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       taskRef.current = page.render({ canvasContext: ctx, viewport, canvas });
-      // A cancelled render rejects — that is the expected path on a scale change,
-      // not an error worth surfacing.
-      try { await taskRef.current.promise; if (!cancelled) setFailed(false); }
+      // A cancelled render rejects on every scale change; not an error.
+      try { await taskRef.current.promise; if (!cancelled) { drawnRef.current = want; setFailed(false); } }
       catch (e) {
-        // A cancelled render rejects with this name; anything else is a real draw failure.
+        // Anything but a cancel is a real draw failure.
         if (!cancelled && (e as { name?: string } | null)?.name !== 'RenderingCancelledException') { console.warn(`[pdf] page ${index} failed to draw:`, e); setFailed(true); }
       }
     })();
@@ -211,7 +297,7 @@ function PdfPage({ doc, index, scale, fitWidth }: {
       cancelled = true;
       taskRef.current?.cancel?.();
     };
-  }, [doc, index, scale, fitWidth]);
+  }, [doc, version, index, scale, fitWidth, near, onSized]);
 
   return (
     <>

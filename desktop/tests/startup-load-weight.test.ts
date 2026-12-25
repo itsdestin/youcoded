@@ -1,15 +1,7 @@
-// Launch speed guard: heavy libraries must not be loaded at app start.
-//
-// WHY (2026-12-01): ~2 s of a phone launch was Node loading backend code for features nobody had
-// used yet (Word/Excel comments, the AI SDK, the MCP client, the web page reader). Those now load on
-// first use. This test walks the code that loads AT STARTUP from each entry file and fails, naming
-// the chain, if one of those libraries (or the files that wrap them) becomes reachable again.
-//
-// How it works: each file is compiled the way the real build does (so imports used only as types
-// disappear, exactly as at runtime), then only the top-level `require(...)` calls are followed.
-// A require inside a function (a lazy load) or an `await import()` is NOT startup work and is
-// ignored. If this fails after you added an import: load it inside the function that needs it
-// (see harness-session.ts `ai()` or live-comments.ts for the two patterns), do not add it here.
+// Launch speed guard: heavy libraries must not load at app start (~2 s of a phone launch).
+// Each file is compiled as the build does (type-only imports vanish) and only top-level
+// require() calls are followed. If this fails after adding an import, load it inside the
+// function that needs it (harness-session.ts `ai()`, live-comments.ts); do not add it here.
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,15 +11,15 @@ const MAIN = path.resolve(__dirname, '..', 'src/main');
 const SRC = path.resolve(__dirname, '..', 'src');
 
 // Packages that cost real startup time. Each is only needed once its feature is used.
-const HEAVY_PACKAGES = ['linkedom', 'jszip', 'ai', '@mozilla/readability', 'turndown'];
+const HEAVY_PACKAGES = ['linkedom', 'jszip', 'ai', '@mozilla/readability', 'turndown', 'undici'];
 const HEAVY_PREFIXES = ['@ai-sdk/', '@modelcontextprotocol/'];
 // Our own files that are nothing but the heavy part. (mcp-client.ts and harness-session.ts are
 // loaded at startup on purpose: they are light now, and the package check above guards them.)
-const HEAVY_FILES = ['doc-comments/docx-comments.ts', 'doc-comments/xlsx-comments.ts'];
+const HEAVY_FILES = ['doc-comments/docx-comments.ts', 'doc-comments/xlsx-comments.ts', 'doc-comments/ooxml.ts'];
 
 function resolveRelative(from: string, spec: string): string | null {
   const base = path.resolve(path.dirname(from), spec);
-  for (const c of [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), base]) {
+  for (const c of [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), path.join(base, 'index.tsx'), base]) {
     if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
   }
   return null;
@@ -85,9 +77,8 @@ const show = (chain: string[]) => chain.map((f) => path.relative(SRC, f)).join('
 const ENTRIES = ['main/headless/headless-boot.ts', 'main/main.ts'];
 const walks = new Map<string, ReturnType<typeof walk>>();
 
-// WHY a named budget: compiling the whole startup graph once is this file's one-time cost
-// (measured 2026-12-09: ~15 s alone on the laptop, 34 s+ with a second full suite running).
-// It is paid here, not inside the first test, so no test's own 30 s limit carries it.
+// Compiling the startup graph takes 15-35 s+ on a loaded machine; it is paid in its own
+// budget so no test's 30 s limit carries it.
 const WALK_BUDGET_MS = 120_000;
 
 describe('startup does not load features nobody has used yet', () => {
@@ -116,4 +107,18 @@ describe('startup does not load features nobody has used yet', () => {
     expect([...packages.keys()]).toContain('fs');
     expect([...packages.keys()].some((p) => p === 'zod')).toBe(true);
   });
+});
+
+// The file viewers read documents in a Web Worker, which has its own copy of the library. A static
+// import on the screen side loads it a second time on the screen's own thread for a backup path only.
+describe('a file viewer does not load the library its worker reads with', () => {
+  for (const [viewer, lib] of [['XlsxView.tsx', 'exceljs'], ['DocxView.tsx', 'mammoth']]) {
+    it(`${viewer}: ${lib} is loaded only inside the backup path`, () => {
+      const { chainTo, packages } = walk(path.join(SRC, 'renderer/components/artifact-views', viewer));
+      const found = [...packages].filter(([pkg]) => pkg.split('/')[0] === lib).map(([pkg, chain]) => `${pkg} via ${show(chain)}`);
+      expect(found).toEqual([]);
+      // the walker did follow the viewer's own imports, so the empty list means something
+      expect(chainTo.size).toBeGreaterThan(3);
+    }, WALK_BUDGET_MS);
+  }
 });

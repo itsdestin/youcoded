@@ -5,19 +5,9 @@ import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
 
 /**
- * Action-bar floater window (transparent). Sits BESIDE the mascot, its row's bottom level with his feet (in the taskbar
- * style, directly under the chat instead). Four actions:
- * screenshot the desktop into the chat, a bigger or smaller chat, open the main app, hide the buddy for this run.
- *
- * Buddy rebuild (2026-10-25): Destin kept the buttons beside him (buddy-rebuild-review2#C-2), the size button joined
- * them, and they are drawn ONLY with the app's own shared pieces (buddy-rebuild-review4#C-4, "it should match other
- * youcoded design standards"): four ghost icon Buttons inside the popup surface the app's menus and popovers use
- * (`.layer-surface`), each explained by the shared Tooltip above it (below it in the taskbar style) — Destin's pick,
- * review5#C-5 "panel".
- *
- * The window is larger than the row it draws: room for the tooltip above and the press bounce around — sizes and the
- * layout live in shared/buddy-geometry.ts (BAR_*). Visibility is CSS-driven via the buddy:bar-state push (the window
- * stays shown so opacity can animate); the bar appears with the chat, not on hover (main/buddy-bar-visibility.ts).
+ * The action-bar window beside the mascot (under the chat in taskbar style): screenshot, chat
+ * size, open the app, hide. The window is larger than the row, for tooltips and the press
+ * bounce (shared/buddy-geometry.ts). It stays shown; visibility is CSS from buddy:bar-state.
  */
 function BarButton({ label, onClick, busy, hint, children }: {
   label: string;
@@ -35,7 +25,7 @@ function BarButton({ label, onClick, busy, hint, children }: {
         onClick={onClick}
         disabled={busy}
         className="buddy-bar-btn"
-        // Busy is an ATTRIBUTE: the press bounce lives in buddy.css (2026-07-17).
+        // The press bounce is in buddy.css.
         data-busy={busy ? '1' : '0'}
       >
         {children}
@@ -44,13 +34,9 @@ function BarButton({ label, onClick, busy, hint, children }: {
   );
 }
 
-/**
- * The four action buttons in their panel, no positioning (the workbench's group picture draws them too). `hint`: which
- * side the hover hints open on — below when the bar hangs under the chat (taskbar style), where above is the chat.
- */
+/** No positioning (the workbench draws them too). `hint`: tooltip side. */
 export function BuddyBarButtons({ hint = 'top' }: { hint?: 'top' | 'bottom' } = {}) {
   const [capturing, setCapturing] = useState(false);
-  // Which way the size button goes: main tells the bar the chat's size (buddy:chat-size), so its words are right.
   const [large, setLarge] = useState(false);
   useEffect(() => window.claude?.buddy?.onChatSize?.((s) => setLarge(s === 'large')), []);
 
@@ -60,12 +46,12 @@ export function BuddyBarButtons({ hint = 'top' }: { hint?: 'top' | 'bottom' } = 
     try {
       await window.claude?.buddy?.captureDesktop?.();
     } finally {
-      // Hold the pressed state ~150ms so the click is visibly acknowledged.
+      // Hold the press so the click is seen.
       setTimeout(() => setCapturing(false), 150);
     }
   }, [capturing]);
 
-  // Short hint words on purpose: the hint has to fit inside this small window (BAR_SIZE), which it cannot leave.
+  // Hints must fit inside this small window.
   return (
     <div className="layer-surface flex items-center gap-0.5 p-1">
       <BarButton hint={hint} label="Screenshot desktop" onClick={onCapture} busy={capturing}><ScreenshotIcon /></BarButton>
@@ -77,9 +63,7 @@ export function BuddyBarButtons({ hint = 'top' }: { hint?: 'top' | 'bottom' } = 
 }
 
 export function BuddyBarApp() {
-  // CSS-driven reveal: main pushes buddy:bar-state; the window itself stays Electron-shown so opacity can animate.
   const [visible, setVisible] = useState(true);
-  // Taskbar style: the bar hangs under the chat, so its row sits at the top of the window and the hints open below.
   const [under, setUnder] = useState(false);
 
   useEffect(() => {

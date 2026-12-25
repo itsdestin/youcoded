@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Assistant settings → Browser: where the page lives, the two plain questions (which
-// browser, show a window), the things a person may want to undo, and the confirm
-// before signing out.
-import React from 'react';
+// Assistant settings → Browser: where the page lives, which browser and whether to show a window, what can
+// be undone, and the confirm before signing out.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -36,8 +34,7 @@ const openAssistantSettings = () => {
 };
 
 describe('Settings → Browser', () => {
-  // Destin, 2026-10-15 (browser-fit-1#N-1): the Browser is a page of Assistant settings,
-  // not its own row in Settings.
+  // The Browser is a page of Assistant settings, not its own Settings row.
   it('is a page of Assistant settings, and opening the panel never starts the Browser\'s worker', async () => {
     stubAssistantSettings();
     const b = installBrowserBridge();
@@ -96,6 +93,20 @@ describe('Settings → Browser', () => {
     expect(b.bridge.clearSignins).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Sign out of everything' }));
     await waitFor(() => expect(b.bridge.clearSignins).toHaveBeenCalled());
+  });
+
+  it('names a failed action, and Try again does it again', async () => {
+    const b = installBrowserBridge();
+    b.bridge.setShowWindow.mockRejectedValueOnce(new Error("Error invoking remote method 'browser:set-show-window': Error: the browser is busy"));
+    render(<BrowserSettings />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Show a browser window' }));
+    expect(await screen.findByText('Couldn\'t show the browser window.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.getByText('the browser is busy')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(b.bridge.setShowWindow).toHaveBeenCalledTimes(2));
+    expect(b.bridge.setShowWindow).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(screen.queryByText('Couldn\'t show the browser window.')).toBeNull());
   });
 
   it('with no browser installed it offers the download, and shows a failed one\'s real reason', async () => {

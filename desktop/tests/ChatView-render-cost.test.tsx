@@ -1,17 +1,7 @@
 // @vitest-environment jsdom
-// Perf cycle 1, N1 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
-//
-// findArchiveBoundary scans the WHOLE timeline backwards. ChatView used to call
-// it inline in the render body, so a streaming session — which renders once per
-// delta — paid a full-timeline scan per token. The timeline array's identity
-// only changes when an entry is appended (a delta replaces assistantTurns, not
-// timeline), so the scan must run once per appended entry and NOT per delta.
-//
-// Scaffolding mirrors chatview-empty-response-gate.test.tsx (the established
-// ChatView mounting pattern). The archive-boundary module is wrapped in a spy
-// around the REAL implementation so the render output is unchanged and only
-// the call count is observed.
-import React from 'react';
+// findArchiveBoundary scans the whole timeline backwards, so it must run once per appended entry, not per
+// streamed delta (deltas do not change the timeline array's identity). The module is spied around the
+// real implementation; scaffolding mirrors chatview-empty-response-gate.test.tsx.
 import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent, screen, act } from '@testing-library/react';
 import { FOLD_IDLE_MS, FOLD_ROOT_MARGIN } from '../src/renderer/hooks/use-entry-folding';
@@ -45,8 +35,7 @@ vi.mock('../src/renderer/state/chat-context', async (importOriginal) => {
 });
 
 vi.mock('../src/renderer/state/ArtifactContext', async (importOriginal) => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
-  // The rest is real: ToolCard's optional selector degrades to "no provider".
+  // ChatView reads the artifact store through narrow selectors; only those are faked.
   const real = await importOriginal<any>();
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
@@ -59,6 +48,11 @@ vi.mock('../src/renderer/state/ArtifactContext', async (importOriginal) => {
 // Per-entry render counters (tests/helpers/entry-render-probes.tsx): each wraps
 // the real component, keeping its memo, and counts renders under its entry id.
 // Only the streamed-word budget below reads them; they change nothing else.
+vi.mock('../src/renderer/components/ChatTimelineRow', async (orig) => {
+  const real = await orig<any>();
+  const { probeEntry } = await import('./helpers/entry-render-probes');
+  return { ...real, default: probeEntry(real.default, 'Row', (p: any) => p.entryKey) };
+});
 vi.mock('../src/renderer/components/UserMessage', async (orig) => {
   const real = await orig<any>();
   const { probeEntry } = await import('./helpers/entry-render-probes');
@@ -184,15 +178,14 @@ describe('ChatView — the archive-boundary scan runs per appended entry, not pe
     expect(controller).not.toHaveBeenCalled();
     r.unmount();
   });
-  it('a source and mounted Markdown mismatch leaves the Find counter pending instead of a wrong count', () => {
-    // This suite's MarkdownContent mock shows literal syntax; the real renderer
-    // strips it. The adapter must notice that mismatch before reporting a hit.
+  it('a source and mounted Markdown mismatch is counted from the screen, never blanking Find', async () => {
+    // This suite's MarkdownContent mock shows literal syntax; the real renderer strips it. The source says no
+    // "**" is on screen, the screen says two: the screen is what the person is looking at.
     mocks.state = sessionState({ timeline: [{ kind: 'assistant-turn', turnId: 'a' }], assistantTurns: new Map([['a', textTurn('a', '**bold**')]]) });
     const view = render(<ChatView sessionId="s1" visible sessionActive />);
     fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
-    fireEvent.change(screen.getByLabelText('Find in chat'), { target: { value: 'bold' } });
-    const counter = view.container.querySelector('.find-row .tabular-nums');
-    expect(counter?.textContent).toBe('');
+    fireEvent.change(screen.getByLabelText('Find in chat'), { target: { value: '**' } });
+    await vi.waitFor(() => expect(view.container.querySelector('.find-row .tabular-nums')?.textContent).toBe('1/2'));
     view.unmount();
   });
 
@@ -452,21 +445,9 @@ describe('ChatView — the archive-boundary scan runs per appended entry, not pe
   });
 });
 
-// Perf cycle 1, N2 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
-//
-// ChatView's auto-scroll effect calls scrollToBottom(), which READS scrollHeight
-// and WRITES scrollTop. Reading scrollHeight after a commit whose DOM is still
-// dirty forces a synchronous layout of the document — the hook's own PERF note
-// calls it "a FULL forced reflow of a large transcript". That effect used to
-// depend on state.lastActivityAt, a timestamp the reducer re-stamps on EVERY
-// streamed delta (and on tool events, heartbeats, …), so a streaming session
-// paid one forced reflow per token even though the content growth those deltas
-// cause is already re-pinned by the ResizeObserver on the content wrapper —
-// which runs AFTER layout, where the read is free.
-//
-// This pins the fix: a state change that touches only the timestamps (and the
-// live turn's object) must not read the scroll container's geometry; a change
-// that appends a timeline entry still must.
+// Auto-scroll reads scrollHeight, which forces a full layout while the DOM is dirty, so it must not run on
+// timestamp-only changes (lastActivityAt is re-stamped on every delta; the ResizeObserver already re-pins
+// content growth after layout). A change that appends an entry still must read.
 
 /** Count reads of the layout-forcing property on the scroll container. jsdom
  *  never lays out, so the value is a stand-in; only the COUNT matters. */
@@ -585,20 +566,8 @@ describe('ChatView — auto-scroll pins on content, never on the activity timest
   });
 });
 
-// Perf (2026-09-24): a word streamed into the chat on screen re-renders only
-// the reply being written.
-//
-// ChatView re-renders once per streamed word — it has to, the live reply is
-// growing. It used to build every timeline row inline, so each word also
-// re-rendered every card that is not memoised on its own: with the 24-entry
-// conversation below and 40 words, 40 renders EACH of the /clear and model
-// markers, the skill, prompt, usage and copy cards, and all seven archived-entry
-// hints. Now each row is ChatTimelineRow (memoised, stable props), so a word
-// reaches only the live turn. User bubbles, finished turns and their tool cards
-// were already 0 (memoised themselves) and must stay 0.
-//
-// State is built by the REAL reducer, so the entry/turn/Map identities the
-// memo depends on are exactly the ones the app produces.
+// A streamed word re-renders only the reply being written: each row is a memoised ChatTimelineRow with
+// stable props. State comes from the real reducer, so entry/turn/Map identities match the app's.
 describe('ChatView — a streamed word re-renders only the entry being written', () => {
   /** Renders of every OTHER entry for a whole 40-word reply. */
   const BUDGET_OTHER_ENTRIES_PER_REPLY = 0;
@@ -632,7 +601,14 @@ describe('ChatView — a streamed word re-renders only the entry being written',
     for (let i = 5; i < 8; i++) exchange(i);
     d({ type: 'TRANSCRIPT_USER_MESSAGE', text: 'last question' });
     d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'Streaming ', partId: 'live' });
-    return { state: () => chat.get(SID)!, word: () => d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'word ', partId: 'live' }) };
+    return {
+      state: () => chat.get(SID)!,
+      word: () => d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'word ', partId: 'live' }),
+      step: (i: number) => {
+        d({ type: 'TRANSCRIPT_TOOL_USE', toolUseId: `live-${i}`, toolName: 'Bash', toolInput: { command: `ls ${i}` } });
+        d({ type: 'TRANSCRIPT_TOOL_RESULT', toolUseId: `live-${i}`, result: 'a', isError: false });
+      },
+    };
   }
 
   it('a streamed word re-renders the live reply and no other entry', () => {
@@ -657,10 +633,27 @@ describe('ChatView — a streamed word re-renders only the entry being written',
     const live = `AssistantTurnBubble:${liveTurnId}`;
     // Control: the probes see renders at all — the live reply redraws per word.
     expect(entryRenders.get(live)).toBe(WORDS);
-    const others = Object.fromEntries([...entryRenders].filter(([k]) => k !== live));
+    // The live reply's own row redraws with it.
+    const others = Object.fromEntries([...entryRenders].filter(([k]) => k !== live && k !== `Row:${liveTurnId}`));
     const allowed = Object.fromEntries(Object.keys(others).map((k) => [k, BUDGET_OTHER_ENTRIES_PER_REPLY]));
     expect(others).toEqual(allowed);
     expect(r.container.textContent).toContain('word word');
+    resetEntryRenders();
+  });
+
+  it('a tool step re-renders the live reply’s row and no earlier one', () => {
+    const convo = build();
+    mocks.state = convo.state();
+    const liveTurnId = mocks.state.currentTurnId;
+    const r = render(view());
+    resetEntryRenders();
+    for (let i = 0; i < 5; i++) {
+      convo.step(i);
+      mocks.state = convo.state();
+      r.rerender(view());
+    }
+    const rows = [...entryRenders.keys()].filter((k) => k.startsWith('Row:'));
+    expect(rows).toEqual([`Row:${liveTurnId}`]);
     resetEntryRenders();
   });
 });

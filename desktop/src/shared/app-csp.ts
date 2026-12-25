@@ -1,8 +1,9 @@
-// The Content-Security-Policy of the app's main page (renderer/index.html), built in ONE place.
+// The Content-Security-Policy of the app's main page (renderer/index.html), built in ONE place. Vite stamps it into
+// index.html as a <meta> tag (vite.config.ts), covering the desktop window, the phone's browser and the Android WebView.
 //
 // STATUS (task 21, 2026-12-11): script-src stays wide. The desktop window and a phone's browser now frame pages and HTML previews from
 // the walled-off address, which does not inherit this policy, but the Android app's wall is built and not yet proven on a device, and
-// the UI workbench (pictures, journeys) still frames in-page. Both inherit script-src, so enforcing `'self'` would break HTML previews
+// the UI workbench (pictures, journeys) still frames in-page. Each such frame INHERITS script-src, so enforcing `'self'` would break HTML previews
 // and pages there, and the page's own inline boot script (index.html) would be refused too. The `candidate` option below is the policy
 // to enforce once those are gone; its violations are listed in the design note ("Changed while building").
 //
@@ -11,21 +12,8 @@
 // (vite.config.ts), which covers all three ways the page is served: the desktop window (file://), the phone's browser and
 // the Android WebView.
 //
-// WHY script-src is still wide open (read before tightening — it was tried): the preview of an HTML file and an app "page" are
-// <iframe srcdoc> documents, and a srcdoc frame INHERITS its parent's policy (measured in Electron 41: a parent with
-// `script-src 'self'` silently blocks every inline script in the frame). Those frames must run inline scripts, the
-// Tailwind/React/Vue CDN builds that need eval, and scripts from CDNs, so the page's script-src has to allow them too. The
-// real fix is to serve those frames from their own address (as the Office editor's `office:` scheme already is) so they stop
-// inheriting; only then can script-src become 'self'. Until then this policy still does the part that does not conflict:
-// fetch/XHR/beacon only to the app's own address, the phone link and the worker API; no plugins; no form posts; frames only
-// from the app's own schemes and https.
-//
-// HONEST LIMIT (integration review 2026-11-01): this is NOT protection against sending data out. Images (img-src https:/http:),
-// websockets (connect-src ws:/wss:), frames and scripts from any https address are still allowed, so a script that already
-// runs in the page could still send something out through one of them. Count this policy as a guard against stray
-// fetch calls and plugins, not as a wall around the page's data.
-//
-// The same inheritance means every source list below must stay wide enough for previews (https: images, styles, fonts).
+// HONEST LIMIT: this does NOT stop data being sent out (images, websockets, frames and https scripts are still allowed).
+// It guards against stray fetch calls and plugins, nothing more.
 
 import { ANDROID_WALL_PROVEN } from './android-wall';
 
@@ -62,8 +50,7 @@ export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; ca
     "img-src 'self' data: blob: file: theme-asset: https: http:",
     "font-src 'self' data: file: theme-asset: https:",
     "media-src 'self' data: blob: file: theme-asset: https:",
-    // ws:/wss: because the phone app and a second computer connect to the host by address (any address); everything else
-    // the page fetches is its own files, data:/blob: pictures and the Worker.
+    // ws:/wss: because the phone app and a second computer connect to the host by any address.
     `connect-src 'self' file: data: blob: theme-asset: ws: wss: ${API_HOSTS.join(' ')}${workbenchHosts}`,
     // about:srcdoc frames (previews, pages) are always allowed; office: is the document editor; https: for embeds in previews.
     // ycwall: is the walled-off address pages and HTML previews load from (task 18), like office: for the editor.

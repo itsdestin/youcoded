@@ -1,7 +1,4 @@
-// Is the app's page pane glass right now? (page-theme.ts → paneIsGlass.)
-// Live, because the person can change theme, chrome style or wallpaper while a
-// page is open. Watches only while `active`: a closed Pages view does no work
-// (performance.md, "hidden means idle").
+// Is the page pane glass right now? Watches only while `active`.
 import { useEffect, useState } from 'react';
 import { paneIsGlass } from './page-theme';
 import { PAGES_SOLID_ATTR } from '../../themes/look-overrides';

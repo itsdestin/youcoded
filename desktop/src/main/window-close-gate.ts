@@ -1,28 +1,6 @@
-// What happens when a window's X is pressed (its `close` event), in order: a window's own
-// unsaved files are listed instead of closing (unsaved-quit.ts), then a window that still owns chat
-// sessions asks the person (the in-app "close these sessions?" prompt), then the window goes.
-//
-// WHY its own module (Task 6 fix round 6, I-A): the handler lived inline in main.ts, which no
-// test can import. A vetoed unload (Electron's `will-prevent-unload`, observed without
-// preventDefault — an unsaved text file's guard) clears a remembered sessions answer, so the next
-// X asks again instead of skipping the prompt.
-//
-// WHY the sessions answer waits: it is only remembered — with the sessions owned
-// at that moment, so one started later is never ended — and carried out on the close that actually
-// goes through (the one this gate re-issues). Any refusal in between drops it.
-//
-// WHY no Office step: Office documents used to be saved here first, holding
-// the close for up to 5 s and asking again when a save failed. Their edits now reach a recovery
-// journal as they are made (office/office-recovery.ts), so a window can close at once.
-//
-// WHY a hung-window question: a renderer that stopped responding never runs its
-// unload, so the window cannot close and every X only starts another wait. A second X within
-// 10 s of the previous one, while the window is unresponsive, asks natively (the page cannot draw
-// anything): close it anyway, or wait. Closing anyway destroys the window without its unload — the
-// only way out of a hang. Accepted: that window's chat sessions keep running (nothing ends them),
-// exactly as after a renderer crash; they stay reachable from another window or on the next launch.
-// (Task 8: "the previous X" replaces "a close main re-issued" — the Office save's re-issued close
-// was what armed the question for most windows, and it is gone.)
+// A window's close, in order: list unsaved files (unsaved-quit.ts), ask about its chat sessions, close. The
+// answer is carried out only when a close really goes through, so a veto drops it. A second X on an unresponsive
+// window offers "close anyway" natively; its sessions keep running.
 
 export interface CloseEvent { preventDefault(): void }
 
@@ -34,11 +12,9 @@ export interface CloseGateDeps<Answer> {
   buddy: boolean;
   /** Whole-app quit already saved and settled everything; the window just goes. */
   shuttingDown(): boolean;
-  /** This window has unsaved edits (a text editor, a parked draft, an Office document): it was just
-   *  shown their list instead of closing (fix round 11; every window since card #34). */
+  /** True: it has unsaved edits and was just shown their list. */
   refuseForUnsaved?(): boolean;
-  /** Office: this window's editors send their newest edits to the recovery
-   *  journal before it closes. null when it has no Office documents; capped by the caller. */
+  /** Office editors journal their newest edits first; null with none. Capped by the caller. */
   syncJournals?(): Promise<void> | null;
   /** The chat sessions this window owns right now. */
   sessionIds(): string[];
@@ -69,9 +45,7 @@ export function createCloseGate<Answer>(d: CloseGateDeps<Answer>) {
   let askingHung = false;
   let asking = false; // the sessions prompt is up: a second press waits on it, never asks again
   let journalsSynced = false; // the close this gate re-issued after its editors journaled
-  // WHY a second stage (card #34): the answer used to be carried out inside the `close` event, i.e. BEFORE the
-  // page's own unload guard (an unsaved text file) could still veto the close. A vetoed close left the window open
-  // with its chats already ended. Now the answer is only carried out once the window has really closed (onClosed).
+  // Carried out in onClosed: the page can still veto during `close`, and its chats must not end then.
   let goingThrough: Remembered<Answer> | null = null;
   return {
     async onClose(ev: CloseEvent): Promise<void> {
@@ -91,20 +65,14 @@ export function createCloseGate<Answer>(d: CloseGateDeps<Answer>) {
         return;
       }
       lastCloseAt = t;
-      // Unsaved edits in this window: say so before anything else.
-      // WHY every window (card #34, Destin's wave-2 deck Q-5): it used to be only the last one, so a second window
-      // closed at once and a parked draft (no editor on screen, so no unload veto) went with it unasked. Asking
-      // here also keeps the chats running: nothing is ended until the window has really closed (onClosed).
+      // Unsaved edits come first, in every window.
       if (d.refuseForUnsaved?.()) {
         ev.preventDefault();
-        // Even on the close re-issued after the sessions prompt: that answer must not be carried
-        // out later by some other close.
+        // A sessions answer must not be carried out by a later, different close.
         confirmed = null;
         return;
       }
-      // Office editors journal their last second of edits, and hand main the save of anything
-      // unsaved, before the window goes (fix round 1; final review fix 2).
-      // WHY on every close that would go through, not once: a cancelled close lets typing go on.
+      // On every close that would go through: after a cancelled one, typing goes on.
       if (!journalsSynced) {
         const sync = d.syncJournals?.();
         if (sync) {
@@ -127,8 +95,7 @@ export function createCloseGate<Answer>(d: CloseGateDeps<Answer>) {
       const ids = d.sessionIds();
       if (ids.length === 0) return; // no sessions — close freely
       ev.preventDefault();
-      // WHY a flag: a second press while the prompt is up must neither ask again
-      // nor re-issue a second close; the first press carries the answer out.
+      // A second press while the prompt is up does nothing.
       if (asking) return;
       asking = true;
       let answer: Answer;

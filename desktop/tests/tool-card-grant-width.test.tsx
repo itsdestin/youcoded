@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The Always-allow WIDTH choice on a native Bash ask (M5 2c).
- *
- * Shape settled in compare round 1 (candidate B): the card keeps exactly one
- * "Always allow" button and never changes shape; the choice — and the sentence
- * saying what the grant will not cover — live in the confirm behind it. Copy
- * settled in round 2 (candidate C).
- *
- * The card sends a SELECTOR, never a pattern: the session re-derives the rule,
- * because remembered rules outrank the destructive deny-list and a renderer that
- * could name its own pattern could grant itself anything.
+ * The Always-allow WIDTH choice on a native Bash ask: one button, the choices in its
+ * menu, or in the confirm behind it for a listed command. The card sends a SELECTOR, never a pattern: remembered rules outrank the
+ * destructive deny-list, so a renderer naming its own pattern could grant itself anything.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
@@ -45,10 +37,13 @@ const openConfirm = () => fireEvent.click(screen.getByRole('button', { name: 'Al
 const commit = () => fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
 
 describe('grant width — what the card sends', () => {
-  it('sends grantScope "exact" when the narrow option is chosen (the default)', async () => {
+  it('sends grantScope "exact" when the narrow option is chosen (listed first)', async () => {
     renderAsk('npm run build');
     openConfirm();
-    commit();
+    expect(respondToPermission).not.toHaveBeenCalled();
+    const kinds = screen.getAllByRole('menuitem');
+    expect(kinds[0].textContent).toMatch(/^Always, this command/);
+    fireEvent.click(kinds[0]);
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });
   });
@@ -56,8 +51,7 @@ describe('grant width — what the card sends', () => {
   it('sends grantScope "wide" when the wider option is picked', async () => {
     renderAsk('npm run build');
     openConfirm();
-    fireEvent.click(screen.getByText('Any npm run command'));
-    commit();
+    fireEvent.click(screen.getByText('Always, any npm run command'));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'wide' });
   });
@@ -91,11 +85,11 @@ describe('grant width — what the card shows', () => {
     expect(screen.queryByText(/exact command/)).toBeNull();
   });
 
-  it('asks a neutral question when there are two options to choose between', () => {
+  it('lists both kinds, and sends nothing, when there are two to choose between', () => {
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.getByText(/^Always allow this\??$/)).toBeTruthy();
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    expect(respondToPermission).not.toHaveBeenCalled();
   });
 
   it('states what a named grant will NOT cover', () => {
@@ -104,10 +98,10 @@ describe('grant width — what the card shows', () => {
     expect(screen.getByText(/deleting or force-pushing the branch/)).toBeTruthy();
   });
 
-  it('states what an ordinary grant will not cover', () => {
+  it('shows under each kind the words it will remember', () => {
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.getByText(/chained onto another one/)).toBeTruthy();
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Always, this commandnpm run build', 'Always, any npm run commandnpm run …']);
   });
 
   it('does not warn about deleting files on a command that is not deny-listed', () => {
@@ -116,13 +110,13 @@ describe('grant width — what the card shows', () => {
     // error message in a different costume.
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.queryByText(/may delete files/)).toBeNull();
+    expect(screen.queryByText(/delete files|permanently removes/)).toBeNull();
   });
 
   it('still warns on a deny-listed command', () => {
     renderAsk('rm -rf build', { denyListed: true });
     openConfirm();
-    expect(screen.getByText(/can delete files/)).toBeTruthy();
+    expect(screen.getByText(/This permanently removes files\. You won't be asked again/)).toBeTruthy();
   });
 });
 
@@ -142,6 +136,9 @@ describe('grant width — when nothing may be granted', () => {
   });
 });
 
+// What Claude Code sends with a PermissionRequest.
+const ccRule = (command: string) => ({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: command }], behavior: 'allow', destination: 'localSettings' });
+
 describe('grant width — surfaces that must not change', () => {
   it('a CC-path ask sends no grantScope and shows no chooser', async () => {
     render(
@@ -150,8 +147,8 @@ describe('grant width — surfaces that must not change', () => {
           tool={{
             toolUseId: 't', toolName: 'Bash', input: { command: 'npm run build' },
             status: 'awaiting-approval', requestId: 'hook-1',
-            permissionSuggestions: ['Bash(npm run build:*)'],
-          } as ToolCallState}
+            permissionSuggestions: [ccRule('npm run build:*')],
+          } as unknown as ToolCallState}
           sessionId="s1"
         />
       </ChatProvider>,
@@ -159,6 +156,26 @@ describe('grant width — surfaces that must not change', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).not.toHaveProperty('grantScope');
+  });
+
+  // Claude Code keeps its own rules, so its card is unchanged though native chats stop
+  // honouring a saved bare shell.
+  it.each(['bash', 'sudo bash', 'python3'])('a CC-path ask for %s keeps Claude Code\'s own Always allow, with no note', async (command) => {
+    render(
+      <ChatProvider>
+        <ToolCard tool={{ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [ccRule(command)] } as unknown as ToolCallState} sessionId="s1" />
+      </ChatProvider>,
+    );
+    expect(screen.queryByText(/Nothing to remember here/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    if (command.startsWith('sudo ')) {
+      // An admin command is confirmed first, whoever keeps the rule.
+      expect(respondToPermission).not.toHaveBeenCalled();
+      expect(screen.getByText(/full control of your computer/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    }
+    await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
+    expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [ccRule(command)] });
   });
 
   it('a native NON-Bash ask is untouched — no options, no note, button intact', () => {
@@ -175,5 +192,23 @@ describe('grant width — surfaces that must not change', () => {
     );
     expect(alwaysAllowButton()).toBeTruthy();
     expect(screen.queryByText(/whichever branch/)).toBeNull();
+  });
+});
+
+// Card #66(k): under PowerShell a saved "this website only" rule never applies, so the card must not offer it.
+describe('a download when commands run through PowerShell', () => {
+  const site = 'Always, downloads from example.com only';
+  it('offers the website choice elsewhere', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: true });
+    openConfirm();
+    expect(screen.getByText(site)).toBeTruthy();
+  });
+  it('offers only the exact command under PowerShell', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: false });
+    expect(screen.getByText(/Always allow covers this exact command/)).toBeTruthy();
+    openConfirm();
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    expect(screen.queryByText(site)).toBeNull();
+    expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });
   });
 });

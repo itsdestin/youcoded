@@ -24,54 +24,16 @@ afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
 });
 
-// The registry's curated-defaults.json once named `theme-builder` — an id that
-// exists nowhere (the plugin is `wecoded-themes-plugin`). Seeding wrote that
-// bare string into `~/.claude/youcoded-skills.json` → favorites[], where it
-// resolved to nothing. These pin the one-time cleanup: it removes exactly that
-// string, keeps everything else byte-for-byte, rewrites the file once, and
-// leaves a legitimately-owned `theme-builder` alone.
-describe('SkillConfigStore dead-favourite cleanup', () => {
-  const configPath = () => path.join(tmpHome, '.claude', 'youcoded-skills.json');
-
-  function writeProfile(extra: Record<string, unknown>) {
-    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify({
-      version: 2,
-      favorites: ['superpowers:brainstorming', 'theme-builder', 'journaling-assistant'],
-      chips: [{ label: 'Git Status', prompt: 'run git status' }],
-      overrides: { 'journaling-assistant': { name: 'Journal' } },
-      privateSkills: [],
-      packages: { superpowers: { version: '1.0.0', source: 'marketplace', installedAt: 'x', removable: true, components: [] } },
-      themeFavorites: ['light', 'dark'],
-      ...extra,
-    }, null, 2));
-  }
-
-  it('removes the bare theme-builder string and nothing else, then persists once', async () => {
-    writeProfile({});
-    const before = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+describe('SkillConfigStore and a pre-version config', () => {
+  it('keeps the favourites and the old plugin list through a later save', async () => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ favorites: ['a'], installed_plugins: { x: { installedAt: 't' } } }));
     const { SkillConfigStore } = await import('../src/main/skill-config-store');
-    const favs = new SkillConfigStore().getFavorites();
-    expect(favs).toEqual(['superpowers:brainstorming', 'journaling-assistant']);
-
-    const after = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
-    // Everything except favorites is untouched — chips, overrides, packages,
-    // theme favourites all survive exactly.
-    expect(after).toEqual({ ...before, favorites: ['superpowers:brainstorming', 'journaling-assistant'] });
-  });
-
-  it('is idempotent: a clean profile is never rewritten', async () => {
-    writeProfile({ favorites: ['superpowers:brainstorming'] });
-    const mtimeBefore = fs.statSync(configPath()).mtimeMs;
-    const { SkillConfigStore } = await import('../src/main/skill-config-store');
-    expect(new SkillConfigStore().getFavorites()).toEqual(['superpowers:brainstorming']);
-    expect(fs.statSync(configPath()).mtimeMs).toBe(mtimeBefore);
-  });
-
-  it('leaves theme-builder alone when the user actually owns something by that id', async () => {
-    writeProfile({ privateSkills: [{ id: 'theme-builder', name: 'My theme builder' }] });
-    const { SkillConfigStore } = await import('../src/main/skill-config-store');
-    expect(new SkillConfigStore().getFavorites()).toContain('theme-builder');
+    new SkillConfigStore().setFavorite('b', true);
+    const after = JSON.parse(fs.readFileSync(p, 'utf8'));
+    expect(after.favorites).toEqual(['a', 'b']);
+    expect(after.installed_plugins).toEqual({ x: { installedAt: 't' } });
   });
 });
 
@@ -110,9 +72,8 @@ describe('SkillConfigStore theme favorites', () => {
     expect(favs.filter(s => s === 'dark')).toHaveLength(1);
   });
 
-  // WHY: a profile seeded before v1.3.1 never showed YouCoded / YouCoded Night in the
-  // favorites-only Appearance panel (Destin, 2026-10-22). They are starred once; an
-  // older built-in the user had unstarred stays unstarred, and so does a new one later.
+  // A profile seeded before YouCoded / YouCoded Night existed gets them starred once; an older built-in the
+  // user unstarred stays unstarred.
   function writeOldProfile(themeFavorites: string[]) {
     const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
     fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -172,7 +133,7 @@ describe('SkillConfigStore load failures', () => {
     }) as any);
     const { SkillConfigStore } = await import('../src/main/skill-config-store');
     const store = new SkillConfigStore();
-    store.setFavorite('x', true);
+    expect(() => store.setFavorite('x', true)).toThrow(/was not saved/);
     spy.mockRestore();
     expect(JSON.parse(fs.readFileSync(configPath(), 'utf8'))).toEqual(mine);
     expect(store.getFavorites()).toEqual(['mine']); // retried and recovered
@@ -186,8 +147,48 @@ describe('SkillConfigStore load failures', () => {
     await new Promise(r => setTimeout(r, 5));
     fs.writeFileSync(configPath(), '{broken two');
     new SkillConfigStore().load();
-    const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.endsWith('.bak'));
+    const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.includes('.damaged-'));
     expect(baks.length).toBe(2);
     expect(baks.map(f => fs.readFileSync(path.join(path.dirname(configPath()), f), 'utf8')).sort()).toEqual(['{broken one', '{broken two']);
+  });
+});
+
+describe('saving quick chips over a settings file that cannot be read', () => {
+  it('a list of your own fails the same way', async () => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(p, { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore().setList('Mine', ['a'])).toThrow(/could not be read/);
+    fs.rmdirSync(p);
+  });
+  it('fails instead of looking saved', async () => {
+    // A folder where the file should be: reading it fails, and nothing may be written over it.
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(p, { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    const store = new SkillConfigStore();
+    expect(() => store.setChips([{ label: 'Mine', prompt: 'do it' }])).toThrow(/could not be read/);
+    // Once it can be read again, the same store saves.
+    fs.rmdirSync(p);
+    store.setChips([{ label: 'Mine', prompt: 'do it' }]);
+    expect(JSON.parse(fs.readFileSync(p, 'utf8')).chips).toEqual([{ label: 'Mine', prompt: 'do it' }]);
+  });
+});
+
+describe('SkillConfigStore stars while the settings file cannot be read', () => {
+  it.each(['setFavorite', 'setThemeFavorite'] as const)('%s refuses instead of looking saved', async (method) => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ version: 2, favorites: ['a'] }));
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((f: any, ...a: any[]) => {
+      if (String(f) === p) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return (realRead as any)(f, ...a);
+    }) as any);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore()[method]('b', true)).toThrow(/was not saved/);
+    spy.mockRestore(); quiet.mockRestore();
+    expect(JSON.parse(fs.readFileSync(p, 'utf8')).favorites).toEqual(['a']);
   });
 });

@@ -2,7 +2,6 @@
 // Task 19: the two screens that frame untrusted documents, on a host WITH the wall. Pinned: the frame loads from the wall
 // address (no srcdoc), the document handed to main is the very document the screen used to hand to srcdoc, the frame
 // is still named and sandboxed as before, and a page's messages are still heard only from that frame.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';
@@ -63,7 +62,7 @@ describe('PageHost on a host with the wall', () => {
     say({ type: 'youcoded:data:set', data: { from: 'elsewhere' } }, window);
     say({ type: 'youcoded:data:set', data: { n: 1 } }, frame.contentWindow);
     await waitFor(() => expect(setData).toHaveBeenCalledTimes(1), { timeout: 2000 });
-    expect(setData).toHaveBeenCalledWith('p:news', { n: 1 });
+    expect(setData).toHaveBeenCalledWith('p:news', { n: 1 }, expect.anything());
     view.unmount();
   });
   it('shows the failure with Try again when the wall cannot open, and draws no frame', async () => {
@@ -140,6 +139,19 @@ describe('PageHost on a host with NO wall', () => {
       view.unmount();
     });
   }
+  // The Android app can never serve the wall yet, so "Try again" would promise something that cannot happen: the design's
+  // sentence for a phone that failed the wall (sharing design, section 8) says where the page does open.
+  it('on the Android app a stranger\'s page says it only opens on the computer, with no Try again', async () => {
+    (window as any).__PLATFORM__ = 'android';
+    try {
+      snapshot.current.pages = [{ ...page, html: undefined, foreign: true }];
+      const view = render(<Host />);
+      await waitFor(() => expect(document.body.textContent).toContain('This page came from someone else. For now it can only be opened on your computer.'));
+      expect(document.body.textContent).not.toContain('Try again');
+      expect(document.querySelector('iframe')).toBeNull();
+      view.unmount();
+    } finally { delete (window as any).__PLATFORM__; }
+  });
   it('the person\'s own page opens the old way, in the in-page frame', async () => {
     snapshot.current.pages = [{ ...page, html: undefined }];
     const view = render(<Host />);

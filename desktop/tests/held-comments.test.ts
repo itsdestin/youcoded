@@ -1,6 +1,5 @@
-// The author's own record of comments the Worker is holding for review.
-// Pins: per-account and per-plugin keying, newest-first with a cap, forgetting
-// by id, and that corrupt storage degrades to "nothing held" rather than a throw.
+// The author's record of held comments: per account and plugin, newest first and
+// capped; corrupt storage reads as empty.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { readHeldComments, rememberHeldComment, forgetHeldComments } from '../src/renderer/state/held-comments';
 

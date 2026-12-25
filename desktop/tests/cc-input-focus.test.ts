@@ -1,12 +1,8 @@
-// A long draft in Claude Code's message box must still read as the message box.
-//
-// WHY (2026-11-17): a new chat's hidden terminal is 80×24. There a draft of ~230+ characters is taller than the box,
-// and Claude Code writes the scrolled-away line counts into the box's edges ("─── ↑ 5 more ───"). The reader took the
-// labelled edge for no edge at all, called the screen a pop-up, and the queue never pressed Enter: the message sat
-// "Paused" until the person clicked Resume and Send Now. The three screens below are trimmed from real captures (Claude
-// Code 2.1.327, 80×24, YouCoded's status line) of a 700-character draft with the cursor at the end, 3 lines up, and 8 up.
+// A long draft must still read as the message box. In an 80×24 terminal Claude Code writes scrolled-away
+// line counts into the box edges ("─── ↑ 5 more ───"); read as no edge, the screen looks like a pop-up and
+// the queue never presses Enter. Screens trimmed from real captures.
 import { describe, it, expect } from 'vitest';
-import { readInputFocus } from '../src/shared/cc-input-focus';
+import { readInputFocus, messageBoxText } from '../src/shared/cc-input-focus';
 
 const RULE = '─'.repeat(80);
 const labelled = (label: string) => `─── ${label} ${'─'.repeat(80 - 5 - label.length)}`;
@@ -56,6 +52,24 @@ describe('a draft taller than the message box', () => {
   });
 });
 
+// Claude Code writes a chat's name into the box's top edge once it has one (approving a plan names it).
+describe('a named chat', () => {
+  const named = (name: string) => `${'─'.repeat(70)} ${name} ─`;
+
+  it('is still the message box', () => {
+    expect(readInputFocus(screen(named('create-plan-txt-file'), '❯ ', RULE)).kind).toBe('message-box');
+    expect(readInputFocus(screen(named('My tax notes'), '❯ half a draft', RULE)).kind).toBe('message-box');
+  });
+
+  it('gives up its draft to the reader of the box', () => {
+    expect(messageBoxText(screen(named('create-plan-txt-file'), '❯ half a draft', RULE))).toBe('half a draft');
+  });
+
+  it('does not turn a titled rule with no input row under it into a box', () => {
+    expect(readInputFocus(screen(named('Pick one'), '   1. Yes', RULE)).kind).toBe('popup');
+  });
+});
+
 describe('look-alikes stay pop-ups', () => {
   it('a classic pop-up (one column-0 rule) whose list scrolls with an indented "↑ 3 more"', () => {
     expect(readInputFocus(screen(
@@ -77,10 +91,9 @@ describe('look-alikes stay pop-ups', () => {
   });
 });
 
-// A question waiting behind the person's draft (Claude Code 2.1.340+) — the box stays live, but a pop-up waits above it.
-// WHY (2026-12-10, daily drift check): until 2.1.337 every pop-up replaced the box; now a send would join the draft and
-// wait behind an unanswered question with no notice in the chat. Screens trimmed from real captures (2.1.341/2.1.345,
-// 100 columns): tests/fixtures/popup-corpus/{,fs-}popup-over-draft-send.json and {,fs-}plan-over-draft.json.
+// From Claude Code 2.1.340 a pop-up can wait above a live box: a send would join the draft and queue behind
+// the unanswered question with no notice. Screens: tests/fixtures/popup-corpus/*popup-over-draft-send.json
+// and *plan-over-draft.json.
 describe('a question waiting behind a draft', () => {
   const R = '─'.repeat(100);
   const DASH = '╌'.repeat(100);

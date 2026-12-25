@@ -1,4 +1,5 @@
 import type { NativeTool } from './types';
+import { hostOs } from '../../headless/host-bridge';
 import { ReadTool } from './read';
 import { WriteTool } from './write';
 import { EditTool } from './edit';
@@ -23,9 +24,12 @@ import {
   MoveCommentTool,
 } from './doc-comments-tools';
 
-/** Plan A core set + Plan B tools + SendUserFile (2026-08-25) + the six
- *  document-comment tools (T8, docs/active/specs/2026-09-26-doc-comments-
- *  build-design.md §5). WebFetch/WebSearch are the web pair (free in every
- *  preset/mode — see permission-types.rulesForMode); AskUserQuestion
- *  (interactive, driver-routed) comes last. */
+/** AskUserQuestion (interactive, driver-routed) comes last. WebFetch/WebSearch are
+ *  free in every preset and mode (permission-types.rulesForMode). */
 export const CORE_TOOLS: NativeTool[] = [ReadTool, WriteTool, EditTool, BashTool, BashOutputTool, KillShellTool, GlobTool, GrepTool, TodoWriteTool, WebFetchTool, WebSearchTool, SendUserFileTool, SendUserLinkTool, ProposeAutomationTool, ReadFileCommentsTool, ReplyToCommentTool, ResolveCommentTool, ReopenCommentTool, AddCommentTool, MoveCommentTool, AskUserQuestionTool];
+
+/** The tools a session on this device can be given. One place to withhold a tool if a device needs it: an iPhone
+ *  offers no Pages, and an automation is checked and run from the Automations page. */
+export function deviceTools(): NativeTool[] {
+  return hostOs() === 'ios' ? CORE_TOOLS.filter((t) => t !== ProposeAutomationTool) : CORE_TOOLS;
+}

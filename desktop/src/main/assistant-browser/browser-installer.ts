@@ -1,12 +1,6 @@
-// Downloads a Chromium for the Browser when the computer has no Chrome, Edge,
-// Chromium or Brave (spec §1 — the common case on a Safari-only Mac).
-//
-// WHY playwright-core's own installer (its cli.js `install chromium`): it knows
-// the right build for this playwright-core version and platform, verifies the
-// download, and lays it out where browser-discovery.ts looks
-// (PLAYWRIGHT_BROWSERS_PATH = <root>/browsers). It runs as a separate process
-// under the app's own runtime (ELECTRON_RUN_AS_NODE), so nothing is installed
-// system-wide and nothing blocks the worker while ~150 MB arrives.
+// Downloads a Chromium when the computer has none, using playwright-core's own `install chromium` (right
+// build, verified, laid out where discovery looks). Run as a separate process on the app's runtime, so
+// nothing installs system-wide and the worker is not blocked.
 import { spawn, type ChildProcess } from 'child_process';
 import * as path from 'path';
 
@@ -22,9 +16,7 @@ export interface InstallerOptions {
   onChange?: (s: InstallState) => void;
 }
 
-/** cli.js resolved to a real file: inside a packaged app it lives in
- *  app.asar.unpacked (electron-builder.yml asarUnpack), because a child process
- *  can't read files from inside the asar archive. */
+/** cli.js outside app.asar: a child process cannot read inside it (electron-builder.yml asarUnpack). */
 export function playwrightCliPath(): string {
   const p = require.resolve('playwright-core/cli.js');
   return p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
@@ -34,6 +26,7 @@ export class BrowserInstaller {
   private state: InstallState = { phase: 'idle' };
   private child: ChildProcess | null = null;
   private waiters: Array<() => void> = [];
+  private cancelled = false;
 
   constructor(private readonly opts: InstallerOptions) {}
 
@@ -42,7 +35,7 @@ export class BrowserInstaller {
   private set(s: InstallState): void {
     this.state = s;
     this.opts.onChange?.(s);
-    if (s.phase === 'done' || s.phase === 'failed') {
+    if (s.phase === 'done' || s.phase === 'failed' || s.phase === 'idle') {
       const w = this.waiters; this.waiters = [];
       for (const f of w) f();
     }
@@ -51,9 +44,11 @@ export class BrowserInstaller {
   /** Start (or join) a download. Returns immediately; watch `current`/onChange. */
   start(): void {
     if (this.child) return;
+    this.cancelled = false;
     this.set({ phase: 'downloading', percent: 0 });
     let output = '';
-    const child = spawn(this.opts.execPath ?? process.execPath, [this.opts.cliPath, 'install', 'chromium'], {
+    // --no-shell: playwright otherwise fetches a second, headless-only browser that nothing here launches.
+    const child = spawn(this.opts.execPath ?? process.execPath, [this.opts.cliPath, 'install', 'chromium', '--no-shell'], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PLAYWRIGHT_BROWSERS_PATH: this.opts.browsersDir },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -77,6 +72,8 @@ export class BrowserInstaller {
     });
     child.on('close', (code) => {
       this.child = null;
+      // A cancelled download exits with a null code: idle, not failed.
+      if (this.cancelled) { this.cancelled = false; this.set({ phase: 'idle' }); return; }
       if (code === 0) this.set({ phase: 'done' });
       else {
         const last = output.trim().split('\n').filter(Boolean).pop() ?? `exit code ${code}`;
@@ -86,6 +83,7 @@ export class BrowserInstaller {
   }
 
   cancel(): void {
+    if (this.child) this.cancelled = true;
     this.child?.kill();
   }
 

@@ -1,56 +1,65 @@
-// The permission mode a user picked for each native conversation, remembered
-// across close/resume and app restarts, in ~/.youcoded/permission-modes.json.
-//
-// WHY this exists: the mode used to live only in memory, so every resume
-// silently fell back to the preset's default — a Coder conversation the user
-// had set to "Ask first" came back on "Auto-edit" and edited files unasked.
-//
-// WHY a separate file keyed by session id (not the transcript header, not a
-// file beside the transcript): the transcript is append-only and synced to
-// other devices, so rewriting its first line risks the whole conversation and
-// would publish this device's permission posture everywhere; and the app moves
-// transcript files between project folders when a folder is renamed
-// (slug-repair), which would strand a file sitting next to one. Keyed by id,
-// this survives both. It is per-machine on purpose: another computer resuming
-// the same conversation starts from the preset default, and says so on the chip.
-//
-// Writes go through NativeHome.mutateJson (the dev instance and the built app
-// share ~/.youcoded, so the file lock is mandatory — native-home invariant).
+// The permission mode the user picked for each native conversation. Without it a resume falls back to the preset's
+// default, and a chat set to "Ask first" edits files unasked.
 import type { NativeHome } from '../native-home';
-import type { NativePermissionMode } from '../../shared/permission-types';
+import type { NativePermissionMode, WorkingPermissionMode } from '../../shared/permission-types';
+import { PerChatValueStore } from './per-chat-value-store';
 
-const FILE = 'permission-modes.json';
-const VALID: readonly NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
-type ModeFile = { v: 1; modes: Record<string, NativePermissionMode> };
+/** On disk a planning chat also carries the mode Approve goes back to, in the one value. A build
+ *  that does not know 'plan:*' falls back to the preset's mode. */
+export type SavedPermissionMode = WorkingPermissionMode | `plan:${WorkingPermissionMode}`;
 
-function modesOf(raw: unknown): Record<string, NativePermissionMode> {
-  const modes = (raw as Partial<ModeFile> | null)?.modes;
-  return modes && typeof modes === 'object' && !Array.isArray(modes) ? { ...modes } : {};
+// Narrowest first.
+const WORKING: readonly WorkingPermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
+const VALID: readonly unknown[] = [...WORKING, ...WORKING.map((m) => `plan:${m}`)];
+
+export function parseSavedMode(saved: SavedPermissionMode): { mode: NativePermissionMode; returnTo: WorkingPermissionMode } {
+  return saved.startsWith('plan:')
+    ? { mode: 'plan', returnTo: saved.slice('plan:'.length) as WorkingPermissionMode }
+    : { mode: saved as WorkingPermissionMode, returnTo: saved as WorkingPermissionMode };
 }
 
-export class PermissionModeStore {
-  constructor(private home: NativeHome) {}
+export class PermissionModeStore extends PerChatValueStore<SavedPermissionMode> {
+  constructor(home: NativeHome) {
+    super(home, 'permission-modes.json', 'modes', (v): v is SavedPermissionMode => VALID.includes(v));
+  }
+}
 
-  /** The saved mode for this conversation, or null when none was ever chosen
-   *  here. A hand-edited or corrupt value reads as null — the caller then uses
-   *  the preset default, never a guessed mode. */
-  get(sessionId: string): NativePermissionMode | null {
-    let raw: unknown;
-    // readJson rethrows non-ENOENT I/O errors; an unreadable file must not
-    // stop a conversation from resuming, it just means "nothing saved".
-    try { raw = this.home.readJson(FILE); } catch { return null; }
-    const mode = modesOf(raw)[sessionId];
-    return VALID.includes(mode) ? mode : null;
+/** A mode left selected at least this long was chosen; a shorter one was tapped past on the way. */
+export const MODE_REST_MS = 1500;
+
+/** Which mode "Approve" goes back to. The chip CYCLES, so the mode right before Plan is often one
+ *  the person only tapped past. It is the narrower of the last mode a turn started in (before the
+ *  first message: the mode the chat opened in) and the last one they stayed on, so planning can never
+ *  end wider than what they had. */
+export class PlanReturnMemory {
+  private sent = new Map<string, WorkingPermissionMode>();
+  private rested = new Map<string, WorkingPermissionMode>();
+  private since = new Map<string, number>();
+
+  /** A conversation's opening mode, unless something is already known. It counts as in use: in a new
+   *  chat, pausing on Auto edit while tapping round to Plan must not make Approve go there. */
+  seed(sessionId: string, mode: WorkingPermissionMode): void {
+    if (!this.rested.has(sessionId)) this.rested.set(sessionId, mode);
+    if (!this.sent.has(sessionId)) this.sent.set(sessionId, mode);
   }
 
-  /** `latest` is read INSIDE the file lock. WHY: two quick chip clicks start
-   *  two saves that can take the lock in either order; writing the value
-   *  captured at call time could let the older click land last, and a
-   *  restart would then restore a mode the user had already left. */
-  async set(sessionId: string, latest: () => NativePermissionMode): Promise<void> {
-    await this.home.mutateJson(FILE, (current) => ({
-      v: 1,
-      modes: { ...modesOf(current), [sessionId]: latest() },
-    } satisfies ModeFile));
+  /** A mode known to be in use: a turn starting, a resume, an approved plan. */
+  used(sessionId: string, mode: NativePermissionMode): void {
+    if (mode === 'plan') return;
+    this.sent.set(sessionId, mode);
+    this.rested.set(sessionId, mode);
+  }
+
+  /** The person is moving off `from`. */
+  leaving(sessionId: string, from: NativePermissionMode | undefined): void {
+    const now = Date.now();
+    if (from && from !== 'plan' && now - (this.since.get(sessionId) ?? 0) >= MODE_REST_MS) this.rested.set(sessionId, from);
+    this.since.set(sessionId, now);
+  }
+
+  returnTo(sessionId: string): WorkingPermissionMode {
+    const rested = this.rested.get(sessionId) ?? 'ask';
+    const sent = this.sent.get(sessionId) ?? rested;
+    return WORKING.indexOf(sent) < WORKING.indexOf(rested) ? sent : rested;
   }
 }

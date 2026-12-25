@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-# patch-musl.py <musl source dir> — musl's resolver reads its /etc files from $YOUCODED_ETC when set.
-#
-# WHY (2026-10-14, Android clean rebuild): an Android app cannot create /etc/resolv.conf, and musl reads
-# it with an internal open the compatibility shim (ycshim.c) cannot see. Without this, every name lookup
-# in Node, git and Claude Code fails with EAI_AGAIN (seen on a Galaxy Z Flip7). The app writes
-# $YOUCODED_ETC/resolv.conf from the phone's active network. Idempotent.
+# patch-musl.py <musl source>: makes musl's resolver read $YOUCODED_ETC. Android apps cannot create
+# /etc/resolv.conf and ycshim.c cannot see musl's internal open, so lookups fail EAI_AGAIN. Idempotent.
 import pathlib
 import sys
 

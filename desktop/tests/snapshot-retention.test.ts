@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { snapshotsToDelete, shouldStampDailyMarker } from '../src/main/snapshot-retention';
 
-// All tests pin "today" to 2026-07-14 (UTC) so they're fully deterministic.
+// Every test pins "today" to 2026-07-14 (UTC).
 const TODAY = new Date(Date.UTC(2026, 6, 14)); // month is 0-indexed → 6 = July
 
 describe('snapshotsToDelete', () => {
@@ -10,36 +10,33 @@ describe('snapshotsToDelete', () => {
   });
 
   it('keeps all snapshots aged <= 7 days (all-recent list)', () => {
-    // ages 0..7 relative to 2026-07-14
+    // ages 0..7
     const recent = ['2026-07-14', '2026-07-13', '2026-07-10', '2026-07-07'];
     expect(snapshotsToDelete(recent, TODAY)).toEqual([]);
   });
 
   it('keep-all (<=7d) wins over week-bucketing even for same-week snapshots', () => {
-    // 2026-07-08 (age 6) and 2026-07-10 (age 4) are same ISO week but both <=7d,
-    // so both are kept — proving the 7/8-day boundary.
+    // Same ISO week but both within 7 days: both kept (the 7/8 boundary).
     expect(snapshotsToDelete(['2026-07-08', '2026-07-10'], TODAY)).toEqual([]);
   });
 
   it('keeps only the newest snapshot per ISO week in the 8..28d tier', () => {
-    // 2026-06-29 (age 15) and 2026-07-01 (age 13) are the same ISO week.
-    // Newest (2026-07-01) kept, older (2026-06-29) deleted.
+    // Same ISO week (ages 15, 13): newest kept.
     expect(snapshotsToDelete(['2026-06-29', '2026-07-01'], TODAY)).toEqual(['2026-06-29']);
   });
 
   it('treats day 28 as week-bucketed (not month/delete)', () => {
-    // age 28 (2026-06-16) and age 27 (2026-06-17), same ISO week → newer kept, day-28 deleted.
+    // Ages 28 and 27, same ISO week: newer kept.
     expect(snapshotsToDelete(['2026-06-16', '2026-06-17'], TODAY)).toEqual(['2026-06-16']);
   });
 
   it('keeps only the newest snapshot per calendar month in the 29..90d tier', () => {
-    // 2026-05-10 (age 65) and 2026-05-20 (age 55), same month → newer kept, older deleted.
+    // Same month (ages 65, 55): newer kept.
     expect(snapshotsToDelete(['2026-05-10', '2026-05-20'], TODAY)).toEqual(['2026-05-10']);
   });
 
   it('keeps a day-90 snapshot (month-bucketed) but deletes a day-91 snapshot', () => {
-    // 2026-04-15 is exactly age 90 (month-tiered, sole April member → kept).
-    // 2026-04-14 is age 91 (>90 → deleted outright).
+    // Age 90 is month-tiered (kept); 91 is deleted outright.
     expect(snapshotsToDelete(['2026-04-15', '2026-04-14'], TODAY)).toEqual(['2026-04-14']);
   });
 
@@ -50,17 +47,13 @@ describe('snapshotsToDelete', () => {
   });
 
   it('buckets TWO distinct ISO weeks independently (no bucket-key collision)', () => {
-    // Week A: 2026-06-29 (age 15) + 2026-07-01 (age 13) → delete 2026-06-29
-    // Week B: 2026-06-22 (age 22) + 2026-06-24 (age 20) → delete 2026-06-22
-    // Both weeks are in the 8..28d tier; the newest in EACH week is kept.
+    // Two ISO weeks in the 8..28 day tier: the newest of EACH is kept.
     const names = ['2026-06-22', '2026-06-24', '2026-06-29', '2026-07-01'];
     expect(snapshotsToDelete(names, TODAY).sort()).toEqual(['2026-06-22', '2026-06-29']);
   });
 
   it('buckets TWO distinct calendar months independently (no bucket-key collision)', () => {
-    // May: 2026-05-10 (age 65) + 2026-05-20 (age 55) → delete 2026-05-10
-    // June: 2026-06-05 (age 39) + 2026-06-10 (age 34) → delete 2026-06-05
-    // Both months are in the 29..90d tier; the newest in EACH month is kept.
+    // Two months in the 29..90 day tier: the newest of EACH is kept.
     const names = ['2026-05-10', '2026-05-20', '2026-06-05', '2026-06-10'];
     expect(snapshotsToDelete(names, TODAY).sort()).toEqual(['2026-05-10', '2026-06-05']);
   });

@@ -2,7 +2,6 @@
 // Unit test for useNarrowViewport — matchMedia-based hook returning true when
 // viewport is below the marketplace mobile breakpoint (640px).
 
-import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { useNarrowViewport } from '../src/renderer/hooks/use-narrow-viewport';

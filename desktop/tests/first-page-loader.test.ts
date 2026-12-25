@@ -5,9 +5,8 @@ import type { ChatAction } from '../src/renderer/state/chat-types';
 import type { TranscriptPageRequest, TranscriptPageResult } from '../src/shared/types';
 import type { OpenReply, Push } from '../src/shared/session-open-types';
 
-// The blank-chat bug (2026-09-27): a live conversation showed "Start a conversation" because its one first-page load failed and nothing
-// ever asked again. These pin the ways back. Since one-core R5-2 the first request is `session:open` (its answer carries the page and
-// what only memory holds); the page request is only the retry while the transcript is not found yet.
+// The ways back when a live conversation's first-page load fails (or it shows as blank). The first request is
+// `session:open`; the page request is only the retry while the transcript is not found yet.
 
 const real: TranscriptPageResult = { events: [{ type: 'user-message' } as any], cursor: null, hasMore: false };
 const unresolved: TranscriptPageResult = { events: [], cursor: null, hasMore: false, unresolved: true };
@@ -148,7 +147,7 @@ describe('first-page loader (one fill)', () => {
   });
 
   it('a dropped connection does not use up a conversation\'s loads: it still loads after many drops', async () => {
-    // Four drops in one run used to stop a phone's conversation from ever loading again until the app restarted.
+    // Dropped connections must not exhaust a conversation's loads.
     let n = 0;
     const drops = FIRST_PAGE_MAX_RUNS * 3;
     const r = rig(() => (++n <= drops ? Promise.reject(Object.assign(new Error('dropped'), { outcomeUnknown: true })) as any : real));
@@ -340,5 +339,61 @@ describe('abandon (the phone stopped watching while its open was still running)'
     r.loader.abandon('s');
     await r.loader.watch('s');
     expect(r.opens[1].fresh).toBeUndefined();
+  });
+});
+
+const settle = () => new Promise((res) => setTimeout(res, 0));
+
+describe('first-page loader: a resumed conversation whose history cannot be read', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('is marked lost, a brand new chat is not, and Try again works past the run limit', async () => {
+    const r = rig(() => Promise.reject(new Error('read failed')));
+    await r.loader.load('fresh');
+    expect(failures(r).at(-1).lost).toBeUndefined();
+    for (let i = 0; i < FIRST_PAGE_MAX_RUNS; i++) { await r.loader.load('old', LOC); await settle(); }
+    await r.loader.load('native', { resumed: true });
+    await settle();
+    expect(failures(r).at(-1).lost).toBe(true);
+    const before = r.opens.length;
+    await r.loader.load('old');
+    expect(r.opens.length).toBe(before); // the limit holds for automatic asks
+    await r.loader.retry('old');
+    await settle();
+    expect(r.opens.length).toBe(before + 1); // one press, one try: no automatic run behind it
+    expect(failures(r).at(-1)).toMatchObject({ sessionId: 'old', lost: true });
+  });
+});
+
+describe('first-page loader: a reopened chat is asked again by itself before it is marked lost', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('tries twice more, says it is retrying meanwhile, then says lost', async () => {
+    for (const hint of [LOC, { resumed: true }]) {
+      const r = rig(() => Promise.reject(new Error('no')));
+      await r.loader.load('s', hint);
+      await settle();
+      expect(r.opens).toHaveLength(3);
+      expect(failures(r).map((a) => [!!a.retrying, !!a.lost])).toEqual([[true, false], [true, false], [false, true]]);
+    }
+  });
+
+  it('a new chat is asked once and never marked: an unfound transcript is normal there', async () => {
+    const r = rig(() => Promise.reject(new Error('no')));
+    await r.loader.load('s');
+    await settle();
+    expect(r.opens).toHaveLength(1);
+    expect(failures(r)).toMatchObject([{ sessionId: 's' }]);
+    expect(failures(r)[0]).not.toHaveProperty('lost');
+    expect(failures(r)[0]).not.toHaveProperty('retrying');
+  });
+
+  it('an automatic try that works shows the history and marks nothing', async () => {
+    let n = 0;
+    const r = rig(() => (++n === 1 ? (Promise.reject(new Error('no')) as any) : real));
+    await r.loader.load('s', { resumed: true });
+    await settle();
+    expect(r.types()).toContain('HISTORY_PAGE_LOADED');
+    expect(failures(r).filter((a) => a.lost)).toHaveLength(0);
   });
 });

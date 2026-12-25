@@ -94,14 +94,9 @@ describe('resolveTrackedPath', () => {
     });
   });
 
-  // ── Relative recorded paths (native harness) ────────────────────────────
-  // The native harness Write/Edit/Read tools accept a relative file_path and
-  // resolve it with path.resolve(ctx.cwd, p) (harness/tools/guards.ts), but the
-  // transcript event carries the RAW arg. The tracker passes session.cwd as
-  // projectRoot (App.tsx:1507) — the SAME value — so a relative recorded path is
-  // by definition in-project and must file as internal. Filing it external with
-  // a relative absolutePath produced the 2026-08-12 "no longer on disk" false
-  // positive on files that exist.
+  // ── Relative recorded paths (native harness) ──
+  // Write/Edit/Read resolve a relative file_path against ctx.cwd and record the RAW arg, and projectRoot
+  // is that same cwd, so it files as internal. External with a relative path reads "no longer on disk".
 
   it('relative recorded path → internal, NOT external', () => {
     expect(resolveTrackedPath('play.html', '/home/desti/proj')).toEqual({
@@ -121,21 +116,15 @@ describe('resolveTrackedPath', () => {
     });
   });
 
-  // PRE-EXISTING BUG, fixed by the absoluteness gate on step 2. Without it the
-  // cross-OS remap fires on a RELATIVE path (its OS-ness trivially differs from
-  // a Windows root), finds 'proj' at index 0, and returns internal 'notes.md' —
-  // but the harness resolved this arg to C:/Users/desti/proj/proj/notes.md.
+  // The cross-OS remap must not fire on a RELATIVE path (its OS-ness differs from a Windows root).
   it('relative path under a Windows root is joined, not remapped', () => {
     expect(resolveTrackedPath('proj/notes.md', 'C:/Users/desti/proj')).toEqual({
       kind: 'internal', path: 'proj/notes.md', absolutePath: null,
     });
   });
 
-  // REGRESSION TRAP: 'C:/Users/...' is NOT absolute by POSIX rules, so on Linux
-  // a naive "not absolute → internal" check swallows every cross-device Windows
-  // record and yields the garbage internal path join(root, 'C:/Users/...').
-  // This case has no project-root segment to remap, so step 2 cannot fire and
-  // it falls through to the new branch — which must reject it.
+  // 'C:/Users/...' is not absolute by POSIX rules, so a naive "not absolute → internal" check on Linux
+  // swallows cross-device Windows records.
   it('unremappable Windows path on a Linux root stays EXTERNAL', () => {
     expect(resolveTrackedPath('C:\\Users\\desti\\AppData\\Local\\Temp\\paste.png',
       '/home/desti/proj')).toEqual({

@@ -1,16 +1,9 @@
-// browser.ts — the Browser's channels (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
-//
-// Every entry is desktopOnly: the browser runs on this computer, and its live
-// picture and controls are not sent to phones in this release (a phone's
-// remote-shim rejects these; capabilities.assistantBrowser is false there).
-//
-// Frames go ONLY to the window(s) that asked to watch a conversation, never
-// broadcast (performance rule 4: reach only subscribed windows). A window that
-// closes stops watching. State changes are small and infrequent, so every
-// window hears them (any window may show that conversation's card).
+// The Browser's channels. They are desktopOnly (bar the card answer): the browser runs on this computer.
+// Frames go only to windows watching that conversation, never broadcast; state changes go to every window.
+import { cleanNote } from '../../shared/declined-result';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
-import type { BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
+import type { BrowserCapture, BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
 import { getBrowserClient } from '../assistant-browser/browser-electron';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -21,12 +14,11 @@ const watchers = new Map<string, Map<number, Sender>>();
 /** Conversations whose picture the WORKER is streaming. A window may start
  *  watching before the browser runs; the stream starts when it does. */
 const streaming = new Set<string>();
-/** Windows that already have our one 'destroyed' listener. WHY: the listener used to be added on every
- *  watch, and unwatching never removed it, so reopening the panel piled them up on the same window. */
+/** Windows that already have our one 'destroyed' listener (so re-watching does not pile them up). */
 const destroyHooked = new Set<number>();
 let wired = false;
-/** Hears each conversation's open Browser card (or null). Set once by ipc-handlers.ts, which turns it into a session fact every screen
- *  gets (session-live.ts browserAsk), so a phone can draw the card (card #205). */
+/** Hears each conversation's open Browser card (or null). ipc-handlers.ts turns it into a session fact
+ *  (session-live.ts browserAsk) so a phone can draw the card. */
 let askListener: ((sessionId: string, prompt: BrowserSessionState['prompt']) => void) | null = null;
 export function setBrowserAskListener(fn: typeof askListener): void { askListener = fn; }
 
@@ -99,7 +91,8 @@ function inputEvent(v: any): BrowserInputEvent {
       if (typeof v.key !== 'string' || !KEY_NAME.test(v.key)) throw new TypeError('Unknown key');
       return { type: 'key', key: v.key };
     case 'text':
-      if (typeof v.text !== 'string' || !v.text || v.text.length > 10_000) throw new TypeError('text must be a short string');
+      // A bound against nonsense only: a pasted essay or code block must arrive whole.
+      if (typeof v.text !== 'string' || !v.text || v.text.length > 2_000_000) throw new TypeError('text must be a string of at most 2,000,000 characters');
       return { type: 'text', text: v.text };
     default: throw new TypeError('Unknown input');
   }
@@ -131,10 +124,10 @@ export const browserChannels: MainChannelDef[] = [
       if (!sender) return false;
       let ws = watchers.get(sessionId);
       if (!ws) { ws = new Map(); watchers.set(sessionId, ws); }
-      if (!ws.has(sender.id)) {
-        ws.set(sender.id, sender);
-      }
-      // WHY: one listener per window (not per watch); when the window dies it stops watching every conversation.
+      // Asking again while already watching means its picture isn't arriving: stop the stream so it starts afresh.
+      if (ws.has(sender.id) && streaming.delete(sessionId)) getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
+      ws.set(sender.id, sender);
+      // A window that closes stops watching every conversation.
       if (!destroyHooked.has(sender.id) && sender.once) {
         destroyHooked.add(sender.id);
         sender.once('destroyed', () => {
@@ -161,15 +154,15 @@ export const browserChannels: MainChannelDef[] = [
     handler: (payload) => { getBrowserClient().commandIfAlive({ cmd: 'ack', sessionId: str(payload?.sessionId, 'sessionId') }); },
   }),
   defineChannel({
-    // NOT desktopOnly (card #205; Destin, 2026-10-26: "build in remote browser approvals like every other approval card"). The answers are the
-    // same fixed list either way (ANSWERS) and the Browser still checks the prompt id is the one it is waiting on.
+    // Not desktopOnly: a phone answers this card like any approval card. Answers are a fixed list (ANSWERS)
+    // and the Browser checks the prompt id is the one it is waiting on.
     name: IPC.BROWSER_ANSWER, kind: 'handle',
     handler: async (payload) => {
       const answer = payload?.answer;
       if (!ANSWERS.includes(answer)) throw new TypeError('Unknown answer');
       const client = getBrowserClient();
       if (!client.alive) return false;
-      return client.command<boolean>({ cmd: 'answer', sessionId: str(payload.sessionId, 'sessionId'), promptId: str(payload.promptId, 'promptId'), answer });
+      return client.command<boolean>({ cmd: 'answer', sessionId: str(payload.sessionId, 'sessionId'), promptId: str(payload.promptId, 'promptId'), answer, note: cleanNote(payload.note) });
     },
   }),
   defineChannel({
@@ -234,8 +227,20 @@ export const browserChannels: MainChannelDef[] = [
     // The person browsing from the panel: this one MAY start the browser — they asked.
     handler: (raw) => {
       wire();
-      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown } | undefined;
+      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown; dialog?: { id?: unknown; ok?: unknown; text?: unknown; closeTab?: unknown }; pick?: { id?: unknown; index?: unknown }; cancelDownload?: unknown } | undefined;
       const sessionId = str(payload?.sessionId, 'sessionId');
+      if (payload && 'dialog' in payload) {
+        if (typeof payload.dialog?.ok !== 'boolean') throw new TypeError('ok must be true or false');
+        const text = payload.dialog.text;
+        if (text !== undefined && (typeof text !== 'string' || text.length > 100_000)) throw new TypeError('text must be a string');
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: num(payload.dialog.id, 'id'), ok: payload.dialog.ok, ...(text === undefined ? {} : { text }), ...(payload.dialog.closeTab === true ? { closeTab: true } : {}) } });
+      }
+      if (payload && 'cancelDownload' in payload) {
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, cancelDownload: num(payload.cancelDownload, 'cancelDownload') });
+      }
+      if (payload && 'pick' in payload) {
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, pick: { id: num(payload.pick?.id, 'id'), index: num(payload.pick?.index, 'index') } });
+      }
       if (payload && 'zoom' in payload) {
         // The panel's − / + / %: a percent, or 'auto' for the default.
         const zoom = payload.zoom === 'auto' ? 'auto' : Math.round(num(payload.zoom, 'zoom'));
@@ -270,6 +275,16 @@ export const browserChannels: MainChannelDef[] = [
       const client = getBrowserClient();
       if (!client.alive) return '';
       return client.command<string>({ cmd: 'selection', sessionId });
+    },
+  }),
+  defineChannel({
+    name: IPC.BROWSER_CAPTURE, kind: 'handle', desktopOnly: true,
+    // "Ask about this" and the camera. Never starts the worker: there is no page to read without it.
+    handler: async (payload) => {
+      const sessionId = str(payload?.sessionId, 'sessionId');
+      const client = getBrowserClient();
+      if (!client.alive) throw new Error('No page is open.');
+      return client.command<BrowserCapture>({ cmd: 'capture', sessionId, picture: payload?.picture === true });
     },
   }),
   defineChannel({

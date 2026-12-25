@@ -4,51 +4,60 @@ import type { SessionStatusColor } from '../StatusDot';
 import InputBar from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
+import { CloseChatPrompt } from '../CloseChatPrompt';
+import { CLOSE_PROMPT_SUPPRESS_KEY, closeStops } from '../CloseSessionPrompt';
 import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactContext';
 import { useAttentionSummary } from '../../hooks/useAttentionSummary';
 import { useSessionDefaults } from '../../hooks/useSessionDefaults';
 import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
+import { AgyNoticeDeclined, createWithAgyNotice, type StartAnswer } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { useBuddyFeed } from './useBuddyFeed';
+import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSummaries';
+import { usePresenceReport } from '../../hooks/usePresenceReport';
 import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import { useBlockedSend } from '../../hooks/useBlockedSend';
+import { useSideChat } from '../../hooks/use-side-chat';
 import { useChatStore } from '../../state/chat-context';
-import type { SessionChatState } from '../../state/chat-types';
+import { showRoutineToast } from '../../state/floating-notices';
+import { announce, announceFailed } from '../../utils/announce';
+import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
+import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
+import { SPECIALIST_SETTINGS_EVENT } from '../SpecialistModelUnavailable';
+import { OPEN_ASSISTANTS_EVENT, takeAssistantEditRequest } from '../open-assistants';
+import { takeOtherAgentsRequest } from '../linked-agents-nav';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
+import { withReason } from '../../utils/ipc-error';
+
+function attachPicture(filePath: string): void {
+  window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } }));
+}
 
 /**
- * The buddy's chat window: the MAIN window's chat, hosted small (buddy rebuild, 2026-10-25 —
- * buddy-rebuild-questions#Q-2 "a small main chat"). Every piece a user sees is the main window's own:
- * SessionStrip at the top (its dots, its All sessions menu — #Q-4, #S-1), ChatView in the middle
- * (question and permission cards, warnings with buttons, scroll-back, skill cards — #Q-3) and the
- * InputBar at the bottom. Only the window's own concerns live here: which session it shows, the feed
- * that fills this window's chat store (useBuddyFeed — in the main window App does that), and the
- * compact density, which is CSS scoped to html[data-mode="buddy-chat"] (buddy.css). The buddy's actions
- * (screenshot, size, open YouCoded, hide) are NOT in here: they are the panel beside the mascot (BuddyBarApp,
- * buddy-rebuild-review5#C-5).
+ * The buddy's chat window: the MAIN window's SessionStrip, ChatView and InputBar, hosted small.
+ * Only the window's own concerns live here: which session, the feed (useBuddyFeed) and compact
+ * density (buddy.css). Its actions are in BuddyBarApp.
  */
 export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { tools?: CompactSurface['tools']; /** false while main has the window hidden */ shown?: boolean; /** how many times the chat has been opened */ opened?: number } = {}) {
-  // The main window's cards draw themselves for the small window under this (state/compact-surface-context.ts).
-  // 'summary' — one row for a reply's steps and files — was chosen (buddy-rebuild-review2#D-1, review4#A-2).
+  // Main-window cards draw compact under this.
   const compactSurface = useMemo<CompactSurface>(() => ({ tools }), [tools]);
   const [viewedSession, setViewedSession] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  // WHY the shared hook (#S-1): it PULLS the summary on mount, then listens. The buddy used to only
-  // listen, so every dot was grey until something changed somewhere.
+  const [listed, setSessions] = useState<SessionInfo[]>([]);
+  const sessions = useMessageTimes(listed, useSessionSummaries());
+  // Main already knows which conversation the buddy shows.
+  usePresenceReport(null);
+  // Empty before the first load and empty after the last close look the same.
+  const [directoryLoaded, setDirectoryLoaded] = useState(false);
+  // The shared hook pulls on mount, so dots are not grey until something changes.
   const summary = useAttentionSummary();
-  // The saved new-session defaults (model, project folder, skip permissions), the same hook the main window reads — the
-  // buddy's New session form started from the app's built-in values instead (buddy-rebuild-tryit2#U-3). Re-read on
-  // every open: the window regains focus then, and the hook asks again on focus.
+  // Same defaults hook as the main window; re-asks on focus.
   const sessionDefaults = useSessionDefaults(false);
-  // Every close of the window starts the session strip afresh, so a menu, a half-filled New session form or an open
-  // folder list never greets the next open (buddy-rebuild-tryit2#U-3). The chat itself is NOT rebuilt (BuddyChatApp).
-  // `opened` counts the opens (BuddyChatApp, from main's buddy:chat-state cue — the one signal every platform sends).
-  // This window's own files-and-previews store, created once (ChatView and SessionStrip read it, as in the main window).
+  // Each open restarts the strip and welcome form (keyed by `opened`), not the chat.
   const [artifactStore] = useState(() => createArtifactStore());
 
   useBuddyFeed(viewedSession);
-  // A message sent from the buddy is drawn in THIS window's own chat store, so it needs its own give-up clock (stale-sends.ts).
+  // Messages sent here need their own give-up clock.
   useStaleSends();
 
   const select = useCallback((sid: string | null) => {
@@ -56,7 +65,22 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     if (sid) void window.claude.buddy?.setSession?.(sid);
   }, []);
 
-  // Every session in every window — the buddy owns none, it can show any.
+  // Main sends the mascot panel's screenshot file here (null: it could not be taken). With no chat there is no
+  // message box, so the picture waits for the next one.
+  const viewedRef = useRef(viewedSession);
+  viewedRef.current = viewedSession;
+  const heldPictures = useRef<string[]>([]);
+  useEffect(() => window.claude.buddy?.onAttachFile?.((filePath) => {
+    if (!filePath) { announceFailed('take the screenshot'); return; }
+    if (!viewedRef.current) { heldPictures.current.push(filePath); return; }
+    attachPicture(filePath);
+  }), []);
+  // After the new message box's own listener (a child's effects run first).
+  useEffect(() => {
+    if (viewedSession) heldPictures.current.splice(0).forEach(attachPicture);
+  }, [viewedSession]);
+
+  // The buddy can show any window's session.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
@@ -72,13 +96,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         }
       }
       setSessions(all);
+      setDirectoryLoaded(true);
     };
     void load();
     const unsub = window.claude.detach.onDirectoryUpdated(load);
     return () => { cancelled = true; unsub?.(); };
   }, []);
 
-  // Which session to show: the one main remembers for the buddy, else the first there is.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -88,31 +112,79 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
-    // The remembered session is gone (closed, or never set): move to another, or to the welcome screen.
     if (viewedSession && sessions.some((s) => s.id === viewedSession)) return;
-    if (viewedSession && sessions.length === 0) return; // directory not loaded yet
+    if (viewedSession && sessions.length === 0 && !directoryLoaded) return; // directory not loaded yet
     const next = sessions[0]?.id ?? null;
     if (next !== viewedSession) select(next);
-  }, [sessions, viewedSession, select]);
+  }, [sessions, viewedSession, select, directoryLoaded]);
 
-  // The main window's colours, keyed for SessionStrip.
   const statuses = useMemo(() => {
     const m = new Map<string, SessionStatusColor>();
     for (const [id, s] of Object.entries(summary.perSession)) m.set(id, (s?.status ?? 'gray') as SessionStatusColor);
     return m;
   }, [summary]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: 'claude' | 'native', _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => {
-    const info = await (window.claude.session.create as any)(buildSessionCreateArgs({
-      name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : 'claude', model, skipPermissions: dangerous, binding, preset,
-    }));
-    if (info?.id) select(info.id);
+  const createSession = useCallback(async function create(cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> {
+    try {
+      const info = await createWithAgyNotice(buildSessionCreateArgs({
+        // The buddy's forms offer Antigravity too.
+        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude', model, skipPermissions: dangerous, binding, preset,
+      }));
+      if (info?.id) select(info.id);
+    } catch (e) {
+      if (e instanceof AgyNoticeDeclined) return 'declined'; // cancelled: the form comes back
+      // The strip's menu has already closed, so the reason floats over the chat, as in the main window.
+      const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
+      announce(agy ? agyNoticeText(agy) : withReason('start the session', e), {
+        untilClosed: true, tone: 'error', action: { label: 'Try again', onClick: () => { void create(cwd, dangerous, model, provider, _newWindow, binding, preset); } },
+      });
+    }
+    return undefined;
   }, [select]);
-  const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
-  // Resuming happens in the main window's Resume browser — the buddy has no room for it.
-  const openResume = useCallback(() => { void window.claude.buddy?.openMain?.(); }, []);
+  // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
+  const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
+  const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  const chatStore = useChatStore();
+  const closeSession = useCallback((id: string) => {
+    // Waiting messages are lost with the chat, and work is cut off, so it asks even with "Don't show again" on.
+    const chat = chatStore.getState().get(id);
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(statuses.get(id), chat?.isThinking)) destroySession(id);
+    else setClosePromptFor(id);
+  }, [destroySession, chatStore, statuses]);
+  // These screens exist only in the main window, so the buddy brings it up with that screen open.
+  const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
+  const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
+  const openProviders = useCallback((from?: 'local' | Event) => {
+    // An error card names the page; "Manage models…" and a click arrive as events.
+    const page = typeof from === 'string' ? from : (from as CustomEvent | undefined)?.detail?.page;
+    if (page === 'local') void window.claude.buddy?.openMain?.({ show: 'local-models' });
+    else void window.claude.buddy?.openMain?.({ show: 'providers', keyBox: takeOpenRouterKeyRequest() });
+  }, []);
+  // "Manage models…" asks by window event.
+  useEffect(() => {
+    window.addEventListener('youcoded:open-model-providers', openProviders);
+    return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
+  }, [openProviders]);
+  // A hire card's "Choose specialist models" and the model list's "Set up": Settings is the main window's.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: takeOtherAgentsRequest() ? 'agents' : 'specialists' }); };
+    window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
+  }, []);
+  // The "What the assistant was given" panel's way to Your assistants.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'assistants', assistant: takeAssistantEditRequest() ?? undefined }); };
+    window.addEventListener(OPEN_ASSISTANTS_EVENT, open);
+    return () => window.removeEventListener(OPEN_ASSISTANTS_EVENT, open);
+  }, []);
+  // A card's "Open terminal view": there is no terminal here, so the main window opens it.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
-  // Close the chat window on Escape — unless something inside (a menu, a card) used it first.
+  // Escape closes the window unless something inside used it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) window.claude.buddy?.toggleChat?.();
@@ -123,36 +195,19 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   const headerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  // The same --top/--bottom-chrome-height the main window publishes, so ChatView's messages scroll
-  // behind the header and the message box exactly as they do there.
+  // So messages scroll behind the header and message box.
   useChromeMeasurements(headerRef, bottomRef, viewedSession, 'chat');
 
   const current = sessions.find((s) => s.id === viewedSession);
 
-  // A send the session cannot take right now — Claude Code showing a permission, question or plan menu — is refused
-  // with the main window's own toast and "Send anyway", instead of typing into the menu and confirming whatever it
-  // highlights (card 85a; buddy-rebuild-questions#Q-8). The same gate and the same words as App.tsx; the buddy has no
-  // terminal view of its own, so the toast's terminal action opens the main window instead.
-  const chatStore = useChatStore();
-  const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
-  useEffect(() => {
-    chatStateRef.current = chatStore.getState();
-    return chatStore.subscribeAll(() => { chatStateRef.current = chatStore.getState(); });
-  }, [chatStore]);
-  // The buddy shows one chat, so held back goes to its strip (no floating notice: Destin, wording pass).
-  const { showBlockedSend } = useBlockedSend({
-    chatState: chatStateRef,
-    openTerminal: () => { void window.claude.buddy?.openMain?.(); },
-  });
-  const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
-    if (viewedSession) showBlockedSend(viewedSession, block, retry);
-  }, [viewedSession, showBlockedSend]);
-  const getSessionState = useCallback((sid: string) => chatStateRef.current.get(sid), []);
+  // The main window's own blocked-send gate and queued-message buttons. With no terminal here, the notice's
+  // terminal action opens the main window.
+  const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(viewedSession, current?.provider,
+    () => { void window.claude.buddy?.openMain?.(); });
 
   if (!viewedSession) {
     return (
       <div className="buddy-chat-shell" style={{ height: '100vh', padding: '12px 10px' }}>
-        {/* key: each open starts it afresh, like the session strip — no half-filled form greets the next open. */}
         <BuddyWelcome key={opened} onSessionCreated={(sid) => select(sid)} />
       </div>
     );
@@ -161,7 +216,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   return (
     <ArtifactProvider store={artifactStore}>
       <CompactSurfaceContext.Provider value={compactSurface}>
-      <div className="buddy-chat-shell relative h-screen overflow-hidden">
+      <div className="buddy-chat-shell relative h-screen overflow-hidden" data-chat-drop>
         <div ref={headerRef} className="buddy-chat-header">
           <div className="header-bar">
             <SessionStrip
@@ -183,18 +238,32 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         </div>
         <ChatView
           sessionId={viewedSession}
-          // While the window is hidden ChatView pauses its read of the chat (it catches up on show) — hidden means idle.
+          // Hidden means idle.
           visible={shown}
           sessionActive
           compact
           cwd={current?.cwd}
-          provider={(current as any)?.provider}
-          model={(current as any)?.model}
-          providerType={(current as any)?.providerType}
+          provider={current?.provider}
+          model={current?.model}
+          providerType={current?.providerType}
+          onCancelQueued={queueActions.cancel}
+          onEditQueued={queueActions.edit}
+          onSendQueuedNow={queueActions.sendNow}
+          onOpenProviderSettings={openProviders}
+          onSwitchProviders={openModelPicker}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
-          <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
+          <InputBar ref={inputBarRef} sessionId={viewedSession} folder={current?.cwd} compact toastClearance provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onResumeCommand={openResume} onOpenModelPicker={openModelPicker} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
+        <CloseChatPrompt
+          chatId={closePromptFor}
+          name={sessions.find((s) => s.id === closePromptFor)?.name}
+          stops={closePromptFor ? closeStops(statuses.get(closePromptFor), chatStore.getState().get(closePromptFor)?.isThinking) : undefined}
+          waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
+          onDismiss={() => setClosePromptFor(null)}
+          onClose={destroySession}
+        />
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>

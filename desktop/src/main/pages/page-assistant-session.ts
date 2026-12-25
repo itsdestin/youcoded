@@ -1,38 +1,70 @@
-// page-assistant-session.ts — where a chat for a page meets session start-up and the transcript (pages-finish
-// step 3; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md §B–D). ipc-handlers.ts calls
+// page-assistant-session.ts — where a chat for a page meets session start-up and the transcript.
+// ipc-handlers.ts calls
 // these three at its own points; the logic lives here so that file does not grow.
 import path from 'node:path';
 import { getPagesService } from './pages-service';
 import { buildPageAssistantNote } from './page-assistant-note';
 import { log } from '../logger';
+import { isRealSessionName } from '../../shared/session-title';
 import type { CreateSessionOpts } from '../session-manager';
 import type { SessionInfo } from '../../shared/types';
 import type { TranscriptEvent } from '../../shared/transcript-event-types';
 
-export interface PageChatStart { id: string; note: string }
+/** `reopened`: a page's saved chat opened by another door (Welcome back, the Resume list). */
+export interface PageChatStart {
+  id: string; note: string; reopened?: boolean;
+  /** The page's name, worn by a new chat until it is titled, so unused page chats can be told apart. */
+  standInName?: string;
+}
 
-/** Before the session is made. WHY the note is built HERE and a caller's `appendSystemPrompt` is always dropped:
+/** Before the session is made. The note reaches each assistant its own way: Claude Code as a start-up flag (here),
+ *  the built-in one as a prompt part (pageChatStarted), Antigravity as the new conversation's instructions
+ *  (ipc-handlers, from `page.note`). WHY the note is built HERE and a caller's `appendSystemPrompt` is always dropped:
  *  instructions to the model come from the page on disk, never from a window's or a phone's request. A NEW page
  *  chat starts in the page's project folder (the folder holding Pages/<page>/, so it sits under a real project in
  *  Resume); a resumed one keeps its conversation's own folder. */
 export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: CreateSessionOpts; page: PageChatStart | null }> {
-  const { appendSystemPrompt: _callerPrompt, pageId, ...opts } = raw;
-  if (typeof pageId !== 'string' || !pageId || opts.provider === 'shell') return { opts, page: null };
+  const { appendSystemPrompt: _callerPrompt, pageId: asked, ...opts } = raw;
+  if (opts.provider === 'shell') return { opts, page: null };
   const svc = getPagesService();
+  const named = typeof asked === 'string' && asked ? asked : null;
+  // WHY looked up: Welcome back and the Resume list reopen a conversation without saying it is a page's chat. The
+  // page then thought its chat was closed, asked to open it again, and was thrown back to the main chat.
+  const pageId = named ?? (opts.resumeSessionId
+    ? await svc?.assistantChats.pageOfConversation(opts.resumeSessionId).catch(() => null) // benign: it reopens as an ordinary chat
+    : null);
+  if (!pageId) return { opts, page: null };
   const dir = svc ? await svc.store.pageDir(pageId) : null;
   const summary = dir ? (await svc!.store.list()).find((p) => p.id === pageId) : undefined;
-  if (!dir || !summary) throw new Error('This page is no longer in your library.');
+  if (!dir || !summary) {
+    if (!named) return { opts, page: null };
+    throw new Error('This page is no longer in your library.');
+  }
   const cwd = opts.resumeSessionId ? opts.cwd : path.dirname(path.dirname(dir));
   const note = await buildPageAssistantNote(summary, dir, cwd);
-  return { opts: { ...opts, cwd, ...(opts.provider !== 'native' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note } };
+  const standInName = !opts.resumeSessionId && !isRealSessionName(opts.name) ? summary.name : undefined;
+  return {
+    opts: { ...opts, cwd, ...(standInName ? { name: standInName } : {}), ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) },
+    page: { id: summary.id, note, ...(standInName ? { standInName } : {}), ...(named ? {} : { reopened: true }) },
+  };
 }
 
 /** Right after the session is made, synchronously, before the nextTick that forwards session-created: every
  *  window sees `pageId` on the first announcement, so none switches to the chat. */
-export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void): void {
-  info.pageId = page.id;
+export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void, markStandIn: (id: string, name: string) => void): void {
   if (info.provider === 'native') setNativeNote(info.id, page.note);
-  void getPagesService()?.assistantChats.started(page.id, info.id, info.provider === 'native' ? 'native' : 'claude', info.cwd, resumeSessionId ?? (info.provider === 'native' ? info.id : undefined))
+  // WHY marked: an unmarked name reads as a title, and the chat would never be named for what it is about.
+  if (page.standInName) markStandIn(info.id, page.standInName);
+  // WHY no pageId on a reopened one: a window that sees it does not switch to the chat, and the person asked for this one.
+  if (page.reopened) {
+    void getPagesService()?.assistantChats.reopened(info.id, resumeSessionId!)
+      .catch((e) => log('WARN', 'Pages', 'could not remember the page chat', { error: String(e) }));
+    return;
+  }
+  info.pageId = page.id;
+  const provider = info.provider === 'native' || info.provider === 'antigravity' ? info.provider : 'claude';
+  // Claude Code names its conversation later (its first hook event); the other two save theirs under the chat's own id.
+  void getPagesService()?.assistantChats.started(page.id, info.id, provider, info.cwd, resumeSessionId ?? (provider !== 'claude' ? info.id : undefined))
     .catch((e) => log('WARN', 'Pages', 'could not remember the page chat', { error: String(e) }));
 }
 

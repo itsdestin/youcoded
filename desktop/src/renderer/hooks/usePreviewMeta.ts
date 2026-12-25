@@ -1,31 +1,19 @@
-// Tags + note for a PREVIEWED conversation (SessionDrawer's read-only pane).
-//
-// WHY: this is the first renderer caller that writes tags/note against a PAST
-// conversation's id (spec 2026-08-26-conversation-preview-header-design.md,
-// A1). `session:set-tag` / `session:set-note` already fall back to the raw id
-// when it isn't a live session (ipc-handlers.ts:3153, :3179), but nothing in
-// the renderer exercised that path before — so a failed write must not look
-// like it succeeded. This mirrors ResumeBrowser.tsx's toggleTag/saveNote
-// (optimistic apply, revert on `{ok:false}` or a thrown error) exactly, just
-// scoped to one id instead of a session list.
-import { useEffect, useState } from 'react';
+// Tags + note for a PREVIEWED (past) conversation in SessionDrawer. Optimistic apply, revert
+// on refusal or throw, as ResumeBrowser does.
+import { useEffect, useState, useRef } from 'react';
+import { announceFailed, announceNoteNotSaved, announceNoteSaved } from '../utils/announce';
 import { plainMessage } from '../utils/ipc-error';
 import type { SessionFlagName } from '../../shared/types';
 
-export interface PreviewMetaState {
-  /** Applied tag ids (not labels — see chatsearch-refs.ts's note on the
-   *  index storing labels; the meta store is id-keyed). */
+interface PreviewMetaState {
+  /** Tag ids, not labels. */
   tags: string[];
   note: string;
-  /** Reserved flags (priority, complete). Added 2026-09-16 for the Projects
-   *  page preview, which offers Priority and Complete like the Resume browser. */
+  /** Reserved flags (priority, complete). */
   flags: Partial<Record<SessionFlagName, boolean>>;
   loading: boolean;
-  /** Why the tags and note could NOT be read, or null when they were (possibly as none).
-   *  WHY (code review 2026-09-11, F1, on error inventory false message 12): a failed read
-   *  used to load as an empty note, and saveNote writes the WHOLE text — so typing in the
-   *  preview sheet replaced a stored note nobody was shown. The drawer shows this reason
-   *  instead of the editor, and the writers below refuse while it is set. */
+  /** Why tags and note could not be read, or null. Writes are refused while set: saveNote
+  *  writes the WHOLE text and would replace a note nobody was shown. */
   unreadable: string | null;
 }
 
@@ -33,37 +21,27 @@ export interface PreviewMetaApi extends PreviewMetaState {
   toggleTag: (tagId: string, next: boolean) => Promise<void>;
   saveNote: (note: string) => Promise<void>;
   toggleFlag: (flag: SessionFlagName, next: boolean) => Promise<void>;
-  /** Read the tags and note again — the Retry on an `unreadable` failure. */
+  /** Retry an unreadable read. */
   reload: () => void;
 }
 
 const EMPTY: PreviewMetaState = { tags: [], note: '', flags: {}, loading: false, unreadable: null };
 
-/** id: the previewed conversation's id, or null when nothing is previewed —
- *  callers pass null rather than skipping the hook call (rules of hooks). */
+/** null when nothing is previewed. */
 export function usePreviewMeta(id: string | null): PreviewMetaApi {
   const [state, setState] = useState<PreviewMetaState>(EMPTY);
-  // Bumped by reload(); a dependency of the read effect, so bumping it reads again.
+  // reload() bumps this.
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    // Cancelled flag: a fast re-preview (id changes again before the first
-    // getMeta resolves) must not let the stale response clobber the newer
-    // one — cleanup flips it so the in-flight call's result is dropped once
-    // superseded.
+    // Drop a superseded answer.
     let cancelled = false;
     if (!id) { setState(EMPTY); return; }
     setState({ ...EMPTY, loading: true });
-    // Fix: was `claude?.session?.getMeta?.(id).then(...)` — when `session`
-    // (or `getMeta`) is absent, the optional chain short-circuits to
-    // `undefined`, and `undefined.then` throws synchronously inside a
-    // useEffect (uncaught — no promise to .catch). Wrapped in an async IIFE
-    // + try/catch instead: `await undefined` just resolves to `undefined`,
-    // so a host without this channel yet (or a test that mocks only part of
-    // window.claude) degrades to the empty state rather than crashing.
+    // Async IIFE: a host without the channel degrades to empty instead of throwing on `.then`.
     (async () => {
       try {
-        const res: any = await (window as any).claude?.session?.getMeta?.(id);
+        const res: any = await window.claude?.session?.getMeta?.(id);
         if (cancelled) return;
         if (typeof res?.unreadable === 'string' && res.unreadable) {
           setState({ ...EMPTY, unreadable: res.unreadable });
@@ -72,7 +50,7 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
         setState({
           tags: Array.isArray(res?.tags) ? res.tags : [],
           note: typeof res?.note === 'string' ? res.note : '',
-          // Missing = none set (an older peer answers without it).
+          // An older peer omits flags.
           flags: res?.flags && typeof res.flags === 'object' ? res.flags : {},
           loading: false,
           unreadable: null,
@@ -84,54 +62,56 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     return () => { cancelled = true; };
   }, [id, attempt]);
 
-  // Not memoized (recreated every render, like ResumeBrowser's toggleTag/
-  // saveNote) so the closure always sees the latest `state` for rollback.
+  // A write can answer (or be retried from its notice) after another conversation is on screen: only the one
+  // it was for is redrawn.
+  const shown = useRef(id);
+  shown.current = id;
+  const redraw = (target: string, change: (s: PreviewMetaState) => PreviewMetaState) => {
+    if (shown.current === target) setState(change);
+  };
+
+  // Not memoized, so rollback sees the latest state.
   const toggleTag = async (tagId: string, next: boolean) => {
-    // Never write against tags that could not be read — see `unreadable`.
+    // Never write what could not be read.
     if (!id || state.unreadable) return;
-    const apply = (val: boolean) => setState((s) => ({
+    const apply = (val: boolean) => redraw(id, (s) => ({
       ...s,
       tags: val ? [...new Set([...s.tags, tagId])] : s.tags.filter((t) => t !== tagId),
     }));
+    const failed = (cause: unknown) => { apply(!next); announceFailed('save this tag change', cause); };
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setTag(id, tagId, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) {
-      apply(!next);
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setTag failed', e);
-    }
+      const res: any = await window.claude.session.setTag(id, tagId, next);
+      if (res && res.ok === false) failed(res);
+    } catch (e) { failed(e); }
+  };
+
+  const writeNote = async (target: string, note: string, prevNote: string) => {
+    const apply = (text: string) => redraw(target, (s) => ({ ...s, note: text }));
+    const failed = (cause: unknown) => { apply(prevNote); announceNoteNotSaved(target, cause, () => { void writeNote(target, note, prevNote); }); };
+    apply(note);
+    try {
+      const res: any = await window.claude.session.setNote(target, note);
+      if (res && res.ok === false) failed(res);
+      else announceNoteSaved(target);
+    } catch (e) { failed(e); }
   };
 
   const saveNote = async (note: string) => {
-    // Never overwrite a note that could not be read — see `unreadable`.
+    // Never overwrite an unread note.
     if (!id || state.unreadable) return;
-    const prevNote = state.note;
-    setState((s) => ({ ...s, note }));
-    try {
-      const res: any = await (window as any).claude.session.setNote(id, note);
-      if (res && res.ok === false) setState((s) => ({ ...s, note: prevNote }));
-    } catch (e) {
-      setState((s) => ({ ...s, note: prevNote }));
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setNote failed', e);
-    }
+    await writeNote(id, note, state.note);
   };
 
-  // Same optimistic apply / revert as toggleTag.
   const toggleFlag = async (flag: SessionFlagName, next: boolean) => {
     if (!id || state.unreadable) return;
-    const apply = (val: boolean) => setState((s) => ({ ...s, flags: { ...s.flags, [flag]: val } }));
+    const apply = (val: boolean) => redraw(id, (s) => ({ ...s, flags: { ...s.flags, [flag]: val } }));
+    const failed = (cause: unknown) => { apply(!next); announceFailed('save this change', cause); };
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setFlag(id, flag, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) {
-      apply(!next);
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setFlag failed', e);
-    }
+      const res: any = await window.claude.session.setFlag(id, flag, next);
+      if (res && res.ok === false) failed(res);
+    } catch (e) { failed(e); }
   };
 
   return { ...state, toggleTag, saveNote, toggleFlag, reload: () => setAttempt((a) => a + 1) };

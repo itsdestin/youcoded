@@ -1,10 +1,4 @@
-// DEFAULT imports, deliberately. A namespace import (`import * as os`) reads
-// through a live binding that a test's own `vi.spyOn(os, 'homedir')` does not
-// reach — measured both ways, either specifier, 2026-09-07. The suite-wide HOME
-// sandbox still applies, so this is not a "reads production" hazard; what it
-// costs is that a test pointing homedir at its OWN fixture directory is
-// silently ignored, and the module reads the shared sandbox instead — a test
-// that passes or fails for a reason unrelated to what it meant to check.
+// DEFAULT imports: a test's `vi.spyOn(os, 'homedir')` does not reach a namespace import.
 // Pinned by tests/home-sandbox-import-style.test.ts.
 import fs from 'fs';
 import os from 'os';
@@ -13,30 +7,9 @@ import { SAFE_ID_RE } from './session-browser';
 import { ccProjectSlug } from './slug-encoding';
 
 /**
- * Where a session's transcript lives, for paged history, when the transcript
- * WATCHER cannot say.
- *
- * WHY this exists. `TranscriptWatcher.pageSourceFor` only answers for a session
- * it is actively tailing, and there are three ordinary moments when it is not:
- *
- *  1. Between resuming a Claude Code session and CC's SessionStart hook
- *     reporting its transcript path (a second or two).
- *  2. After the session's process exits — session-exit tears the watcher down,
- *     but the conversation stays on screen and is still scrollable.
- *  3. In the buddy floater, which asks for a page of a session it never watched.
- *
- * Only the FIRST page request carries a fallback locator (the resume handler
- * has the ids; the scroll-up sentinel and the floater have only a cursor), so
- * before this the answer to every later request in those windows was
- * `{events: [], cursor: null, hasMore: false}` — byte-for-byte the answer for
- * "you have reached the beginning of the conversation". The reducer believed it,
- * dropped the cursor and stopped rendering the scroll-up sentinel, and the rest
- * of the conversation became permanently unreachable in that window.
- * (Destin, 2026-09-07: "the first handful of messages load fine, but then
- * nothing before those loads.")
- *
- * So: remember the file, from whichever source spoke first, and answer from
- * memory whenever the watcher cannot.
+ * A remembered transcript path for paged history when TranscriptWatcher is not tailing the session (just resumed,
+ * exited, or the buddy floater). An empty page would read as "beginning of conversation" and make the rest
+ * unreachable.
  */
 export interface RememberedPageSource {
   jsonlPath: string;
@@ -50,21 +23,16 @@ export interface ResolvedPageSource extends RememberedPageSource {
   startOffset: number;
 }
 
-/** Reconcile native history only when the session is idle. Older pages may
- * also contain newly inserted specialist events, so a cursor alone cannot prove
- * their unfinished tools have stopped. (The "not inherited" half of this rule went with the
- * inherited-by-transfer mark, one-core R5-2: a screen that opens a session now always
- * reads to the end of the file and is told by the replay-complete marker as well.) */
+/** Reconcile native history only when idle: older pages may hold newly inserted specialist events,
+ * so a cursor cannot prove their tools stopped. */
 export function shouldReconcileNativePage(opts: {
   nativeIdle: boolean; olderPage: boolean;
 }): boolean {
   return opts.nativeIdle;
 }
 
-/** Capture the file boundary BEFORE spawning `claude --resume`. A later page
- * may read to EOF (before its hook installs the watcher), but must never label
- * newly appended tool calls as interrupted history. A mismatched slug/path
- * cannot prove identity, so the page handler falls back to its normal source. */
+/** Capture the file size BEFORE spawning `claude --resume`, so newly appended tool calls are never
+ * labelled interrupted history. */
 export function snapshotResumeBoundary(cwd: string, claudeSessionId: string): { jsonlPath: string; offset: number } | null {
   if (!SAFE_ID_RE.test(claudeSessionId)) return null;
   const jsonlPath = path.join(os.homedir(), '.claude', 'projects', ccProjectSlug(cwd), `${claudeSessionId}.jsonl`);
@@ -77,21 +45,13 @@ export function snapshotResumeBoundary(cwd: string, claudeSessionId: string): { 
 export class TranscriptPageSources {
   private readonly bySession = new Map<string, RememberedPageSource>();
 
-  /**
-   * Remember the authoritative path — the one CC's hook reported, already
-   * resolved by the watcher. Overwrites a guess made from a locator, which
-   * matters through a symlink: CC slugs its own post-realpath cwd, so a path
-   * derived from ours can name a different directory.
-   */
+  /** The authoritative path from CC's hook. Overwrites a locator guess, which can be wrong
+   *  through a symlink (CC slugs the realpath). */
   remember(sessionId: string, source: RememberedPageSource): void {
     this.bySession.set(sessionId, source);
   }
 
-  /**
-   * Remember the file a renderer-supplied locator names. Returns false — and
-   * remembers nothing — when either id is not a plain id: both shape a
-   * filesystem path, so a traversal-shaped one must never reach `path.join`.
-   */
+  /** Security: both ids come from the renderer and shape a path, so each must be a plain id. */
   rememberLocator(sessionId: string, claudeSessionId: unknown, projectSlug: unknown): boolean {
     if (typeof claudeSessionId !== 'string' || typeof projectSlug !== 'string') return false;
     if (!SAFE_ID_RE.test(claudeSessionId) || !SAFE_ID_RE.test(projectSlug)) return false;
@@ -103,11 +63,7 @@ export class TranscriptPageSources {
     return true;
   }
 
-  /**
-   * The remembered source, or null. Existence is checked HERE rather than at
-   * remember time: a file that has been deleted (or was never written) must
-   * read as "could not locate it", never as an empty conversation.
-   */
+  /** Existence is checked at read time: a missing file is "not found", not an empty conversation. */
   get(sessionId: string): ResolvedPageSource | null {
     const source = this.bySession.get(sessionId);
     if (!source) return null;

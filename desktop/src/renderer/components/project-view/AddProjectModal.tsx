@@ -1,40 +1,57 @@
-// desktop/src/renderer/components/project-view/AddProjectModal.tsx
-// The unified "Add a project" flow (2026-07-09 project-sync UX spec §3).
-// A thin ROUTER over existing machinery — no new main-process flows:
+// The "Add a project" popup: a thin router over existing flows (no new main-process work).
 //   Start something new        → syncSpaces.createProject(name)
 //   Use existing → keep        → folders.add(path)
-//   Use existing → move+sync   → the existing ImportProjectModal (consent+move)
-// Step 1 asks the only question a new user can answer instantly (new or
-// existing?); step 2 makes the sync decision explicit with its consequence.
-import { useState, useEffect, useRef, useCallback } from 'react';
+//   Use existing → move+sync   → ImportProjectModal (consent + move)
+//   Folders you have worked in → folders.add(path), from past chats
+//   Import chats               → ImportChatsModal (computer only)
+// New or existing is asked first; the sync decision is its own step with its consequence.
+import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
-// WHY: "this computer" read wrong on a phone (2026-11-01 phone test); same wording helper as the settings sweep.
-import { deviceNoun, getCapabilities } from '../../platform';
+import ImportChatsModal from '../ImportChatsModal';
+import { useWorkedFolders } from './use-worked-folders';
+// "this computer" reads wrong on a phone, hence deviceNoun.
+import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FieldError, InputGroup } from '../ui';
+
+/** Over remote access the folder is on the computer being watched, not the device in hand. */
+const thisDevice = () => (isRemoteMode() ? 'your computer' : `this ${deviceNoun()}`);
 
 interface Props {
   onClose: () => void;
   /** Called with the project path after ANY successful add path. */
   onAdded: (path: string) => void;
+  /** Open straight on the chat import (the screen's own name, for pictures of it). */
+  startAt?: 'import-chats';
 }
 
 type Step =
   | { kind: 'choose' }
   | { kind: 'existing'; path: string; baseName: string }
-  | { kind: 'move'; path: string; baseName: string };
+  | { kind: 'move'; path: string; baseName: string }
+  | { kind: 'import-chats' };
 
-export default function AddProjectModal({ onClose, onAdded }: Props) {
-  const [step, setStep] = useState<Step>({ kind: 'choose' });
+/** A choice card's two lines. */
+function ChoiceText({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <div className="text-sm-tight font-semibold text-fg">{title}</div>
+      <div className="mt-0.5 text-xs text-fg-dim">{children}</div>
+    </>
+  );
+}
+
+export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
+  const [step, setStep] = useState<Step>({ kind: startAt ?? 'choose' });
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Honesty rule: when global Sync is off, every sync promise softens to
-  // "will sync once you turn on Sync in Settings". null = unknown (e.g.
-  // Android where syncspaces handlers don't exist) — show no note.
+  // With global Sync off, every sync promise softens to "once you turn on Sync". null = unknown
+  // (no syncspaces handlers) — show no note.
   const [syncEnabled, setSyncEnabled] = useState<boolean | null>(null);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
+  const worked = useWorkedFolders();
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -44,9 +61,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     return () => { cancelledRef.current = true; };
   }, []);
 
-  // The move step delegates entirely to ImportProjectModal (it owns the
-  // consent copy, name confirm, warnings); this popup is not drawn then, so
-  // its Esc (the shared Dialog's) only applies outside the move step.
+    // The move step is ImportProjectModal's; this popup is not drawn then.
 
   const createNew = useCallback(async () => {
     const trimmed = name.trim();
@@ -54,8 +69,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     inFlightRef.current = true;
     setBusy(true);
     setError(null);
-    // try/catch: on the phone's own bridge the shim refuses at once (no Sync Spaces
-    // engine there) — surface the plain sentence inline, never the channel id.
+    // On the phone the shim refuses at once: show the plain sentence, never the channel id.
     try {
       const r = await (window as any).claude.syncSpaces.createProject(trimmed);
       if (cancelledRef.current) return;
@@ -71,44 +85,41 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
 
   const pickExisting = useCallback(async () => {
     try {
-      const folder: string | null = await (window as any).claude.dialog.openFolder();
+      const folder: string | null = await window.claude.dialog.openFolder();
       if (!folder || cancelledRef.current) return;
       const baseName = folder.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
       setError(null);
       setStep({ kind: 'existing', path: folder, baseName });
     } catch (err: any) {
-      // Cancel resolves to null (handled above), NOT a rejection — anything
-      // caught here is a genuine failure worth showing, not a user cancel.
+      // Cancel resolves null, so anything caught here is a real failure.
       if (!cancelledRef.current) setError(plainMessage(err));
     }
   }, []);
 
-  const keepInPlace = useCallback(async () => {
-    if (step.kind !== 'existing' || inFlightRef.current) return;
+  const addInPlace = useCallback(async (path: string) => {
+    if (inFlightRef.current) return;
     inFlightRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await (window as any).claude.folders.add(step.path);
-      if (!cancelledRef.current) onAdded(step.path);
+      await window.claude.folders.add(path);
+      if (!cancelledRef.current) onAdded(path);
     } catch (err: any) {
       if (!cancelledRef.current) setError(plainMessage(err));
     } finally {
       inFlightRef.current = false;
       if (!cancelledRef.current) setBusy(false);
     }
-  }, [step, onAdded]);
+  }, [onAdded]);
 
-  // WHY the shared notice box (guide "Status and notices": every info notice is Callout) —
-  // it was a hand-made inset box with its own border.
+  // The shared notice box.
   const syncOffNote = syncEnabled === false && (
     <Callout tone="info">
       Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
     </Callout>
   );
 
-  // One recipe for every choice: the first-level card Add a backup's choices use
-  // (SyncSetupWizard, small-fixes-3#SF3-1), lighting on hover.
+  // One recipe for every choice: the first-level card.
   const CHOICE = `w-full ${CARD_LEVEL_1} p-3 text-left transition-colors hover:bg-inset disabled:opacity-50`;
 
   if (step.kind === 'move') {
@@ -122,12 +133,12 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     );
   }
 
-  // WHY the shared popup (decisions "Popup and side-panel titles", H-2, names "Add a project";
-  // "Closing popups", B-1): this was a hand-built panel — its own 14px title, no ✕, no tapered
-  // line, ghost Cancel / Back buttons and its own bordered choice boxes. Now the 16px title with
-  // the ✕; the second step is a page inside the popup, so "Back" is the popup's back arrow
-  // (guide "A page inside a popup"); the choices are first-level cards (CHOICE). The ✕ and Esc
-  // replace Cancel, and stay disabled while something is being added (busy).
+  if (step.kind === 'import-chats') {
+    return <ImportChatsModal onClose={() => setStep({ kind: 'choose' })} onDone={onAdded} />;
+  }
+
+  // The second step is a page inside the popup ("Back" is its arrow). ✕ and Esc replace Cancel
+  // and stay disabled while busy.
   const existing = step.kind === 'existing' ? step : null;
   return (
     <Dialog
@@ -145,12 +156,13 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
           <>
             {/* Choice 1: start new (inline name + create) */}
             <div className={`${CARD_LEVEL_1} p-3`}>
-              <div className="text-sm-tight font-semibold text-fg">Start something new</div>
-              <div className="mt-0.5 text-xs text-fg-dim">Creates an empty project in YouCoded that syncs across your devices.</div>
-              {/* Change 77: Create submits this field, so it sits INSIDE the field. */}
+              {/* The sync promise drops where sync cannot run. */}
+              <ChoiceText title="Start something new">
+                {getCapabilities().cloudSync ? 'Creates an empty project in YouCoded that syncs across your devices.' : 'Creates an empty project in YouCoded.'}
+              </ChoiceText>
+              {/* Create submits this field, so it sits inside the field. */}
               <InputGroup className="mt-2">
-                {/* No autoFocus (deliberate): the choose step presents two co-equal
-                    choices — auto-focusing would bias toward create-new and pre-arm Enter. */}
+                {/* No autoFocus: it would bias toward create-new and pre-arm Enter. */}
                 <InputGroup.Field
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -168,36 +180,57 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
               </InputGroup>
             </div>
 
-            {/* Choice 2: existing folder → step 2. WHY openInOs (Destin, 2026-11-01: "can we even offer this honestly?"): only the
-                computer's own window has a folder picker. On a phone the picker silently gave nothing (the app may not read the
-                phone's own folders), and a remote browser is refused it, so the choice is hidden where it cannot work. */}
-            {getCapabilities().openInOs && (
+            {/* A phone's own backend has no folder picker, so the choice is hidden there. */}
+            {getCapabilities().pickHostFiles && (
               <button onClick={() => void pickExisting()} disabled={busy} className={CHOICE}>
-                <div className="text-sm-tight font-semibold text-fg">Use a folder already on this {deviceNoun()}</div>
-                <div className="mt-0.5 text-xs text-fg-dim">Pick any folder — you'll choose whether it syncs next.</div>
+                <ChoiceText title={`Use a folder already on ${thisDevice()}`}>Pick any folder — you'll choose whether it syncs next.</ChoiceText>
               </button>
+            )}
+
+            {getCapabilities().pickHostFiles && worked.length > 0 && (
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <ChoiceText title="Folders you have worked in">Add one as a project. It stays where it is.</ChoiceText>
+                <div className="scroll-mask mt-2 max-h-48 overflow-y-auto">
+                  {worked.map((f) => (
+                    <div key={f.path} className="flex items-center gap-2 py-1">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-fg">{f.name}</span>
+                        <span className="block truncate font-mono text-2xs text-fg-muted">{f.path}</span>
+                      </span>
+                      <Button size="sm" variant="secondary" aria-label={`Add ${f.name}`} disabled={busy} onClick={() => void addInPlace(f.path)}>Add</Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {getCapabilities().openInOs ? (
+              <button onClick={() => { setError(null); setStep({ kind: 'import-chats' }); }} disabled={busy} className={CHOICE}>
+                <ChoiceText title="Import chats from ChatGPT or Claude">Bring your past chats in as files you can read and ask about.</ChoiceText>
+              </button>
+            ) : (
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <ChoiceText title="Import chats from ChatGPT or Claude">This is done in YouCoded on your computer.</ChoiceText>
+              </div>
             )}
           </>
         ) : (
           <>
-            <button onClick={() => void keepInPlace()} disabled={busy} className={CHOICE}>
-              <div className="text-sm-tight font-semibold text-fg">Keep it where it is</div>
-              <div className="mt-0.5 text-xs text-fg-dim">Only on this {deviceNoun()}. The folder doesn't move and nothing changes.</div>
+            <button onClick={() => void addInPlace(existing.path)} disabled={busy} className={CHOICE}>
+              <ChoiceText title="Keep it where it is">Only on {thisDevice()}. The folder doesn't move and nothing changes.</ChoiceText>
             </button>
 
             <button
-              // Clear any stale keep-in-place error so it doesn't reappear after
-              // Cancel-ing back from ImportProjectModal.
+              // Drop a stale error so it does not reappear after cancelling ImportProjectModal.
               onClick={() => { setError(null); setStep({ kind: 'move', path: existing.path, baseName: existing.baseName }); }}
               disabled={busy}
               className={CHOICE}
             >
-              <div className="text-sm-tight font-semibold text-fg">Move it into YouCoded so it syncs</div>
-              <div className="mt-0.5 text-xs text-fg-dim">The folder moves to ~/YouCoded/Projects/ and syncs across your devices. Anything pointing at the old location (shortcuts, open terminals) will need the new path.</div>
+              <ChoiceText title="Move it into YouCoded so it syncs">The folder moves to ~/YouCoded/Projects/ and syncs across your devices. Anything pointing at the old location (shortcuts, open terminals) will need the new path.</ChoiceText>
             </button>
           </>
         )}
-        {/* FieldError: the design guide's error line */}
+        {/* The design guide's error line. */}
         {error && <FieldError as="div">{error}</FieldError>}
         {syncOffNote}
       </div>

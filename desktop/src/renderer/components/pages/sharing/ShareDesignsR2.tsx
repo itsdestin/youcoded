@@ -7,13 +7,11 @@
 // public link and no private link control.
 import React, { useState } from 'react';
 import {
-  Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
+  Button, CARD_LEVEL_1, Callout, Dialog, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
 } from '../../ui';
 import { DetailPage, DetailActions, DetailIdentity } from '../../marketplace/DetailPage';
-import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
-import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
-import { PageGlyph } from '../page-icons';
+import { useOfflineInstall } from '../../marketplace/InstallFavoriteCorner';
 import { CountChip } from '../../marketplace/FactChips';
 import { AuthorBadge } from '../../marketplace/TrustBadges';
 import {
@@ -58,6 +56,9 @@ export type ShareDone = {
   onSave?: () => void;
 };
 
+/** Whether step 1 has anything to show. */
+export const hasSummary = (s: { changes: string[]; entriesLine: string | null }) => s.changes.length > 0 || !!s.entriesLine;
+
 /** The Share popup, three steps, as drawn. Every word that was a Money sample is now a prop; the state machine (what step, what is
  *  loading, what failed) lives in `ShareFlow` (PageSharing.tsx), which passes `status` for anything the drawings do not show
  *  (the shared loading and error parts) and `body` to say whether the steps' own content or just that status is drawn. */
@@ -67,7 +68,9 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
   onPick?: (who: Who) => void; done?: ShareDone;
   status?: React.ReactNode; statusOnly?: boolean; footerBusy?: boolean;
 }) {
-  const n = step === 'summary' ? 1 : step === 'who' ? 2 : 3;
+  // With nothing changed and no entries, step 1 would be an empty popup, so it is not counted or gone back to.
+  const skipped = !!summary && !hasSummary(summary);
+  const n = (step === 'summary' ? 1 : step === 'who' ? 2 : 3) - (skipped && step !== 'summary' ? 1 : 0);
   const stack = 'flex flex-col gap-2 [&>*]:w-full';
   // WHY the footer only on step 1 and the last: the "who" step is two rows that go on when pressed (the Add a page popup's
   // way), and its way back is the popup's own back arrow (guide "A page inside a popup"), not a button.
@@ -76,23 +79,25 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
     : step === 'done' ? <div className={stack}><Button onClick={onClose}>Done</Button></div> : undefined;
   return (
     <Dialog open onClose={onClose} size="panel" layer={layer} screen={screen} title={`Share ${name}`}
-      subtitle={`Step ${n} of 3`} onBack={step === 'who' ? onBack : undefined} footer={footer}>
+      subtitle={`Step ${n} of ${skipped ? 2 : 3}`} onBack={step === 'who' && !skipped ? onBack : undefined} footer={footer}>
       {status}
       {!statusOnly && step === 'summary' && summary && (
         // WHY this shape (Destin: "Include what I typed into the page as starter content ... very confusing"; guide "Writing
         // something others will read" + "Choosing what goes with something", reference Submit a ticket → Include with ticket):
         // a label over one card of what was done, a label over one card whose single row names the real things the switch adds.
         <div className="flex flex-col gap-4">
-          <section>
-            <SectionLabel className="mb-2">What the assistant did</SectionLabel>
-            <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
-          </section>
+          {summary.changes.length > 0 && (
+            <section>
+              <SectionLabel className="mb-2">What was changed</SectionLabel>
+              <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
+            </section>
+          )}
           {/* WHY left out with no entries: there is nothing for the switch to add, and no approved words for an empty one. */}
           {summary.entriesLine && (
             <section>
               <SectionLabel className="mb-2">Include with the page</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3`}>
-                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: the page arrives empty.`}
+                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: they are left out. Anything written on the page itself is still included.`}
                   control={<Toggle checked={summary.includeEntries} onChange={summary.onIncludeEntries} aria-label="Include your entries" />} />
               </div>
             </section>
@@ -105,6 +110,8 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
             onClick={() => onPick?.('public')} />
           <SettingRow variant="nav" icon={<NavTile d={ADD_PATHS.link} />} title="Only people I send it to" description="A private link, or a file"
             onClick={() => onPick?.('private')} />
+          {/* WHY said here: "only people I send it to" read as a shared list both would edit. */}
+          <div className="text-xs text-fg-muted leading-relaxed">They get their own copy. What each of you adds stays separate.</div>
         </div>
       )}
       {!statusOnly && step === 'done' && done && (
@@ -129,7 +136,6 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
 }
 
 // ── B. Sharing in Page settings: one large row, and a page of large rows behind it ──
-type SettingsR2Mode = 'none' | 'link' | 'public';
 
 const G_LINK = ADD_PATHS.link;
 const G_STORE = ADD_PATHS.store;
@@ -221,18 +227,19 @@ const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <spa
  *  WHY plain rows and not the drawing's opening rows: the opened rows held sample buttons ("View", "Ask the assistant") that have nothing
  *  to do for a real page; the row's own two lines (what it does, its limit) are the whole truth, so there is nothing to open. */
 export function ListingDetails({ facts, onClose, screen, layer }: { facts: ListingFacts; onClose: () => void; screen: string; layer?: 2 | 3 }) {
+  const offlineInstall = useOfflineInstall(); // both buttons download the page
   const identity = (
     <DetailIdentity icon={<PageTile icon={facts.icon} />} name={facts.name}
       chips={<><NotReviewedChip />{facts.author && <AuthorBadge author={facts.author} />}{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
       description={facts.description}
       // WHY secondary first: the shared buttons stack bottom-up, so the drawn order (Install on top, Create your own under it) is this order reversed.
       actions={(facts.onInstall || facts.onCreateOwn) ? <DetailActions>
-        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn}>Create your own</Button>}
-        {facts.onInstall && <Button size="lg" onClick={facts.onInstall}>Install</Button>}
+        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn} {...offlineInstall}>Create your own</Button>}
+        {facts.onInstall && <Button size="lg" onClick={facts.onInstall} {...offlineInstall}>Install</Button>}
       </DetailActions> : undefined} />
   );
   const sections = [
-    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Originally forked from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
+    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Copied from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
     ...(facts.can.length ? [{ id: 'can', label: 'What this can do', side: true, node: (
       <div className="flex flex-col gap-2" data-share-candoo>
         {facts.can.map((c) => { const d = describeConnection(c); return <SettingRow key={c.id} variant="item" icon={icon(c.kind === 'program' ? 'shell' : 'network')} title={d.what} description={d.limit} />; })}

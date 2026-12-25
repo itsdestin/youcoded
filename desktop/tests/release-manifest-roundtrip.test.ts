@@ -62,7 +62,7 @@ describe('release manifest → app verifier round trip', () => {
     expect(signatureMatches(bytes, sig, appKeyPem)).toBe(false); // a throwaway key is not the release key
   });
 
-  // The command CI runs, as CI runs it (2026-09-11 --verify-with).
+  // The command as CI runs it (--verify-with).
   it('the CLI writes the manifest only when the key matches --verify-with', () => {
     const script = path.join(__dirname, '../scripts/generate-release-manifest.mjs');
     const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-keys-'));

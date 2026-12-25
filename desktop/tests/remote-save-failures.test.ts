@@ -1,5 +1,5 @@
-// Card #134 round 4: a failed save of the Remote access settings must leave the running process on the PREVIOUS values, so the
-// screen ("last saved") and reality agree; and a password that failed to save is not the running password.
+// A failed save of the Remote access settings leaves the running process on the PREVIOUS values, and an
+// unsaved password is not the running password.
 import { describe, it, expect, vi } from 'vitest';
 import { bindRemoteAdmin, remoteAdminChannels } from '../src/main/ipc/remote-admin';
 import { IPC } from '../src/shared/backend-contract';
@@ -49,6 +49,26 @@ describe('remote:set-config when the save throws', () => {
     const out: any = await channel(IPC.REMOTE_SET_CONFIG).handler({ keepAwakeHours: 4 }, ctx);
     expect(out.keepAwakeHours).toBe(4);
     expect(applyKeepAwake.mock.calls).toEqual([[4]]);
+  });
+});
+
+describe('remote:set-config asking for "on" again', () => {
+  // A server switched on before Tailscale was ready has never bound; asking again is what starts it.
+  it('starts it', async () => {
+    const cfg = fakeConfig(false); cfg.enabled = true;
+    const server = { start: vi.fn(async () => {}), stop: vi.fn() };
+    bindRemoteAdmin({ config: cfg, server: server as any, applyKeepAwake: vi.fn() });
+    await channel(IPC.REMOTE_SET_CONFIG).handler({ enabled: true }, ctx);
+    expect(server.start).toHaveBeenCalled();
+  });
+  it('leaves it switched on when that start fails', async () => {
+    const cfg = fakeConfig(false); cfg.enabled = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const server = { start: vi.fn(async () => { throw new Error('address in use'); }), stop: vi.fn() };
+    bindRemoteAdmin({ config: cfg, server: server as any, applyKeepAwake: vi.fn() });
+    const out: any = await channel(IPC.REMOTE_SET_CONFIG).handler({ enabled: true }, ctx);
+    expect(out.error).toContain('address in use');
+    expect(cfg.enabled).toBe(true);
   });
 });
 

@@ -1,4 +1,4 @@
-// The Stop button's driver against screens copied from Claude Code 2.1.340 (rig: test-conpty fake API, 2026-12-09).
+// The Stop button's driver against screens copied from Claude Code 2.1.340.
 import { describe, it, expect } from 'vitest';
 import { stopWorkflow, readRunPage, readRunList, type WorkflowStopIO } from '../src/shared/workflow-stop-driver';
 import { messageBoxText } from '../src/shared/cc-input-focus';

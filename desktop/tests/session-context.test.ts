@@ -1,19 +1,12 @@
-// "What the assistant was given" — the backend behind the line above every
-// conversation and the panel behind it. Design:
-// docs/archive/specs/2026-09-10-session-context-backend-design.md (workspace).
-//
-// The three things these tests exist to hold:
-//  1. EVERY chat gets the record, including one where nothing was left out
-//     (contract R23/R28) — a missing line is indistinguishable from a broken app.
-//  2. NO FILE BODIES ride in it. 47 installed skills are 619 KB on this machine;
-//     that must never start travelling with every session.
-//  3. The text the panel shows is what the MODEL would receive — same fitter,
-//     same budget — never a second implementation's idea of it.
+// The record behind the line above every conversation and its panel: every chat gets one (even with
+// nothing left out), no file bodies ride in it, and the text shown is what the MODEL receives (same
+// fitter and budget).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
+import { NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
@@ -73,9 +66,7 @@ describe('what the assistant was given', () => {
   });
 
   it('carries NO file bodies — only the system prompt already in memory', async () => {
-    // The guard that keeps 619 KB of skills out of every session's state and off
-    // every phone's connection. A body sneaking back in is invisible in review
-    // and expensive forever, so it fails here instead.
+    // No skill body may ride into session state or to a phone (hundreds of KB).
     fs.writeFileSync(path.join(root, 'CLAUDE.md'), `# Rules\n\n${'detail '.repeat(500)}`);
     const ctx = await contextFor(host, 's-nobody', root);
     expect(Object.keys(ctx.projectInstructions).sort()).toEqual(['note', 'path', 'truncated']);
@@ -133,6 +124,34 @@ describe('what the assistant was given', () => {
     expect(host.sessionContextText('never-opened', 'project')).toEqual({ error: 'not-live' });
   });
 
+  // The NotifyUser tool follows a model switch, so the sentence that names it must too (card #383).
+  it('switching between a model on this computer and one elsewhere adds and removes the notification sentence', async () => {
+    const type = async (b: any) => (b.providerId === 'local' ? 'local-engine' : 'openrouter');
+    const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, type as any, async () => null);
+    const pushed: any[] = [];
+    h.on('session-context', (e: any) => pushed.push(e.context));
+    await h.create({ sessionId: 's-notify', cwd: root, binding: { providerId: 'openrouter', modelId: 'away' } });
+    const session = (h as any).live.get('s-notify').session;
+    const sent = () => session.contextInventory().systemPrompt as string;
+    const atStart = sent();
+    expect(atStart).toContain(NOTIFY_INSTRUCTION);
+
+    await h.setBinding('s-notify', { providerId: 'local', modelId: 'here' });
+    expect(sent()).not.toContain('NotifyUser');
+    expect(JSON.stringify(pushed.at(-1).systemPromptSections)).not.toContain('NotifyUser');
+
+    // Back again: byte for byte the prompt it started with, so the provider's cached copy still matches.
+    await h.setBinding('s-notify', { providerId: 'openrouter', modelId: 'away' });
+    expect(sent()).toBe(atStart);
+
+    await h.create({ sessionId: 's-notify-2', cwd: root, binding: { providerId: 'local', modelId: 'here' } });
+    const local = (h as any).live.get('s-notify-2').session;
+    expect(local.contextInventory().systemPrompt).not.toContain('NotifyUser');
+    await h.setBinding('s-notify-2', { providerId: 'openrouter', modelId: 'away' });
+    expect(local.contextInventory().systemPrompt).toContain(NOTIFY_INSTRUCTION);
+    await h.destroyAll();
+  });
+
   // The chip and the panel's "Context window" row kept the OLD model's window
   // after a swap until a turn finished on the new one.
   it('a model swap re-pushes the record with the new model and its window, and nothing else', async () => {
@@ -183,6 +202,6 @@ describe('what the assistant was given', () => {
     fs.mkdirSync(path.join(dir, 'CLAUDE.md'));
     fs.mkdirSync(path.join(dir, '.git'));
     await host.create({ sessionId: 's-broken', cwd: dir, binding: { providerId: 'openrouter', modelId: 'm' } });
-    expect(host.getHistory('s-broken')).not.toBeNull();
+    expect(await host.getHistoryAsync('s-broken')).not.toBeNull();
   });
 });

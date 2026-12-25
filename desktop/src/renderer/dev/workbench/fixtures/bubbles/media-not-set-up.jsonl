@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "make me a picture of a quiet mountain valley at sunset"}
+{"type": "assistant_text", "partId": "txt-0", "text": "It didn’t go through."}
+{"type": "tool_use", "id": "mk1", "name": "make_picture", "input": {"prompt": "A quiet mountain valley at sunset, purple hills and a low orange sun", "aspect": "16:9"}}
+{"type": "tool_result", "tool_use_id": "mk1", "content": "This account isn't set up for GPT Image yet. OpenAI needs this account verified before it will make pictures. Nothing was charged.\n[media kind=not-set-up charged=none verify=openai]", "is_error": true}
+{"type": "turn_complete"}

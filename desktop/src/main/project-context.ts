@@ -1,9 +1,11 @@
 import { isPhoneDeniedFile } from './phone-read-deny';
+import { atomicWrite } from './atomic-write';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { discoverContext, RuleEntry } from './project/context-discovery';
 import { ccProjectSlug } from './slug-encoding';
+import { everyProjectInstructionsPath } from './harness/injection/project-instructions';
 import { RECOGNIZED_INSTRUCTION_FILES, ContextGroup, ContextFile } from '../shared/project-context-types';
 import { canonicalize } from '../shared/artifacts/canonicalize';
 import { formatBytes as formatBytesShared } from '../shared/format-bytes';
@@ -15,8 +17,7 @@ async function exists(p: string): Promise<boolean> {
   try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
-// Find recognized instruction files in a directory and (for project scope) its
-// .claude subdir. Returns basename → absolutePath for those that exist.
+// basename → path of the instruction files found; the first directory wins.
 async function findInstructionFiles(dirs: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const dir of dirs) {
@@ -28,18 +29,13 @@ async function findInstructionFiles(dirs: string[]): Promise<Record<string, stri
   return out;
 }
 
-// Parse a rule .md frontmatter's `paths:` YAML list (per .claude/rules/README.md
-// convention — inline `["a","b"]` or block `- "a"`). A missing `paths:` key, or
-// a list containing only the catch-all "**", means the rule is eager (loaded
-// every time, per the README's "omitting it makes the rule EAGER" note and
-// live-app-safety.md's explicit paths: ["**"]).
+// A rule's `paths:` list, inline or block. None, or only "**", means the rule is eager.
 export function parseRulePaths(frontmatter: string): string[] {
   const inline = /^\s*paths\s*:\s*\[(.*)\]\s*$/im.exec(frontmatter);
   if (inline) {
     return inline[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
   }
-  // WHY: anchor to line start (m flag) so a key like `myPaths:` does not
-  // shadow the real `paths:` key.
+  // Anchored to line start so `myPaths:` does not match.
   const blockStart = /^\s*paths\s*:\s*$/im.exec(frontmatter);
   if (!blockStart) return [];
   const afterKey = frontmatter.slice(blockStart.index + blockStart[0].length);
@@ -72,20 +68,18 @@ async function readRules(rulesDir: string): Promise<RuleEntry[]> {
   return out;
 }
 
-// Discovery WITHOUT the per-file stat+head-read enrichment — used by both
-// listContext (which enriches for display) and the isAllowed guard (which only
-// needs the path set; enriching there made every single context-file read do a
-// full stat+read sweep of the project's context files).
+// No per-file stat/read here: the isAllowed guard runs this on every read.
 async function discoverContextGroups(projectPath: string): Promise<ContextGroup[]> {
-  // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
-  // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
-  // so a symlinked project folder finds CC's real directory.
+  // Claude Code slugs realpath(cwd), falling back to the given path; match it.
   let resolved: string;
   try { resolved = fs.realpathSync.native(projectPath); } catch { resolved = projectPath; }
   const slug = ccProjectSlug(resolved);
-  const projInstr = await findInstructionFiles([projectPath, path.join(projectPath, '.claude')]);
+  // In the Home project `.claude` is the every-project folder: its files are Global, not listed twice.
+  const dotClaude = path.join(projectPath, '.claude');
+  const isHome = path.resolve(dotClaude) === path.resolve(CLAUDE_DIR);
+  const projInstr = await findInstructionFiles(isHome ? [projectPath] : [projectPath, dotClaude]);
   const globalInstr = await findInstructionFiles([CLAUDE_DIR]);
-  const projRules = await readRules(path.join(projectPath, '.claude', 'rules'));
+  const projRules = isHome ? [] : await readRules(path.join(dotClaude, 'rules'));
   const globalRules = await readRules(path.join(CLAUDE_DIR, 'rules'));
 
   const memoryDir = path.join(CLAUDE_DIR, 'projects', slug, 'memory');
@@ -109,18 +103,17 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
 
 export async function listContext(projectPath: string, opts?: { refusePrivate?: boolean }): Promise<ContextGroup[]> {
   const groups = await discoverContextGroups(projectPath);
-  // Enrich each file with a one-line description + formatted size for the rows
-  // (the prototype's ctxRow shows both). Cheap — a handful of files per project.
   await Promise.all(groups.flatMap((g) => g.files).map((f) => enrichContextFile(f, opts)));
+  const everyChat = canonicalize(everyProjectInstructionsPath(), null);
+  for (const g of groups) {
+    if (g.scope === 'global' && !g.files.some((f) => canonicalize(f.absolutePath, null) === everyChat)) g.createPath = everyProjectInstructionsPath();
+  }
   return groups;
 }
 
-// 1000-based, shared (card #143, Destin 2026-11-12).
 const formatBytes = formatBytesShared;
 
-// First useful line of a context file → a plain-language description. Prefers a
-// frontmatter `description:` (common in rule files), else the first non-empty,
-// non-heading body line. Mutates the file in place (it's the discovered object).
+// Frontmatter `description:`, else the first body line that is not a heading.
 function deriveDescription(headRaw: string): string | undefined {
   let head = headRaw;
   const fm = /^---\s*([\s\S]*?)\s*---/.exec(head)?.[1];
@@ -139,8 +132,7 @@ function deriveDescription(headRaw: string): string | undefined {
 }
 
 async function enrichContextFile(f: ContextFile, opts?: { refusePrivate?: boolean }): Promise<void> {
-  // WHY (2026-10-01 one-core R3-SEC review): the first line is read to describe the row; for a phone, a context file that
-  // is really a link to a secret is not opened at all (the row keeps its name, with no size or description).
+  // For a phone, a denied file is not opened at all: this reads its first line.
   if (opts?.refusePrivate && await isPhoneDeniedFile(f.absolutePath)) return;
   try {
     const stat = await fs.promises.stat(f.absolutePath);
@@ -152,25 +144,44 @@ async function enrichContextFile(f: ContextFile, opts?: { refusePrivate?: boolea
   } catch { /* leave description undefined */ }
 }
 
-// Allow-list guard: only paths that appear in the discovered set for this
-// project may be read or written. Prevents arbitrary-path I/O via these IPCs.
-// Uses the enrichment-free discovery (no per-file stat/read sweep per guard
-// call) and compares CANONICAL paths so a renderer-side normalization (slash
-// direction, drive case) can't silently break the allow-list.
+// Only discovered context files may be read or written through these channels. Canonical
+// comparison survives slash and drive-case differences.
 async function isAllowed(projectPath: string, absolutePath: string): Promise<boolean> {
   const groups = await discoverContextGroups(projectPath);
   const target = canonicalize(absolutePath, null);
   return groups.some(g => g.files.some(f => canonicalize(f.absolutePath, null) === target));
 }
 
-export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string }> {
+// The two files that may be opened and saved before they exist: "Add your instructions" creates the
+// every-project one, a project's "Add instructions" its own CLAUDE.md. A link pointing nowhere is NOT
+// missing (lstat sees it), so a save never replaces the link.
+async function notYetWritten(projectPath: string, absolutePath: string): Promise<boolean> {
+  const target = canonicalize(absolutePath, null);
+  if (target !== canonicalize(everyProjectInstructionsPath(), null)) {
+    if (target !== canonicalize(path.join(projectPath, 'CLAUDE.md'), null)) return false;
+    // Never creates a folder: the project must be there.
+    const folder = await fs.promises.stat(projectPath).catch(() => null); // benign: a missing project folder is refused
+    if (!folder?.isDirectory()) return false;
+  }
+  try { await fs.promises.lstat(absolutePath); return false; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
+}
+
+export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string; secret?: boolean }> {
+  if (await notYetWritten(projectPath, absolutePath)) return { ok: true, content: '' };
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
-  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8') }; }
+  // `secret`: a link ending at a password or key file, of which the editor keeps no draft.
+  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8'), ...(await isPhoneDeniedFile(absolutePath) ? { secret: true } : {}) }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
-  if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
-  try { await fs.promises.writeFile(absolutePath, content, 'utf8'); return { ok: true }; }
+  if (!await notYetWritten(projectPath, absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  // A link that points nowhere (an unplugged drive) would be replaced by a plain file. Said outright:
+  // Windows lets such a link past the checks above.
+  const own = await fs.promises.lstat(absolutePath).catch(() => null); // benign: no file yet is a normal write
+  if (own?.isSymbolicLink() && !await fs.promises.stat(absolutePath).then(() => true, () => false)) return { ok: false, error: 'not-a-context-file' }; // benign: the refusal is the report
+  // atomicWrite keeps a linked CLAUDE.md a link.
+  try { await atomicWrite(absolutePath, content); return { ok: true }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }

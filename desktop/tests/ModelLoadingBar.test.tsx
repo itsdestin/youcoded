@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// The strip above the message box while a local model loads.
-//
-// WHY: on a GPU build the byte reading used to sit near zero for a whole load,
-// and the "stopped growing" rule then said "finishing up" for 10-30 s while
-// almost nothing had loaded. A pause early in a load must stay "Loading".
-import React from 'react';
+// The strip above the message box while a local model loads. On a GPU build the byte reading sits near
+// zero, so an early pause must stay "Loading", not "finishing up".
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, act, screen } from '@testing-library/react';
 import ModelLoadingBar from '../src/renderer/components/ModelLoadingBar';
@@ -83,7 +79,7 @@ describe('ModelLoadingBar', () => {
 });
 
 
-// Card #333 round 3: a load that is retried is still ONE load - the bar must not restart or go backwards.
+// A retried load is still one load: the bar must not restart or go backwards.
 describe('ModelLoadingBar across a retried load', () => {
   const at = (modelState: 'loading' | 'unloaded', loadedBytes: number | null, isThinking: boolean) => (
     <ModelLoadingBar modelState={modelState} modelInfo={info} loadedBytes={loadedBytes} everResident={false} isThinking={isThinking} onReload={() => {}} />
@@ -116,5 +112,15 @@ describe('ModelLoadingBar across a retried load', () => {
     rerender(at('unloaded', null, false));           // the turn ended
     rerender(at('loading', 3 * GB, true));           // a later send
     expect(fill(container)).toBe(10);
+  });
+
+  it('says why the model is not loaded when it was not to save memory', () => {
+    render(
+      <ModelLoadingBar modelState="unloaded" modelInfo={info} loadedBytes={null} unloadReason="The local engine stopped unexpectedly."
+        everResident isThinking={false} onReload={() => {}} />,
+    );
+    expect(screen.getByText('The local engine stopped unexpectedly.')).toBeTruthy();
+    expect(screen.queryByText(/save memory/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload model' })).toBeTruthy();
   });
 });

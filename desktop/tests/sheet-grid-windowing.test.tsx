@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-// Fix 2 (2026-10-04): a 2,000 x 100 sheet used to draw all 200,000 cells (205,030 page elements, 10 s to open,
-// a 7 s freeze, 0.5 s per click, a 7 s freeze to close). The sheet viewers now draw only the visible rows and
-// columns plus a margin, with blank space of the exact size standing in for the rest. These tests pin that
-// bound (renderer-lists.md: big list in, bounded drawn, seen red with the bound removed) and every behaviour
-// the windowing could have broken: scrolling, selection, merged cells, gutters, comment cells, wrapped rows.
+// The sheet viewers draw only the visible rows and columns plus a margin, with exact blank space for the
+// rest. Pins that bound and everything windowing could break: scrolling, selection, merged cells, gutters,
+// comment cells, wrapped rows.
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
 import { CsvView, csvColumnWidths } from '../src/renderer/components/artifact-views/CsvView';
-import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
-import { getSheetFind } from '../src/renderer/components/artifact-views/artifact-find-bridge';
-import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
 import { SheetGrid } from '../src/renderer/components/artifact-views/SheetGrid';
 import { buildSheet } from '../src/renderer/components/artifact-views/XlsxView';
 import {
@@ -19,8 +14,7 @@ import {
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-// WHY CPU budget, not wall time (2026-11-18): these tests draw whole sheets in jsdom — pure CPU, no timers or I/O. The
-// 30 s wall limit failed a different test each run at load 58-149 while the file passed alone (tests/helpers/cpu-budget.ts).
+// CPU budget, not wall time: drawing whole sheets in jsdom is pure CPU (tests/helpers/cpu-budget.ts).
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
 
@@ -159,10 +153,8 @@ describe('the window arithmetic', () => {
 });
 
 describe('XLSX viewer model', () => {
-  // WHY built once in beforeAll under its own budget (2026-11-18; test-suite-hygiene: a file's one-time cost is
-  // never paid inside a test): the 200,000-cell workbook used to be rebuilt by each of four tests, each inside the
-  // 30 s per-test budget, and that CPU work timed out at load 58-149. No test changes the sheet (the one that wraps
-  // `model.cell` makes its own copy of the model), so sharing it checks the same things.
+  // Built once in beforeAll under its own budget, never inside a test; no test changes it (the wrapping one
+  // copies `model.cell`).
   const SHEET_BUILD_MS = 600_000; // hang-only wall limit: pure CPU, cpu-budget.ts says why
   let shared: Awaited<ReturnType<typeof makeBigSheet>>;
   beforeAll(async () => { shared = await makeBigSheet(); }, SHEET_BUILD_MS);

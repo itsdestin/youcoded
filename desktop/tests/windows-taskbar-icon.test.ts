@@ -1,8 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
-// WHY: Windows draws YouCoded's taskbar button from its shortcut, and caches shortcut icons by
-// file path — so each different theme icon must land at its own path, and we must only ever
-// rewrite shortcuts that launch this app (windows-taskbar-icon.ts, brand round 32).
+// Windows caches shortcut icons by path, so each theme icon needs its own, and only
+// shortcuts that launch this app may be rewritten.
 vi.mock('electron', () => ({ app: {}, shell: {} }));
 import { taskbarIconName, isOurShortcut } from '../src/main/windows-taskbar-icon';
 

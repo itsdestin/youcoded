@@ -11,15 +11,11 @@ import {
   claudeUnavailableReason,
 } from '../src/shared/claude-account-types';
 
-// The bug this whole module exists to prevent (2026-09-09): the model menu
-// greyed out every Claude model with "Sign in to use" on an install that was
-// signed in and working, because it read the setup wizard's notes instead of
-// asking Claude Code. These tests pin the live answer AND — more importantly —
-// pin that an unclear answer never greys anything out.
+// The live answer comes from asking Claude Code, not the setup wizard's notes, and an unclear answer
+// never greys anything out in the model menu.
 
-// Real output, captured from `claude auth status` on a signed-in Max account
-// on 2026-09-09. Kept verbatim: if the CLI's shape changes, this is the fixture
-// that should fail first.
+// Real `claude auth status` output from a signed-in Max account, kept verbatim: if the CLI's shape
+// changes, this fixture should fail first.
 const SIGNED_IN_MAX = JSON.stringify({
   loggedIn: true,
   authMethod: 'claude.ai',
@@ -58,8 +54,7 @@ describe('statusFromOutput — the decision table', () => {
   });
 
   test('a subscriptionType is never attached to an API-key login', () => {
-    // Defensive: if a future CLI reports both, the card must not draw plan
-    // limits for a login that bills per token.
+    // If a CLI reports both, no plan limits for a login that bills per token.
     const out = JSON.stringify({ loggedIn: true, authMethod: 'apiKey', subscriptionType: 'max' });
     expect(statusFromOutput(out)).toMatchObject({ apiKey: true, plan: undefined });
   });
@@ -172,7 +167,7 @@ describe('what the renderer shows', () => {
   test('plan labels read as names, not codes', () => {
     expect(claudePlanLabel('max')).toBe('Max plan');
     expect(claudePlanLabel('pro')).toBe('Pro plan');
-    // A plan Anthropic renames still reads as a name.
+    // A renamed plan still reads as a name.
     expect(claudePlanLabel('team_premium')).toBe('Team_premium plan');
     expect(claudePlanLabel(undefined)).toBe('Claude plan');
   });

@@ -2,24 +2,25 @@ import { useState } from 'react';
 import { Button, Select, TextInput } from '../ui';
 import { KEY_SERVICES, KEY_SERVICE_LABEL, recogniseKey, type KeyService } from './recognise-key';
 
-/**
- * "Use an API key" on the first-run sign-in card, as its own page (round 3
- * review A-7, Destin 2026-09-14: "this should open a second page, like the local
- * model button"). Any key the app supports (F-1), run on YouCoded's own assistant
- * (F-2).
- */
+/** "Use an API key" as its own setup page: any supported key, on YouCoded's own assistant. */
 
-// WHY every action is the card's outlined pill: first-run rule, Destin 2026-09-14.
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
-export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void }) {
+export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void | Promise<void> }) {
   const [apiKey, setApiKey] = useState('');
-  // F-1 "recognise it": the prefix names the service; only a key the prefixes
-  // cannot place asks which service it is for.
+  // The check takes up to ~10 s; without this people press again. Back stays usable: it drops the check.
+  const [checking, setChecking] = useState(false);
+  // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
   const recognised = recogniseKey(apiKey);
   const unrecognised = !recognised && apiKey.trim().length >= 8;
   const keyService: KeyService | null = recognised ?? (unrecognised ? pickedService : null);
+  const submit = async () => {
+    if (!keyService || checking) return;
+    setChecking(true);
+    // A refusal is main's to word (lastError); this only ends the wait.
+    try { await onSubmit(apiKey, keyService); } finally { setChecking(false); }
+  };
 
   return (
     <div className="w-full flex flex-col items-center gap-4">
@@ -38,6 +39,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         placeholder="Paste your API key"
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
       />
       {recognised && (
         <p className="text-xs text-fg-dim text-center">{KEY_SERVICE_LABEL[recognised]} key</p>
@@ -56,8 +58,8 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
       )}
 
       <div className="flex flex-col items-stretch gap-3 w-full">
-        <Button variant="secondary" onClick={() => { if (keyService) onSubmit(apiKey, keyService); }} disabled={!keyService} className={PILL}>
-          Verify &amp; Continue
+        <Button variant="secondary" onClick={() => void submit()} disabled={!keyService || checking} className={PILL}>
+          {checking ? 'Checking…' : 'Verify & Continue'}
         </Button>
         <Button variant="secondary" onClick={onBack} className={PILL}>
           Back to sign-in

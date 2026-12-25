@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
-// The microphone noticing that it has stopped (2026-09-30).
-//
-// What these pin, in plain terms: a microphone that goes away by itself — the
-// device unplugged, or sound simply no longer arriving — used to leave the
-// composer saying "Listening" with a flat meter forever. Now `open()` reports it
-// exactly once, after closing the microphone. A quiet room is NOT a stopped
-// microphone (quiet slices still arrive), and a microphone WE closed is never
-// reported as lost.
-//
-// jsdom has no audio at all, so the browser's audio pieces are small fakes here:
-// only what voice-capture.ts touches.
+// A microphone that stops by itself is reported exactly once, after closing it. A quiet room
+// is not a stopped mic, and one WE closed is never reported lost. Audio APIs are small fakes.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { open } from '../src/renderer/voice-capture';
 

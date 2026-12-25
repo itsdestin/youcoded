@@ -1,12 +1,5 @@
-// A pasted absolute filepath is not a slash command. Destin, 2026-08-10:
-// pasting a bare path into the input box toasted "skill not found" and DELETED
-// the input — the dispatcher read `/home` as the command word, fell to the
-// /skill-name branch, and the native route reported the result as consumed.
-//
-// The discriminator is the COMMAND WORD (text before the first space): a real
-// command never contains a second '/'. Verified against the app's own
-// inventories — cc-builtin-commands.ts and youcoded-commands.ts hold 30 names,
-// none with a slash — and skill ids namespace with ':' (plugin:skill), not '/'.
+// A pasted absolute path is not a slash command (it must not be consumed as "skill not found"). The
+// discriminator is the COMMAND WORD: no real command contains a second '/' (skill ids namespace with ':').
 import { describe, it, expect } from 'vitest';
 import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
 
@@ -41,6 +34,21 @@ describe('dispatchSlashCommand — absolute paths are text, not commands', () =>
       expect((r as { rewritten?: string }).rewritten).toBeUndefined();
     });
   }
+
+  // Card #62(h): a path at the top level, or one with a space in its first folder, has no second '/' in the word.
+  for (const path of ['/README.md', '/My Files/notes.md', '/My Documents/Tax Returns/2025.pdf', '/notes.txt what is this?']) {
+    it(`treats ${path} as plain text`, () => {
+      const r = dispatch(path);
+      expect(r.handled).toBe(false);
+      expect(r.nativeAction).toBeUndefined();
+    });
+  }
+
+  it('a skill or command keeps a path or a dotted word as its arguments', () => {
+    for (const raw of ['/journal docs/notes.md', '/review src/app.ts please', '/deploy.prod now', '/Journal about today']) {
+      expect(dispatch(raw).nativeAction, raw).toMatchObject({ kind: 'invoke-skill' });
+    }
+  });
 
   it('a path with a question after it is still text', () => {
     const r = dispatch('/home/destin/a b.md what does this do?');

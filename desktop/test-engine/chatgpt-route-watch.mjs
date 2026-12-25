@@ -1,23 +1,8 @@
-// Is the Codex route still open? A daily check, with no account and no secret.
-//
-// WHY: Sign in with ChatGPT runs on the Codex CLI's client id and the private
-// chatgpt.com/backend-api/codex endpoint. OpenAI can close either without warning.
-// Destin chose (2026-10-05) to keep that route while it works and to ship OpenAI's
-// official route built in but switched off, so the day this goes red is the day to
-// flip it (YOUCODED_CHATGPT_ROUTE / ChatGptAuth's `route` default in main.ts).
-//
-// What it can see without signing in, measured 2026-10-05:
-//   1. the token endpoint still RECOGNISES the Codex client id: a made-up refresh
-//      token gets `token_expired`, whereas an unknown client gets `invalid_client`;
-//   2. the Codex models and responses addresses still EXIST: 401 (needs sign-in),
-//      whereas an address that is gone answers 403 with Cloudflare's page;
-//   3. the official route's endpoints are still where the app expects them.
-// What it CANNOT see: OpenAI refusing signed-in requests from apps that are not
-// Codex. That needs a real sign-in, so it is not checked here.
-//
-//   node test-engine/chatgpt-route-watch.mjs        exit 0 open · 1 changed · 2 could not tell
-//
-// Sends nothing that is anyone's: no token, no account, no message to a model.
+// Is the Codex route behind Sign in with ChatGPT still open? No account, no secret. When it goes red,
+// switch on the official route (YOUCODED_CHATGPT_ROUTE, ChatGptAuth's `route` default).
+// Checks: the token endpoint still knows the client id; the model and response addresses answer 401,
+// not 403; the official endpoints exist. It cannot see OpenAI refusing signed-in requests.
+//   node test-engine/chatgpt-route-watch.mjs   # 0 open, 1 changed, 2 could not tell
 
 const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const checks = [];

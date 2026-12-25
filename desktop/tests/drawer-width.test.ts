@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// desktop/tests/drawer-width.test.ts
-//
-// jsdom because this module now writes CSS vars on <html> and reads
-// localStorage — the two independent right-pane widths (artifact drawer vs
-// games pane) are only meaningfully testable against a real document.
+// jsdom: the module writes CSS vars on <html> and reads localStorage (two independent right-pane widths).
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import {
   clampDrawerWidth, DEFAULT_DRAWER_WIDTH, MIN_DRAWER_WIDTH,
@@ -13,9 +9,7 @@ import {
   hasStoredGameWidth, gameWidthForOpen,
 } from '../src/renderer/state/drawer-width';
 
-// Pins the resize guardrails from the 2026-07-16 spec: min 320px, max 60% of
-// the window, non-finite input falls back to the 480px default, and the
-// result is always an integer (CSS px).
+// Resize guardrails: min 320px, max 60% of the window, non-finite falls back to 480px, integer result.
 describe('clampDrawerWidth', () => {
   it('passes through an in-range width, rounded to an integer', () => {
     expect(clampDrawerWidth(600.4, 1920)).toBe(600);
@@ -41,14 +35,8 @@ describe('clampDrawerWidth', () => {
   });
 });
 
-// The whole point of the games-arcade §4.3 change: TWO widths that cannot
-// touch each other. A regression here means resizing a chess board silently
-// resizes the user's document drawer.
-// Node 24 defines a global `localStorage` that is undefined unless the process
-// was started with --localstorage-file, and it shadows jsdom's — measured here:
-// both `globalThis.localStorage` and `window.localStorage` come back undefined
-// under this suite's jsdom environment. The module under test reads the bare
-// global (as all renderer code does), so stand up a Map-backed stand-in.
+// TWO widths that cannot touch each other: resizing a chess board must not resize the document drawer.
+// Node 24 defines an undefined global `localStorage` that shadows jsdom's, so a Map-backed stand-in is used.
 beforeAll(() => {
   const store = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', {

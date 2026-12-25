@@ -1,39 +1,46 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Button } from './ui';
+import { useEffect, useRef, useState } from 'react';
+import { CloseButton } from './ui';
+import { AskButton, AskFoot, AskFrame, type AskTone } from './ask-card/AskCard';
+import { useAskQueuePlace } from './ask-card/queue-context';
+import type { AskWords } from './tool-card/PermissionAsk';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PromptButton } from '../../shared/ink-select-parser';
 import { keptCardButtons } from '../parser/kept-card-binding';
 import { useOnScreen } from '../state/on-screen-context';
+import { openTerminalView } from '../utils/open-terminal-view';
 
 // --- Kept-card actions (a hook socket died, Claude Code's menu may be live) ---
 //
-// Ported from PR #278 (2026-07-30 permission-ask-timeout spec §3). The card's
-// own buttons answered through the hook socket, which is gone. Re-read the
-// terminal: if Claude Code's menu is still up and EVERY row carries a printed
-// number, offer that menu's own rows as buttons that type the number (a digit
-// picks its row regardless of the cursor — ink-select-parser.menuToButtons).
-// Otherwise say so and offer Dismiss. Resolution comes from the prompt
-// detector's menu-gone rule (or Dismiss), never from the click itself: nothing
-// here can confirm the keystroke landed.
-//
-// The menu must show THIS card's call (kept-card-binding.ts: full path, whole
-// command, MCP server/tool/arguments) — so a card whose ask was already
-// answered does not answer the next DIFFERENT ask; two asks with identical
-// visible input cannot be told apart (see that file). A click re-reads the
-// screen and re-checks the binding before typing, so a 2s-old read can never
-// pick a row (review 2026-09-23, F1/P1).
+// Re-read the terminal: if the menu is up and every row has a number, offer those rows as buttons
+// that type it; else send the person to the terminal. A click never resolves the card (nothing confirms it landed).
+// The menu must match THIS card's call (kept-card-binding.ts), re-checked on click.
 const REBIND_POLL_MS = 2000;
 const REBIND_REARM_MS = 2000;
 
-export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDismiss }: {
+/** The same colours as the card Claude Code's menu stands in for. */
+const toneOf = (label: string): AskTone => (/^no\b/i.test(label) ? 'no' : /^yes\W*$/i.test(label) ? 'yes' : /^yes\b/i.test(label) ? 'always' : 'quiet');
+
+/** Claude Code's lasting Yes under the standard button's name, with what it covers said above. Any other wording
+ *  keeps its own words: "Always" could promise more than it gives. */
+function standardAlways(label: string): { name: string; covers: string } | null {
+  if (/^yes,? and switch to accept edits\b/i.test(label)) return { name: 'Allow all edits', covers: 'changing, moving and deleting files until this chat ends' };
+  const what = /^yes,? and (?:don['’]t ask again for|always allow) (.+?)(?: \(shift\+tab\))?$/i.exec(label)?.[1];
+  return what ? { name: 'Always allow', covers: what } : null;
+}
+
+export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd, danger, onDismiss }: {
+  words: AskWords;
   sessionId?: string;
   toolName: string;
   input: Record<string, unknown> | undefined;
-  /** The session folder: Claude Code prints paths inside it relative to it. */
+  /** Session folder; Claude Code prints paths relative to it. */
   cwd?: string;
+  /** What makes it a red card. */
+  danger?: string;
   onDismiss: () => void;
 }) {
   const onScreen = useOnScreen();
+  const place = useAskQueuePlace();
   const [buttons, setButtons] = useState<PromptButton[] | null>(null);
   const [clicked, setClicked] = useState(false);
   const [changed, setChanged] = useState(false);
@@ -42,8 +49,7 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   const rearm = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // WHY: kept cards remain mounted in hidden chats; reread immediately on return,
-    // but do not poll terminal buffers for options nobody can see.
+    // Kept cards stay mounted in hidden chats: don't poll unseen, reread on return.
     if (!sessionId || !onScreen) return;
     const read = () => {
       const screen = getVisibleScreenText(sessionId);
@@ -57,42 +63,42 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
 
   const press = (b: PromptButton) => {
     if (!sessionId || clicked) return;
-    // Re-read NOW: the button came from a read up to REBIND_POLL_MS old.
+    // Re-read now: the button may be stale.
     const fresh = keptCardButtons(getVisibleScreenText(sessionId), toolName, inputRef.current, cwd);
     const same = fresh?.find((f) => f.label === b.label && f.input === b.input);
     setButtons(fresh);
     if (!same) { setChanged(true); return; }
     setChanged(false);
     setClicked(true);
-    // A deliberate menu-driving write (pty-input-gate.ts header): a bare digit,
-    // never arrows + Enter.
+    // Bare digit, never arrows + Enter (pty-input-gate.ts).
     window.claude.session.sendInput(sessionId, b.input);
     rearm.current = setTimeout(() => setClicked(false), REBIND_REARM_MS);
   };
 
+  const drawn = (buttons ?? []).map((b) => ({ b, tone: toneOf(b.label) }));
+  // Two lasting choices need their own words to be told apart.
+  const lasting = drawn.filter((d) => d.tone === 'always');
+  const standard = lasting.length === 1 ? standardAlways(lasting[0].b.label) : null;
+  const draw = ({ b, tone }: (typeof drawn)[number]) => (
+    <AskButton key={b.label} tone={tone} className="ask-btn-wrap" disabled={clicked} onClick={() => press(b)}>{tone === 'always' && standard ? standard.name : b.label}</AskButton>
+  );
+  const isPair = ({ tone }: (typeof drawn)[number]) => tone === 'yes' || tone === 'no';
   return (
-    <div className="px-3 py-2 border-t border-edge bg-inset/30 space-y-2 text-xs text-fg-dim">
-      <p className="leading-relaxed">
-        This card&apos;s buttons stopped working, but Claude may still be waiting in terminal view.
-        {buttons ? ' These options come straight from that menu:' : ' Answer it there, or dismiss this if you already did.'}
-      </p>
-      {buttons && (
-        <div className="flex flex-wrap gap-2">
-          {buttons.map((b) => (
-            <Button key={b.label} variant="secondary" size="sm" disabled={clicked} onClick={() => press(b)}>
-              {b.label}
-            </Button>
-          ))}
-        </div>
-      )}
-      {changed && (
-        <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
-          The terminal&apos;s menu changed before that went through, so nothing was sent.
-        </p>
-      )}
-      <Button variant="ghost" size="sm" onClick={onDismiss}>
-        Dismiss — I answered in the terminal
-      </Button>
-    </div>
+    <AskFrame icon={words.icon} title={words.title} danger={!!danger}
+      aside={<>{place.count}<CloseButton size="icon-sm" label="Close this card" onClick={onDismiss} /></>}
+      why={(
+        <>
+          {danger}{danger ? ' ' : ''}{words.why}{words.why ? ' ' : ''}
+          {standard && `${standard.name} covers ${standard.covers}.`}
+          {!buttons && 'Claude Code is asking this in the terminal. Answer it there.'}
+          {changed && <span role="alert" className="block pt-1">The terminal&apos;s menu changed before that went through, so nothing was sent.</span>}
+        </>
+      )}>
+      {words.thing}
+      {buttons
+        // No before Yes, as on every other card.
+        ? <AskFoot lead={drawn.filter((d) => !isPair(d)).map(draw)}>{drawn.filter(isPair).sort((m, n) => m.tone.localeCompare(n.tone)).map(draw)}</AskFoot>
+        : sessionId && <div className="ask-foot"><AskButton tone="quiet" onClick={() => openTerminalView(sessionId)}>Open terminal view</AskButton></div>}
+    </AskFrame>
   );
 }

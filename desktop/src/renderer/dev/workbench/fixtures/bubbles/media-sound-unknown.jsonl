@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "read me a line about rain on a tin roof"}
+{"type": "assistant_text", "partId": "txt-0", "text": "I couldn’t make that sound."}
+{"type": "tool_use", "id": "sd1", "name": "make_sound", "input": {"text": "Rain on a tin roof, soft and slow."}}
+{"type": "tool_result", "tool_use_id": "sd1", "content": "The service did not say what went wrong. Nothing was charged.\n[media kind=unknown charged=none]", "is_error": true}
+{"type": "turn_complete"}

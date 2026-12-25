@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// mock-shim.ts's `docComments` namespace (T5, design docs/active/specs/
-// 2026-09-26-doc-comments-build-design.md §7) — pins that the workbench's
-// fake serves the SAME wire shape the real docComments:* IPC does
-// ({ok:true,comments:PersistedComment[]}/{ok:true,id}/{ok:false,error}), so
-// the renderer's real store (doc-comments-store.ts) runs unmodified against
-// it, and that every seeded fixture file/state is actually reachable.
+// The workbench fake's `docComments` serves the real IPC's wire shape, so the real store runs unmodified, and every
+// seeded state is reachable.
 import { afterEach, describe, it, expect } from 'vitest';
 import { createStore } from '../src/renderer/dev/workbench/mock-store';
 import { createMockShim, setLatency } from '../src/renderer/dev/workbench/mock-shim';

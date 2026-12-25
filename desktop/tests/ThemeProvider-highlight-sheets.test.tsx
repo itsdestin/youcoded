@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-// WHY a separate file from ThemeProvider.test.tsx: it mocks both stylesheets and
-// counts their FIRST evaluation, which needs a module graph no other ThemeProvider
-// test has already loaded them into.
-// The code-block colour sheet for the theme polarity NOT in use is never
-// loaded. Both highlight.js stylesheets used to be
-// static imports in the entry bundle; a module mock records when each one is
-// actually evaluated.
-import React from 'react';
+// The code-block colour sheet for the unused theme polarity is never loaded. A separate file: it counts the
+// stylesheets' FIRST evaluation, so no other test may have loaded them.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 

@@ -1,17 +1,7 @@
 // @vitest-environment jsdom
-//
-// What the buddy's window sends while you drag him.
-//
-// WHAT IS BEING GUARDED, in plain terms: the page that draws the buddy is told
-// two things about the user's finger — where it is INSIDE the buddy's own
-// window, and where it is ON THE SCREEN. Only the first is true on a Wayland
-// Linux desktop; the second is computed from a window position the page is
-// never told about, which is frozen at 0,0 (probe Round 8). Sending the second
-// one made the buddy bounce between two points every frame ("flickers all over
-// the screen", Destin 2026-09-04). This file pins that ONLY window-local
-// numbers leave the renderer — the screen ones can be nonsense and the drag is
-// unaffected.
-import React from 'react';
+// What the buddy's window sends while dragged: only window-local coordinates. On Wayland the screen
+// position is computed from a window position the page never learns (frozen at 0,0), and sending it made
+// the buddy bounce between two points.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
 
@@ -63,11 +53,8 @@ function mascotEl() {
   return el;
 }
 
-/**
- * One drag frame. `client` is where the finger is inside the buddy's window —
- * the honest number. `screen` is what the page would report as a screen
- * position, which each test sets to whatever it likes to prove it is unused.
- */
+// One drag frame. `client` is the finger inside the buddy's window; each test sets `screen` to anything,
+// to prove it is unused.
 function move(el: HTMLElement, client: { x: number; y: number }, screenAt: { x: number; y: number }) {
   fireEvent.pointerMove(el, { pointerId: 1, clientX: client.x, clientY: client.y, screenX: screenAt.x, screenY: screenAt.y });
   nextFrame();
@@ -86,13 +73,8 @@ describe('the buddy rig tint', () => {
   });
 });
 
-// ─── The cursor you drag him with ────────────────────────────────────────────
-//
-// Destin 2026-09-20: the cursor flipped to the grabby hand the instant it
-// touched the body, so a buddy you can plainly click (a click opens the chat)
-// read as a drag handle instead. A rest and a press keep the plain ARROW — the
-// finger ('pointer') read as a link, not as him (Destin, same day). The grip
-// closes only once a real drag has started, and reopens on release.
+// A rest and a press keep the plain arrow (a grab hand or pointer reads as a drag handle or link); the
+// grip closes only once a real drag starts, and reopens on release.
 describe("the mascot's cursor", () => {
   const cursorOf = (el: HTMLElement) => el.style.cursor;
 
@@ -159,11 +141,8 @@ describe('the drag payload', () => {
   });
 
   it('still knows a drag from a click when the window is following the finger', () => {
-    // Once the window tracks the cursor, the finger stops moving RELATIVE to
-    // the window — so the raw in-window numbers stop changing even though the
-    // hand is still travelling. The component adds back what it has asked main
-    // to move; without that it would read every long drag as a click and open
-    // the chat on release instead.
+    // Once the window follows the cursor, the finger stops moving within it: the component adds back what it
+    // asked main to move, or a long drag reads as a click and opens the chat.
     const el = mascotEl();
     const toggleChat = vi.fn();
     (window as unknown as { claude: { buddy: { toggleChat: unknown } } }).claude.buddy.toggleChat = toggleChat;

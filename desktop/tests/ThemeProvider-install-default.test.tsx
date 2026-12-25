@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Pins final review F1 (blocker), the screen's half: a long-time user who never picked a theme stays on
-// Midnight (and the old Midnight/Dark cycle) after the update; only a new install opens on the YouCoded pair.
-// The host's recorded answer arrives through appearance:get as `defaultTheme`.
+// A long-time user who never picked a theme stays on Midnight after the update; only a new install opens on
+// the YouCoded pair (`defaultTheme` from appearance:get).
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';

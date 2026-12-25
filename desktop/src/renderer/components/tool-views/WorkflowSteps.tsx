@@ -1,13 +1,12 @@
-// WorkflowSteps.tsx — a Claude Code workflow's steps, each helper a row under its step (deck cc-workflows-messaging A-4,
-// W-2 design "Steps list", approved 2026-12-08). Drawn by the workflow's chat card, its approval card and the Workflow chip's
-// popup, so all three read the same. Data: hooks/useWorkflowRuns.ts.
+// A Claude Code workflow's steps, each helper a row under its step. Drawn by the workflow's chat card, its
+// approval card and the Workflow chip's popup, so all three read the same. Data: hooks/useWorkflowRuns.ts.
 import { openTerminalView } from '../../utils/open-terminal-view';
 import { memo, useState } from 'react';
 import { Button, ErrorState, Pill } from '../ui';
 import BrailleSpinner from '../BrailleSpinner';
 import { CheckIcon, FailIcon, StoppedIcon } from '../Icons';
-import { useElapsed } from './ToolBody';
-import { friendlyToolDisplay } from '../ToolCard';
+import { useElapsed } from '../../hooks/useElapsed';
+import { friendlyToolDisplay } from '../tool-card/tool-display';
 import type { ShownHelper, ShownStep, StepState } from '../../../shared/workflow-plan';
 import type { ToolCallState } from '../../../shared/types';
 import type { WorkflowStopResult } from '../../../shared/workflow-stop-driver';
@@ -98,7 +97,7 @@ export function WorkflowStop({ sessionId, name }: { sessionId: string | undefine
     setFailed(null);
     let r: WorkflowStopResult | { ok: false; reason: 'unreachable' };
     try {
-      r = await (window as any).claude.session.stopWorkflow(sessionId, name);
+      r = await window.claude.session.stopWorkflow(sessionId, name);
     } catch {
       r = { ok: false, reason: 'unreachable' };
     }
@@ -117,7 +116,7 @@ export function WorkflowStop({ sessionId, name }: { sessionId: string | undefine
       )}
       {phase === 'asking' ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="text-xs text-fg-dim mr-auto">Stop the workflow? Helpers still working end now; finished results are kept.</span>
+          <span className="text-xs text-fg-dim mr-auto">Stop the workflow? Specialists still working end now; finished results are kept.</span>
           <Button variant="ghost" size="sm" onClick={() => setPhase('idle')}>Keep it running</Button>
           <Button variant="danger" size="sm" onClick={() => { void stop(); }}>Stop it</Button>
         </div>

@@ -1,30 +1,16 @@
-// Workbench fixture data for the arcade's score channels (spec §6.1, §6.5, §6.6).
-//
-// These are the WIRE shapes, not display shapes: raw numbers, snake_case, and
-// an ApiResult envelope, exactly as `arcade:status` / `arcade:leaderboard`
-// answer in the real app. That is the whole point — the workbench must exercise
-// the same mapping code the shipped app runs (`components/game/arcade-api.ts`),
-// or it proves nothing about the screens it is used to review.
-//
-// Note what is NOT here any more: who is online. Presence is a socket fact and
-// arrives through the mocked `social.onPresenceEvent`, the same path the real
-// app uses. It used to be baked into a status fixture, which meant the picker's
-// "Jake is online" line was reviewed against something no server ever said.
-//
-// The scenarios exist because the states that are hard to get right are the
-// ones you never see by accident: a board with only you on it, a service that
-// is down, a player who has never played.
+// Fixture data for the arcade score channels, in the WIRE shapes (raw, snake_case, ApiResult envelope)
+// so the real mapping code (`components/game/arcade-api.ts`) runs. Who is online comes separately,
+// through the mocked `social.onPresenceEvent`. The scenarios cover states you rarely see by accident.
 
 import { JAKE_ID, JAKE_USERNAME } from './fake-party';
 
-/** The one thing the real channel returns per game: a raw best. */
 export interface GameScoreRowFixture {
   best: number;
   best_at: number;
   runs: number;
 }
 
-/** One ranked row, in the Worker's own vocabulary. */
+/** One ranked row, in the Worker's vocabulary. */
 export interface BoardEntryFixture {
   id: string;
   display_name: string;
@@ -38,11 +24,10 @@ export interface BoardEntryFixture {
 
 type Ok<T> = { ok: true; value: T };
 
-// Fixed timestamps, not Date.now(): a screenshot diff must not change because
-// the clock moved between two review runs.
+// Fixed, not Date.now(): screenshot diffs must not move with the clock.
 const T = 1_756_600_000;
 
-/** The second friend the leaderboards and the `?friends=many` list share. */
+/** The second friend. */
 export const MIRA_ID = 'mira';
 
 const DEFAULT_BESTS: Record<string, GameScoreRowFixture> = {
@@ -50,9 +35,7 @@ const DEFAULT_BESTS: Record<string, GameScoreRowFixture> = {
   'twenty-forty-eight': { best: 12_480, best_at: T, runs: 12 },
 };
 
-/** `empty` — a brand-new install. Nothing played. This is the state the picker
- *  MUST still read as inviting (§6.5): two of the four tiles are playable right
- *  now and the screen has to make that obvious. */
+/** `empty`: nothing played. The picker must still read as inviting. */
 const NO_BESTS: Record<string, GameScoreRowFixture> = {};
 
 const you = (score: number, rank: number): BoardEntryFixture => ({
@@ -72,15 +55,13 @@ const POPULATED: Record<string, BoardEntryFixture[]> = {
   ],
 };
 
-/** The state §6.5 calls the most common one early on: you, alone. It is a REAL
- *  ranked row (#1 of 1, which is true) rather than a "no data" panel — the
- *  screen has to read as an invitation, not a failure. */
+/** You alone: a real ranked row (#1 of 1), which must read as an invitation, not a failure. */
 const ALONE: Record<string, BoardEntryFixture[]> = {
   'flappy': [you(31, 1)],
   'twenty-forty-eight': [you(12_480, 1)],
 };
 
-/** One head-to-head record, in the Worker's own vocabulary — MY wins first. */
+/** One head-to-head record, MY wins first. */
 export interface HeadToHeadFixture {
   opponent_id: string;
   game: string;
@@ -90,18 +71,12 @@ export interface HeadToHeadFixture {
   last_played_at: number;
 }
 
-/** Records against the one friend the workbench has. Deliberately NOT symmetric
- *  and not round: a 4-2-1 chess record and a 1-0 Connect 4 one show the three
- *  columns doing different work, where 1-1 or 0-0 would hide a column that was
- *  rendering wrong. `empty` has none — nobody has finished a versus game yet,
- *  which is the state every new install is in. */
+/** Deliberately uneven records, so a column rendering wrong shows. `empty` has none. */
 const RECORDS: HeadToHeadFixture[] = [
   { opponent_id: JAKE_ID, game: 'chess', wins: 4, losses: 2, draws: 1, last_played_at: T },
   { opponent_id: JAKE_ID, game: 'connect-four', wins: 1, losses: 0, draws: 0, last_played_at: T - 86_400 },
-  // `?friends=many` (games-social redesign): Mira LEADS you and Sam is level, so
-  // a lobby shows a winning, a losing and an even record side by side. Listed
-  // after Jake's so the match-report echo (which reads the first record for a
-  // game) still bumps Jake's. Ada has none: a friend you have never played.
+  // `?friends=many`: Mira leads you and Sam is level. Listed after Jake's, which the match-report echo
+  // (first record per game) bumps. Ada is never played.
   { opponent_id: MIRA_ID, game: 'chess', wins: 1, losses: 3, draws: 0, last_played_at: T - 2 * 86_400 },
   { opponent_id: 'sam', game: 'chess', wins: 2, losses: 2, draws: 0, last_played_at: T - 5 * 86_400 },
   { opponent_id: MIRA_ID, game: 'connect-four', wins: 0, losses: 2, draws: 0, last_played_at: T - 3 * 86_400 },
@@ -109,10 +84,8 @@ const RECORDS: HeadToHeadFixture[] = [
 
 export type ArcadeScenario = 'default' | 'empty' | 'alone' | 'degraded';
 
-/** True when the scenario is the one where the versus service is down. The mock
- *  shim reads this to push a real `error` presence event, so the picker's
- *  "can't reach the game server" line comes from the SAME reducer path a real
- *  outage takes rather than from a hardcoded fixture string. */
+/** The mock shim pushes a real `error` presence event here, so the picker's message comes from the same
+ * reducer path as a real outage. */
 export function arcadeVersusIsDown(scenario: ArcadeScenario): boolean {
   return scenario === 'degraded';
 }
@@ -120,8 +93,7 @@ export function arcadeVersusIsDown(scenario: ArcadeScenario): boolean {
 export function arcadeStatusFor(
   scenario: ArcadeScenario,
 ): Ok<Record<string, GameScoreRowFixture>> {
-  // Solo bests are UNTOUCHED by the degraded scenario on purpose: §4.2 says an
-  // outage in the versus service must not take the solo games with it.
+  // Solo bests are untouched: an outage in versus must not take the solo games with it.
   return { ok: true, value: scenario === 'empty' ? NO_BESTS : DEFAULT_BESTS };
 }
 
@@ -133,10 +105,7 @@ export function arcadeBoardFor(
     scenario === 'empty' ? []
     : scenario === 'alone' ? (ALONE[gameId] ?? [])
     : (POPULATED[gameId] ?? []);
-  // Degraded does NOT clear the board — it labels it. A leaderboard that
-  // empties itself when the network blips teaches the player their scores were
-  // lost, which is both alarming and untrue. Four minutes back so the note
-  // renders its plural form.
+  // Degraded labels the board, never empties it. Four minutes old so the note is plural.
   const cachedAt = scenario === 'degraded' ? Date.now() - 4 * 60_000 : null;
   return {
     ok: true,

@@ -1,0 +1,139 @@
+/* Cards that ask the person something, and the opened list of steps. Corners nest: a card's corner is its contents'
+   corner plus the gap between them. */
+.ask-bubble.assistant-bubble {
+  width: 470px;
+  max-width: 94%;
+  padding: 10px !important;
+  border-radius: calc(var(--radius-control) + 10px);
+  border-bottom-left-radius: 6px;
+}
+.ask-bubble.assistant-bubble[data-size="wide"] { width: 540px; }
+/* The tint lies over the bubble rather than replacing its fill, which carries the theme's glass. */
+.ask-danger {
+  margin: -10px;
+  padding: 9px;
+  border: 1px solid color-mix(in srgb, var(--destructive, #d04455) 40%, transparent);
+  border-radius: calc(var(--radius-control) + 10px);
+  border-bottom-left-radius: 6px;
+  background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent);
+}
+/* Inside a helper's own card: no bubble padding to take back, and no speech-bubble corner. */
+.nested-ask .ask-danger { margin: 0; border-radius: calc(var(--radius-control) + 10px); }
+/* The same warning inside a card that is already open. */
+.ask-danger-inline { padding: 8px 10px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
+.ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }
+.ask-panel { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); font-size: 13px; line-height: 1.45; }
+.ask-panel .tapered-rule, .step-box .tapered-rule, .step-held .tapered-rule { margin: 0 10px; flex-shrink: 0; }
+
+/* A long command in plain words. */
+.ask-steps { font-size: 12px; }
+.ask-step { display: flex; gap: 10px; padding: 3px 12px; }
+.ask-step[data-risky] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
+.ask-steps-command { padding: 3px 40px 3px calc(1.25rem + 22px); font-size: 11.5px; line-height: 1.7; }
+@media (pointer: coarse) { button.ask-step { min-height: 40px; align-items: center; } }
+
+/* A changed line in a request: the tint alone, edge to edge. */
+.ask-diff-del { background: color-mix(in srgb, #d04455 18%, transparent); }
+.ask-diff-add { background: color-mix(in srgb, #2aa561 18%, transparent); }
+.ask-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+/* No and Yes wrap together, so they keep their places when a long third button takes a line of its own. */
+.ask-foot-pair { display: flex; flex: 2 1 auto; gap: 8px; }
+.ask-foot:has(> .ask-foot-pair > :only-child) > * { flex: 1 1 0; min-width: max-content; }
+.ask-btn {
+  --hue: #2aa561;
+  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px;
+  min-width: 64px; min-height: 32px; padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--hue) 70%, transparent);
+  border-radius: var(--radius-control);
+  /* A tint over the canvas, not a fill: a solid green disappears on some themes. */
+  background: color-mix(in srgb, var(--hue) 32%, var(--canvas));
+  color: var(--fg); font-size: 13px; font-weight: 500; white-space: nowrap;
+  transition: background-color var(--dur-hover);
+}
+.ask-btn[data-tone="no"] { --hue: #d04455; }
+.ask-btn[data-tone="always"] { --hue: #4285e8; }
+.ask-btn[data-tone="quiet"] { background: transparent; border-color: var(--edge-strong, var(--edge)); color: var(--fg-2); }
+@media (hover: hover) {
+  .ask-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hue) 44%, var(--canvas)); }
+  .ask-btn[data-tone="quiet"]:hover:not(:disabled) { background: var(--inset); }
+}
+.ask-btn:active:not(:disabled) { background: color-mix(in srgb, var(--hue) 52%, var(--canvas)); }
+.ask-btn[data-tone="quiet"]:active:not(:disabled) { background: var(--inset); }
+.ask-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ask-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; }
+/* Where Enter would land; a finger has no Enter. */
+@media (hover: hover) { .ask-btn[data-current] { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; } }
+.ask-btn-inline { flex: 0 0 auto; }
+@media (pointer: coarse) { .ask-btn { min-height: 40px; } }
+
+/* The opened list of steps: about ten rows, then it scrolls. */
+.step-list { max-height: 330px; }
+/* An opened step is never taller than the part of the list its fades leave clear, so its edges always show: what is
+   inside scrolls instead. */
+.step-list:has(> .step-box > [aria-expanded="true"]) { max-height: 420px; }
+:is(.step-box, .step-held) .step-body { max-height: 340px; }
+/* What a lone step opens into: the same box a step in the list has, under a row that already names it. */
+.step-held { margin: 0 6px 6px; }
+.step-held.step-held > .tapered-rule, .ask-panel > .tapered-rule:first-child { display: none; }
+.step-held-flush { margin: 6px 0; }
+.step-box, .step-held { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); overflow: hidden; }
+.step-head { display: flex; width: 100%; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; text-align: left; }
+@media (pointer: coarse) { .step-head { min-height: 40px; } }
+.step-gutter { width: 1.25rem; flex-shrink: 0; text-align: right; }
+/* The box's own padding is taken back, so a red line reaches both edges. */
+/* The command stays in view above its output: each scrolls inside its own share of the box. */
+.step-command { position: relative; max-height: 120px; }
+.step-output { position: relative; max-height: 180px; margin: 0 -10px; }
+.step-output-line { padding: 0 10px 0 calc(1.25rem + 20px); }
+.step-output-line[data-error] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
+.shell-text.hljs { padding: 0; background: none; color: inherit; font: inherit; white-space: inherit; }
+/* A command elsewhere sits in a box; an opened step is already one. */
+.step-code { padding: 8px 10px; border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; }
+.command-rule { display: none; }
+:is(.step-box, .step-held) .command-rule { display: block; }
+:is(.step-box, .step-held) .step-code { padding: 0; background: none; border-radius: 0; overflow: visible; }
+.step-code { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.7; }
+.ask-lead { display: flex; flex: 1 1 auto; }
+.ask-lead > div { flex: 1 1 auto; }
+.ask-menu { width: 290px; max-width: 80vw; }
+/* An entry is a filled box, like the box above it. Doubled class: the field primitive sets its own fill and edge. */
+.ask-note { flex: 3 1 180px; min-width: 0; }
+.ask-note.ask-note:is(input, textarea) { min-height: 32px; border-color: transparent; border-radius: var(--radius-control); background: var(--canvas); }
+.ask-foot-snug { flex: 0 0 auto; }
+/* Two buttons that do not share a line stack at full width. */
+@media (max-width: 639px) { .ask-foot-snug { flex: 1 1 auto; } }
+.ask-plan { max-height: 300px; }
+/* Back, own words, count and Next stay on one line at every width. */
+.ask-form-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+.ask-form-foot .ask-note { flex: 1 1 0; }
+.ask-option {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 6px 10px; text-align: left;
+  border-radius: calc(var(--radius-control) - 4px); font-size: 13px; line-height: 20px;
+}
+.ask-option-middle { align-items: center; }
+@media (hover: hover) { .ask-option:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 7%, transparent); } }
+.ask-option[data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: -2px; }
+.ask-option:disabled { opacity: 0.5; }
+.ask-dot { display: inline-flex; width: 16px; height: 16px; flex-shrink: 0; border: 2px solid var(--edge-strong, var(--edge)); border-radius: 50%; }
+.ask-dot[data-on] { border-color: var(--accent); background: radial-gradient(var(--accent) 0 3px, transparent 3.6px); }
+@media (pointer: coarse) { .ask-option { padding-block: 10px; } }
+/* Claude Code's own option words can be a sentence. */
+.ask-btn-wrap { white-space: normal; padding-block: 6px; }
+.ask-tile { flex: 1 1 0; min-width: 0; padding: 4px; text-align: left; border: 2px solid transparent; border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); }
+.ask-tile-words { display: flex; flex-direction: column; padding: 8px 12px; }
+@media (hover: hover) { .ask-tile:hover:not(:disabled) { background: var(--canvas); } }
+.ask-tile[data-on] { border-color: var(--accent); }
+.ask-tile:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); }
+@media (hover: hover) { .ask-tile[data-current] { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); } }
+.ask-tile:disabled { opacity: 0.5; }
+.ask-option[data-confirming] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
+/* Claude Code's own colours, not the app's: the sample shows what each choice looks like. */
+.ask-sample { display: block; padding: 8px 10px; border-radius: calc(var(--radius-control) - 4px); background: #fff; color: #2a2433; font-family: var(--font-mono); font-size: 11px; line-height: 1.65; }
+.ask-sample > span { display: block; }
+.ask-sample [data-line="del"] { color: #a3293a; }
+.ask-sample [data-line="add"] { color: #1d6b3c; }
+.ask-sample[data-dark] { background: #1c1a22; color: #e8e4f0; }
+.ask-sample[data-dark] [data-line="del"] { color: #ff9aa5; }
+.ask-sample[data-dark] [data-line="add"] { color: #86dba4; }
+.ask-plan > * > :first-child, .ask-plan > :first-child { margin-top: 0; }

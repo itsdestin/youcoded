@@ -1,22 +1,7 @@
-// Voice asset acquisition (src/main/voice/voice-assets.ts).
-//
-// What this file is defending, in plain words:
-//   1. A folder that was only half-unpacked is NEVER reported as ready.
-//   2. A download whose fingerprint is wrong says exactly what it expected and
-//      exactly what it got — in BOTH fingerprint shapes, because npm publishes
-//      SHA-512/base64 and the model release publishes SHA-256/hex.
-//   3. If an archive stops containing the file voice-pin.ts says it contains,
-//      the install fails loudly instead of leaving a directory that cannot load.
-//   4. The progress the card renders reaches "unpacking" BEFORE "ready".
-//
-//   5. Nothing in the install runs another program — no `tar`, no `bzip2`. The
-//      npm tarballs are un-gzipped and un-tarred in process, and the model's
-//      four files arrive as they are. That is what makes the install behave the
-//      same on the two platforms this machine cannot test.
-//
-// Nothing here downloads anything: fetch is stubbed with real (tiny) archives
-// built on the fly. The .tgz fixtures ARE real gzipped tars, so the unpacker is
-// exercised for real rather than mocked away.
+// Voice asset downloads (src/main/voice/voice-assets.ts): a half-unpacked folder is never
+// ready; a fingerprint mismatch names expected and actual (SHA-512/base64 from npm,
+// SHA-256/hex from the model release); a missing pinned file fails loudly; "unpacking" comes
+// before "ready"; no other program runs. Fetch is stubbed with real tiny .tgz archives.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -27,10 +12,8 @@ import { parse as parseYaml } from 'yaml';
 import { voiceVocabularyAssetPath, verifyVoiceVocabularyAsset } from '../src/main/voice/voice-recognizer-vocabulary';
 import { execFileSync } from 'child_process';
 
-// The fixture pins, built fresh for each test. `vi.hoisted` because the mock
-// factory below is hoisted above every import, but the archives (and therefore
-// their real digests) cannot exist until beforeEach has run — so the mock reads
-// them through getters instead of capturing values.
+// vi.hoisted with getters: the mock is hoisted above the imports, but the archives and their
+// digests exist only after beforeEach.
 const fixtures = vi.hoisted(() => ({
   runtime: null as any,
   wrappers: null as any,
@@ -54,10 +37,10 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
   };
 });
 
-import { VoiceAssets } from '../src/main/voice/voice-assets';
-import type { VoiceAssetProgress, VoiceFetch } from '../src/main/voice/voice-assets';
+import { VoiceAssets, sharedVoiceAssets } from '../src/main/voice/voice-assets';
+import type { VoiceAssetProgress, VoiceFetch, VoiceFileSet } from '../src/main/voice/voice-assets';
 import { MODEL_DIR_NAME, SHERPA_VERSION, voiceRoot } from '../src/main/voice/voice-pin';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 describe('bundled contextual tokenizer resource', () => {
   it('packages the pinned original vocabulary and attribution at the path the host passes to the worker', async () => {
@@ -81,13 +64,8 @@ describe('bundled contextual tokenizer resource', () => {
   });
 });
 
-/** A one-file .tgz whose entry is named EXACTLY `name`, traversal and all.
- *
- *  This used to be `tar --transform`, which is GNU-only: macOS ships BSD tar and
- *  Windows ships bsdtar, and both answer "Option --transform is not supported",
- *  so two thirds of the release matrix went red the day this test landed. Writing
- *  the 512-byte header here needs no tar at all, and says out loud what the test
- *  is actually about — an archive entry whose name escapes the folder. */
+/** A one-file .tgz whose entry is named exactly `name`, traversal included. The header is
+ *  written by hand: `tar --transform` is GNU-only. */
 function tarballWithEntry(name: string, content: string): Buffer {
   const body = Buffer.from(content, 'utf8');
   const header = Buffer.alloc(512);
@@ -249,10 +227,7 @@ describe('VoiceAssets — installing', () => {
     expect(assets.installed()).not.toBeNull();
   });
 
-  // WHY: each unpack DELETES its scratch directory on the way in, and every exit
-  // deletes both scratch dirs. Two installs racing therefore used to delete each
-  // other's work mid-unpack and BOTH fail, leaving the user with no download and a
-  // message naming `tar` and a temp path. Found reviewing T2, 2026-09-05.
+  // Racing installs would delete each other's scratch folders, so the second must join.
   it('a second Download while one is running joins it instead of racing it', async () => {
     const assets = new VoiceAssets(userData, fetchServing);
     const [a, b] = await Promise.all([assets.install(() => {}), assets.install(() => {})]);
@@ -263,9 +238,7 @@ describe('VoiceAssets — installing', () => {
     expect(assets.installed()).not.toBeNull();
   });
 
-  // WHY: a crash or a quit between an archive's last byte and its fingerprint check
-  // used to cost the whole download again — the resume request 416s, the file is
-  // deleted, and it starts from zero. On the real model that is 639 MB.
+  // A complete part-file is reused; a resume request on it would 416 and restart from zero.
   it('reuses a part-file that is already complete instead of fetching it again', async () => {
     const assets = new VoiceAssets(userData, fetchServing);
     await assets.install(() => {});               // one clean install to get the bytes
@@ -318,6 +291,30 @@ describe('VoiceAssets — installing', () => {
   });
 });
 
+describe('VoiceAssets — cancelling a download', () => {
+  it('rejects at once, asks for nothing more, and a later download finishes', async () => {
+    const stop = new AbortController();
+    const asked: string[] = [];
+    let hang = true;
+    // The first model file never answers: the state a Cancel is pressed in.
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!hang || !url.startsWith('https://models.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    const assets = new VoiceAssets(userData, fetchImpl);
+    const running = assets.install(() => {}, stop.signal);
+    await vi.waitFor(() => expect(asked.some((u) => u.startsWith('https://models.test/'))).toBe(true));
+    const before = asked.length;
+    stop.abort();
+    await expect(running).rejects.toThrow(/abort/i);
+    expect(asked.length).toBe(before);
+    hang = false;
+    await assets.install(() => {});
+    expect(assets.installed()).not.toBeNull();
+  });
+});
+
 describe('VoiceAssets — a half-unpacked folder is never ready', () => {
   it('answers null while an unpack is still in its .unpacking scratch folder', () => {
     // Exactly the on-disk state a crash mid-unpack leaves: every file present,
@@ -351,6 +348,23 @@ describe('VoiceAssets — a half-unpacked folder is never ready', () => {
     );
     expect(marker.sherpaVersion).toBe(SHERPA_VERSION);
     expect(marker.requiredRelPaths).toContain(`${MODEL_DIR_NAME}/tokens.txt`);
+  });
+});
+
+describe('VoiceAssets — after the engine fails to load, damaged files bring the download back', () => {
+  it.each([['cut short', 'tok'], ['emptied', '']])('a file %s is no longer counted as installed', async (_how, left) => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    const installed = await assets.install(() => {});
+    fs.writeFileSync(path.join(installed.modelDir, 'tokens.txt'), left);
+    expect(assets.installed()).not.toBeNull(); // every file is still there
+    expect(await assets.removeIfDamaged()).toBe(true);
+    expect(assets.installed()).toBeNull();
+  });
+  it('whole files are left alone, whatever made the load fail', async () => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    await assets.install(() => {});
+    expect(await assets.removeIfDamaged()).toBe(false);
+    expect(assets.installed()).not.toBeNull();
   });
 });
 
@@ -396,7 +410,7 @@ describe('VoiceAssets — a stale pinned layout is caught', () => {
     fixtures.runtime.requiredRelPaths = ['package/sherpa-onnx-renamed.node'];
     const assets = new VoiceAssets(userData, fetchServing);
     await expect(assets.install(() => {})).rejects.toThrow(
-      /did not contain package\/sherpa-onnx-renamed\.node — the pinned layout in voice-pin\.ts is stale/,
+      /did not contain package\/sherpa-onnx-renamed\.node — this version of YouCoded expects a file that is not there/,
     );
     // And nothing half-installed survives the failure.
     expect(assets.installed()).toBeNull();
@@ -408,7 +422,7 @@ describe('VoiceAssets — a stale pinned layout is caught', () => {
     fixtures.model.requiredRelPaths = [`${MODEL_DIR_NAME}/encoder.fp16.onnx`];
     const assets = new VoiceAssets(userData, fetchServing);
     await expect(assets.install(() => {})).rejects.toThrow(
-      /did not contain .*encoder\.fp16\.onnx — the pinned layout in voice-pin\.ts is stale/,
+      /did not contain .*encoder\.fp16\.onnx — this version of YouCoded expects a file that is not there/,
     );
     expect(fs.existsSync(path.join(userData, 'voice', 'model'))).toBe(false);
   });
@@ -429,17 +443,9 @@ function escapeRe(s: string): string {
 }
 
 describe('the install runs no other program', () => {
-  // Destin, 2026-09-05: "we do need to fix the install flow, so users don't have
-  // to enter terminal commands or download things externally. Should be
-  // seamless." This is that promise, as something a machine checks.
-  //
-  // WHY the "no other program" half is not a case here: the failure it guards
-  // against is a future edit reaching for `tar` or `bzip2` again, which breaks
-  // only on a stranger's computer that lacks the program — no test on this
-  // machine can see it. It is held by oxlint `no-restricted-imports` (scoped to
-  // voice-assets.ts in .oxlintrc.json) and the workspace ast-grep rule
-  // voice-assets-runs-no-other-program (Plan B, 2026-09-16). This case is the
-  // behaviour half: the unpacking really happens in process.
+  // Installing needs no terminal or external program. The "runs no other program" half is held
+  // by oxlint no-restricted-imports and the ast-grep rule voice-assets-runs-no-other-program;
+  // this is the behaviour half.
 
   it('unpacks the npm tarball itself, correctly', async () => {
     // The real proof that dropping `tar` did not drop the unpacking: install
@@ -477,14 +483,130 @@ describe('the install runs no other program', () => {
 
 describe('VoiceAssets when the disk fills up', () => {
   // WHY: half a gigabyte makes disk-full a real path. A write error raised outside
-  // a write callback must fail the install with the system's own words (printed
-  // verbatim next to Retry), never crash the app, and never report ready.
-  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install with the system message and is not ready', async (mode) => {
+  // a write callback must fail the install saying there is no room (printed next
+  // to Retry), never crash the app, and never report ready.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install saying there is no room and is not ready', async (mode) => {
     const rig = diskFullRig(mode);
-    const assets = new VoiceAssets(userData, async () => rig.response(), rig.openWrite);
+    const assets = new VoiceAssets(userData, async () => rig.response(), undefined, rig.openWrite);
     const events: VoiceAssetProgress[] = [];
-    await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
-    expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });
+    await expect(assets.install((p) => events.push(p))).rejects.toThrow(/not enough free space/);
+    expect(events[events.length - 1]).toEqual({ phase: 'error', message: expect.stringContaining('not enough free space') });
     expect(assets.installed()).toBeNull();
+  });
+});
+
+describe('VoiceAssets — a hiccup in the download', () => {
+  /** Fails the first `times` requests the way `how` says, then serves normally. */
+  const flaky = (times: number, how: (url: string) => Promise<Response>) => {
+    const calls: string[] = [];
+    const fetch: VoiceFetch = async (url, init) => { calls.push(url); return calls.length <= times ? how(url) : fetchServing(url, init); };
+    return { fetch, calls };
+  };
+  const quick = (fetch: VoiceFetch) => new VoiceAssets(userData, fetch, undefined, undefined, undefined, [1, 1, 1]);
+
+  it('tries again by itself after a dropped connection or a server error', async () => {
+    const drop = flaky(2, async () => { throw new Error('net::ERR_NETWORK_CHANGED'); });
+    await quick(drop.fetch).install(() => {});
+    const busy = flaky(1, async () => new Response(null, { status: 503 }));
+    fs.rmSync(userData, { recursive: true, force: true });
+    await quick(busy.fetch).install(() => {});
+    expect(quick(busy.fetch).installed()).not.toBeNull();
+  });
+
+  it('carries on from where a short answer ended instead of throwing the part away', async () => {
+    const ranges: string[] = [];
+    let cut = false;
+    const fetch: VoiceFetch = async (url, init) => {
+      if (init?.headers?.Range) ranges.push(init.headers.Range);
+      if (cut) return fetchServing(url, init);
+      cut = true;
+      const whole = fs.readFileSync(served.get(url)!);
+      return new Response(new Blob([whole.subarray(0, 10)]).stream(), { status: 200, headers: { 'content-length': String(whole.length) } });
+    };
+    await quick(fetch).install(() => {});
+    expect(ranges[0]).toBe('bytes=10-');
+    expect(quick(fetch).installed()).not.toBeNull();
+  });
+
+  it('gives up after a few tries with the real reason, and does not retry a file that is not there', async () => {
+    const down = flaky(99, async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); });
+    await expect(quick(down.fetch).install(() => {})).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
+    expect(down.calls).toHaveLength(4);
+    const gone = flaky(99, async () => new Response(null, { status: 404 }));
+    await expect(quick(gone.fetch).install(() => {})).rejects.toThrow(/HTTP 404/);
+    expect(gone.calls).toHaveLength(1);
+  });
+});
+
+// Voice typing and Read aloud share the speech runtime folder, its archive and its scratch folder.
+describe('VoiceAssets — voice typing and Read aloud downloading at once', () => {
+  const set = (id: string): VoiceFileSet => {
+    const file = makeModelFile(tmp, id, id);
+    served.set(`https://m.test/${id}`, file);
+    return { id, label: id, rootDir: path.join(voiceRoot(userData), id), innerDir: id,
+      files: [{ rel: 'voice.onnx', url: `https://m.test/${id}`, digest: { algo: 'sha256', encoding: 'hex', digest: digestOf(file, 'sha256', 'hex') }, bytes: id.length }] };
+  };
+
+  it('one installer serves both, so they take turns and the runtime is fetched once', async () => {
+    const calls: string[] = [];
+    const assets = sharedVoiceAssets(userData, (url, init) => { calls.push(url); return fetchServing(url, init); });
+    expect(sharedVoiceAssets(userData)).toBe(assets);
+    const a = set('en'), b = set('es');
+    // Queued behind each other in one breath: none may wait on one that is waiting on it.
+    await Promise.all([assets.installFileSet(a, () => {}), assets.installFileSet(b, () => {}), assets.install(() => {})]);
+    expect(assets.installed()).not.toBeNull();
+    expect(assets.fileSetInstalled(a) && assets.fileSetInstalled(b)).toBe(true);
+    expect(calls.filter((u) => u === fixtures.runtime.url)).toHaveLength(1);
+  });
+
+  // Two voices need the same pronunciation data: cancelling one must not fail the other, and the second Cancel must answer.
+  const hanging = () => {
+    const asked: string[] = [];
+    const state = { hang: true };
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!state.hang || !url.startsWith('https://m.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    return { asked, state, assets: new VoiceAssets(userData, fetchImpl) };
+  };
+
+  it('cancelling the download that started a shared set does not fail the one that joined it', async () => {
+    const { asked, state, assets } = hanging();
+    const data = set('data');
+    const stop = new AbortController();
+    const first = assets.installFileSet(data, () => {}, stop.signal);
+    const second = assets.installFileSet(data, () => {}, new AbortController().signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    state.hang = false;
+    stop.abort();
+    await expect(first).rejects.toThrow(/abort/i);
+    await second;
+    expect(assets.fileSetInstalled(data)).toBe(true);
+  });
+
+  it('a Cancel on the joined download answers at once and leaves the first running', async () => {
+    const { asked, assets } = hanging();
+    const data = set('data');
+    const keep = new AbortController();
+    const first = assets.installFileSet(data, () => {}, keep.signal);
+    const stop = new AbortController();
+    const second = assets.installFileSet(data, () => {}, stop.signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    stop.abort();
+    await expect(second).rejects.toThrow(/abort/i);
+    expect(keep.signal.aborted).toBe(false);
+    keep.abort();
+    await expect(first).rejects.toThrow(/abort/i);
+  });
+});
+
+describe('VoiceAssets — voice typing on a disk already too full', () => {
+  it('says so before downloading anything', async () => {
+    const calls: string[] = [];
+    const assets = new VoiceAssets(userData, (url, init) => { calls.push(url); return fetchServing(url, init); });
+    (assets as any).freeBytes = async () => 10;
+    await expect(assets.install(() => {})).rejects.toThrow(/not enough free space/i);
+    expect(calls).toEqual([]);
   });
 });

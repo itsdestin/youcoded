@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// "Conversation cleared" is drawn EXACTLY ONCE on every screen, for BOTH runtimes, live and after a reload (sync-fix6, Destin 2026-10-04).
-//
-// Before: a Claude Code clear came from the computer's record (`session:live`) and a native clear from the `context-clear` transcript event,
-// two sources by runtime. Now the record says it for both and the event only resets the turn, so a double draw would need two sources to
-// reappear. The host half here is REAL (record, publish, the live-facts reader); each screen is a real reducer fed through the same
-// translators the windows use; a reload goes through the real `session:open` answer with the page the disk would hold.
+// "Conversation cleared" is drawn EXACTLY ONCE on every screen, both runtimes, live and after reload. Only the
+// computer's record draws it; the `context-clear` event just resets the turn. The host half is REAL (record,
+// publish, live-facts reader) and a reload goes through the real `session:open` answer.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { createPublish } from '../src/main/publish';

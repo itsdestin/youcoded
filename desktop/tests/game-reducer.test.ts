@@ -2,9 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { gameReducer } from '../src/renderer/state/game-reducer';
 import { createInitialGameState, GameState, OnlineUser } from '../src/renderer/state/game-types';
 
-// Accounts Phase 2 (Task 7): presence identity is the ACCOUNT now — keyed by id,
-// display name is the visible tag. These pin the account-keyed presence/challenge
-// reducer behavior and that the retired slow-connect action type is gone.
+// Presence identity is the ACCOUNT: keyed by id, display name is the visible tag.
 
 function withUsers(users: OnlineUser[]): GameState {
   return { ...createInitialGameState(), onlineUsers: users };
@@ -26,7 +24,7 @@ describe('gameReducer — presence (account-keyed)', () => {
     // The platform layer's renderer-reload replay re-emits a synthetic
     // 'connected' to ALL windows when any one of them reconnects — a second
     // window mid-game must not be yanked back to the lobby.
-    for (const screen of ['waiting', 'joining', 'playing', 'game-over'] as const) {
+    for (const screen of ['waiting', 'joining', 'playing'] as const) {
       const next = gameReducer({ ...createInitialGameState(), screen }, { type: 'PARTY_CONNECTED', username: 'Alice' });
       expect(next.screen).toBe(screen);
       expect(next.connected).toBe(true);
@@ -92,7 +90,23 @@ describe('gameReducer — challenges (account identity)', () => {
     const state: GameState = { ...withUsers([bob]), screen: 'waiting' };
     const next = gameReducer(state, { type: 'CHALLENGE_FAILED', target: 'github:2' });
     expect(next.screen).toBe('lobby');
-    expect(next.partyError).toBe('Bob is no longer online.');
+    expect(next.lobbyNotice).toBe("Your challenge to Bob didn't go through.");
+    // Not a server failure: the full-pane error and "Can't reach the game server" stay away.
+    expect(next.partyError).toBeNull();
+  });
+
+  it('ROOM_FULL is a lobby notice, not a server failure', () => {
+    const next = gameReducer({ ...createInitialGameState(), screen: 'joining' }, { type: 'ROOM_FULL' });
+    expect(next.screen).toBe('lobby');
+    expect(next.lobbyNotice).toBe('That game is already full.');
+    expect(next.partyError).toBeNull();
+  });
+
+  it('a lobby notice goes when dismissed or when the next game is started', () => {
+    const noted = gameReducer({ ...createInitialGameState(), screen: 'joining' }, { type: 'ROOM_FULL' });
+    expect(gameReducer(noted, { type: 'CLEAR_CHALLENGE' }).lobbyNotice).toBeNull();
+    expect(gameReducer(noted, { type: 'ROOM_CREATED', code: 'AB', seat: 'red' as never, opponentId: 'github:2' }).lobbyNotice).toBeNull();
+    expect(gameReducer(noted, { type: 'JOINING_GAME', code: 'AB' }).lobbyNotice).toBeNull();
   });
 
   it('CLEAR_CHALLENGE clears all challenge fields', () => {
@@ -133,11 +147,9 @@ describe('gameReducer — retired action types', () => {
   });
 });
 
-// ── The state split (spec §3.1) ────────────────────────────────────────────
-// The shell used to hold `board`, `myColor: 'red'|'yellow'`, `turn`, `winner`
-// and `winLine` — Connect 4's own vocabulary, in the state chess and 2048 also
-// had to read. It now holds only a SEAT, whose turn it is, and an outcome; the
-// game's own state rides in `play`, opaque to everything outside that game.
+// ── The state split ──
+// The shell holds only a seat, whose turn it is and an outcome; each game's state rides in `play`, opaque to
+// everything outside it.
 describe('gameReducer — the state split', () => {
   it('GAME_START takes the game\'s own state whole and does not inspect it', () => {
     const weird = { anything: 'at all', nested: [1, 2, 3] };
@@ -209,16 +221,9 @@ describe('gameReducer — the state split', () => {
   });
 });
 
-// ── MATCH_RECORDED: a record only ever belongs to the match on screen ────────
-//
-// The bug these pin: the presence socket fans every frame to EVERY window and
-// every connected remote browser, and the Worker holds an unpaired report for
-// up to two minutes before settling. So a record for a different opponent, or
-// for the match before this one, genuinely arrives while another game is
-// showing — and the overlay printed it next to whoever was on screen. Your
-// Connect 4 record against Mira, captioned "You lead 5-1", under a chess win
-// over Jake. Wrong about ANOTHER PERSON is the failure this feature must not
-// have, so anything that does not match is dropped rather than guessed at.
+// ── MATCH_RECORDED: a record only belongs to the match on screen ──
+// The presence socket fans frames to every window and remote browser, and a report can settle minutes later,
+// so a record that does not match the shown match is dropped: a wrong claim about another person is worse.
 describe('gameReducer — MATCH_RECORDED', () => {
   // Mid-match: chess against Jake, second game in room AAAA.
   const playing: GameState = {
@@ -295,7 +300,7 @@ describe('gameReducer — CHAT_MESSAGE cap', () => {
   });
 });
 
-// Final review F4: why incognito is not connected is kept until a connection succeeds.
+// Why incognito is not connected is kept until a connection succeeds.
 describe('PRESENCE_HIDDEN_BLOCKED', () => {
   it('records the reason silently and a successful connect clears it', () => {
     const blocked = gameReducer({ ...createInitialGameState(), connected: true }, { type: 'PRESENCE_HIDDEN_BLOCKED', why: 'unreachable' });
@@ -323,5 +328,39 @@ describe('rematch flags', () => {
     const asked = gameReducer(createInitialGameState(), { type: 'OPPONENT_REMATCH_REQUESTED' });
     const next = gameReducer(asked, { type: 'GAME_START', seat: 0, opponent: 'Bob', play: {} as never, turnSeat: 0 });
     expect(next.opponentWantsRematch).toBe(false);
+  });
+});
+
+describe('gameReducer — server ended the room', () => {
+  it('records the reason on a room screen and keeps the screen, so Back can clean up', () => {
+    for (const screen of ['waiting', 'joining', 'playing'] as const) {
+      const next = gameReducer({ ...createInitialGameState(), screen }, { type: 'ROOM_ENDED', message: 'why' });
+      expect(next.roomEnded).toBe('why');
+      expect(next.screen).toBe(screen);
+    }
+  });
+
+  it('leaves the win/lose screen alone when the finished room is later closed for idling', () => {
+    const next = gameReducer({ ...createInitialGameState(), screen: 'game-over' }, { type: 'ROOM_ENDED', message: 'why' });
+    expect(next.roomEnded).toBeNull();
+    expect(next.screen).toBe('game-over');
+  });
+
+  it('ignores a late close once the player is back in the lobby, and leaving clears it', () => {
+    expect(gameReducer({ ...createInitialGameState(), screen: 'lobby' }, { type: 'ROOM_ENDED', message: 'why' }).roomEnded).toBeNull();
+    const ended = gameReducer({ ...createInitialGameState(), screen: 'playing' }, { type: 'ROOM_ENDED', message: 'why' });
+    expect(gameReducer(ended, { type: 'RETURN_TO_LOBBY' }).roomEnded).toBeNull();
+  });
+});
+
+describe('a pending challenge outlives the trip back to the lobby', () => {
+  it('RETURN_TO_LOBBY keeps which game it is for and its room code', () => {
+    const s = gameReducer(createInitialGameState(), {
+      type: 'CHALLENGE_RECEIVED', from: { id: 'jake', name: 'Jake', handle: 'jake' }, gameType: 'chess', code: 'ABC',
+    });
+    const back = gameReducer(s, { type: 'RETURN_TO_LOBBY' });
+    expect(back.challengeFrom?.id).toBe('jake');
+    expect(back.challengeCode).toBe('ABC');
+    expect(back.challengeGame).toBe('chess');
   });
 });

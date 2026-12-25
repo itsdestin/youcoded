@@ -1,13 +1,8 @@
-// Pins T3 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §1.5 "Watching"/"Broadcast scope", §1.6): the chokidar
-// relay behind docComments:watch/:unwatch —
-// - a change under a project's .youcoded/comments/ directory is reported as
-//   the SOURCE file's relative path, debounced (rule 4: coalesce, don't fan
-//   out one push per fs event)
-// - the MCP pending-mutation queue's .pending/ subdirectory never fires a
-//   change (review 2, F20)
-// - refcounting: the watcher survives one unsubscribe and closes after the last
-// - the fallback (no project root) target watches a single file directly
+// The chokidar relay behind docComments:watch/unwatch (design §1.5, §1.6):
+// - a change under .youcoded/comments/ is reported as the SOURCE file's relative path, debounced
+// - the pending-mutation queue's .pending/ never fires
+// - refcounting: closes after the last unsubscribe
+// - the no-project-root target watches one file directly
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -80,9 +75,7 @@ describe('doc-comments watcher', () => {
     unwatchComments(target, 1);
   });
 
-  // F3 (T5 implementation review): the renderer keys its own store by
-  // (projectRoot, path) so two projects sharing a relative path never merge —
-  // that only works if the push actually CARRIES the project root.
+  // The renderer keys its store by (projectRoot, path), so the push must carry the root.
   it('carries the target\'s own project root on the push (F3, T5 review)', async () => {
     const target: CommentsWatchTarget = { kind: 'project', commentsDir, projectRoot: root };
     await watchComments(target, 1);
@@ -96,10 +89,8 @@ describe('doc-comments watcher', () => {
   it('coalesces a burst of writes to the SAME file into one push', async () => {
     const target: CommentsWatchTarget = { kind: 'project', commentsDir, projectRoot: root };
     await watchComments(target, 1);
-    // WHY a separate probe file: untilLive may rewrite its file several times
-    // before one lands, and a LATER rewrite's own debounced push can arrive
-    // after `changes = []` — probing burst.md itself counted that leftover as
-    // a second burst push (seen on Linux CI: "expected 2 to be 1").
+    // WHY a separate probe file: untilLive may rewrite it several times, and a late debounced push would
+    // count as a second burst push.
     await untilLive(commentsDir, 'burst-probe.md.json');
     changes = [];
     const file = path.join(commentsDir, 'burst.md.json');
@@ -180,21 +171,11 @@ describe('doc-comments watcher', () => {
     unwatchComments(target, 1);
   });
 
-  // T3 follow-up (design §1.5's new bullet, "A second, narrower watcher for a
-  // .docx/.xlsx target's OWN file" — round 2 F1, corrected round 3 F1):
-  // `resolveWatchTarget` produces a THIRD variant, `{kind:'document', ...}`,
-  // for a native-format target — this watches the file's own bytes directly,
-  // since there is no sidecar for it at all (§1.1). Every source that can
-  // change those bytes (this app's own direct write, the pending-mutation
-  // queue's applied write, and a raw external overwrite standing in for a
-  // colleague's save in real Word/Excel) must settle into exactly ONE push,
-  // and two simultaneous subscribers on the SAME document must refcount
-  // exactly like the project/fallback cases above.
+  // A native-format target watches the file's own bytes (no sidecar). Every writer of those bytes (direct
+  // write, queue applier, external save) must settle into ONE push, and subscribers refcount as above.
   describe('a document target (native-format .docx/.xlsx own-file watch)', () => {
-    // `changes` records the target's own `sourcePath` (what a
-    // `docComments:changed` push carries, §1.5) — NOT the absolute path
-    // written to disk — so this polls for THAT, mirroring `untilLive`'s own
-    // "keep rewriting until the watch proves itself live" discipline above.
+    // `changes` records the target's `sourcePath`, not the absolute path written, so this polls for that and
+    // keeps rewriting until the watch proves live.
     async function untilDocumentLive(file: string, sourcePath: string): Promise<void> {
       const landed = () => changes.includes(sourcePath);
       const deadline = Date.now() + PROBE_DEADLINE_MS;
@@ -236,10 +217,8 @@ describe('doc-comments watcher', () => {
       await watchComments(target, 1);
       await untilDocumentLive(docPath, 'direct-write.xlsx');
       changes = [];
-      // Simulate this app's own write-pipeline.ts atomic write: write a temp
-      // file, then rename it over the target (§9.2's own requirement that
-      // T9b/T20 never bypass the atomic tmp-write-then-rename, since a raw
-      // in-place write would let this watcher observe a transient state).
+      // This app's own atomic write: temp file then rename (an in-place write would let the watcher see a
+      // transient state).
       const tmp = `${docPath}.tmp`;
       await fs.promises.writeFile(tmp, 'mutated bytes (direct write)');
       await fs.promises.rename(tmp, docPath);
@@ -258,11 +237,7 @@ describe('doc-comments watcher', () => {
       await watchComments(target, 1);
       await untilDocumentLive(docPath, 'queue-applied.docx');
       changes = [];
-      // The queue's applier (T9b/T20) runs through the SAME write-pipeline.ts
-      // atomic backup-then-verify-then-rename sequence a direct write does —
-      // modeled here as backup + atomic rename, same shape as above, standing
-      // in for "whoever wrote the file" (§1.5's own "regardless of who wrote
-      // the bytes").
+      // The queue's applier: backup plus atomic rename, the same write-pipeline.ts sequence.
       const backup = `${docPath}.bak`;
       await fs.promises.copyFile(docPath, backup);
       const tmp = `${docPath}.tmp`;
@@ -312,14 +287,8 @@ describe('doc-comments watcher', () => {
       expect(changes).toEqual([]);
     });
 
-    // Live-refresh review (2026-09-27, finding 1 — high, compounding cause): a
-    // 'document' target has no root-scoping the way 'project' does, so with
-    // no cap a caller naming enough distinct absolute paths could accumulate
-    // an unbounded number of live OS file-watch handles. 32 distinct document
-    // targets fill the cap; a 33rd distinct target is refused (degrades to
-    // `{ok:false}`, the SAME shape every other watch-start failure already
-    // uses — never a hard error), while an ALREADY-watched target (a
-    // resubscribe, not a new one) is unaffected by being at capacity.
+    // A 'document' target has no root scoping, so distinct watchers are capped at 32: a 33rd returns
+    // `{ok:false}`, and resubscribing a watched one is unaffected.
     it('caps the number of distinct document watchers, degrading a NEW one past the cap without disturbing existing ones', async () => {
       const targets: CommentsWatchTarget[] = [];
       for (let i = 0; i < 32; i++) {
@@ -351,10 +320,8 @@ describe('doc-comments watcher', () => {
   });
 });
 
-// The macOS start gap: FSEvents starts delivering only after chokidar's
-// 'ready', so a folder created in that window is never watched. A fake
-// watcher that saw NOTHING stands in for that exact miss, so this is
-// deterministic on every platform.
+// The macOS start gap: FSEvents delivers only after chokidar's 'ready', so a folder created in that window is
+// never watched. A fake watcher that saw nothing stands in for the miss.
 describe('reconcileMissedChanges — what a watch that missed its first moments recovers', () => {
   let commentsDir: string;
   let rootDir: string;

@@ -1,23 +1,22 @@
 // @vitest-environment jsdom
 /**
- * The skills drawer never calls a load it could not finish "No skills installed yet."
- *
- * Error inventory 2026-09-10, false message 10. SkillProvider loads skills.list,
- * getFavorites, getChips and getCuratedDefaults in one Promise.all whose catch only
- * logged — so if any of them failed, `installed` stayed [] for the whole app run and the
- * drawer told someone with skills "No skills installed yet." and sent them to the
- * Marketplace. Nothing retried it short of restarting the app.
- *
- * Drives the REAL SkillProvider and CommandDrawer (command-drawer-add-skills.test.tsx
- * stubs the context, so it cannot see this).
+ * The skills drawer never calls a failed load "No skills installed yet.": SkillProvider loads four lists in one
+ * Promise.all, and a failure must not leave `installed` empty for the app run. Drives the REAL SkillProvider
+ * (command-drawer-add-skills.test.tsx stubs the context).
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
 
 vi.mock('../src/renderer/state/marketplace-context', () => ({
   useMarketplace: () => ({ skillEntries: [] }),
+}));
+
+// The open chat's project skills reach the drawer through the chat's own record.
+let inChat: unknown = null;
+vi.mock('../src/renderer/state/chat-context', async (orig) => ({
+  ...(await orig() as object),
+  useSessionSelector: () => inChat,
 }));
 
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
@@ -65,6 +64,7 @@ describe('CommandDrawer — a skills load that failed is not "No skills installe
     cleanup();
     vi.restoreAllMocks();
     delete (window as any).claude;
+    inChat = null;
   });
 
   it('says it could not load the skills, with Retry', async () => {
@@ -86,5 +86,15 @@ describe('CommandDrawer — a skills load that failed is not "No skills installe
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Try again' })); });
     expect(await screen.findByText('No skills installed yet.')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('still says so when this project\u2019s own skills are listed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    inChat = { skills: [{ id: 'release-notes', label: 'release-notes', scope: 'project' }] };
+    stub(vi.fn().mockRejectedValue(new Error('not readable')));
+    await renderDrawer();
+
+    expect(await screen.findByText(/couldn.t load your skills/i)).toBeInTheDocument();
+    expect(screen.getByText('Release Notes')).toBeInTheDocument();
   });
 });

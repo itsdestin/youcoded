@@ -1,15 +1,12 @@
-// The phone app's "couldn't connect" check: is the computer there at all? Split out of remote-shim.ts
-// (its line budget) — remote-shim's socket close calls it before choosing which sentence to show.
+// The phone app's "couldn't connect" check: is the computer there at all?
 
-/** The phone app's two "couldn't connect" sentences (Destin, 2026-11-18, release wording deck W-1). */
+/** The two "couldn't connect" sentences. */
 export const PHONE_COMPUTER_TOO_OLD = 'Please update YouCoded on your computer to use remote access.';
 export const PHONE_COMPUTER_UNREACHABLE = 'Unable to reach your computer: please ensure YouCoded is open and Tailscale is enabled on both devices.';
 const COMPUTER_ANSWERS_TIMEOUT_MS = 3_000;
 
-/** Does anything answer plain web requests at the computer's address? WHY: a computer still on
- *  v1.3.3 refuses the phone app's page address, so its socket closes before opening exactly like an
- *  unreachable one; a web request (any answer, even a refusal) tells them apart. `no-cors` because
- *  only "an answer came back" matters, never its content. Never throws. */
+/** Does anything answer web requests there? An old computer (v1.3.3) refuses the phone app's socket and looks unreachable
+*  without this. Never throws. */
 export async function computerAnswers(wsUrl: string, timeoutMs = COMPUTER_ANSWERS_TIMEOUT_MS): Promise<boolean> {
   let httpUrl: string;
   try {

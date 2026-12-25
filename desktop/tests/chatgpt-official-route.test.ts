@@ -1,11 +1,7 @@
-// The OFFICIAL route of Sign in with ChatGPT — OpenAI's own sign-in for
-// open-source apps — built in but off (YOUCODED_CHATGPT_ROUTE=official).
-// Every wire fact pinned here was measured against a real account on
-// 2026-10-05: youcoded-dev docs/archive/investigations/2026-10-05-chatgpt-official-siwc-phase0.md.
-//
-// Same harness idea as chatgpt-auth.test.ts: a REAL http listener for the
-// callback, a routed fake fetch standing in for OpenAI, the real SecretsStore
-// against the electron mock's reversible safeStorage, a tmp userData dir.
+// The OFFICIAL route of Sign in with ChatGPT (OpenAI's sign-in for open-source apps), built in but off
+// (YOUCODED_CHATGPT_ROUTE=official). Wire facts were measured against a real account:
+// youcoded-dev docs/archive/investigations/2026-10-05-chatgpt-official-siwc-phase0.md.
+// Harness: as in chatgpt-auth.test.ts.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -300,7 +296,7 @@ describe('the official limit', () => {
     const c = classifyErrorBody({ status: 429, body: JSON.stringify({ error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } }), now: Date.now() });
     expect(c).toEqual({ kind: 'limit', message: CHATGPT_APP_LIMIT_MESSAGE, windowLabel: '', resetsAt: '' });
     expect(isChatGptAppLimitMessage(CHATGPT_APP_LIMIT_MESSAGE)).toBe(true);
-    // The Codex route's plan-limit card must not claim this one: it names a reset time.
+    // The Codex route's plan-limit card must not claim this one: that card names a reset time.
     expect(isChatGptLimitMessage(CHATGPT_APP_LIMIT_MESSAGE)).toBe(false);
   });
 

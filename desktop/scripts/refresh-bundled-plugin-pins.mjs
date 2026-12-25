@@ -1,22 +1,8 @@
 #!/usr/bin/env node
-// Refreshes src/shared/bundled-plugin-pins.ts: the exact wecoded-marketplace commit each
-// built-in (bundled) plugin is installed from. Run this as part of every app release.
-//
-//   node scripts/refresh-bundled-plugin-pins.mjs           # rewrite the pins file
-//   node scripts/refresh-bundled-plugin-pins.mjs --check   # exit 1 if the file is stale/missing
-//   --repo <path-or-url>   marketplace to read (default: the public GitHub repo, branch master)
-//   --branch <name>        branch to pin to (default: master)
-//
-// WHY (2026-10 security audit, item 24): built-in plugins used to update themselves at every
-// launch to whatever was newest on GitHub, with no fingerprint check. The app now only installs
-// the commit written here, so a plugin changes on a user's machine only when the app updates.
-//
-// A plugin's pin is the LAST commit that touched its folder (not the branch tip), so a pin only
-// moves when that plugin really changed. --check fails when a folder has a newer commit than
-// its pin, which is what stops a release shipping stale pins; desktop-release.yml runs it.
-//
-// The pure helpers are exported for tests/refresh-bundled-plugin-pins.test.ts; the git work is
-// behind main() so importing this file never touches the network.
+// Rewrites src/shared/bundled-plugin-pins.ts: the wecoded-marketplace commit each built-in plugin
+// installs from, so a plugin changes only with an app update. A pin is the last commit touching
+// that folder. Run at every release; --check (desktop-release.yml) fails on a stale pin.
+//   node scripts/refresh-bundled-plugin-pins.mjs [--check] [--repo <path-or-url>] [--branch <name>]
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';

@@ -3,42 +3,17 @@ import { readdirSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { RENDERER, readSource, assertPatternMatches } from './helpers/guard-scope';
 
-// WHY this reader (t6a review fix, 2026-09-16): these pins were written against a
-// read that normalised line endings and DELETED block comments only (not
-// readStripped, which also blanks `//` — a URL in a stylesheet would shift).
+// Normalises line endings and deletes block comments only (readStripped also blanks `//`, and a URL in a
+// stylesheet would shift).
 const readCss = (...p: string[]) => readSource(join(RENDERER, ...p)).replace(/\/\*[\s\S]*?\*\//g, '');
 
-// Guard for the 2026-07-30 idle-CPU investigation's actual conclusion.
+// On a high-refresh display any smoothly animating element makes Chromium present at the full refresh rate
+// (~1.5-1.9 ms CPU per frame, per frame not per element; `will-change` does not help). The levers are
+// steps() timing and finite iteration counts / Reduced Effects. Source assertions, because smoothing an
+// animation breaks nothing visibly and quietly burns ~30% of a core.
 //
-// On a high-refresh display, ANY smoothly-animating element makes Chromium
-// produce and present a frame at the full refresh rate — measured ~1.5-1.9ms of
-// CPU per frame (~29% of one core at 180Hz) for a single 64px pulsing dot. The
-// cost is per-FRAME, not per-element, and not app-specific (bare Electron:
-// 33.7%; plain Chrome: 26.7% for the identical div). Layer promotion via
-// `will-change` was tried first, shipped briefly, and then MEASURED USELESS
-// (29.8% -> 27.8%); an 8px layer-promoted transform animation still cost 31.9%.
-//
-// The only levers that work:
-//   1. present fewer frames  -> steps() timing (28.75% -> 9.33% at steps(8))
-//   2. present zero frames   -> finite iteration counts / Reduced Effects
-//
-// These are source-text assertions because the failure mode is cosmetic-looking:
-// someone "smooths out" a stepped animation back to ease-in-out, or makes a
-// finite animation infinite again. Nothing breaks visually — the app just
-// quietly resumes burning ~30% of a core whenever that element is on screen.
-//
-// Investigation: youcoded-dev/docs/archive/investigations/2026-07-30-idle-cpu-burn.md
-//
-// Plan B (2026-09-16): split out of tests/animation-frame-budget.test.ts. Every
-// component-side (.tsx) pin of this block is an ast-grep rule now
-// (scripts/ast-grep/rules/): no-unstepped-infinite-animation (inline and
-// Tailwind infinite animations, which also covers the SessionStrip breathing
-// dot and the HeaderBar challenge pulse), braille-spinner-interval-driven,
-// theme-effects-draws-from-interval, mascot-rig-raf-only-for-drag,
-// mascot-rig-pauses-when-hidden, setting-row-base-is-stepped-hover,
-// session-strip-menu-rows-stepped-hover and session-strip-no-transition-all.
-// What stays here reads STYLESHEETS only — CSS is not an ast-grep language in
-// this workspace's rule set.
+// Component-side pins are ast-grep rules (scripts/ast-grep/rules/); this reads STYLESHEETS only (CSS is not
+// an ast-grep language here).
 
 describe('perpetual animations are frame-budgeted', () => {
   const globals = readCss('styles', 'globals.css');
@@ -59,14 +34,8 @@ describe('perpetual animations are frame-budgeted', () => {
     expect(globals).toMatch(/animation:\s*flowing-word-pan[^;]*\b\d+;/);
   });
 
-  // ── Blind spots closed 2026-08-07 ──
-  // The assertions below exist because a real violation
-  // (`animate-[version-glow_2s_ease-in-out_infinite]`, StatusBar.tsx) sat
-  // undetected in a suite written specifically to catch it. Both class-string
-  // shapes now go through the ast-grep rule no-unstepped-infinite-animation
-  // instead; this file keeps only the whole-stylesheet sweep below, which
-  // scopes exemptions by keyframe NAME (ANIMATION_EXCEPTIONS) rather than a
-  // class-attribute shape.
+  // Whole-stylesheet sweep, with exemptions scoped by keyframe NAME (ANIMATION_EXCEPTIONS). Class-string
+  // shapes are the ast-grep rule no-unstepped-infinite-animation.
 
   // Infinite animations that deliberately do NOT carry steps(), each with the
   // reason. An entry here is a decision, not an oversight — adding one should
@@ -99,12 +68,8 @@ describe('perpetual animations are frame-budgeted', () => {
   });
 
   it('defines .stepped-hover and applies it to the dense hover surfaces', () => {
-    // The transcript hover fix (steps(4) scoped to .timeline-entry) generalises
-    // to any surface where many hover targets are swept by one pointer motion.
-    // These are the app's dense lists; a one-off button is deliberately NOT in
-    // scope — it animates once, and a smooth fade there is free.
-    // The two component halves (SettingRow's base class, SessionStrip's menu
-    // rows) are the ast-grep rules named at the top of this file.
+    // Dense lists swept by one pointer motion step their hover transition; a one-off button may fade smoothly.
+    // The component halves are ast-grep rules.
     const globalsHere = readCss('styles', 'globals.css');
     expect(globalsHere).toMatch(/\.stepped-hover\s*\{[^}]*transition-timing-function:\s*steps\(/);
     expect(globalsHere).toMatch(/\.hover-lift\s*\{[^}]*steps\(/);
@@ -123,22 +88,16 @@ describe('perpetual animations are frame-budgeted', () => {
   });
 
   it('pauses mascot motion when the document is hidden', () => {
-    // The rig loops are character motion, so they are exempt from steps() in
-    // ANIMATION_EXCEPTIONS above. That exemption is only honest if they stop
-    // when nobody can see them. The interval must also reset its timestamp on
-    // resume, or stepSpring integrates the entire hidden period as one dt and
-    // the springs fling off-model on the first visible frame.
-    // MascotRig's half (the visibilitychange listener and the clock reset) is
-    // the ast-grep rule mascot-rig-pauses-when-hidden.
+    // Rig loops are exempt from steps() only because they stop when unseen. The interval must reset its
+    // timestamp on resume, or stepSpring takes the hidden time as one dt (ast-grep:
+    // mascot-rig-pauses-when-hidden).
     const mascotCss = readCss('styles', 'mascot.css');
     expect(mascotCss).toMatch(/data-doc-hidden[^{]*\{[^}]*animation-play-state:\s*paused/);
   });
 });
 
-// WHY (hitch audit 2026-11-27): the session menu's entrance animated margin-top — a layout property — so every frame of
-// it re-laid-out the panel and, on wallpaper themes, re-blurred its backdrop, at the moment its rows mounted: a hitch on
-// every open, shared by the model and folder pickers. An animation must move things with transform/opacity (the
-// compositor), never a property that makes the browser lay the page out again. No exceptions exist today; keep it so.
+// No @keyframes animates a layout property (margin, padding, top, width …): it re-lays-out and re-blurs
+// every frame. Use transform/opacity.
 describe('no @keyframes animates a layout property', () => {
   const LAYOUT = /(?<![-\w])(?:margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|top|left|right|bottom|width|height|(?:min|max)-(?:width|height)|inset(?:-[a-z]+)?|flex-basis|font-size|line-height|grid-template-[a-z]+)\s*:/;
   const cssFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

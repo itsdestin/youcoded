@@ -1,7 +1,6 @@
 // What a page inside the app's windows may ask the computer for (camera, microphone, location, screen, ...).
-// Electron answers "yes" to every one of those by default; this answers "no" unless the app really uses it
-// (2026-10-30 security audit F4). The only features the app uses: voice input (microphone), copy/paste, and a document
-// or video going full-screen.
+// Electron answers "yes" to all of those by default; this answers "no" unless the app really uses it:
+// voice input (microphone), copy/paste, and a document or video going full-screen.
 import { isAppPageUrl } from './app-navigation';
 
 export interface PermissionContext {

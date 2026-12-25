@@ -7,8 +7,8 @@ import path from 'path';
 let tmp: string;
 let pluginsDir: string;
 
-vi.mock('../src/main/claude-code-registry', () => ({
-  get YOUCODED_PLUGINS_DIR() { return (globalThis as any).__pluginsDir; },
+vi.mock('../src/main/plugin-home', () => ({
+  pluginsRoot: () => (globalThis as any).__pluginsDir,
 }));
 
 async function load() {

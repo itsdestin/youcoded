@@ -1,7 +1,5 @@
-// The Skill tool's description carries every installed skill's id and one-liner
-// on EVERY turn. That is noise on a 128k window and unaffordable on an 8k one, so
-// whether it is attached is a profile decision — the same three-layer profile
-// Plan C landed. A small model still reaches skills through /skill-name.
+// The Skill tool's description lists every installed skill on EVERY turn (unaffordable on a small window), so
+// attaching it is a profile decision; small models still reach skills through /skill-name.
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { makeOpts } from './helpers/harness-fakes';
@@ -87,23 +85,15 @@ describe('gating Skill leaves the other tools alone', () => {
   it('the core set is unaffected either way', () => {
     for (const expose of [true, false]) {
       const s = sessionWith({ exposeSkillCatalog: expose });
-      // makeOpts passes no tools, so the set is exactly {}, {Skill}, {Task,
-      // ModelSearch}, or {Skill, Task, ModelSearch} — the point is that
-      // gating never DROPS something, only adds or withholds Skill. Task 6's
-      // syncTaskTool runs the identical add-or-withhold dance for 'Task'
-      // (CLOUD_DEFAULT.canDelegate is true and makeOpts sets no
-      // isSpecialistChild), and Task 14's ModelSearch rides that same gate —
-      // both filtered here too, not a regression.
+      // Gating only adds or withholds Skill, never drops others. Task and ModelSearch ride their own profile gate
+      // (canDelegate), so they are filtered out here too.
       expect(toolNames(s).filter((n) => n !== 'Skill' && n !== 'Task' && n !== 'ModelSearch')).toEqual([]);
     }
   });
 });
 
-// ---------------------------------------------------------------------------
-// Permission posture. Skill is a READ — narrower than Read itself, which is
-// already free at the baseline — and every action a skill INSTRUCTS is performed
-// by some other tool that is gated on its own terms.
-// ---------------------------------------------------------------------------
+// ── Permission posture: Skill is a READ; every action a skill instructs is done by another, separately gated,
+// tool ──
 import { rulesForMode, DESTRUCTIVE_DENY_LIST } from '../src/shared/permission-types';
 import { decidePermission } from '../src/main/harness/permission-engine';
 
@@ -112,16 +102,8 @@ const layers = (mode: 'ask' | 'auto-edit' | 'full-auto', remembered = [] as any[
   denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: remembered,
 });
 
-// ---------------------------------------------------------------------------
-// Task 6 review fix 3: syncTaskTool (harness-session.ts) has TWO independent
-// gates — profile.canDelegate AND !isSpecialistChild (the depth-1 guard) —
-// but only the ON direction (harness-tool-presentation.test.ts, CLOUD_DEFAULT
-// attaches Task) was pinned before this. Neither OFF direction had a test, so
-// an accidental deletion of EITHER guard would have shipped silently — the
-// depth-1 one especially, since that's the ONLY thing stopping a specialist
-// from spawning its own specialists once allowedTools filtering alone has a
-// bug. Mirrors the Skill ON/OFF pattern above.
-// ---------------------------------------------------------------------------
+// ── Task attaches only if profile.canDelegate AND not a specialist child. The OFF direction of both, or
+// deleting either guard ships silently (the child guard stops specialists spawning specialists). ──
 describe('Task attachment is profile + depth gated (OFF direction)', () => {
   it('canDelegate: false withholds Task even for an ordinary (non-child) session', () => {
     const s = new HarnessSession(

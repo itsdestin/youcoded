@@ -1,9 +1,6 @@
-// G-11 (2026-08-26 tools investigation): the Read re-read dedupe promises "the
-// content you already have is current". That promise is only true while the
-// earlier Read result is still in the model's view. Every site that discards or
-// shrinks history — resume, /clear, automatic compaction (prune or summarize),
-// manual /compact — must forget what was served, or the notice becomes a lie
-// and the model can never get the content back without an unrelated mtime change.
+// The Read dedupe says "the content you already have is current", which holds only while that result
+// is still in the model's view. Every site that drops or shrinks history (resume, /clear, automatic
+// and manual compaction) must forget what was served.
 import { describe, it, expect } from 'vitest';
 import { makeSession, scriptModel, FAKE_SUMMARY } from './helpers/harness-fakes';
 
@@ -19,8 +16,7 @@ function seeded(session: any): any {
   ]);
   session.servedReads.set('/x/a.txt|1|2000', { mtimeMs: 1, fingerprint: '0:x', callIndex: 1, from: 1, to: 3 });
   expect(session.servedReads.size).toBe(1);
-  // The Skill tool's repeat guard (2026-09-23) shares this lifetime contract:
-  // "already loaded" is only true while the skill's body is still in view.
+  // The Skill tool's repeat guard has the same lifetime: valid only while the body is in view.
   session.servedSkills.add('superpowers:brainstorming');
   return session;
 }

@@ -1,9 +1,6 @@
 /**
- * chatsearch Tier 1 — the metadata snapshot. Pure: takes records + lookups in,
- * returns the file contents. All IO lives in index-store.
- *
- * Everything the CLI would otherwise need store knowledge for is resolved HERE:
- * tag ids -> labels, flag map -> booleans, transcriptRef -> absolute local path.
+ * chatsearch metadata snapshot, pure. Everything the CLI would need the store for is resolved here: tag labels,
+ * flags, absolute transcript path.
  */
 
 import type { ConversationRecord } from '../conversations/store-core';
@@ -42,10 +39,9 @@ export function buildMetaFile(input: BuildMetaInput): ChatsearchMetaFile {
   const conversations: Record<string, ChatsearchMetaEntry> = {};
 
   for (const rec of input.records) {
-    // Phantom metadata-only seed: no ref to resolve. Skip rather than derive a
-    // slug — no record predates transcriptRef, so an empty one is always this.
+    // Metadata-only seed with no ref: skip rather than derive a slug.
     if (!rec.transcriptRef) continue;
-    // D5, never cross-materialize.
+    // Never cross-materialize.
     if (!laneMatches(input.provider, rec.transcriptRef)) continue;
 
     const flags = rec.flags || {};
@@ -54,8 +50,7 @@ export function buildMetaFile(input: BuildMetaInput): ChatsearchMetaFile {
       if (!state?.value) continue;
       if (!key.startsWith('tag:')) continue;
       const label = input.tagLabels.get(key.slice(4));
-      // An unresolvable id means a deleted tag or an unavailable registry —
-      // omit it rather than leaking a raw id into CLI output.
+      // Deleted tag or unavailable registry: omit, never leak a raw id.
       if (label) tags.push(label);
     }
     tags.sort();
@@ -76,8 +71,7 @@ export function buildMetaFile(input: BuildMetaInput): ChatsearchMetaFile {
       tags,
       note: rec.note || '',
       transcriptPath,
-      // Tombstone, never prune: answering about a conversation whose bytes are
-      // gone is the backstop's most valuable case.
+      // Tombstone, never prune.
       tombstone: !input.transcriptExists(transcriptPath),
     };
   }

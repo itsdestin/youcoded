@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// workbench-paint-page-seed.test.ts — the workbench's paint-studio sample opens with a painted picture, at a size that follows the paper.
-//
-// WHY (card #175): the website's "paint" picture is shot from this sample. One run came out with the strokes counted ("34 strokes")
-// but the canvas blank, because the paper took its real size after the first draw and nothing redrew. This runs the page's own script
-// against a recording canvas: it must paint many strokes in several colours, redraw when the paper's size changes later, and draw the
-// same thing for the same final size however it got there.
+// The paint-studio sample must paint many strokes, redraw when the paper takes its real size
+// later (or the canvas is blank), and draw the same for the same final size.
 import { describe, it, expect } from 'vitest';
 import { seedPages } from '../src/renderer/dev/workbench/fixtures/pages';
 

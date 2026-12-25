@@ -10,11 +10,8 @@ import {
   type SafeStorageLike,
 } from '../src/main/github-client';
 
-// ---------------------------------------------------------------------------
-// Fakes. The safeStorage fake "encrypts" by prefixing so tests can tell
-// ciphertext from plaintext without real key material; exec/fetch fakes keep
-// every test offline (house pattern — see github-auth.test.ts).
-// ---------------------------------------------------------------------------
+// Fakes: safeStorage "encrypts" by prefixing, so ciphertext is distinguishable; exec/fetch fakes keep tests
+// offline.
 
 const SECRET = 'gho_supersecrettoken_should_never_leak';
 
@@ -274,7 +271,7 @@ describe('combinedGithubStatus', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Phase 3: generic api() + fetchAuthedLogin (the gh-CLI conversion surface)
+// Generic api() + fetchAuthedLogin
 // ---------------------------------------------------------------------------
 
 describe('github-client api()', () => {

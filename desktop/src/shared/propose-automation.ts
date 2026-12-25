@@ -24,6 +24,10 @@ export const PROPOSE_AUTOMATION_DESCRIPTION = [
   'Write `instruction` as the full task in plain words, as you would brief another assistant that knows nothing about this chat.',
   'List in `permissions` only what the task needs, each as narrow as it can be: a folder (to look, or to change), one exact command (use * only for the part that changes, such as a file name), one website, or the page’s own information. Set mode "ask" for anything that sends, deletes, pays or cannot be undone, and "allow" for the rest.',
   'Anything not listed is refused during a run, so a missing permission means a skipped step.',
+  // True until automation notifications are built.
+  'A run cannot send the person a notification, message or alarm yet. If they want to be reminded or told, say so plainly before proposing it, and that what each run did is listed under Pages, Automations.',
+  'A run cannot search the web: it can only open the websites listed in `permissions`. If the task needs searching (news, research, prices with no known page), say so plainly and agree on the websites to visit before proposing it.',
+  'A run cannot use connected services such as a calendar or email. If the task needs one, tell the person that plainly instead of proposing an automation that would run without it.',
 ].join(' ');
 
 /** The tool's input, as JSON Schema (the MCP server's, and the shape the native tool's zod mirrors). */
@@ -94,29 +98,44 @@ function startOf(raw: unknown): AutomationStart | string {
   return { kind: 'schedule', every, at };
 }
 
+// A permission is refused when over-long, never cut: a shortened one names something else.
 function toolOf(raw: unknown, n: number): AutomationTool | string {
   const p = (raw ?? {}) as Record<string, unknown>;
   const mode = p.mode === 'allow' ? 'allow' as const : 'ask' as const; // anything unclear asks
   const id = `t-${n}`;
   if (p.kind === 'folder') {
-    const folder = text(p.folder, 400);
+    const folder = text(p.folder, 401);
     if (!folder) return 'A folder permission needs `folder`.';
+    if (folder.length > 400) return 'A `folder` is at most 400 characters.';
     const change = p.change === true;
     return { id, kind: 'folder', label: change ? 'Change the files in a folder' : 'See the files in a folder', source: 'Your computer', exact: folder, mode, ...(change ? { change: true } : {}) };
   }
   if (p.kind === 'command') {
-    const command = text(p.command, 600);
+    const command = text(p.command, 601);
     if (!command) return 'A command permission needs `command`.';
+    if (command.length > 600) return 'A `command` is at most 600 characters.';
     return { id, kind: 'command', label: text(p.label, 60) || 'Run a command', source: 'Your computer', exact: command, mode };
   }
   if (p.kind === 'site') {
-    const site = text(p.site, 200).replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-    if (!site.includes('.')) return 'A site permission needs `site` as a website such as "bestbuy.com".';
+    const site = text(p.site, Infinity).replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (site.length > 200 || !site.includes('.')) return 'A site permission needs `site` as a website such as "bestbuy.com".';
     return { id, kind: 'site', label: 'Visit a website', source: 'Internet', exact: site, mode };
   }
   if (p.kind === 'page-read') return { id, kind: 'page-read', label: 'Read this page’s information', source: 'This page', mode };
   if (p.kind === 'page-write') return { id, kind: 'page-write', label: 'Change this page’s information', source: 'This page', mode };
   return 'Each permission needs `kind`: "folder", "command", "site", "page-read" or "page-write".';
+}
+
+/** The draft's id, worked out from the chat's own record of the step, so the chat's button, the popup and the
+ *  saved automation all name the same thing, after a restart too. Some models repeat step ids, hence the
+ *  whole proposal: a revised one gets its own. */
+export function proposalDraftId(toolUseId: string, input: unknown): string {
+  let a = 0x811c9dc5, b = 0x01000193;
+  for (const c of `${toolUseId}\n${JSON.stringify(input)}`) {
+    a = Math.imul(a ^ c.charCodeAt(0), 16777619);
+    b = Math.imul(b ^ c.charCodeAt(0), 2246822519);
+  }
+  return `job-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
 
 export interface ProposalContext {
@@ -126,7 +145,12 @@ export interface ProposalContext {
   model: { name: string; runsOn: NonNullable<AutomationSummary['runsOn']>; subscription: boolean };
   /** The page named by `page`, when it exists in the library. */
   page?: AutomationLink;
+  /** The project whose folder it may change files in. */
+  project?: AutomationLink;
 }
+
+/** The model an automation starts on when nothing says which: a new one, and a proposal from an unknown chat. */
+export const DEFAULT_AUTOMATION_MODEL: ProposalContext['model'] = { name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true };
 
 /** Turn what the assistant proposed into a draft for the check popup, or say what is wrong with it. */
 export function draftFromProposal(raw: unknown, ctx: ProposalContext): { ok: true; draft: AutomationSummary } | { ok: false; message: string } {
@@ -151,7 +175,7 @@ export function draftFromProposal(raw: unknown, ctx: ProposalContext): { ok: tru
     ok: true,
     draft: {
       id: ctx.id, name, instruction, start, tools,
-      links: ctx.page ? [ctx.page] : [],
+      links: [ctx.page, ctx.project].filter((l): l is AutomationLink => !!l),
       model: ctx.model.name, runsOn: ctx.model.runsOn, subscription: ctx.model.subscription,
       // A new automation's starting settings (plan-b#E-prefill): wait for me until its next run, then skip
       // that step; a missed run runs once on wake; due while running skips the new run; anything unlisted

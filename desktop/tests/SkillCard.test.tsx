@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// SkillCard — Task 10: the memo comparator used to ignore handler identity
-// (favoriteFilled/name only), which meant a skipped render could keep calling
-// a STALE onClick/onToggle forever. The fix reads handlers through a ref
-// (the "RowMemo" pattern, see ResumeBrowser's rowActions.current) refreshed
-// by an unmemoized outer wrapper, so the inner card can memoize on data alone
-// (default shallow compare) and a skipped render still fires the latest
-// handler at click time.
+// SkillCard reads handlers through a ref refreshed by an unmemoized wrapper, so the memoized card can skip
+// renders and still call the latest onClick/onToggle.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/react';
 import type { SkillEntry } from '../src/shared/types';

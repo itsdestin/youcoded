@@ -82,7 +82,7 @@ function BrowseA({ screen }: { screen: string }) {
       <div className="px-3 sm:px-4 mt-2"><MarketplaceFilterBar value={emptyFilter()} onChange={noop} pagesTab={PAGES_TAB(true)} /></div>
       <div className="px-3 sm:px-4 mt-2 pb-12">
         <h3 className="text-sm text-fg-dim px-1 mb-2">{SAMPLE_PAGES.length} results</h3>
-        <MarketplaceGrid dense>{SAMPLE_PAGES.map((p) => <PageCard key={p.id} p={p} onOpen={noop} />)}</MarketplaceGrid>
+        <MarketplaceGrid>{SAMPLE_PAGES.map((p) => <PageCard key={p.id} p={p} onOpen={noop} />)}</MarketplaceGrid>
       </div>
     </Body>
   );
@@ -103,7 +103,7 @@ function BrowseB({ screen }: { screen: string }) {
       <div className="px-3 sm:px-4 mt-2"><MarketplaceFilterBar value={emptyFilter()} onChange={noop} /></div>
       <div className="px-3 sm:px-4 mt-2 flex flex-col gap-2 pb-12">
         <h3 className="text-base font-medium text-fg px-1">Explore everything</h3>
-        <MarketplaceGrid dense>{mixed}</MarketplaceGrid>
+        <MarketplaceGrid>{mixed}</MarketplaceGrid>
       </div>
     </Body>
   );
@@ -121,7 +121,7 @@ function BrowseC({ screen }: { screen: string }) {
         </MarketplaceRail>
         <section className="flex flex-col gap-2">
           <h3 className="text-base font-medium text-fg px-1">Explore everything</h3>
-          <MarketplaceGrid dense>{real.map((s) => <RealCard key={s.id} s={s} />)}</MarketplaceGrid>
+          <MarketplaceGrid>{real.map((s) => <RealCard key={s.id} s={s} />)}</MarketplaceGrid>
         </section>
       </div>
     </Body>

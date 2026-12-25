@@ -1,13 +1,10 @@
-// The catalog is the ONE place that knows skills live at
-// <root>/skills/<name>/SKILL.md. scanSkills() finds them but returns
-// `prompt: '/<id>'` — a slash command, not the instructions — and throws the
-// directory away, so a native execution path has nothing to load. This closes
-// that gap without inventing a second registry.
+// The catalog is the ONE place that knows skills live at <root>/skills/<name>/SKILL.md; scanSkills() returns a
+// slash command and drops the directory, so native execution needs this.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createSkillCatalog, SkillNotFound, SkillUnreadable, SkillAmbiguous } from '../src/main/harness/skills/skill-catalog';
+import { createSkillCatalog, SkillNotFound, SkillUnreadable, SkillAmbiguous, fillPluginRoot } from '../src/main/harness/skills/skill-catalog';
 import type { SkillEntry } from '../src/shared/types';
 
 function entryFor(id: string, skillDir?: string): SkillEntry {
@@ -31,6 +28,16 @@ function fixture(body: string): SkillEntry {
 }
 
 describe('skill catalog', () => {
+  // A copy installed by an earlier build must not offer an iPhone model a way to build Pages nobody there can open.
+  it('offers no page builder to an iPhone chat', () => {
+    const entries = [{ ...entryFor('wecoded-pages-plugin:page-builder'), pluginName: 'wecoded-pages-plugin' }, entryFor('demo')];
+    expect(createSkillCatalog(entries).list().map((s) => s.id)).toContain('wecoded-pages-plugin:page-builder');
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      expect(createSkillCatalog(entries).list().map((s) => s.id)).toEqual(['demo']);
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
+
   it('loads a project-local skill when given that session’s cwd', () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-project-catalog-'));
     try {
@@ -42,8 +49,7 @@ describe('skill catalog', () => {
       expect(catalog.load('wrap-up')).toMatchObject({
         id: 'wrap-up', body: 'Improve the workspace.', file: path.join(skillDir, 'SKILL.md'),
       });
-      // WHY pinned (#251 code review F1): the "What the assistant was given" pop-up files a
-      // skill under Project context only when this says 'project'; everything else is Global.
+      // The context pop-up files a skill under Project only when this says 'project'.
       expect(catalog.scopeOf?.('wrap-up')).toBe('project');
       for (const s of catalog.list().filter((x) => x.id !== 'wrap-up')) expect(catalog.scopeOf?.(s.id)).toBe('global');
       expect(catalog.scopeOf?.('no-such-skill')).toBeUndefined();
@@ -84,11 +90,8 @@ describe('skill catalog', () => {
   });
 
   it('resolves a BARE name against a plugin-qualified id', () => {
-    // The bug Destin hit 2026-07-28: scanSkills ids plugin skills as
-    // `<plugin>:<skill>` (wecoded-themes-plugin:theme-builder), but the user —
-    // and ThemeScreen's own button — types `/theme-builder`. Exact-match lookup
-    // reported a correctly-installed skill as missing. Claude Code accepts the
-    // bare command name, so we must too.
+    // scanSkills ids plugin skills `<plugin>:<skill>`, but the user (and ThemeScreen's button) type the bare
+    // name, which Claude Code accepts.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-q-'));
     fs.writeFileSync(path.join(dir, 'SKILL.md'), 'Build a theme.', 'utf8');
     const entry = { ...entryFor('wecoded-themes-plugin:theme-builder', dir) } as SkillEntry;
@@ -154,7 +157,20 @@ describe('plugin root', () => {
     fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: chatsearch\n---\nrun node "${CLAUDE_PLUGIN_ROOT}/skills/chatsearch/scripts/chatsearch.js"');
     const cat = createSkillCatalog([{ id: 'chatsearch', displayName: 'x', description: 'y', skillDir } as any]);
     const body = cat.load('chatsearch').body;
-    expect(body).toContain(`node "${path.join(root, 'plugins', 'youcoded-chatsearch')}/skills/chatsearch/scripts/chatsearch.js"`);
+    expect(body).toContain(`node "${path.join(root, 'plugins', 'youcoded-chatsearch').replace(/\\/g, '/')}/skills/chatsearch/scripts/chatsearch.js"`);
     expect(body).not.toContain('${');
+  });
+});
+
+// Google's setup writes the variable without braces; a command's shell has no such variable set.
+describe('plugin root written without braces', () => {
+  it('fills the bare form too, and leaves longer variable names alone', () => {
+    expect(fillPluginRoot('bash $CLAUDE_PLUGIN_ROOT/setup/a.sh "$CLAUDE_PLUGIN_ROOT/b.sh" $CLAUDE_PLUGIN_ROOT_OLD', '/p/g'))
+      .toBe('bash /p/g/setup/a.sh "/p/g/b.sh" $CLAUDE_PLUGIN_ROOT_OLD');
+  });
+
+  // An unquoted backslash path is eaten by bash on Windows.
+  it('writes the folder with forward slashes', () => {
+    expect(fillPluginRoot('bash $CLAUDE_PLUGIN_ROOT/a.sh', 'C:\\Users\\a\\plugins\\g')).toBe('bash C:/Users/a/plugins/g/a.sh');
   });
 });

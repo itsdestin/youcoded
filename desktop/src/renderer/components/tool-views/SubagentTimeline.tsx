@@ -1,33 +1,24 @@
 import { useState, useCallback, memo } from 'react';
+import { isNotifyUserToolName } from '../../../shared/notify-user';
 import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
-import { friendlyToolDisplay } from '../ToolCard';
+import { askLine, friendlyToolDisplay } from '../tool-card/tool-display';
+import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
-import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';
+import { AgentStepDetails } from './LinkedAgentViews';
+import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon, StoppedIcon } from '../Icons';
+import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
 import BrailleSpinner from '../BrailleSpinner';
 import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAllToggle';
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
 
 /**
- * Renders a subagent's inline timeline inside the parent AgentView card.
- *
- * Mirrors the main chat view's structure: consecutive tool calls bundle
- * into a tool group rendered as compact rows with the same natural-language
- * titles the main ChatView uses (via `friendlyToolDisplay`) and mini
- * versions of the same status / chevron icons (CheckIcon, FailIcon,
- * BrailleSpinner, ChevronIcon at xs size). Text segments between groups
- * render as prose. Each tool row click-expands to reveal its full
- * ToolBody output on demand.
- *
- * Specialists 1c: a NATIVE specialist's routed permission ask renders HERE —
- * the row flips to the question glyph and grows the same Yes / No / Always
- * buttons a top-level card has — so everything about one helper lives in its
- * Task card (Destin's 1b directive). Steers show as 'note' rows and the
- * child's own reasoning as a collapsed 'thinking' row.
- *
- * The left vertical border frames the nested work visually so a dense
- * subagent (20+ tool calls) doesn't dominate the parent AgentView card.
+ * A subagent's inline timeline inside the parent AgentView card, mirroring the chat: consecutive tool calls form a
+ * group of compact rows with the chat's natural-language titles, text between groups renders as prose, and each
+ * row expands to its ToolBody. A NATIVE specialist's permission ask renders here (the row grows the same buttons);
+ * steers show as 'note' rows and the child's reasoning as a collapsed 'thinking' row. The left border frames the
+ * nested work.
  */
 export function SubagentTimeline({ segments, sessionId, specialistName, suppressAsk = false }: {
   segments: SubagentSegment[];
@@ -71,6 +62,7 @@ function groupSegments(segments: SubagentSegment[]): RenderGroup[] {
   const groups: RenderGroup[] = [];
   let currentTools: ToolSegment[] | null = null;
   for (const seg of segments) {
+    if (seg.type === 'tool' && isNotifyUserToolName(seg.toolName)) continue; // WHY: a helper's notification reaches nobody, and the chat draws none
     if (seg.type === 'tool') {
       if (!currentTools) {
         currentTools = [];
@@ -146,9 +138,7 @@ function SubagentNote({ content, from, specialistName }: { content: string; from
 }
 
 // ---------------------------------------------------------------------------
-// Tool group — one bordered card containing compact rows, click-to-expand
-// per row. Mimics the ToolCard shell (border + rounded-lg + hover header)
-// at a smaller scale suited to a nested timeline.
+// Tool group — one slim box per step, as in the main chat's opened list (StepList).
 // ---------------------------------------------------------------------------
 
 function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { tools: ToolSegment[]; sessionId?: string; specialistName?: string; suppressAsk?: boolean }) {
@@ -176,15 +166,14 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
     () => setExpanded(new Set()),
   );
   return (
-    <div className="rounded-lg border border-edge bg-inset overflow-hidden">
-      {tools.map((t, i) => (
+    <div className="space-y-1">
+      {tools.map((t) => (
         <SubagentToolRow
           key={t.id}
           segment={t}
           expanded={expanded.has(t.id)}
           id={t.id}
           toggle={toggle}
-          separatorAbove={i > 0}
           sessionId={sessionId}
           specialistName={specialistName}
           suppressAsk={suppressAsk}
@@ -194,22 +183,16 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
   );
 }
 
-// WHY (perf, Task 10): memoised so a click that toggles ONE row's `expanded`
-// doesn't re-render every other row in a dense (20+ tool call) subagent — the
-// bug the surrounding contentVisibility:auto trick doesn't cover (that only
-// cheapens PAINT of off-screen rows; the React re-render still ran). `id` +
-// `toggle` replace a pre-bound `onToggle` closure specifically so default
-// memo comparison sees stable props: `toggle` never changes identity
-// (useCallback, empty deps) and `id` is a primitive, so an untouched row's
-// props are unchanged and React skips it entirely.
+// Memoised so toggling ONE row's `expanded` doesn't re-render every row of a dense subagent (contentVisibility:auto
+// only cheapens paint). `id` + `toggle` instead of a bound `onToggle` keep props stable: `toggle` never changes
+// identity and `id` is a primitive.
 const SubagentToolRow = memo(function SubagentToolRow({
-  segment, expanded, id, toggle, separatorAbove, sessionId, specialistName, suppressAsk,
+  segment, expanded, id, toggle, sessionId, specialistName, suppressAsk,
 }: {
   segment: ToolSegment;
   expanded: boolean;
   id: string;
   toggle: (id: string) => void;
-  separatorAbove: boolean;
   sessionId?: string;
   specialistName?: string;
   suppressAsk?: boolean;
@@ -219,43 +202,52 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // ToolCards, so subagent rows read like "Reading <file name>" rather than
   // "READ /path/to/config.ts".
   const { label, detail } = friendlyToolDisplay(tool);
-  // needsUserAnswer, not a bare requestId check — a nested password ask
-  // (segment.passwordAsk) is 'awaiting-approval' too but carries no
-  // requestId of its own on this row (coordinator, 2026-09-26).
+  // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
+  // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
+  const blockedWhy = checkStopReason(segment.error);
+  const isStep = segment.toolName === 'AgentStep';
+  // Buttons never stand beside a shortened line: the whole request is open above them.
+  const asksHere = awaiting && !suppressAsk && !isStep;
+  const open = expanded || asksHere;
 
   return (
     <div
-      className={separatorAbove ? 'border-t border-edge/60' : ''}
+      className="step-box"
       style={{ contentVisibility: 'auto' }}
     >
       <button
         type="button"
         onClick={() => toggle(id)}
-        aria-expanded={expanded}
-        className="w-full flex items-center gap-1.5 px-3 py-1 text-left hover:bg-inset/50 transition-colors"
+        aria-expanded={open}
+        className="step-head hover:bg-inset/50 transition-colors"
       >
-        <StatusIcon status={segment.status} />
-        <span className="text-fg-faint text-xs select-none">|</span>
-        <span className="text-xs font-medium text-fg-2">
-          {awaiting ? `${specialistName ?? 'The specialist'} wants to: ` : ''}{label}
+        <StatusIcon status={segment.status} error={segment.error} />
+        <span className="text-xs text-fg-2">
+          {awaiting ? askLine((isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist', tool).wants : label}
         </span>
         {detail && (
           <span className="text-xs text-fg-muted truncate flex-1 min-w-0">{detail}</span>
         )}
-        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={expanded} />
+        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={open} />
       </button>
+      {blockedWhy && <div className="pb-2 pl-8 pr-2.5 text-xs leading-snug text-fg-2 break-words">Blocked. {blockedWhy}</div>}
+      {/* An outside agent's ask: the whole command or change sits above its buttons. */}
+      {asksHere && <ToolBody tool={tool} sessionId={sessionId} />}
+      {awaiting && isStep && <AgentStepDetails tool={tool} />}
       {awaiting && !suppressAsk && (
         <SpecialistAskBlock segment={segment} sessionId={sessionId} specialistName={specialistName} />
       )}
-      {expanded && <ToolBody tool={tool} sessionId={sessionId} />}
+      {expanded && !asksHere && !(awaiting && isStep) && <ToolBody tool={tool} sessionId={sessionId} />}
     </div>
   );
 });
 
-function StatusIcon({ status }: { status: ToolSegment['status'] }) {
+function StatusIcon({ status, error }: { status: ToolSegment['status']; error?: string }) {
   if (status === 'running') return <BrailleSpinner size="xs" />;
   if (status === 'awaiting-approval') return <QuestionIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
+  // Stopped or refused is grey, as on a top-level card.
+  if (status === 'failed' && notRunKind(error)) return <StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
   if (status === 'failed')  return <FailIcon  className="w-3 h-3 shrink-0 text-fg-dim" />;
   return <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
 }

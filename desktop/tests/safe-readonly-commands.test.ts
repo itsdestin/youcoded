@@ -1,10 +1,6 @@
-// Table-driven tests for the built-in "commands that never ask" list
-// (shared/safe-readonly-commands.ts), its wiring into the permission engine, and the two
-// file-level checks (main/harness/tools/readonly-guard.ts).
-//
-// WHY the hostile corpus is the point of this file: every published bypass of a safe-command
-// list was a flag or spelling nobody had listed. For EVERY command on the list there is at
-// least one dangerous form below that must ASK, plus fuzz-style spellings.
+// The built-in "commands that never ask" list, its wiring into the permission engine, and the two
+// file-level checks. Every published bypass of such lists was a flag or spelling nobody listed, so each
+// command has at least one dangerous form below that must ASK.
 /* eslint-disable no-template-curly-in-string -- the hostile shell lines below contain ${…}; they are test data, not templates */
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
@@ -477,6 +473,14 @@ describe('look-only commands are not quieter than the file tools', () => {
     expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], tmp)).toBe(true);
     fs.writeFileSync(path.join(tmp, '.git', 'config'), '[remote "origin"]\n\turl = https://me:tok@github.com/a/b.git\n');
     expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], tmp)).toBe(false);
+  });
+});
+
+describe('a search word is not mistaken for a private file', () => {
+  it.each(['grep process.env app.ts', 'rg import.meta.env app.ts', 'cat prod.env'])('%s runs without asking', async (command) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-word-'));
+    fs.writeFileSync(path.join(tmp, 'app.ts'), 'x');
+    expect(await readOnlyChecksFor(command, tmp, false, false)).toMatchObject({ pathsOk: true });
   });
 });
 

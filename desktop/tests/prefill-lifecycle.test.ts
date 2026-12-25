@@ -1,16 +1,5 @@
-// How long the prefill readout is allowed to live.
-//
-// The contract (Destin): "Prompt-processing copy should only show during REAL
-// prompt processing, not while generating." chat-types.ts documented exactly
-// that — "cleared by any other event, so it lives exactly as long as the
-// pre-first-token wait" — but the reducer only ever wrote `promptProcessing` in
-// TWO cases, and neither the assistant-output path nor endTurn() cleared it.
-//
-// So after prefill finished the object sat in state indefinitely, and
-// ThinkingIndicator only suppresses itself for 2s after the last output token.
-// Any generation pause longer than that re-rendered the OLD "Reading your
-// prompt — N%" line while the model was mid-generation. Found by the 2026-07-28
-// audit; the doc comment was wrong, not the intent.
+// The "Reading your prompt" prefill readout lives only as long as the pre-first-token wait: assistant
+// output and endTurn() must clear it, or a generation pause re-shows it mid-reply.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState } from '../src/renderer/state/chat-types';

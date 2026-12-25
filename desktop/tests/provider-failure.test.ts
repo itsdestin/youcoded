@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
+import { createServer, type AddressInfo } from 'net';
+import { generateText } from 'ai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, longWaitLine, closedLocalAppLine, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
 
 /** An AI SDK APICallError-shaped object, as the providers throw them. */
 const api = (statusCode: number | undefined, body?: unknown, extra: Record<string, unknown> = {}) =>
@@ -8,6 +11,11 @@ const anthropic = (status: number, type: string, message: string, more: Record<s
   api(status, { type: 'error', error: { type, message, ...more } });
 
 describe('classifyFailure sorts provider errors by their documented shape', () => {
+  it("Gemini's 400 API_KEY_INVALID is a rejected key, not an unknown failure", () => {
+    const err = api(400, { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }] } });
+    expect(classifyFailure(err)).toMatchObject({ kind: 'account', code: 'key-rejected' });
+  });
+
   it.each([
     ['Anthropic overloaded (529)', anthropic(529, 'overloaded_error', 'Overloaded'), 'temporary', 'overloaded'],
     ['Anthropic rate limit (429 with retry-after)', { ...anthropic(429, 'rate_limit_error', 'Number of request tokens has exceeded your per-minute rate limit'), responseHeaders: { 'retry-after': '12' } }, 'temporary', 'rate-limited'],
@@ -30,6 +38,7 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
     ['OpenRouter out of credits (402)', api(402, { error: { code: 402, message: 'This request requires more credits' } }), 'out-of-credits'],
     ['Anthropic bad key (401)', anthropic(401, 'authentication_error', 'invalid x-api-key'), 'key-rejected'],
     ['OpenAI bad key', api(401, { error: { code: 'invalid_api_key', message: 'Incorrect API key provided' } }), 'key-rejected'],
+    ['Anthropic key with no credit (400)', anthropic(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'), 'out-of-credits'],
     ['Anthropic permission (403)', anthropic(403, 'permission_error', 'Your API key does not have permission'), 'no-access'],
     ['model not found (404)', anthropic(404, 'not_found_error', 'model: claude-x'), 'model-unavailable'],
   ])('%s → account (never retried)', (_name, err, code) => {
@@ -64,6 +73,28 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
   });
 });
 
+describe("Google's 429 says which quota ran out and how long to wait only in error.details", () => {
+  const google429 = (violation: Record<string, unknown>, retryDelay = '34s') => {
+    const error = { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota.', details: [
+      { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [violation] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+    ] };
+    // The SDK's parsed `data` keeps none of the details.
+    return api(429, { error }, { data: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: error.message } } });
+  };
+
+  it.each([
+    ['a daily quota', { quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }],
+    ['a model the free tier allows none of', { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '0' }],
+  ])('%s is used up, not sending too fast', (_name, violation) => {
+    expect(classifyFailure(google429(violation))).toEqual({ kind: 'account', code: 'quota-exhausted' });
+  });
+
+  it('a per-minute limit waits as long as Google asks', () => {
+    expect(classifyFailure(google429({ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel', quotaValue: '10' }))).toEqual({ kind: 'temporary', code: 'rate-limited', retryAfterSec: 34 });
+  });
+});
+
 describe('retry-after and the wait before each retry', () => {
   it('reads delta-seconds and HTTP-date forms, case-insensitively; ignores junk and absurd values', () => {
     expect(retryAfterSeconds({ responseHeaders: { 'Retry-After': '7' } })).toBe(7);
@@ -73,17 +104,63 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryAfterSeconds({})).toBeUndefined();
   });
 
-  it('retries only temporary failures, honours retry-after up to the cap, and stops when the delays run out', () => {
+  it('retries only temporary failures, honours a retry-after of up to a minute, and stops when the delays run out', () => {
     const delays = [100, 200];
     const overloaded = anthropic(529, 'overloaded_error', 'Overloaded');
     expect(retryWaitMs(overloaded, 0, delays)).toBe(100);
     expect(retryWaitMs(overloaded, 1, delays)).toBe(200);
     expect(retryWaitMs(overloaded, 2, delays)).toBeNull();
     expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': '5' } }, 0, delays)).toBe(5_000);
-    expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': '3600' } }, 0, delays)).toBe(MAX_RETRY_AFTER_MS);
+    expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': String(MAX_RETRY_AFTER_MS / 1000) } }, 0, delays)).toBe(MAX_RETRY_AFTER_MS);
+    // Asked to wait an hour, six one-minute retries only delayed the card and then said "about a minute".
+    const hour = { ...overloaded, responseHeaders: { 'retry-after': '3600' } };
+    expect(classifyFailure(hour)).toEqual({ kind: 'temporary', code: 'long-wait', retryAfterSec: 3600 });
+    expect(retryWaitMs(hour, 0, delays)).toBeNull();
+    const noon = new Date(2026, 0, 5, 12, 0).getTime();
+    expect(longWaitLine(3600, noon)).toMatch(/^The provider asked to wait\. Try again after 1:00\sPM\.$/);
+    expect(longWaitLine(20 * 3600, noon)).toMatch(/after Jan 6\D+8:00\sAM\.$/);
     // A spend cap is never retried, even though it is a 429.
     expect(retryWaitMs(anthropic(429, 'rate_limit_error', 'cap', { details: { error_code: 'enforced_spend_limit_reached' } }), 0, delays)).toBeNull();
     expect(retryWaitMs(anthropic(401, 'authentication_error', 'bad key'), 0, delays)).toBeNull();
+  });
+
+  it('a reply that never sent its finish signal is temporary, but re-run only twice: some servers never send one', () => {
+    const cut = new Error('Response stream ended without a finish reason.');
+    expect(classifyFailure(cut)).toEqual({ kind: 'temporary', code: 'unfinished' });
+    expect(retryWaitMs(cut, 1, TEMPORARY_RETRY_DELAYS_MS)).toBe(2_000);
+    expect(retryWaitMs(cut, 2, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+  });
+
+  // "Check your internet connection" is wrong when the server that is down is on this computer or the LAN.
+  it('a model server here that is not answering has its own code, never the internet one', () => {
+    const refused = { message: 'Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434', url: 'http://127.0.0.1:11434/v1/chat/completions' };
+    expect(classifyFailure(refused)).toEqual({ kind: 'temporary', code: 'local-unreachable' });
+    // A stream dropped mid-reply carries no url: the chat's provider type still says it is local.
+    expect(classifyFailure({ message: 'terminated', cause: { code: 'UND_ERR_SOCKET' } }, 'local-engine')).toEqual({ kind: 'temporary', code: 'local-unreachable' });
+    expect(retryWaitMs(refused, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1_000);
+  });
+
+  it('a refused connection to a local model app is named and given up on in seconds', () => {
+    // Node's happy-eyeballs shape for localhost: the SDK's own reason is empty, the code is two causes down.
+    const refused = { message: 'Cannot connect to API: ', url: 'http://localhost:1234/v1/chat/completions', cause: { message: 'fetch failed', cause: { code: 'ECONNREFUSED' } } };
+    expect(closedLocalAppLine(refused, 'openai-compatible')).toBe("LM Studio isn't running, or its server is off. Open it, then Try again.");
+    expect(closedLocalAppLine({ ...refused, url: 'http://127.0.0.1:11434/v1' }, 'openai-compatible')).toBe("Ollama isn't running. Open it, then Try again.");
+    // Another computer's port says nothing about which app it is.
+    expect(closedLocalAppLine({ ...refused, url: 'http://192.168.1.5:1234/v1' }, 'openai-compatible')).toBe("The model server isn't running. Start it, then Try again.");
+    const waits = [0, 1, 2].map((n) => retryWaitMs(refused, n, TEMPORARY_RETRY_DELAYS_MS, 'openai-compatible'));
+    expect(waits).toEqual([1_000, 2_000, null]);
+    // The built-in engine refuses briefly while it restarts, and keeps the full ladder; so does a cloud provider.
+    expect(closedLocalAppLine(refused, 'local-engine')).toBeNull();
+    expect(retryWaitMs(refused, 4, TEMPORARY_RETRY_DELAYS_MS, 'local-engine')).toBe(15_000);
+    expect(closedLocalAppLine({ ...refused, url: 'https://api.openai.com/v1' }, 'openai-compatible')).toBeNull();
+  });
+
+  it('a local engine that crashed or cannot start has its own code and is not retried', () => {
+    for (const [engineFailure, code] of [['crashed', 'engine-stopped'], ['start', 'engine-start']]) {
+      const error = Object.assign(new Error('x'), { engineFailure });
+      expect(classifyFailure(error)).toEqual({ kind: 'unknown', code });
+      expect(retryWaitMs(error, 0, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+    }
   });
 
   it('abortableDelay ends at once when Stop is pressed, without the timer ever firing', async () => {
@@ -134,7 +211,7 @@ describe('logTurnFailure leaves a content-free trace of a turn that ended in a p
 });
 
 
-// Card #333 round 3: a local model that cannot LOAD must never ride the retry ladder.
+// A local model that cannot LOAD must never ride the retry ladder.
 describe('a failed local-model load (engine verdict in the error body)', () => {
   const loadError = (kind: string, code: string) => Object.assign(new Error('x'), {
     statusCode: 500,
@@ -160,7 +237,7 @@ describe('a failed local-model load (engine verdict in the error body)', () => {
   });
 });
 
-// Card #333 round 3: the AI SDK hands back `data` stripped to its own schema, so the load verdict must come from the raw body.
+// The AI SDK strips `data` to its own schema, so the load verdict must come from the raw body.
 describe('classifyFailure reads the load verdict from the raw body', () => {
   it('keeps the code when the SDK stripped metadata from data', () => {
     const err: any = {
@@ -169,5 +246,33 @@ describe('classifyFailure reads the load verdict from the raw body', () => {
       responseBody: JSON.stringify({ error: { code: 500, message: 'x', type: 'model_load_failed', metadata: { loadFailure: { kind: 'permanent', code: 'newer-engine' } } } }),
     };
     expect(classifyFailure(err)).toEqual({ kind: 'model-load', code: 'newer-engine' });
+  });
+});
+
+// openRouterTurnFetch turns this 402 into a 429 so it is retried; if the retries run out, the card must still
+// name the credit, not sending speed.
+describe('OpenRouter credit held by requests still running', () => {
+  const held = api(429, { error: { code: 402, message: 'Too many requests in flight.', metadata: { limit_source: 'openrouter_in_flight_budget' } } });
+  it('is retried under its own name', () => {
+    expect(classifyFailure(held)).toMatchObject({ kind: 'temporary', code: 'credit-held' });
+    expect(retryWaitMs(held, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(TEMPORARY_RETRY_DELAYS_MS[0]);
+  });
+});
+
+describe('a model app that is really not listening', () => {
+  it('names the service as the person added it when the address does not say which app', () => {
+    const refused = { url: 'http://192.168.1.5:1234/v1', cause: { code: 'ECONNREFUSED' } };
+    expect(closedLocalAppLine(refused, 'openai-compatible', 'Test Cloud')).toBe("Couldn't reach Test Cloud. Check that it is running, then Try again.");
+  });
+
+  it('is recognised from the error the SDK and Node actually throw', async () => {
+    const server = createServer();
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>((done) => server.close(() => done()));
+    // "localhost" tries two addresses, which is the shape whose reason comes out empty.
+    const model = createOpenAICompatible({ name: 'x', baseURL: `http://localhost:${port}/v1` })('m');
+    const error = await generateText({ model, prompt: 'hi', maxRetries: 0 }).then(() => null, (e: unknown) => e);
+    expect(closedLocalAppLine(error, 'openai-compatible')).toBe("The model server isn't running. Start it, then Try again.");
   });
 });

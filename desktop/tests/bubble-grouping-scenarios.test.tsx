@@ -1,33 +1,17 @@
 // @vitest-environment jsdom
-// Bubble grouping stress suite (2026-09-02).
-//
-// Born from a screenshot of a native DeepSeek session: three consecutive tool
-// calls rendered as three bubbles, a bare empty bubble sat between steps, and
-// "Interrupted." floated in a bubble of its own. Root cause: the model streams
-// newline-only text chunks between and after tool calls, the reducer turned
-// each into a text segment, and every text segment opens a bubble.
-//
-// Every scenario here replays an EVENT STREAM (the same actions App.tsx
-// dispatches for live events) through the real reducer, renders each turn with
-// the real AssistantTurnBubble, and reduces the DOM to a signature:
-//   one line per bubble → tokens: R (reasoning) · T (text) · T∅ (text that
-//   renders nothing) · {Tool Tool} (one tool group) · D (deliverables card) ·
-//   S:Name (trailing skill row) · F:<stop reason> (footer)
-// A signature makes a wrong grouping readable at a glance in the failure diff.
-//
-// THE RULE (Destin, 2026-09-02): a bubble shows ONE reasoning section, ONE
-// message and ONE tool group, in that order. A reasoning/tool step that
-// produces no visible text does not separate from the next step — its thought
-// merges into the reasoning section, its tools into the group. A new bubble
-// begins only after the assistant has SPOKEN: reasoning → text → [split] →
-// reasoning again.
+// Bubble grouping: event streams run through the real reducer and AssistantTurnBubble, reduced to a
+// signature, one line per bubble:
+//   T (text) · T∅ (renders nothing) · {R Tool Tool} (group, its steps in order; R is reasoning) · D (deliverables) · S:Name
+//   (trailing skill row) · F:<stop reason> (footer)
+// Rule: a bubble holds ONE message, then ONE group of steps, reasoning among them where it happened. A step with no
+// visible text (models stream newline-only chunks) merges; a new bubble starts only after the assistant has
+// spoken.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import type { ChatState, ChatAction, AssistantTurn } from '../src/renderer/state/chat-types';
+import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
 
 vi.mock('../src/renderer/components/MarkdownContent', () => ({
   default: ({ content }: { content: string }) => <div data-md>{content}</div>,
@@ -46,7 +30,7 @@ vi.mock('../src/renderer/components/DeliverablesCard', async (orig) => ({
 }));
 
 import AssistantTurnBubble, { splitIntoBubbles } from '../src/renderer/components/AssistantTurnBubble';
-import { broadcastExpandAll } from '../src/renderer/hooks/useExpandAllToggle';
+import { broadcastExpandAll, __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 (window as any).matchMedia = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });
 (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -110,6 +94,7 @@ function signature(events: Ev[]): string[] {
   const { session, turns } = replay(events);
   const out: string[] = [];
   for (const turn of turns) {
+    __resetRememberedOpenForTests(); // each scenario is a new chat that reuses the same ids
     const { container, unmount } = render(
       <ChatProvider>
         <AssistantTurnBubble turn={turn} toolGroups={session.toolGroups} toolCalls={session.toolCalls} sessionId={S} showTimestamps={false} />
@@ -118,17 +103,16 @@ function signature(events: Ev[]): string[] {
     const bubbles = [...container.querySelectorAll('.assistant-bubble')];
     for (const b of bubbles) {
       // Walk the bubble's DIRECT children in order, so the signature reads in
-      // the order a user sees it (reasoning, tools, text, …).
+      // the order a user sees it (text, steps, …).
       const tokens: string[] = [];
       for (const child of b.children) {
-        if (child.matches('.mb-2') && /(Show|Hide) reasoning/.test(child.textContent ?? '')) { tokens.push('R'); continue; }
         // Message-only Find's display:contents marker wraps markdown without changing its visual place.
         if (child.matches('[data-md]') || child.matches('[data-message-find-body]') && child.querySelector('[data-md]')) {
           tokens.push((child.textContent ?? '').trim() ? 'T' : 'T∅'); continue;
         }
         // ToolGroupInline's root is `.my-0\.5`; the trailing skill row is `.mt-1.space-y-0.5`.
         if (child.matches('.my-0\\.5')) {
-          const names = [...child.querySelectorAll('[data-tool]')].map((el) => el.getAttribute('data-tool'));
+          const names = [...child.querySelectorAll('[data-tool], [data-md]')].map((el) => el.getAttribute('data-tool') ?? 'R');
           tokens.push(`{${names.join(' ')}}`);
           continue;
         }
@@ -156,10 +140,7 @@ function signature(events: Ev[]): string[] {
 // ---- scenarios -------------------------------------------------------------
 describe('bubble grouping — native runtime (per-delta streams)', () => {
   it('the screenshot: newline-only chunks between tool calls do not split or add bubbles', () => {
-    // Exact shape of the 2026-09-01 DeepSeek session: text ends in newlines,
-    // a "\n" chunk lands between every tool the model composes, a lone
-    // "\n\n\n" precedes the last tool, and the user stops the turn while the
-    // next step has streamed only "\n".
+    // A newline-only chunk between every tool, a lone "\n\n\n", and a stop while only "\n" has streamed.
     const sig = signature([
       ['user', 'prepare a handoff doc'],
       ['reason', 'The user wants a handoff doc…', 'reasoning-0'],
@@ -178,8 +159,8 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['interrupt'],
     ]);
     expect(sig).toEqual([
-      'R T {Glob Read Read}',
-      'R T {Write Grep} F:Interrupted.',
+      'T {R Glob Read Read R}',
+      'T {Write Grep} F:Interrupted.',
     ]);
   });
 
@@ -192,7 +173,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['text', 'Second file next.', 'txt-0'], ['prep', 'b', 'Read'], ['tool', 'b', 'Read'], ['result', 'b'],
       ['done'],
     ]);
-    expect(sig).toEqual(['T {Read}', 'R T {Read}']);
+    expect(sig).toEqual(['T {Read R}', 'T {Read}']);
   });
 
   it('a turn that ends on a newline chunk does not leave an empty bubble', () => {
@@ -233,7 +214,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['reason', 'Let me think about this carefully…', 'reasoning-0'],
       ['interrupt'],
     ]);
-    expect(sig).toEqual(['R F:Interrupted.']);
+    expect(sig).toEqual(['{R} F:Interrupted.']);
   });
 
   it('stop before anything streamed: no turn, nothing rendered', () => {
@@ -241,7 +222,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
     expect(turns).toHaveLength(0);
   });
 
-  it('reasoning between tool steps starts a new bubble (each step is one bubble)', () => {
+  it('every step goes under the last message, reasoning included', () => {
     const sig = signature([
       ['user', 'go'],
       ['reason', 'step one', 'reasoning-0'], ['text', 'First.', 'txt-0'], ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash'], ['result', 'a'],
@@ -249,32 +230,28 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['reason', 'step three', 'reasoning-0'], ['text', 'All done.', 'txt-0'],
       ['done'],
     ]);
-    // Step two spoke nothing, so it stays with step three (its thought merges
-    // into the reasoning section, its tool into the group); the split comes
-    // only after "First." was said.
-    expect(sig).toEqual(['R T {Bash}', 'R T {Read}']);
+    expect(sig).toEqual(['T {R Bash R Read R}', 'T']);
   });
 
   it('silent steps (reasoning + tool, no text) share one bubble until the assistant speaks', () => {
-    // Destin's 2026-09-02 screenshot: three bubbles of "Show reasoning" over
-    // one tool each, the last one reasoning alone with the timestamp.
+    // Silent reasoning+tool steps must not make separate bubbles.
     const silent: Ev[] = [
       ['user', 'sync everything'],
       ['reason', 'Sync all the repos first.', 'reasoning-0'], ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash'], ['result', 'a'],
       ['reason', 'Now check the workspace itself.', 'reasoning-0'], ['prep', 'b', 'Bash'], ['tool', 'b', 'Bash'], ['result', 'b'],
       ['reason', 'Everything is in sync; nothing to report.', 'reasoning-0'],
     ];
-    // One reasoning section (all three thoughts merged), one group of both tools.
-    expect(signature(silent)).toEqual(['R {Bash Bash}']);
-    // Then it speaks: the text joins that same bubble, between the two …
+    // One group: each thought sits before the tool it led to.
+    expect(signature(silent)).toEqual(['{R Bash R Bash R}']);
+    // Then it speaks: the text joins that same bubble …
     const spoke: Ev[] = [...silent, ['text', 'All synced.', 'txt-0']];
-    expect(signature(spoke)).toEqual(['R T {Bash Bash}']);
-    // … and only the NEXT reasoning opens a new one.
+    expect(signature(spoke)).toEqual(['T {R Bash R Bash R}']);
+    // … and so does everything until it speaks again.
     expect(signature([...spoke, ['reason', 'One more check.', 'reasoning-0'], ['prep', 'c', 'Read'], ['tool', 'c', 'Read'], ['result', 'c'], ['done']]))
-      .toEqual(['R T {Bash Bash}', 'R {Read}']);
+      .toEqual(['T {R Bash R Bash R Read}']);
     // The merged reasoning section carries every thought, in order.
     const { turns } = replay(silent);
-    const merged = splitIntoBubbles(turns[0])[0].reasoning!.content;
+    const merged = splitIntoBubbles(turns[0])[0].reasoning.map((r) => r.content).join('\n');
     expect(merged.indexOf('Sync all')).toBeLessThan(merged.indexOf('Now check'));
     expect(merged.indexOf('Now check')).toBeLessThan(merged.indexOf('Everything is in sync'));
   });
@@ -330,13 +307,8 @@ describe('bubble grouping — hidden tools must not leave hollow bubbles', () =>
   });
 
   it('a command whose sudo is waiting for the password: no shell in the timeline, exactly like a permission ask', () => {
-    // Bug (Destin, real-machine dogfood): while the password card waited,
-    // the command still looked like it was running, folded inside a group
-    // ("Running a command (+1 completed)"). PASSWORD_REQUEST now flips the
-    // tool's status to 'awaiting-approval' (chat-reducer.ts) — the SAME
-    // status ToolGroupInline already pulls out of every group and pins to
-    // the bottom of the timeline for a permission ask, so a password ask
-    // gets the identical treatment with no group-specific code at all.
+    // PASSWORD_REQUEST sets 'awaiting-approval', so ToolGroupInline pins the command outside its group, as for
+    // a permission ask.
     const pending: Ev[] = [
       ['user', 'go'],
       ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash', { command: 'sudo apt update' }],
@@ -348,8 +320,8 @@ describe('bubble grouping — hidden tools must not leave hollow bubbles', () =>
   });
 
   it('a skill invoked first (CC "/skill") does not leave a hollow bubble above the reply', () => {
-    // Claude Code: the Skill tool_use is the first block of the turn; the
-    // skill row floats to the LAST bubble, which used to leave bubble 1 empty.
+    // Claude Code's Skill tool_use comes first and its row floats to the LAST bubble, which must not leave
+    // bubble 1 empty.
     const sig = signature([
       ['user', '/ui-mockup the settings drawer'],
       ['tool', 'a', 'Skill', { skill: 'ui-mockup' }], ['result', 'a'],
@@ -419,12 +391,32 @@ describe('bubble grouping — Claude Code (whole-block events, no partId)', () =
 
   it('an empty reply (max_tokens) renders the footer row and no shell', () => {
     const sig = signature([['user', 'go'], ['text', 'Half a thou'], ['done', 'max_tokens']]);
-    expect(sig).toEqual(['T F:Response truncated — Your assistant hit the output token limit.']);
+    expect(sig).toEqual(['T F:Your assistant ran out of room before finishing this reply.']);
     const empty = signature([
       ['user', 'go'], ['text', 'x'], ['done'],
       // second turn: a contentless step that ended abnormally
       ['user', 'again'], ['done', 'empty_response'],
     ]);
     expect(empty[1]).toMatch(/^\(no bubble\) F:The model returned an empty response twice/);
+  });
+});
+
+// WHY here: this file already replays real chat events into a real AssistantTurnBubble.
+describe('Read aloud on an assistant reply', () => {
+  it('reads only the message words, never the time shown under the reply', async () => {
+    const { speakableFromElement } = await import('../src/renderer/components/read-aloud/speakable');
+    const { session, turns } = replay([['user', 'hi'], ['text', 'Hello there. Here is the plan.'], ['done']]);
+    const { container } = render(
+      <ChatProvider>
+        <AssistantTurnBubble turn={turns[0]} toolGroups={session.toolGroups} toolCalls={session.toolCalls} sessionId={S} showTimestamps />
+      </ChatProvider>,
+    );
+    const el = container.querySelector<HTMLElement>('[data-read-key]')!;
+    expect(container.querySelector('.bubble-timestamp')).not.toBeNull();
+    const spoken = speakableFromElement(el);
+    const shownTime = container.querySelector('.bubble-timestamp')!.textContent!.trim();
+    expect(spoken).toContain('Hello there.');
+    expect(shownTime.length).toBeGreaterThan(0);
+    expect(spoken).not.toContain(shownTime);
   });
 });

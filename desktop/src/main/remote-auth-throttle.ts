@@ -1,19 +1,7 @@
 /**
- * Password-guess throttle for remote access (security audit RA-1, 2026-10).
- *
- * WHY: the old defence only slowed new connections by 2 s after 25 failures, so a
- * guesser on the private network could still try ~1M passwords a day, and each try
- * spent real CPU in the app's main process. This adds:
- *   - a per-source lockout: 10 wrong passwords inside 10 minutes locks that address
- *     out for 15 minutes; each further lockout doubles it (cap 24 h);
- *   - a host-wide lockout with the same shape but a higher bar (40 failures), so a
- *     guesser rotating addresses still hits a wall;
- *   - a cap on sign-ins still waiting to finish per address, and on password checks
- *     running at once.
- *
- * Only PASSWORD attempts are gated. A phone that is already paired signs in with its
- * saved device key, which is checked BEFORE this and is never blocked by a lockout.
- * Pure and clock-injectable so it is unit-testable; no Electron/network imports.
+ * Password-guess throttle for remote access: per-source and host-wide lockouts that double, plus caps on
+ * pending sign-ins and concurrent checks. Only PASSWORD attempts are gated; a paired device's key is
+ * checked before this. Pure and clock-injectable.
  */
 export const FAILURES_BEFORE_LOCK = 10;
 export const GLOBAL_FAILURES_BEFORE_LOCK = 40;

@@ -1,24 +1,17 @@
 // @vitest-environment jsdom
-//
-// The buddy floater's empty screen — its New session form and its Resume list.
-//
-// WHAT THIS FILE IS REALLY GUARDING. Before 2026-09-10 there was NO test
-// touching this screen anywhere in the suite (19 buddy test files, none of them
-// here), and it drifted for two months without anyone noticing: Resume session
-// was a July placeholder that set an error string and did nothing, the form
-// hardcoded provider:'claude' so ChatGPT and local models were unreachable from
-// the floater, and a saved non-Claude default was silently replaced by Claude
-// Sonnet. Every assertion below is one of those.
+// The buddy floater's empty screen (New session form and Resume list): Resume works, every provider is
+// reachable, and a saved non-Claude default is honoured.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { BuddyWelcome } from '../src/renderer/components/buddy/BuddyWelcome';
+import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
 
 const create = vi.fn();
 const browse = vi.fn();
 const defaultsGet = vi.fn();
 
-// jsdom ships no localStorage in this suite (the gap buddy-linux-migration
+// jsdom ships no localStorage in this suite (the gap buddy-boot
 // documents), and RuntimeBinding's remembered binding reads through it.
 const store = new Map<string, string>();
 const localStorageShim = {
@@ -120,8 +113,7 @@ describe('the buddy floater empty screen', () => {
   });
 
   it('a native conversation is never resumed on a stored binding without asking', async () => {
-    // Destin's ruling (Task 6): native resume ALWAYS offers the model selector.
-    // A remembered binding in localStorage must not short-circuit that.
+    // Native resume always offers the model selector; a remembered binding must not skip it.
     store.set('youcoded-last-binding', JSON.stringify({ providerId: 'openrouter', modelId: 'gpt-5' }));
     browse.mockResolvedValue([
       { sessionId: 'past-n', name: 'native chat', projectPath: '/p/n', projectSlug: 'n', lastModified: 1, provider: 'native' },
@@ -159,12 +151,9 @@ describe('the buddy floater empty screen', () => {
   });
 
   it('honours a saved non-Claude default instead of silently starting Claude', async () => {
-    // The bug this replaces: the form read `defaults.model` (only ever a Claude
-    // alias) and ignored `defaults.startModel` (the actual saved pick), so a
-    // ChatGPT or local default opened a Claude Sonnet session with nothing on
-    // screen saying so.
+    // The form must read `defaults.startModel` (the saved pick), not `defaults.model` (a Claude alias only).
     defaultsGet.mockResolvedValue({
-      projectFolder: '/p', skipPermissions: false, model: 'sonnet',
+      projectFolder: '/p', skipPermissions: true, model: 'sonnet',
       startModel: { runtime: 'native', providerId: 'openrouter', modelId: 'gpt-5' },
     });
     render(<BuddyWelcome onSessionCreated={vi.fn()} />);
@@ -172,5 +161,30 @@ describe('the buddy floater empty screen', () => {
     // Skip permissions is Claude-Code-only, so its disappearance is the visible
     // proof the form switched runtimes off the saved default.
     await waitFor(() => expect(screen.queryByLabelText('Skip permissions')).not.toBeInTheDocument());
+  });
+
+  it('a chat that fails to start shows the reason without the bridge\'s wrapper text', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: The folder is gone."));
+    render(<BuddyWelcome onSessionCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /New Session/i }));
+    const createButton = await screen.findByRole('button', { name: /^Create/i });
+    await waitFor(() => expect(createButton).not.toBeDisabled());
+    fireEvent.click(createButton);
+    expect(await screen.findByText('The folder is gone.')).toBeInTheDocument();
+    expect(screen.queryByText(/invoking remote method/)).toBeNull();
+  });
+});
+
+describe('the new-session form with no default project folder', () => {
+  it('keeps the folder the list picked when the saved defaults arrive after it', async () => {
+    let answer!: (v: unknown) => void;
+    defaultsGet.mockReturnValue(new Promise((r) => { answer = r; }));
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await screen.findByText('p');
+    answer({ projectFolder: '', skipPermissions: false });
+    await new Promise<void>((r) => setTimeout(r, 0));
+    fireEvent.click(screen.getByRole('button', { name: /Create session/i }));
+    expect(screen.queryByText('Pick a project folder first.')).not.toBeInTheDocument();
+    expect(screen.getByText('p')).toBeInTheDocument();
   });
 });

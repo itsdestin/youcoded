@@ -1,10 +1,6 @@
-// A NATIVE session using the Browser end to end: the real turn driver, the real
-// permission rules for the strictest mode ("ask"), the real Browser worker over
-// the main process's client, and a real browser — only the model is scripted.
-// Proves the Browser tools attach to a native session, never go through the
-// session's own permission prompt, ask through the Browser's card instead, and
-// hand a screenshot back to the model as a picture.
-// Skipped (visibly) when no browser is installed.
+// A native session using the Browser end to end, only the model scripted: the Browser tools attach, ask
+// through the Browser's card and never the session's permission prompt, and hand back a screenshot as a
+// picture. Skipped visibly when no browser is installed.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as http from 'http';
 import * as fs from 'fs';
@@ -76,10 +72,8 @@ afterAll(async () => {
 });
 
 describe('a native session using the Browser', () => {
-  // WHY retry once (nightly Desktop CI 2026-11-19, Windows shard 1): the real Chrome started (its pid was logged) but
-  // never answered within the app's own 60 s launch limit on a loaded runner, so the test failed on cold-start speed, not
-  // on logic — the same file passed on every other run. The app's launch limit stays as it is (people depend on it);
-  // a second attempt finds Chrome already scanned and cached. `cards` is cleared so the second attempt counts its own.
+  // Retry once: a real Chrome on a loaded CI runner can miss the app's 60 s launch limit; the second attempt
+  // finds it cached. `cards` is cleared so it counts its own.
   live('opens a page, searches it and reads the answer — asking through the Browser\'s card, never the session\'s', { retry: 1, timeout: 150_000 }, async () => {
     cards.length = 0;
     const sessionAsks: string[] = [];

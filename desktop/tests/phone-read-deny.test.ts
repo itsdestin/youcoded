@@ -1,8 +1,7 @@
-// R3-SEC (2026-10-01): every file read a PHONE can reach refuses the phone deny list (a project's .git, saved logins,
-// private keys, the app's own secrets), judged on the resolved path, and the computer's own windows are unchanged.
-// Also: a phone's fs:read-head is held to the folders the computer shows (plus the upload folder), and file:upload
-// has a size cap and a sweep of old files. Real files, a real symlink, both doors driven end to end.
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+// Every file read a PHONE can reach refuses the phone deny list, judged on the resolved path, leaving
+// the computer's windows unchanged. fs:read-head is held to shown folders plus uploads; file:upload
+// has a size cap and a sweep. Real files and a real symlink, through both doors.
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,7 +39,7 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { RemoteServer } from '../src/main/remote-server';
 import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
 import { isPhoneDeniedPath, isCredentialPath } from '../src/main/harness/tools/credential-paths';
-import { normalizeTypedPath, isPhoneDeniedFile } from '../src/main/phone-read-deny';
+import { normalizeTypedPath, isPhoneDeniedFile, isSettingsFolder } from '../src/main/phone-read-deny';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, UPLOAD_FOLDER_FULL_SENTENCE, MAX_UPLOAD_FOLDER_BYTES, sweepOldUploads, uploadDir } from '../src/main/upload-store';
 
 const canSymlink = (() => {
@@ -58,18 +57,20 @@ let server: RemoteServer;
 let handlers: Map<string, (...args: any[]) => any>;
 let cleanup: () => Promise<void>;
 
-function fakeClient() {
+function fakeClient(owner = false) {
   const frames: any[] = [];
   const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (raw: string) => frames.push(JSON.parse(raw)), close: vi.fn(), ping: vi.fn() });
-  return { frames, client: { id: 'sock', ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now() } };
+  return { frames, client: { id: 'sock', ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now(), owner } };
 }
 let nextRequest = 0;
-async function phone(type: string, payload?: any) {
-  const who = fakeClient();
+async function phone(type: string, payload?: any, owner = false) {
+  const who = fakeClient(owner);
   const id = `phone-1:1:${++nextRequest}`;
   await (server as any).handleMessage(who.client, JSON.stringify({ type, id, payload }));
   return who.frames.find((f) => f.type === `${type}:response` && f.id === id)?.payload;
 }
+/** The Android app's own page: the same door, but the files are its own. */
+const ownApp = (type: string, payload?: any) => phone(type, payload, true);
 const computer = (channel: string, payload?: any) => handlers.get(channel)!({ sender: { id: 7, once: vi.fn() } }, payload);
 
 beforeAll(() => {
@@ -136,15 +137,20 @@ describe('the deny list itself', () => {
     '/home/u/p/id_rsa', '/home/u/p/id_ed25519', '/home/u/p/id_ecdsa', '/home/u/p/id_dsa', '/home/u/p/a.pem', '/home/u/p/A.KEY', '/home/u/p/a.p12',
     '/home/u/p/a.pfx', '/home/u/p/.ssh/config', '/home/u/.claude/youcoded-remote.json', '/home/u/.claude/youcoded-remote.dev.json',
     '/home/u/.claude/.remote-devices.json', '/home/u/.config/youcoded/native-secrets.json', '/home/u/.claude.json', '/home/u/.claude/.credentials.json',
-    // review fixes
     '/home/u/.config/youcoded/github-token.json', '/home/u/.config/youcoded/marketplace-auth.json', '/home/u/.config/youcoded/search-providers.json',
     '/home/u/.config/youcoded/page-connections.json', '/home/u/.config/rclone/rclone.conf', '/home/u/.gitconfig', '/home/u/.bash_history',
     '/home/u/.zsh_history', '/home/u/.local/share/fish/fish_history', '/home/u/.python_history', '/home/u/.node_repl_history', '/home/u/vault.kdbx',
     '/home/u/.vault-token', '/home/u/.aws/credentials', '/home/u/.config/gh/hosts.yml', '/home/u/p/.docker/config.json', '/home/u/.kube/config',
     '/home/u/p/id_rsa_work', '/home/u/p/id_ed25519.bak', '/home/u/p/ID_RSA',
+    '/home/u/.gemini/oauth_creds.json', '/home/u/.codex/auth.json', '/home/u/.librewolf/a.default/logins.json', '/home/u/snap/firefox/common/.mozilla/firefox/a/key4.db',
+    '/home/u/.local/share/kwalletd/kdewallet.kwl', '/home/u/p/release.jks', '/home/u/Downloads/Chrome Passwords.csv', '/home/u/passwords.txt', '/home/u/bitwarden_encrypted_export_2026.json', '/home/u/.config/.wrangler/config/default.toml',
+    '/home/u/.ssh.bak/config', '/home/u/.aws.old/credentials', '/home/u/p/secrets.yaml', '/home/u/p/client_secret_1.json', '/home/u/p/AuthKey_AB12.p8', '/home/u/key-backup.asc', '/home/u/mail.gpg', '/home/u/.bitcoin/wallet.dat', '/home/u/.config/Signal/config.json',
+    '/home/u/.var/app/com.slack.Slack/config/a.json', '/home/u/snap/discord/1/b.json', '/home/u/Library/Application Support/Bitwarden/data.json', '/home/u/.cache/huggingface/token', '/home/u/.cache/huggingface/stored_tokens', '/home/u/.huggingface/token',
+    '/home/u/.netlify/config.json', '/home/u/Library/Preferences/netlify/config.json', '/home/u/p/server.ppk', '/home/u/p/prod.env', '/home/u/p/.env-local', '/home/u/.netrc.bak', '/home/u/p/.env.bak',
   ])('refuses %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(true); });
-  it.each(['/home/u/p/notes.md', '/home/u/p/.env', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md'])(
-    'serves %s (.env stays readable by design: artifacts:get serves it as the editing escape hatch)', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
+  it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md',
+    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf', '/home/u/p/password-reset.md', '/home/u/p/game.p8', '/home/u/p/slack/bot.ts', '/home/u/.bashrc', '/home/u/.config/app/signal.ts', '/home/u/p/reset-password.json', '/home/u/p/huggingface/tokenizer.json', '/home/u/p/netlify/config.json', '/home/u/p/v1.2/notes.md', '/home/u/p/secrets.md'])(
+    'serves %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
 });
 
 describe('artifacts:get', () => {
@@ -168,12 +174,16 @@ describe('artifacts:get', () => {
     expect(JSON.stringify(viaPhone)).not.toContain('ghp_HOME');
     expect(viaPhone.ok).toBe(false);
   });
-  it('an ordinary file is still served to a phone; .env stays readable as before', async () => {
+  it('an ordinary file is still served to a phone; .env is kept, and still opens at the computer', async () => {
     const r = await phone('artifacts:get', { projectRoot: project, artifactId: 'notes.md' });
     expect(r.ok).toBe(true);
     expect(r.content).toContain('TOKEN-ORDINARY');
     fs.writeFileSync(path.join(project, '.env'), 'A=1\n');
-    expect((await phone('artifacts:get', { projectRoot: project, artifactId: '.env' })).ok).toBe(true);
+    expect(await phone('artifacts:get', { projectRoot: project, artifactId: '.env' })).toMatchObject({ ok: false, error: KEPT });
+    expect((await computer('artifacts:get', { projectRoot: project, artifactId: '.env' })).ok).toBe(true);
+    expect(isPhoneDeniedPath('/home/u/p/.env.local', '/home/u')).toBe(true);
+    expect(isPhoneDeniedPath('/home/u/p/.envrc', '/home/u')).toBe(true);
+    expect(isCredentialPath('/home/u/p/.env', '/home/u')).toBe(false);
   });
 });
 
@@ -233,6 +243,60 @@ describe('artifacts:resolve-path, list-folder and search-content', () => {
   });
 });
 
+describe("the Android app's own page", () => {
+  it('opens its own private files, which a paired screen may not', async () => {
+    fs.writeFileSync(path.join(project, '.env'), 'OWN-ENV-MARKER=1\n');
+    for (const [type, payload] of [
+      ['artifacts:get', { projectRoot: project, artifactId: '.env' }],
+      ['artifacts:resolve-path', { projectRoot: project, path: '.env' }],
+      ['artifacts:read-binary', { absolutePath: path.join(project, 'deploy.pem') }],
+    ] as Array<[string, any]>) {
+      expect(await ownApp(type, payload), type).toMatchObject({ ok: true });
+      expect(await phone(type, payload), type).toMatchObject({ ok: false, error: KEPT });
+    }
+    expect(await ownApp('artifacts:download', { absolutePath: path.join(project, 'deploy.pem') })).toMatchObject({ ok: true });
+  });
+});
+
+describe('a folder of private files', () => {
+  const put = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true }); fs.writeFileSync(path.join(home, rel), text); };
+  it('search over the home folder prints no line of a private file, at any depth', async () => {
+    for (const rel of ['.config/youcoded/anything.json', '.config/gcloud/x.json', '.config/git/credentials', '.cargo/credentials.toml', '.config/gh/hosts.yml', 'plain/found.txt']) put(rel, 'DEEP-MARKER\n');
+    const viaPhone = await phone('artifacts:search-content', { projectRoot: home, query: 'DEEP-MARKER' });
+    expect(viaPhone.hits.map((h: any) => h.path)).toEqual(['plain/found.txt']);
+  });
+  it('refused files do not use up the hit limit', async () => {
+    for (let i = 0; i < 12; i++) put(`many/a${i}.env`, 'LIMIT-MARKER\n'.repeat(20));
+    put('many/z.txt', 'LIMIT-MARKER\n');
+    const r = await phone('artifacts:search-content', { projectRoot: home, query: 'LIMIT-MARKER' });
+    expect(r.hits.map((h: any) => h.path)).toEqual(['many/z.txt']);
+    expect(r.truncated).toBe(false);
+  });
+  it('is not moved into a project from a paired screen, linked or not', async () => {
+    fs.mkdirSync(path.join(home, 'plain'), { recursive: true });
+    const move = (dir: string) => phone('syncspaces:import-project', { sourcePath: dir, name: 'x' });
+    put('.config/app/a.json', '{}');
+    expect((await move(path.join(home, '.config'))).error).toMatch(/Move it from your computer/);
+    if (canSymlink) { fs.symlinkSync(path.join(home, '.config'), path.join(home, 'looks-plain')); expect((await move(path.join(home, 'looks-plain'))).error).toMatch(/Move it from your computer/); }
+    expect((await move(path.join(home, 'plain'))).error ?? '').not.toMatch(/Move it from your computer/);
+  });
+  it('cannot be recorded as a file, nor renamed out from under the names that protect it', async () => {
+    put('.config/gh/hosts.yml', 'token\n');
+    const record = (args: any) => phone('artifacts:append-version', { projectRoot: home, sessionId: 's', args: { kind: 'internal', type: 'read', author: 'user', ...args } });
+    expect(await record({ path: '.config', absolutePath: path.join(home, 'hello.txt') })).toMatchObject({ ok: false, error: 'bad-request' });
+    expect(await record({ path: '.config', absolutePath: null })).toMatchObject({ ok: false, error: 'not-a-file' });
+    // Recorded some other way (an older version, the computer itself): the rename still refuses.
+    fs.writeFileSync(path.join(home, 'was-a-file'), 'x');
+    expect(await record({ path: 'was-a-file', absolutePath: null })).toMatchObject({ ok: true });
+    const listed = await computer('artifacts:list-session', { sessionId: 's', projectRoot: home });
+    const id = JSON.stringify(listed).match(/"id":"([^"]+)"[^{}]*"path":"was-a-file"/)?.[1];
+    expect(id).toBeTruthy();
+    fs.rmSync(path.join(home, 'was-a-file')); fs.mkdirSync(path.join(home, 'was-a-file'));
+    expect(await phone('artifacts:rename', { projectRoot: home, artifactId: id, newName: 'cfg' })).toMatchObject({ ok: false, error: 'not-a-file' });
+    expect(fs.existsSync(path.join(home, 'was-a-file'))).toBe(true);
+  });
+});
+
 describe('project:*', () => {
   it('repo-info: the phone gets the repository without the login in its address; the computer gets it as written', async () => {
     const viaPhone = await phone('project:repo-info', { projectPath: project });
@@ -249,41 +313,99 @@ describe('project:*', () => {
 });
 
 describe('fs:read-head', () => {
-  it('a phone is refused a file outside every folder the computer shows; the computer is not', async () => {
-    const f = path.join(stranger, 'plain.txt');
-    expect(await phone('fs:read-head', { filePath: f })).toMatchObject({ ok: false, error: 'not-allowed' });
-    expect((await computer('fs:read-head', { filePath: f })).ok).toBe(true);
+  it('a phone previews any file it could attach, wherever it is', async () => {
+    expect(await phone('fs:read-head', { filePath: path.join(stranger, 'plain.txt') })).toMatchObject({ ok: true });
+    expect(await phone('fs:read-head', { filePath: path.join(project, 'notes.md') })).toMatchObject({ ok: true });
   });
-  it('a phone is refused EVERY file in a known folder (only its own uploads preview); the computer reads them all', async () => {
-    for (const rel of ['notes.md', '.git/config', '.git-credentials', 'id_rsa', 'deploy.pem']) {
-      const r = await phone('fs:read-head', { filePath: path.join(project, rel) });
-      expect(r.ok, rel).toBe(false);
+  it('but never a private one; the computer reads them all', async () => {
+    for (const rel of ['.git/config', '.git-credentials', 'id_rsa', 'deploy.pem']) {
+      expect(await phone('fs:read-head', { filePath: path.join(project, rel) }), rel).toMatchObject({ ok: false, error: KEPT });
     }
-    expect(await phone('fs:read-head', { filePath: path.join(project, '.git', 'config') })).toMatchObject({ error: KEPT });
     expect(await phone('fs:read-head', { filePath: path.join(home, '.claude', 'youcoded-remote.json') })).toMatchObject({ ok: false, error: KEPT });
     expect((await computer('fs:read-head', { filePath: path.join(project, '.git', 'config') })).ok).toBe(true);
-    expect((await computer('fs:read-head', { filePath: path.join(project, 'notes.md') })).ok).toBe(true);
   });
   it.skipIf(!canSymlink)('a link in a project to a secret is refused', async () => {
     expect(await phone('fs:read-head', { filePath: path.join(project, 'innocent-link.txt') })).toMatchObject({ ok: false, error: KEPT });
   });
-  it.skipIf(!canSymlink)('a link placed in the upload folder that points at a project file is refused', async () => {
-    fs.mkdirSync(uploadDir(), { recursive: true });
-    const link = path.join(uploadDir(), `deny-test-link-${process.pid}.txt`);
-    fs.symlinkSync(path.join(project, 'notes.md'), link);
-    try { expect(await phone('fs:read-head', { filePath: link })).toMatchObject({ ok: false, error: 'not-allowed' }); }
-    finally { fs.rmSync(link, { force: true }); }
-  });
-  it('a path that does not exist outside the folders is not-allowed, not "orphan" (no existence oracle)', async () => {
-    expect(await phone('fs:read-head', { filePath: path.join(stranger, 'nope.txt') })).toMatchObject({ ok: false, error: 'not-allowed' });
-  });
-  it('the phone\'s attach preview of an uploaded file works, and the upload is the only folder outside the roots it can read', async () => {
+  it('the phone\'s attach preview of an uploaded file works', async () => {
     const up = await phone('file:upload', { name: 'photo-notes.md', data: Buffer.from('# attached\n').toString('base64') });
     expect(typeof up.path).toBe('string');
     const head = await phone('fs:read-head', { filePath: up.path });
     expect(head).toMatchObject({ ok: true });
     expect(head.text).toContain('# attached');
     await fs.promises.rm(up.path, { force: true });
+  });
+});
+
+describe('fs:list, fs:search and fs:places (the picker)', () => {
+  const names = (r: any) => r.entries.map((e: any) => e.name);
+  it('a phone sees any folder, with the private files left out; the computer sees those too', async () => {
+    const seen = names(await phone('fs:list', { dir: project }));
+    expect(seen).toContain('notes.md');
+    for (const secret of ['id_rsa', 'deploy.pem']) expect(seen).not.toContain(secret);
+    expect(names(await computer('fs:list', { dir: project }))).toEqual(expect.arrayContaining(['id_rsa', 'deploy.pem']));
+    expect(names(await phone('fs:list', { dir: stranger }))).toContain('plain.txt');
+  });
+  it.skipIf(!canSymlink)('a link to a secret is not listed for a phone', async () => {
+    expect(names(await phone('fs:list', { dir: project }))).not.toContain('innocent-link.txt');
+  });
+  it('a private folder is refused, and search neither names nor enters one', async () => {
+    fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
+    expect(await phone('fs:list', { dir: path.join(home, '.ssh') })).toEqual({ ok: false, error: KEPT });
+    expect(await phone('fs:search', { dir: path.join(project, '.git'), query: 'config' })).toEqual({ ok: false, error: KEPT });
+    expect(names(await phone('fs:search', { dir: project, query: 'id_rsa' }))).toEqual([]);
+    expect(names(await phone('fs:search', { dir: project, query: 'NOTES' }))).toContain('notes.md');
+  });
+  it('places start at the home folder', async () => {
+    expect((await phone('fs:places', {})).places[0]).toMatchObject({ name: 'Home', path: home });
+  });
+});
+
+describe('a copy started with a stand-in home', () => {
+  it("still keeps the account's real home private", async () => {
+    const real = os.userInfo().homedir;
+    expect(await isPhoneDeniedFile(path.join(real, '.config', 'youcoded', 'Cookies'))).toBe(true);
+    expect(await isPhoneDeniedFile(path.join(real, 'Pictures', 'cat.png'))).toBe(false);
+  });
+});
+
+describe('a settings folder', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  it("is judged from the nearest home, so a stand-in home inside the real one's AppData keeps its ordinary folders", async () => {
+    const base = path.resolve(path.sep, 'accounts', 'u');
+    const standIn = path.join(base, 'AppData', 'Local', 'Temp', 'h');
+    vi.spyOn(os, 'homedir').mockReturnValue(standIn);
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: base });
+    expect(await isSettingsFolder(path.join(standIn, 'plain'))).toBe(false);
+    expect(await isSettingsFolder(path.join(standIn, 'AppData', 'x'))).toBe(true);
+    expect(await isSettingsFolder(path.join(base, 'AppData', 'Roaming'))).toBe(true);
+    expect(await isSettingsFolder(path.join(base, 'Projects'))).toBe(false);
+  });
+});
+
+describe('artifacts:import-file from a phone', () => {
+  const add = (sourcePath: string, projectRoot = project) => phone('artifacts:import-file', { projectRoot, sourcePath, destDir: projectRoot, opts: { mode: 'copy', onCollision: 'keep-both' } });
+
+  it('may not replace a key already in the project, whatever the new file holds', async () => {
+    const key = path.join(project, 'id_rsa'); const had = fs.existsSync(key) ? fs.readFileSync(key) : null;
+    fs.writeFileSync(key, 'the real key');
+    const up = await phone('file:upload', { name: 'id_rsa', data: Buffer.from('other').toString('base64') });
+    try {
+      const answer = await phone('artifacts:import-file', { projectRoot: project, sourcePath: up.path, destDir: project, opts: { mode: 'copy', onCollision: 'replace', disclosedCollisions: ['id_rsa'] } });
+      expect(fs.readFileSync(key, 'utf8')).toBe('the real key');
+      expect(answer).toMatchObject({ ok: false, error: KEPT });
+    } finally { fs.rmSync(up.path, { force: true }); if (had) fs.writeFileSync(key, had); else fs.rmSync(key, { force: true }); }
+  });
+  it('copies a file on the computer, and an attachment under its own name', async () => {
+    expect(await add(path.join(stranger, 'plain.txt'))).toMatchObject({ ok: true, relPath: 'plain.txt' });
+    const up = await phone('file:upload', { name: 'from-phone.txt', data: Buffer.from('hi').toString('base64') });
+    expect(await add(up.path)).toMatchObject({ ok: true, relPath: 'from-phone.txt' });
+    for (const n of ['plain.txt', 'from-phone.txt']) fs.rmSync(path.join(project, n));
+    fs.rmSync(up.path, { force: true });
+  });
+  it('refuses a private file, and a folder the computer does not show', async () => {
+    expect(await add(path.join(project, 'deploy.pem'))).toMatchObject({ ok: false, error: KEPT });
+    expect(await add(path.join(project, 'notes.md'), stranger)).toMatchObject({ ok: false, error: 'not-allowed' });
   });
 });
 
@@ -372,6 +494,24 @@ describe('search roots, upload ceiling and Windows names', () => {
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'id_rsa.'))).toBe(true);
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'id_rsa::$DATA'))).toBe(true);
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'notes.md'))).toBe(false);
+  });
+  it('an upload stays for days, so a file still waiting in a message box is not taken from under it', async () => {
+    fs.mkdirSync(uploadDir(), { recursive: true });
+    const waiting = path.join(uploadDir(), `deny-test-waiting-${process.pid}`);
+    fs.writeFileSync(waiting, 'w');
+    const hoursAgo = new Date(Date.now() - 20 * 3600_000);
+    fs.utimesSync(waiting, hoursAgo, hoursAgo);
+    try {
+      await sweepOldUploads();
+      expect(fs.existsSync(waiting)).toBe(true);
+      // A full folder still makes room from files over an hour old, as before.
+      fs.truncateSync(waiting, MAX_UPLOAD_FOLDER_BYTES);
+      fs.utimesSync(waiting, hoursAgo, hoursAgo);
+      const ok = await phone('file:upload', { name: 'x.txt', data: Buffer.from('hello').toString('base64') });
+      expect(typeof ok.path).toBe('string');
+      expect(fs.existsSync(waiting)).toBe(false);
+      fs.rmSync(ok.path, { force: true });
+    } finally { fs.rmSync(waiting, { force: true }); }
   });
   it('file:upload: when the upload folder is over its total ceiling a new upload is refused with a sentence', async () => {
     fs.mkdirSync(uploadDir(), { recursive: true });

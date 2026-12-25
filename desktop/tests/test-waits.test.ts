@@ -2,36 +2,20 @@ import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
 import { describe, it, expect } from 'vitest';
 
-// Two shapes of wait that a busy machine outruns, found in the test files themselves.
-//
-// WHY (close-session friction, proposal 17): every load flake of the close-session rounds was
-// one of these — a fixed sleep and then an assertion that something HAPPENED, or a loop that
-// polls a fixed number of times and gives up. Under load the thing takes longer than the guess,
-// and a correct change goes red (test-suite-hygiene.md: "never let a fixed sleep or a real poll
-// stand in for a signal").
-//
-//  1. A real fixed sleep (`await new Promise(r => setTimeout(r, N))`, `await sleep(N)`, N > 0)
-//     followed directly by an `expect(...)`. Wait on the thing instead: `await vi.waitFor(() =>
-//     expect(...))`. A settle before a NEGATIVE assertion — proving that something did NOT happen
-//     (no second call, no late event) — is the one honest use; say so with the word "settle"
-//     (or "negative") in a comment on the sleep's line or the three lines above it.
-//  2. A counted poll loop: `for (let i = 0; i < N && <condition>; i++)` with a sleep inside.
-//     Use `vi.waitFor`, which has its own measured budget (tests/setup-waitfor.ts).
-//
-// Why a test and not an ast-grep rule: "followed by an assertion" and "a settle comment just
-// above" are statements and comments in sequence, which a single-node pattern cannot see.
+// Two shapes of wait a busy machine outruns:
+//  1. A real fixed sleep followed by `expect(...)`: use vi.waitFor. Only a settle before a
+//     NEGATIVE assertion is honest; say "settle" or "negative" on that line or the three above.
+//  2. A counted poll loop with a sleep inside: use vi.waitFor (tests/setup-waitfor.ts).
+// A test, not an ast-grep rule: it reads statements and comments in sequence.
 const DESKTOP = join(__dirname, '..');
-// WHY the delay may be a NAME as well as a number (final review F55): `setTimeout(r, SETTLE_MS)`
-// and `sleep(DELAY)` are the same guess, and the guard used to see only digits.
+// The delay may be a name as well as a number.
 const DELAY = String.raw`(?:[1-9][\d_]*|[A-Za-z_$][\w$.]*)`;
 const SLEEP = new RegExp(String.raw`await new Promise\(\(?\w+\)? => setTimeout\(\w+, ${DELAY}\)\)|await (?:sleep|delay|wait)\(${DELAY}\)`);
 // An assertion that something is ABSENT reads as a negative on its face and needs no comment.
 // WHY toBe(false) left this list (F55): "still false" and "became false" look the same, so it
 // needs the settle comment like any other "nothing changed" assertion.
 const NEGATIVE = /\.not\.|toBe\(0\)|toHaveLength\(0\)|toEqual\(\[\]\)|toBeNull\(\)|toBeUndefined\(\)/;
-// "Nothing MORE happened" assertions: honest after a settle, and only with the settle comment.
-// WHY (F55): "settle" anywhere above used to excuse ANY assertion, positive ones included.
-// `toBe(before)` — a count compared with the one taken before the settle — is the same job.
+// "Nothing MORE happened" assertions, excused only with the settle comment.
 const UNCHANGED = new RegExp([
   String.raw`toHaveBeenCalledTimes\(\d+\)`, String.raw`toHaveLength\((?:\d+|[A-Za-z_$][\w$.]*)\)`,
   String.raw`toBe\(false\)`, String.raw`toBe\(\d+\)`, String.raw`toBe\((?!true\))[A-Za-z_$][\w$.]*\)`,
@@ -45,8 +29,7 @@ const SETTLE = /\/\/.*\b(?:settle|negative)/i;
 const ASSERTION = /^\s*(?:await\s+)?expect(?:\.\w+)?\(/;
 // A line that waits on a real signal: whatever follows it is no longer the sleep's guess.
 const SIGNAL = /waitFor|findBy|findAllBy|\.resolves|\.rejects/;
-// How many code lines after the sleep the scan looks through for the assertion (F55: a
-// statement between the sleep and the assertion used to hide it).
+// Code lines after the sleep searched for the assertion.
 const LOOKAHEAD = 3;
 const POLL = /for \((?:let|var) \w+ = 0; \w+ < \d[\d_]*\s*&&[^;]*; \w+\+\+\)/;
 

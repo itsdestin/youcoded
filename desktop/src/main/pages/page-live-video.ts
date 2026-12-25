@@ -1,32 +1,18 @@
-// Camera video played by the app (spec 2026-10-04, Part 2) — main's half.
-//
-// WHY main opens its OWN socket to the device (not the page's): the page is
-// untrusted and must never see SDP, network candidates or the key. Main greets
-// the device with the approved greeting, waits for the device's "logged in"
-// reply, sends the approved `videoProfile.send` template with the host's offer
-// and the checked target filled in, and hands the host only the filtered
-// answer and candidates. It keeps that socket open for the video's life: Home
-// Assistant stops the stream the moment its subscription ends (measured).
-//
-// Reuses the live socket's machinery rather than duplicating it: the same owner
-// (a window or remote client; events go to that owner only), the same access
-// check run fresh at start, the same rate gate, redaction, outgoing-message
-// check (with the connection's deny list), lease length and `closeFor` /
-// `closeOwner` shape. Videos are counted apart from sockets (4 per page, 6 per
-// app) and never mark a page "fresh".
+// Camera video played by the app: main's half. Main opens its OWN socket because the page must never
+// see SDP, candidates or the key: it greets the device, sends the approved `videoProfile.send` with the
+// host's offer, and passes back only the filtered answer. The socket stays open for the video's life
+// (Home Assistant stops the stream when its subscription ends). Owner, access check, rate gate,
+// redaction and closing work as in page-live-socket.ts.
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { redact, type PageRateGate } from './page-fetch';
-import { checkOutgoingSocketMessage, socketTarget, type DeviceSocketAccess } from './page-socket';
+import { checkOutgoingSocketMessage, socketTarget, KEY_REFUSED, type DeviceSocketAccess } from './page-socket';
 import { defaultConnect, LIVE_LIMITS, type LiveWsLike, type SocketOwner } from './page-live-socket';
 import { filterAnswerSdp, filterCandidate } from './page-video-sdp';
-import type { PageSocketCallResult, PageVideoCall, PageVideoStartRequest, PageVideoStartResult } from '../../shared/pages-types';
+import type { PageConnection, PageSocketCallResult, PageVideoCall, PageVideoStartRequest, PageVideoStartResult } from '../../shared/pages-types';
 
 export const VIDEO_LIMITS = {
-  // WHY 4 and 6 (was 2 and 4): the Home page's Cameras tab runs every camera at once (Destin has 3
-  // Nest cameras). Cost stays bounded because each video's frame pump is unchanged: one picture in
-  // flight until the page acks, at most ~15 a second, at most 1280 px wide (page-video-host.ts), so 4
-  // at once is at most ~60 small pictures a second, and Nest's 640x360 stream is ~1/4 of that cap's size.
+  // Enough for every camera on a tab; the frame pump (page-video-host.ts) bounds the cost of each.
   perPage: 4, perApp: 6,
   /** The offer a page's host may send (an SDP is about 2-4 KB; Nest's is small). */
   offerBytes: 32 * 1024,
@@ -46,6 +32,8 @@ export interface LiveVideoDeps {
   /** The whole check chain for this page and connection id (service). Run fresh at every start. */
   access: (pageId: string, connectionId: string, signal: AbortSignal) => Promise<DeviceSocketAccess>;
   gate: Pick<PageRateGate, 'acquire' | 'release'>;
+  /** The device turned the saved key away. */
+  keyRefused?: (connection: PageConnection) => void;
   /** Test injection: open the socket. Default: the `ws` client. */
   connect?: (url: string, headers: Record<string, string>) => LiveWsLike;
 }
@@ -136,21 +124,16 @@ export class PageLiveVideos {
 
     let ws: LiveWsLike;
     try { ws = (this.deps.connect ?? defaultConnect)(wsUrl.toString(), headers); }
-    catch (e) { this.finish(v, '', false); return refusal(`The app could not reach ${host}. ${redact(e instanceof Error ? e.message : String(e), v.secrets)}`.trim()); }
+    catch { this.finish(v, '', false); return refusal(`The app could not reach ${host}. Try again.`); }
     v.ws = ws;
-    // WHY an open timer here: defaultConnect has no handshake timeout (the module's own timer owns it, as in
-    // page-live-socket.ts). Without this, a device that takes the connection but never finishes opening held a
-    // video slot until the 5-minute limit. Cleared on 'open'; finish() clears every timer.
+    // As in page-live-socket.ts, this timer owns the open wait; without it a stuck open held a video slot.
     v.timers.open = setTimeout(() => { v.timers.open = undefined; this.finish(v, `${host} did not answer within ${VIDEO_LIMITS.openWaitMs / 1000} seconds.`, true); }, VIDEO_LIMITS.openWaitMs);
 
     /** Fill the approved template in ONE pass and send what the message check returns. */
     const sendTemplate = () => {
-      // WHY one pass with a callback: text inserted for {{offer}} is never
-      // looked at again, so an offer that itself contains "{{target}}" cannot
-      // change the message. Values go in as JSON (templates write them unquoted).
+      // One pass, so an offer containing "{{target}}" cannot change the message. Values go in as JSON.
       const filled = profile.send.replace(/\{\{(offer|target)\}\}/g, (_m, k: string) => JSON.stringify(k === 'offer' ? req.offer : req.target));
-      // The filled message passes the same check as any page-written one, with
-      // this connection's deny list: a manifest cannot make the video template a back door.
+      // Same check as a page-written message, so the template is no back door.
       const vetted = checkOutgoingSocketMessage(filled, access.connection.socketDeny, { format: access.connection.socketFormat, typeField: access.connection.socketTypeField });
       if (!vetted.ok) { this.finish(v, 'The app could not start that video.', true); return; }
       try { ws.send(vetted.text); v.phase = 'negotiating'; }
@@ -171,14 +154,13 @@ export class PageLiveVideos {
       if (isBinary) return; // text only: bytes would carry the key past the text redaction
       const raw = data.toString();
       if (Buffer.byteLength(raw) > VIDEO_LIMITS.replyBytes || ++v.replies > VIDEO_LIMITS.maxReplies) { this.finish(v, 'The device sent more than the app will pass on, so the video stopped.', true); return; }
-      // Redacted FIRST: everything below (the answer, a candidate, a failure
-      // text) is read from redacted text, so a key can never ride any of them.
+      // Redacted before anything reads it.
       let msg: unknown;
       try { msg = JSON.parse(redact(raw, v.secrets)); } catch { return; }
       // The field that names a reply: Home Assistant's `type` unless the manifest says (step 1b).
       const type = (msg as Record<string, unknown> | null)?.[access.connection.socketTypeField ?? 'type'];
       if (typeof type !== 'string') return;
-      if (authFailed && type === authFailed) { this.finish(v, 'The device refused the saved key. Remove this connection on the page and add the key again.', true); return; }
+      if (authFailed && type === authFailed) { this.deps.keyRefused?.(access.connection); this.finish(v, KEY_REFUSED, true); return; }
       if (v.phase === 'greeting') {
         if (ready && type === ready) { clearTimeout(v.timers.ready); v.timers.ready = undefined; sendTemplate(); }
         return;
@@ -186,7 +168,7 @@ export class PageLiveVideos {
       this.negotiate(v, msg, type, profile);
     });
     ws.on('unexpected-response', (_r, res) => { if (!v.closed) this.finish(v, `${host} answered ${res?.statusCode ?? 'without a socket'} instead of opening a socket.`, true); });
-    ws.on('error', (e) => { if (!v.closed) this.finish(v, `Lost the connection to ${host}. ${redact(e?.message ?? '', v.secrets)}`.trim(), true); });
+    ws.on('error', () => { if (!v.closed) this.finish(v, `Lost the connection to ${host}.`, true); });
     ws.on('close', () => { if (!v.closed) this.finish(v, `Lost the connection to ${host}.`, true); });
     return { ok: true, video: v.id };
   }
@@ -194,8 +176,7 @@ export class PageLiveVideos {
   /** One reply after the template was sent: the answer, a candidate, a failure — anything else is ignored. */
   private negotiate(v: Video, msg: unknown, type: string, profile: NonNullable<Extract<DeviceSocketAccess, { ok: true }>['connection']['videoProfile']>): void {
     const failed = at(msg, profile.failed);
-    // WHY redacted AGAIN after parsing: the first pass ran on the raw text, where a key written with JSON
-    // escapes (\\u0061bc, \\/) does not match; JSON.parse then turns it back into the plain key.
+    // Redacted again: a key written with JSON escapes only appears after parsing.
     if (typeof failed === 'string' && failed) { this.finish(v, redact(failed, v.secrets).slice(0, 300), true); return; }
     // A plain "no" to the request itself (the device's result message).
     if (type === 'result' && (msg as { success?: unknown }).success === false) { this.finish(v, 'The device did not start the video.', true); return; }
@@ -228,8 +209,7 @@ export class PageLiveVideos {
   private push(v: Video, event: Parameters<SocketOwner['push']>[0]): void {
     if (v.closed) return;
     const r = v.owner.push(event);
-    // A remote client that is not reading loses THIS video, never its connection.
-    // WHY told: a silent stop left the card showing a frozen picture; the one small 'stopped' frame goes through a backlog.
+    // A slow remote client loses this video only, and is told, or the card shows a frozen frame.
     if (r === 'backed-up') this.finish(v, 'Your phone is not keeping up with this video, so it was stopped.', true);
     else if (r === 'gone') this.finish(v, '', false);
   }

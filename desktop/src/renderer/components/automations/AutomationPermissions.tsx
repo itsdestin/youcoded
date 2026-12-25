@@ -13,13 +13,17 @@
 // Each permission is its own box (one container per thing), with the shared status pill for its mode.
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary, AutomationTool } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_2, CloseButton, InputGroup, Menu, MenuItem, MenuNote, MenuRadioItem, PillButton, SettingRow } from '../ui';
+import { Button, Callout, CARD_LEVEL_2, CloseButton, InputGroup, Menu, MenuItem, MenuNote, MenuRadioItem, PillButton, SettingRow } from '../ui';
 import { FolderField } from '../pages/page-connections';
 import { getCapabilities } from '../../platform';
+import { isWorkbenchDocument } from '../../workbench-mode';
 
 /** What the by-hand form is collecting; `describe-result` shows what the assistant wrote. */
 export type AddStep = null | 'folder-read' | 'folder-change' | 'command' | 'site' | 'describe' | 'describe-result';
 type Step = Exclude<AddStep, null>;
+
+/** Said on both screens where permissions are read, before anyone turns a job on that expects them. */
+export const NO_CONNECTED_SERVICES = 'Automations can’t search the web, or use connected services such as calendar or email, yet. They open only websites you allow.';
 
 type Draft = { id?: string; label: string; exact: string };
 const EMPTY: Draft = { label: '', exact: '' };
@@ -100,8 +104,12 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
           <MenuItem onSelect={() => begin('command')}>Run a command…</MenuItem>
           <MenuNote><span className="text-2xs text-fg-muted">Internet</span></MenuNote>
           <MenuItem onSelect={() => begin('site')}>Visit a website…</MenuItem>
-          <MenuNote><span className="text-2xs text-fg-muted">Something else</span></MenuNote>
-          <MenuItem onSelect={() => begin('describe')}>Describe it…</MenuItem>
+          {/* Only in the workbench until something can write one: the screen behind it answers every description
+              with the same sample permission. */}
+          {isWorkbenchDocument() && (<>
+            <MenuNote><span className="text-2xs text-fg-muted">Something else</span></MenuNote>
+            <MenuItem onSelect={() => begin('describe')}>Describe it…</MenuItem>
+          </>)}
         </Menu>
       ) : (
         // One shape for every kind (round 4: the first forms were each a different stack of fields and buttons;
@@ -121,7 +129,7 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
             )}
             {(step === 'site' || step === 'command' || step === 'describe') && (
               <InputGroup size="sm">
-                <InputGroup.Field autoFocus className={step === 'command' ? 'font-mono' : ''} aria-label={TITLE[step]}
+                <InputGroup.Field autoFocus mono={step === 'command'} aria-label={TITLE[step]}
                   value={step === 'describe' ? draft.label : draft.exact}
                   placeholder={step === 'site' ? 'bestbuy.com' : step === 'command' ? 'whisper ~/Recordings/*' : 'Turn my voice memos into text'}
                   onChange={(e) => setDraft(step === 'describe' ? { ...draft, label: e.target.value } : { ...draft, exact: e.target.value })}
@@ -147,6 +155,10 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
     </div>
     <SettingRow variant="item" title="Other websites" control={<ChoicePill name="Other websites" value={unlisted.sites} choices={UNLISTED} onChange={(sites) => onUnlisted({ ...unlisted, sites })} />} />
     <SettingRow variant="item" title="Other commands and files" control={<ChoicePill name="Other commands and files" value={unlisted.commands} choices={UNLISTED} onChange={(commands) => onUnlisted({ ...unlisted, commands })} />} />
+    {tools.length === 0 && unlisted.sites === 'never' && unlisted.commands === 'never' && (
+      <Callout tone="warning" compact>Nothing is allowed yet, so it can’t open your files, pages or websites.</Callout>
+    )}
+    <p className="text-2xs text-fg-muted px-1">{NO_CONNECTED_SERVICES}</p>
   </>);
 }
 

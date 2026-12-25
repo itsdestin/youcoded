@@ -1,20 +1,5 @@
-// snapshot-retention.ts — PURE tiered retention for dated daily backup snapshots.
-//
-// Given the dated snapshot folder names (YYYY-MM-DD) that exist in a backend's
-// Backup/ dir and "today", decide which folders to DELETE. This is the classic
-// grandfather-father-son scheme (Destin's decision):
-//
-//   age <= 7 days      → keep every snapshot (dailies)
-//   8 <= age <= 28     → keep only the NEWEST snapshot per ISO calendar week
-//   29 <= age <= 90    → keep only the NEWEST snapshot per calendar month
-//   age > 90 days      → delete
-//
-// Fail-safe: any folder name that isn't a valid YYYY-MM-DD date is treated as
-// unknown and NEVER returned for deletion — so a stray "personal"/"spaces"/etc.
-// dir sitting under Backup/ can never be purged by the retention sweep.
-//
-// This module is deliberately IO-free (pure function) so it can be unit-tested
-// exhaustively; the thin IO shell (rclone purge / fs.rm) lives in sync-service.ts.
+// Which dated backup snapshot folders (YYYY-MM-DD) to delete: keep all to 7 days, newest per ISO week to 28,
+// newest per month to 90. A name that is not a valid date is never deleted. Pure; IO is in sync-service.ts.
 
 /** Parse a strict YYYY-MM-DD name into a UTC-midnight Date, or null if invalid. */
 function parseSnapshotName(name: string): Date | null {
@@ -60,15 +45,8 @@ function deleteAllButNewest(group: string[]): string[] {
 }
 
 /**
- * Decide whether to stamp today's daily snapshot marker after a push() cycle.
- * The marker is ONE stamp for every destination, so it may close the day only
- * when the cycle covered every sync-enabled snapshot backend (Drive/iCloud) and
- * EACH finished with zero errors. WHY every, not any: Drive succeeding used to
- * stamp the day while iCloud had failed, so iCloud never retried; likewise a
- * manual Upload now to one destination closed the day for the others. A
- * failure leaves the marker unwritten and the next hourly poll retries (rclone
- * --update makes re-copying the finished destinations cheap). Pure so it's
- * unit-tested.
+ * Stamp today's snapshot marker? One stamp covers every destination, so only when the cycle covered every
+ * enabled backend and EACH had zero errors; otherwise the failed one is never retried.
  */
 export function shouldStampDailyMarker(due: boolean, coveredAll: boolean, snapshotOutcomes: boolean[]): boolean {
   return due && coveredAll && snapshotOutcomes.length > 0 && snapshotOutcomes.every(Boolean);
@@ -106,8 +84,7 @@ export function snapshotsToDelete(folderNames: string[], today: Date): string[] 
 
   for (const group of weekBuckets.values()) toDelete.push(...deleteAllButNewest(group));
   for (const group of monthBuckets.values()) toDelete.push(...deleteAllButNewest(group));
-  // WHY: the newest snapshot is the last known-good copy — kept past any age,
-  // so months of failed backups can never leave zero.
+  // The newest snapshot is kept at any age, so failed backups can never leave zero.
   const newest = folderNames.filter((n) => parseSnapshotName(n)).reduce((a, b) => (a > b ? a : b), '');
   return toDelete.filter((n) => n !== newest);
 }

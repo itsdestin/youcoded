@@ -40,8 +40,7 @@ describe('parsePorcelainV2', () => {
     expect(r.files[2]).toMatchObject({ path: 'renamed.ts', kind: 'renamed', staged: true });
   });
 
-  // Fix (2026-07-22 bug): `u` lines used to be skipped entirely, so a repo
-  // mid-merge reported its conflicted files as absent — i.e. clean.
+  // Skipping `u` lines would report a mid-merge repo's conflicted files as clean.
   it('parses unmerged (u) lines as conflicted entries instead of skipping them', () => {
     // Verbatim `git status --porcelain=v2 --branch` output captured from a
     // real mid-merge repo (both sides modified each file); the second path
@@ -58,8 +57,8 @@ describe('parsePorcelainV2', () => {
     expect(r.files).toEqual([
       // staged:false is load-bearing: an unmerged index entry cannot be
       // committed, so it must not count toward the repo-wide staged count.
-      { path: 'f.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted' },
-      { path: 'sp ace.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted' },
+      { path: 'f.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted', markers: true },
+      { path: 'sp ace.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted', markers: true },
     ]);
   });
 });

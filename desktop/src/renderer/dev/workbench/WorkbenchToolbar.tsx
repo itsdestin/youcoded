@@ -26,23 +26,10 @@ export interface WorkbenchToolbarProps {
   onView: (v: string) => void;
 }
 
-/**
- * Workbench chrome. Uses the app's own `components/ui` primitives rather than
- * hand-rolled controls — the workbench is not exempt from the primitive rule,
- * and using them is free extra exercise of them.
- *
- * WHY NO THEME PICKER: the app already has one (Settings → Appearance), and it
- * is the real control, so switching there exercises the shipping code path
- * instead of a parallel one. A toolbar picker would also need `useTheme()`,
- * which lives inside `<App/>`'s provider tree — a toolbar rendered as App's
- * SIBLING has no access to it, and wrapping the frame in a second ThemeProvider
- * would leave two providers writing the same `<html>` attributes and the same
- * localStorage key, with the app's inner one able to clobber the outer at any
- * re-render. Not worth it to duplicate a control the app already has.
- *
- * This is also what resolves spec §11's "where does the toolbar mount" question:
- * because it needs no app context, it can sit cleanly outside the app frame.
- */
+/** Workbench chrome, built from the app's own `components/ui` primitives.
+ * 
+ * No theme picker: Settings → Appearance is the real one, and this toolbar sits outside App's provider
+ * tree. A second ThemeProvider would write the same `<html>` attributes and storage key. */
 export function WorkbenchToolbar({ narrow, onNarrow, view, onView }: WorkbenchToolbarProps) {
   const scenario = new URLSearchParams(location.search).get('scenario') ?? 'default';
   const stalled = new URLSearchParams(location.search).get('stalled') === '1';
@@ -71,8 +58,7 @@ export function WorkbenchToolbar({ narrow, onNarrow, view, onView }: WorkbenchTo
         />
       </label>
 
-      {/* Scenario reseeds the store, so it reloads rather than mutating live —
-          most surfaces have already read their data by the time you change it. */}
+      {/* Scenario reseeds the store, so it reloads: most surfaces have already read their data. */}
       <label className="flex items-center gap-1.5 text-3xs text-fg-muted">
         Scenario
         <Select
@@ -84,10 +70,7 @@ export function WorkbenchToolbar({ narrow, onNarrow, view, onView }: WorkbenchTo
         />
       </label>
 
-      {/* Fake IPC latency. Spec §4 — this is the difference the workbench would
-          otherwise hide, and hiding it is how UI-first development ships
-          surfaces with loading states nobody ever saw. Applies immediately: the
-          shim reads the value per call, so no reload is needed. */}
+      {/* Fake IPC latency, so loading states get seen. Applies at once: the shim reads it per call. */}
       <label className="flex items-center gap-1.5 text-3xs text-fg-muted">
         Latency
         <Select
@@ -99,11 +82,8 @@ export function WorkbenchToolbar({ narrow, onNarrow, view, onView }: WorkbenchTo
         />
       </label>
 
-      {/* Parks the native fixture's turn so the red "Provider may have
-          stalled" card can be reviewed. A toggle rather than the fixture's
-          permanent state: it used to be always-on, which put the red card over
-          the shared native session in EVERY scenario (M9). Reloads for the same
-          reason Scenario does — the timeline is seeded once, at hydrate. */}
+      {/* Parks the native fixture's turn on the "Provider may have stalled" card. A toggle, so the card is not
+          over every scenario; reloads because the timeline is seeded once. */}
       <label className="flex items-center gap-1.5 text-3xs text-fg-muted">
         Stalled turn
         <Toggle

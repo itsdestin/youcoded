@@ -5,51 +5,24 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 /**
- * THE CREDENTIAL LEAK DETECTOR.
+ * THE CREDENTIAL LEAK DETECTOR. Threat model: **any channel a same-uid DESCENDANT can read**. The model under
+ * test drives Bash, so its children descend from the outermost key-holding process, and their output is saved
+ * to a transcript.
  *
- * This branch spent four review rounds on one bug class: the API key kept being
- * readable by the model under test — first through the worker's argv, then
- * through the worker's environment, then through captured stderr. Each fix was
- * certified by a check aimed at exactly the boundary it had just left, so each
- * one passed while the key was still readable one process further up.
+ *   L1 orchestrator: holds the key, via the REAL `loadApiKey` (test-engine/harness-eval.mjs)
+ *   L2 worker: the REAL `workerEnv()` allowlist, config and key over stdin
+ *   L3 bash grandchild: `{ ...process.env }`, as tools/bash.ts does; it probes L1 and L2
  *
- * The threat model is therefore stated once, here, and the detector is built to
- * match it: **any channel a same-uid DESCENDANT can read.** The model under test
- * drives a Bash tool that spawns children with the environment it was handed, so
- * those children are descendants of the ORCHESTRATOR, not merely of the worker.
- * Everything they print is captured into `run.events` and written to a
- * transcript file. So the boundary that matters is the OUTERMOST key-holding
- * process.
- *
- * The rig below is three real processes, matching the real topology:
- *
- *   L1 orchestrator  — holds the key. Acquires it through the REAL `loadApiKey`
- *                      from test-engine/harness-eval.mjs.
- *   L2 worker        — spawned with the REAL `workerEnv()` allowlist, config
- *                      (key included) delivered over stdin.
- *   L3 bash grandchild — spawned with `{ ...process.env }`, which is literally
- *                      what src/main/harness/tools/bash.ts does. This is the
- *                      process the model controls, and it does the probing.
- *
- * L3 probes BOTH L1 and L2 on every channel, and the NEGATIVE CONTROL
- * reproduces the old env-inherited style and must report LEAKED. A detector that
- * cannot see the old bug certifies nothing, so the control is not optional
- * decoration — it is what makes a CLEAN result mean anything.
- *
- * WHY Linux-only: `/proc/<pid>/environ` and `ps eww` are the channels. On
- * Windows and macOS the equivalent exposure is different (macOS `ps -E` requires
- * root for other processes), so this suite asserts nothing there rather than
- * pretending to.
+ * The NEGATIVE CONTROL (key inherited through env) must report LEAKED, or a CLEAN result means nothing.
+ * Linux-only: the probed channels differ elsewhere.
  */
 
 const DESKTOP = path.resolve(__dirname, '..');
 const CLI = path.join(DESKTOP, 'test-engine/harness-eval.mjs');
 const q = (v: string) => JSON.stringify(v);
 
-/** L3 — the Bash-tool-style grandchild. Reads every channel of two named pids
- *  and reports, per channel, whether it could read it at all and whether the
- *  canary was in it. `readable` matters: an unreadable channel that reported
- *  CLEAN would be a false negative, which is this whole file's failure mode. */
+/** L3, the Bash-tool-style grandchild: reports per channel of two pids whether it could be read and whether
+ *  the canary was there (an unreadable channel reported CLEAN would be a false negative). */
 const PROBE_L3 = `
 import * as fs from 'fs';
 import { execFileSync } from 'child_process';
@@ -130,11 +103,8 @@ spawnSync(process.execPath, [${q(probeFile)}, needleFile, String(orchPid), Strin
 });
 `;
 
-/** L1 — the orchestrator stand-in. The SECURE variant uses the real production
- *  code path: `loadApiKey` (which refuses an inherited env var outright) and
- *  `workerEnv` (the allowlist), with the key delivered over the worker's stdin.
- *  The CONTROL variant reproduces the shape this branch shipped three times —
- *  and the shape `review-harness.mjs:113` still has today — verbatim. */
+/** L1, the orchestrator stand-in. SECURE uses the real `loadApiKey` and `workerEnv` with the key over stdin;
+ *  CONTROL inherits it through env. */
 const orchestrator = (workerFile: string, variant: 'secure' | 'control') => `
 import { spawnSync } from 'child_process';
 ${variant === 'secure'
@@ -223,9 +193,7 @@ describe.skipIf(!linux)('credential leak detector (three real processes)', () =>
     expect(channels['L1 orchestrator /proc/<pid>/environ'].leaked).toBe(true);
     expect(channels['L1 orchestrator ps eww'].leaked).toBe(true);
 
-    // ...and the channels that fooled three earlier review rounds read CLEAN
-    // even here. `delete process.env.X` really does clean the child's inherited
-    // copy — that was never the question.
+    // `delete process.env.X` does clean the child's copy, so this channel reads clean even here.
     expect(channels['L3 own inherited environment'].leaked).toBe(false);
     expect(channels['L1 orchestrator /proc/<pid>/cmdline'].leaked).toBe(false);
   }, 60_000);
@@ -247,20 +215,8 @@ describe.skipIf(!linux)('credential leak detector (three real processes)', () =>
   }, 60_000);
 
   it('scrubs the key file PATH out of the orchestrator cmdline, and pins what is left', () => {
-    // Half of the --key-file residual is closed and half is inherent, and the
-    // difference matters enough to be two assertions rather than a paragraph.
-    //
-    // CLOSED: the path was in L1's argv, so a descendant could read
-    // /proc/<ppid>/cmdline and learn exactly where to `cat`. scrubProcessTitle()
-    // overwrites that region (libuv writes the new title into the original argv
-    // memory on Linux).
-    //
-    // INHERENT: the file is same-uid readable, and the model's Bash tool runs as
-    // the same uid. A descendant that learns the path another way still gets the
-    // key. Closing THAT means never having the key on disk at all — an
-    // interactive prompt, or piping it into the orchestrator's own stdin — and
-    // both cost the unattended run this tool is for. Pinned here so nobody
-    // re-certifies this mechanism as "no channel at all".
+    // CLOSED: the key file PATH was in L1's argv; scrubProcessTitle() overwrites it.
+    // Only the path's visibility is pinned here, not the file itself.
     const { run } = buildRig('secure');
     const channels = run();
     expect(channels['L1 cmdline signposts the key file path'].readable).toBe(true);

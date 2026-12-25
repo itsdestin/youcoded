@@ -12,10 +12,7 @@ import { run } from './ci-policy.mjs';
 import * as linux from './ci-linux.mjs';
 import { aggregate, identity, manifest, shardArgs } from './ci-evidence.mjs';
 const vitest = fileURLToPath(new URL('../desktop/node_modules/vitest/vitest.mjs', import.meta.url));
-// WHY: builder-util writes directly to stdout, bypassing node:test's console
-// framing. On Node 22 a pipe read containing a V8 frame followed by a builder
-// log is misparsed as another frame. Keep all real logs on the separate stderr
-// pipe instead; do not silence the builder or change the shared CLI launcher.
+// builder-util writes to stdout, which corrupts node:test's framing: send real logs to stderr.
 const { log: builderLog } = createRequire(new URL('../desktop/package.json', import.meta.url))('builder-util');
 const originalBuilderLogStream = builderLog.stream;
 builderLog.stream = process.stderr;

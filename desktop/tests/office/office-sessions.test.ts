@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSessions } from '../../src/main/office/office-sessions';
 
-// Pins the session registry behind office:// (design §3a, R2-1/R2-2): one
-// unguessable token and one temp dir per open document, closed and swept
-// independently.
+// The session registry behind office://: one unguessable token and one temp dir per open document,
+// closed and swept independently.
 describe('office session registry', () => {
   let tempBase: string;
   let sessions: ReturnType<typeof createSessions>;
@@ -60,8 +59,8 @@ describe('office session registry', () => {
     expect(sessions.byPath('/docs/nope.docx')).toBeUndefined();
   });
 
-  // Fix round 5: "Save a copy…" refuses any file Office still holds — including one whose close
-  // is still draining its last save, and one whose open is still waiting for that close.
+  // "Save a copy…" refuses any file Office still holds, including one still draining its last save
+  // and one whose open waits on that close.
   it('counts a file as in use while its close drains and while a re-open waits', async () => {
     let release!: () => void;
     const held = createSessions(tempBase, { drain: () => new Promise<void>((r) => (release = r)) });

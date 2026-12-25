@@ -5,9 +5,8 @@ import path from 'path';
 import { readdirSync, statSync } from 'fs';
 import { readStripped, assertPatternMatches } from './helpers/guard-scope';
 
-// The one reader/writer of ~/.claude/settings.json (2026-09-16 audit D5/W4).
-// Everything here runs against a temp home: the real file is shared between
-// the dev instance and Destin's built app.
+// The one reader/writer of ~/.claude/settings.json. Everything runs against a temp home: the real file
+// is shared with the built app.
 
 const mod = await import('../src/main/claude-settings');
 const { readSettings, mutateSettings, getField, setField, settingsPath, __resetSettingsMemo } = mod;
@@ -57,6 +56,14 @@ describe('readSettings', () => {
 });
 
 describe('mutateSettings', () => {
+  it('merges into a file saved with a byte-order mark instead of calling it corrupt', async () => {
+    write('\uFEFF{"env":{"A":"1"}}');
+    expect(await readSettings()).toEqual({ env: { A: '1' } });
+    const r = await mutateSettings((s) => { s.x = 1; });
+    expect(r).toEqual({ written: true });
+    expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))).toEqual({ env: { A: '1' }, x: 1 });
+  });
+
   it('creates the file when absent', async () => {
     const r = await mutateSettings((s) => { s.x = 1; });
     expect(r).toEqual({ written: true });
@@ -72,6 +79,19 @@ describe('mutateSettings', () => {
     expect(fs.statSync(settingsPath()).mtimeMs).toBe(before);
   });
 
+  // Windows needs a privilege to make a link, and has no permission bits.
+  it.skipIf(process.platform === 'win32')('keeps a linked, private settings file linked and private', async () => {
+    const real = path.join(tmpHome, 'dotfiles', 'settings.json');
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, '{}', { mode: 0o600 });
+    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    fs.symlinkSync(real, settingsPath());
+    await mutateSettings((s) => { s.x = 1; });
+    expect(fs.lstatSync(settingsPath()).isSymbolicLink()).toBe(true);
+    expect(statSync(real).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(fs.readFileSync(real, 'utf8'))).toEqual({ x: 1 });
+  });
+
   it('writes atomically: the file is replaced whole and no temp file is left behind', async () => {
     write(JSON.stringify({ keep: true }));
     const r = await mutateSettings((s) => { s.added = 'yes'; });
@@ -83,8 +103,7 @@ describe('mutateSettings', () => {
     expect(await readSettings()).toEqual({ keep: true, added: 'yes' });
   });
 
-  // THE RULE (Destin, 2026-09-17): a corrupt file is moved aside, never lost,
-  // and a fresh one is written so the app keeps working.
+  // A corrupt file is moved aside, never lost, and a fresh one written.
   it('backs up a file that does not parse beside itself and writes a fresh one', async () => {
     write('{ "hooks": { broken');
     const r = await mutateSettings((s) => { s.x = 1; });
@@ -94,27 +113,13 @@ describe('mutateSettings', () => {
     expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))).toEqual({ x: 1 });
   });
 
-  // Card #11 a: the repair is told to the person once. The module keeps the backup path until a window takes it.
-  it('remembers a repair for the one-time notice, hands it out once, and says nothing for a healthy file', async () => {
-    mod.takeSettingsRepairNotice(); mod.takeSettingsRepairNotice('remote'); // clear anything an earlier case left
-    write('{"ok":true}');
-    await mutateSettings((s) => { s.a = 1; });
-    expect(mod.takeSettingsRepairNotice()).toBeNull();
+  it('puts the replaced file in line for the notice', async () => {
+    const { takeSetAsideFile } = await import('../src/main/store-file');
+    while (takeSetAsideFile('window')) { /* earlier cases */ }
     write('{ broken');
     const r = await mutateSettings(() => {});
-    expect(mod.takeSettingsRepairNotice()).toEqual({ backupPath: r.repaired!.backupPath });
-    expect(mod.takeSettingsRepairNotice()).toBeNull();
-  });
-
-  // Review 2026-11-13: a phone asking first must not use up the computer's own window's notice (and the reverse).
-  it('hands the notice out once to the computer\'s windows and once to phones, whichever asks first', async () => {
-    mod.takeSettingsRepairNotice('window'); mod.takeSettingsRepairNotice('remote'); // clear anything an earlier case left
-    write('{ broken');
-    const r = await mutateSettings(() => {});
-    expect(mod.takeSettingsRepairNotice('remote')).toEqual({ backupPath: r.repaired!.backupPath });
-    expect(mod.takeSettingsRepairNotice('remote')).toBeNull();
-    expect(mod.takeSettingsRepairNotice('window')).toEqual({ backupPath: r.repaired!.backupPath });
-    expect(mod.takeSettingsRepairNotice('window')).toBeNull();
+    expect(takeSetAsideFile('window')).toEqual({ file: settingsPath(), copy: r.repaired!.backupPath });
+    expect(takeSetAsideFile('window')).toBeNull();
   });
 
   it('a repaired file is written even when the mutator changes nothing, and is not backed up twice', async () => {
@@ -138,16 +143,9 @@ describe('mutateSettings', () => {
 
   it('serialises concurrent mutators under the lock so neither update is lost', async () => {
     write(JSON.stringify({ base: true }));
-    // WHY freeze Date (and nothing else): the lock gives up after a 3s WALL-CLOCK
-    // wait (LOCK_MAX_WAIT_MS in cas-write.ts) and reports `refused: 'locked'`.
-    // On a loaded Windows CI runner one write took 1–3s (fsync + rename), so the
-    // third queued mutator waited 3171ms, was refused — correctly and loudly — and
-    // this test, which never looked at the results, reported it as a "lost"
-    // update (run 35322390667). Freezing Date.now makes that budget unreachable,
-    // so this test measures what it names — the lock serialises and no read goes
-    // stale — not how fast the disk is. setTimeout and fs stay real, so the
-    // mutators genuinely contend and retry. The timeout itself is not this
-    // test's subject.
+    // WHY freeze Date only: the lock gives up after a 3 s wall-clock wait (LOCK_MAX_WAIT_MS), which a
+    // slow CI disk can exceed, refusing a queued mutator. Frozen, this measures serialisation and no stale
+    // reads; setTimeout and fs stay real so the mutators still contend.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const results = await Promise.all([
@@ -224,10 +222,8 @@ describe('getField / setField', () => {
   });
 });
 
-// Source guard: nothing outside claude-settings.ts names the settings file in
-// code. The two allowed mentions are reads of the PATH for transport, not of
-// the file's content. Comments are blanked first (readStripped), so the WHY
-// notes that quote the old readers do not count.
+// Source guard: nothing outside claude-settings.ts names the settings file in code (two allowed reads of
+// the path for transport). Comments are blanked first (readStripped).
 describe('settings.json has one reader and one writer', () => {
   const MAIN = path.join(__dirname, '..', 'src', 'main');
   const ALLOWED: Record<string, string> = {
@@ -263,5 +259,17 @@ describe('settings.json has one reader and one writer', () => {
       .map((f) => path.relative(MAIN, f).split(path.sep).join('/'))
       .filter((rel) => !(rel in ALLOWED));
     expect(offenders, 'route settings.json access through claude-settings.ts').toEqual([]);
+  });
+});
+
+// A file that is there but cannot be opened must not reach the Preferences screen as "not set".
+describe('settings:get on a file that cannot be opened', () => {
+  it('fails instead of answering "not set", and other readers still get {}', async () => {
+    write(JSON.stringify({ editorMode: 'vim' }));
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    const { settingsChannels } = await import('../src/main/ipc/settings');
+    const get = settingsChannels[0];
+    await expect((get.handler as any)({ field: 'editorMode' }, {})).rejects.toThrow(/EACCES/);
+    expect(await readSettings()).toEqual({});
   });
 });

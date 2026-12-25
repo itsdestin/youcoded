@@ -7,6 +7,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { getGithubClient, GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../github-client';
 import type { SyncSpace } from './types';
+import { atomicWrite } from '../atomic-write';
 
 /** The one client method provisioning needs — injectable for tests. */
 type RepoCreator = Pick<GithubClient, 'createPrivateRepo'>;
@@ -15,30 +16,19 @@ export function repoNameForSpace(space: SyncSpace): string {
   if (space.kind === 'personal') return 'youcoded-sync-personal';
   const raw = space.id.replace(/^project:/, '');
   const name = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  // Why the hash suffix: the repo name IS the sync identity. The slug alone is
-  // neither unique ('My App' and 'My-App' both slug to 'my-app' — two different
-  // projects would silently cross-sync into one repo) nor total (an all-symbol
-  // or non-Latin name slugs to ''). Hashing the LOWERCASED id keeps the name
-  // stable across devices (same folder name → same repo) while distinct
-  // folder names always get distinct repos. Do not "simplify" this away.
+  // The repo name IS the sync identity. The slug alone is neither unique ('My App' and
+  // 'My-App' would cross-sync) nor total (non-Latin names slug to ''), so hash the
+  // LOWERCASED id: same folder name → same repo on every device. Do not simplify.
   const short = createHash('sha1').update(raw.toLowerCase()).digest('hex').slice(0, 8);
   return `youcoded-sync-project-${name || 'x'}-${short}`;
 }
 
-/** Creates a private repo and returns its clone URL. Phase 2 (2026-07-22
- *  sync-setup overhaul): goes through the shared github-client REST path —
- *  no `gh` CLI required — using the app's stored token, or gh's own token on
- *  machines that have one (the client's acquisition order handles both).
- *  An ALREADY-EXISTING repo is success, not failure — the state file
- *  recording provisioned URLs is per-device, so the user's second device
- *  re-runs this for repos the first device already created; that recovery
- *  lives inside createPrivateRepo (422 → adopt). Errors are already
- *  plain-language + typed (syncErrorCode) — syncSpace surfaces them verbatim
- *  as the space's error event every cycle. */
+/** Creates a private repo and returns its clone URL. An ALREADY-EXISTING repo is success:
+ *  provisioned URLs are recorded per device, so a second device re-runs this. Errors are
+ *  plain-language and coded. */
 export async function provisionGithubRemote(repoName: string, client: RepoCreator | null = getGithubClient()): Promise<string> {
   if (!client) {
-    // main.ts registers the client before startSyncSpaces; reaching this means
-    // a wiring regression, but the user still needs an actionable message.
+    // main.ts registers the client first; this is a wiring bug.
     const e: any = new Error('Not connected to GitHub — connect your GitHub account in the Sync settings');
     e.syncErrorCode = GITHUB_AUTH_ERROR_CODE;
     throw e;
@@ -54,22 +44,16 @@ interface SpaceManagerOpts {
 interface SpacesState {
   enabled: boolean;
   remotes: Record<string, string>; // spaceId -> clone URL
-  // spaceId -> ms epoch of the last COMPLETED pull+push against a real remote.
-  // This is the "has this device ever actually synced?" evidence the panel's
-  // green state is gated on — recentEvents is per-boot, so without a persisted
-  // marker a restart would forget that a first sync ever happened. Absent key
-  // = never synced. Written by service.broadcast on every real 'synced' event.
+  // spaceId -> ms epoch of the last completed sync with a real remote. Gates the panel's
+  // green state; absent = never synced.
   lastSync?: Record<string, number>;
 }
 
-/** How long a cached copy of the state file may serve reads before a read
- *  also kicks a background re-read (see SpaceManager.maybeRefresh). */
+/** A read older than this kicks a background re-read. */
 const REFRESH_AFTER_MS = 5_000;
 
-/** Changes not yet on disk, as "set these fields". A patch rather than a list
- *  of edits so it stays as small as the state itself however many syncs pile
- *  up behind a slow or failing write (a newer value for the same field simply
- *  replaces the older one), and so re-applying it on a retry is harmless. */
+/** Changes not yet on disk, as "set these fields": stays small behind a failing write and is
+ *  safe to re-apply. */
 interface Patch {
   enabled?: boolean;
   remotes: Record<string, string>;
@@ -100,27 +84,15 @@ function applyPatch(s: SpacesState, p: Patch): SpacesState {
 
 function defaults(): SpacesState { return { enabled: false, remotes: {} }; }
 
-// A corrupt state file deliberately degrades to defaults and self-heals:
-// ensureRemote re-provisions, and the already-exists recovery in
-// provisionGithubRemote finds the repos the lost state pointed at.
+// A corrupt state file degrades to defaults and self-heals via ensureRemote.
 function parseState(raw: string): SpacesState {
   try { return { ...defaults(), ...JSON.parse(raw) }; } catch { return defaults(); }
 }
 
-// WHY (2026-09-24, main-blocking-calls B6): this file used to be read with
-// readFileSync on EVERY isEnabled/lastSyncFor/remoteFor call, and rewritten
-// (mkdirSync + writeFileSync + renameSync) on EVERY successful sync of EVERY
-// space — Personal plus each project, every 15 s–2 min — all on the Electron
-// main thread, which every window shares. Now:
-//   - reads come from an in-memory copy (loaded once, synchronously, the first
-//     time — at sync startup — and then refreshed in the background);
-//   - writes are queued and written by ONE async writer per manager, which
-//     re-reads the file, applies every queued change in order, and writes the
-//     result with temp-file + rename. Changes that arrive while a write is in
-//     flight go into the next write, so two syncs finishing close together
-//     cost one or two writes, never overlap, and never drop either change.
-// The public methods stay synchronous on purpose — their callers (service.ts)
-// read and write without awaiting, and a read right after a write must see it.
+// This file must not be read or written synchronously on the main thread per sync. Reads come
+// from memory (loaded once, refreshed in the background); ONE async writer re-reads, applies
+// queued changes and writes atomically. Reads and setters stay synchronous: callers don't await,
+// and a read after a write must see it.
 export class SpaceManager {
   private stateFile: string;
   private provisionRemote: (repoName: string) => Promise<string>;
@@ -143,9 +115,7 @@ export class SpaceManager {
     this.provisionRemote = opts.provisionRemote ?? provisionGithubRemote;
   }
 
-  /** The very first read. Synchronous because service.ts asks isEnabled()
-   *  straight after constructing the manager at sync startup, and must get the
-   *  real answer; every later read is served from memory. */
+  /** The first read: synchronous, since service.ts asks isEnabled() right away. */
   private loadInitial(): SpacesState {
     let raw: string;
     try { raw = fs.readFileSync(this.stateFile, 'utf8'); } catch { return defaults(); }
@@ -158,18 +128,15 @@ export class SpaceManager {
     return this.cache;
   }
 
-  /** The dev instance and the built app share ~/.claude, so another process can
-   *  change this file. Reads used to hit the disk every time and so saw that
-   *  within a call; now a read older than REFRESH_AFTER_MS re-reads in the
-   *  background, so the other process's change shows up within seconds. Every
-   *  write also re-reads first, so no other process's change is overwritten. */
+  /** The dev instance and built app share ~/.claude, so re-read a stale cache in the
+   *  background. */
   private maybeRefresh(): void {
     if (this.refreshing || this.flushing || !isEmptyPatch(this.pending)) return;
     if (Date.now() - this.loadedAt < REFRESH_AFTER_MS) return;
     this.refreshing = true;
     const gen = this.generation;
     void this.readDisk().then((disk) => {
-      // A change made meanwhile is newer than what we read — keep it.
+      // A change made meanwhile is newer.
       if (gen === this.generation && !this.flushing && isEmptyPatch(this.pending)) {
         this.cache = disk;
         this.loadedAt = Date.now();
@@ -181,10 +148,8 @@ export class SpaceManager {
   private async readDisk(): Promise<SpacesState> {
     let raw: string;
     try { raw = await fs.promises.readFile(this.stateFile, 'utf8'); } catch (e) {
-      // WHY: only a missing file means "brand-new install". A transient failure
-      // (EBUSY/EACCES/EMFILE/EIO) must not look like an empty file, or the flush
-      // would write defaults over the real state and sync would turn itself off.
-      // Throwing makes runFlush retry from pending and maybeRefresh keep its cache.
+      // Only a missing file means new install. A transient failure (EBUSY/EACCES/EIO) read as
+      // empty would write defaults over real state and turn sync off.
       if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return defaults();
       throw e;
     }
@@ -192,15 +157,7 @@ export class SpaceManager {
   }
 
   private async writeDisk(s: SpacesState): Promise<void> {
-    await fs.promises.mkdir(path.dirname(this.stateFile), { recursive: true });
-    // Temp-file + rename: the dev instance and the built app share ~/.claude,
-    // and rename is atomic — a concurrent reader never sees a half-written file.
-    // pid-suffixed temp name: two processes must not race the same .tmp. One
-    // temp name per process is safe ONLY because runFlush never lets two writes
-    // overlap — two at once would interleave into the same temp file.
-    const tmp = `${this.stateFile}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(s, null, 2));
-    await fs.promises.rename(tmp, this.stateFile);
+    await atomicWrite(this.stateFile, JSON.stringify(s, null, 2));
   }
 
   /** Apply a change now (reads see it at once) and queue it for disk. */
@@ -212,12 +169,8 @@ export class SpaceManager {
     if (!this.flushing) this.flushing = this.runFlush();
   }
 
-  /** The single writer. Takes every queued change and applies it on top of a
-   *  FRESH read of the file (so a field another process wrote survives — the
-   *  same read-modify-write the sync version did), writes once, then loops for
-   *  anything queued meanwhile. A failed write puts its changes back under any
-   *  newer ones, still applied in memory, so the next change (or flush())
-   *  retries them instead of losing them. */
+  /** The single writer: applies queued changes over a FRESH read (another process's fields
+   *  survive). A failed write puts them back under newer ones for a retry. */
   private async runFlush(): Promise<void> {
     try {
       while (!isEmptyPatch(this.pending)) {
@@ -227,8 +180,7 @@ export class SpaceManager {
           const written = applyPatch(await this.readDisk(), batch);
           await this.writeDisk(written);
           this.lastWriteError = null;
-          // The new in-memory copy = what is now on disk + anything queued
-          // while we wrote (already in the old copy, re-applied here).
+          // Disk plus anything queued while writing.
           this.cache = applyPatch(written, this.pending);
           this.loadedAt = Date.now();
         } catch (e) {
@@ -271,9 +223,7 @@ export class SpaceManager {
     if (existing) return existing;
     const url = await this.provisionRemote(repoNameForSpace(space));
     this.recordRemote(space.id, url);
-    // WHY await: the old synchronous write threw straight out of here when the
-    // file could not be written; waiting keeps that failure visible to the
-    // caller (the sync cycle reports it) instead of it passing silently.
+    // Await so a failed write is visible to the caller.
     await this.flush();
     return url;
   }

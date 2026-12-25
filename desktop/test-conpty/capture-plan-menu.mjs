@@ -1,45 +1,14 @@
 #!/usr/bin/env node
-// capture-plan-menu.mjs — record Claude Code's REAL plan-approval menu.
-//
-// WHY this exists: the app's plan card builds its buttons from whatever menu
-// Claude Code is actually showing (plan-menu-parser.ts). That menu changes with
-// settings, flags and versions (a "clear context" row, an Ultraplan row, a text
-// input for feedback), so the only trustworthy test input is the real bytes.
-// This probe drives the installed `claude` through a PTY, waits for the plan
-// menu, and saves every byte it printed as a fixture the unit tests replay
-// through a headless xterm — the same screen the renderer's parser reads.
-// Re-run it on every Claude Code bump that touches plan mode.
-//
-// ISOLATION (never Destin's real ~/.claude): each run gets a temp HOME and a
-// temp CLAUDE_CONFIG_DIR. Auth is a copy of the access token ONLY — the refresh
-// token is deliberately left out so a probe can never rotate it and log the
-// real install out. A probe refuses to start when the copied token has under
-// 20 minutes left. Every CLAUDE_* / CLAUDECODE variable is stripped so a probe
-// launched from inside a session can never reach that session's hook pipe.
-//
-// COST: one short Haiku plan per run. Keep runs few.
-//
+// Records Claude Code's real plan-approval menu as PTY bytes, the fixtures plan-menu-parser.ts is
+// tested against. Re-run on every Claude Code update that touches plan mode. One Haiku plan per run.
+// Isolated HOME, access token only (cc-capture-lib.mjs).
 // Usage (from youcoded/desktop):
 //   node test-conpty/capture-plan-menu.mjs --variant default --cols 120 --rows 40 \
 //     --answer none|digit:N|feedback:N:text|esc|shift-tab|raw:"<JSON string>" \
-//     [--clear-context]            settings.showClearContextOnPlanAccept = true
-//     [--bypass]                   --allow-dangerously-skip-permissions
-//     [--resize-to 60x30]          resize the PTY once the menu is up
-//     [--focus-input]              arrow down 6 times, then type (records cursor moves)
-//     [--watch-ms N]               with --answer none: keep recording N ms
-//     [--hook-deny-after N | --hook-release-after N | --hook-allow-after N]
-//                                  make the held hook answer deny / no decision / allow
-//     [--out tests/fixtures/plan-menu]
-// Every fixture in tests/fixtures/plan-menu was made with this script; its file
-// name carries the variant, and its `flags` field the exact options.
-// NOTE (zsh): pass each flag as its own word — an unquoted "$a" holding
-// "--answer esc" is ONE argument in zsh and is silently ignored.
-//
+//     [--clear-context] [--bypass] [--resize-to 60x30] [--focus-input] [--watch-ms N]
+//     [--hook-deny-after N | --hook-release-after N | --hook-allow-after N] [--out <dir>]
+// In zsh pass each flag as its own word, or it is silently ignored.
 // Output: <out>/cc-<version>-<variant>-<cols>x<rows>.json
-//   { ccVersion, variant, cols, rows, flags, settings, chunks: [{t, b64}],
-//     marks: [{t, label, chunkIndex}], outcome }
-// `chunks` are the raw PTY bytes in arrival order; `marks` note where the menu
-// first became complete, where input was sent, etc.
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -107,10 +76,8 @@ fs.mkdirSync(project, { recursive: true });
 
 copyAccessTokenOnly(configDir);
 
-// A PermissionRequest hook that NEVER answers, mirroring the app: while the
-// app's relay holds its socket, Claude Code's own menu stays live in the PTY.
-// The hook logs when it starts and when it is torn down, which answers "does
-// Claude Code kill the hook when the menu is answered in the terminal?".
+// A hook that never answers, like the app's relay: Claude Code's own menu stays live meanwhile.
+// It logs start and teardown, to show whether answering in the terminal kills it.
 const hookLog = path.join(root, 'hook.log');
 const hookScript = path.join(root, 'hold-hook.js');
 fs.writeFileSync(hookScript, `

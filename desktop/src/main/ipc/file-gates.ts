@@ -1,26 +1,16 @@
 // file-gates.ts — the folder gates a PHONE's file reads pass before anything is looked up.
 //
-// WHY (2026-09-30 one-core R3-7): these were private methods of the phone's socket server
-// (remote-server.ts), called from a lookup table of its own. The file channels are table entries now, so
-// the gates live beside them and each entry declares its own as its `remoteGuard`. Nothing changed in
-// what they decide.
-//
-// Every root a phone names is checked against the roots the computer itself shows (saved folders,
-// indexed projects) before any read (design 2026-09-10 §8 "same roots"; 2026-09-10 review of T6,
-// finding 2). The computer's renderer only ever asks about roots it was given; a phone's payload is the
-// phone's, and without this every read channel answered for any directory on the computer.
-//
-// A folder a live session runs in counts ONLY for that session's recorded files (`records: true`): the
-// drawer's list, the existence check, a record read by its id, and Download's record route. WHY: a phone
-// can start a session in any folder (and "No folder" lands in the home folder), so a session folder
-// counting as a full root handed out every file in it by path (T7 re-review, finding 1).
+// Each file channel declares its gate as `remoteGuard`. A phone-named root must be one the computer itself
+// shows (saved folders, indexed projects). A live session's folder counts ONLY for that session's recorded files
+// (`records: true`), or a phone could reach any file by starting a session there.
 import fs from 'fs';
 import path from 'path';
 import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
-import { uploadDir } from '../upload-store';
+import * as os from 'os';
+import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
+import { everyProjectInstructionsPath } from '../harness/injection/project-instructions';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { readSidecarShared } from '../artifacts/artifact-store';
+import { normalizeTypedPath } from '../phone-read-deny';
 import type { MainChannelCtx } from './channel-def';
 
 type Refusal = { ok: false; error: string };
@@ -39,25 +29,40 @@ export async function refuseUnknownProject(projectId: unknown, ctx: MainChannelC
   return (await isKnownProjectRef(projectId, opts.records ? sessionRoots(ctx) : [])) ? null : { ok: false, error: 'not-allowed' };
 }
 
-/** A record id the folder's sidecar actually holds. */
-export async function refuseUnlessRecorded(root: string, artifactId: string): Promise<Refusal | null> {
-  const sidecar = await readSidecarShared(root).catch(() => null);
-  const recorded = !!sidecar && !('corrupted' in sidecar) && sidecar.artifacts.some((a) => a.id === artifactId);
-  return recorded ? null : { ok: false, error: 'not-allowed' };
-}
+/** A paired phone or browser looking at a computer; false for the Android app's own page, which owns its backend. */
+export const isVisitor = (ctx: MainChannelCtx): boolean => ctx.door === 'remote' && !ctx.desktop;
 
 /**
- * WHY (2026-10-01 one-core R3-SEC, review fix): the gate on a PHONE's fs:read-head, which used to answer for any file on
- * the computer. The only thing a phone previews through it is an attachment it just uploaded (AttachmentChip, the one
- * caller anywhere in the renderer), so it may read ONLY the temp folder uploads land in, never a project or home folder.
- * Judged on the resolved path, so a link in the upload folder to a file elsewhere is refused; the phone deny list is
- * checked as well. Null means allowed. A file that does not exist is judged by its typed name, so the answer never
- * tells a phone whether a path elsewhere exists.
+ * A visiting screen writes files in a project, but not these: a page's `.share` record holds the yes to a stranger's
+ * notes, and creating the every-project instructions is done on the computer (editing them is not). Judged on the
+ * real folder as well as the typed one, so a link or different capitals do not get round it.
  */
-export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<{ ok: false; error: string } | null> {
-  if (typeof filePath !== 'string' || filePath.length === 0 || !path.isAbsolute(filePath)) return { ok: false, error: 'no path' };
-  if (await isPhoneDeniedFile(filePath)) return { ok: false, error: KEPT_ON_COMPUTER };
-  const real = await fs.promises.realpath(filePath).catch(() => path.resolve(filePath));
-  const upDir = canonicalize(await fs.promises.realpath(uploadDir()).catch(() => uploadDir()), null);
-  return canonicalize(real, null).startsWith(upDir + '/') ? null : { ok: false, error: 'not-allowed' };
+export async function refuseProtectedWrite(ctx: MainChannelCtx, ...targets: Array<string | undefined | null>): Promise<boolean> {
+  if (!isVisitor(ctx)) return false;
+  const everyProject = everyProjectInstructionsPath();
+  const home = await fs.promises.stat(path.dirname(everyProject)).catch(() => null); // benign: no folder yet, the typed name is still judged
+  for (const target of targets) {
+    if (typeof target !== 'string' || !target) continue;
+    const folder = path.dirname(path.resolve(target));
+    const real = await fs.promises.realpath(folder).catch(() => folder); // benign: a missing folder is judged by its typed name
+    if ([folder, real].some((f) => f.split(/[\\/]/).some((seg) => seg.toLowerCase() === '.share'))) return true;
+    // normalizeTypedPath: Windows opens `CLAUDE.md.` and `CLAUDE.md::$DATA` as CLAUDE.md.
+    if (path.basename(normalizeTypedPath(canonicalize(path.resolve(target), null))).toLowerCase() !== 'claude.md') continue;
+    const at = await fs.promises.stat(real).catch(() => null); // benign: as above
+    const sameFolder = folder === path.dirname(everyProject) || (!!home && !!at && at.dev === home.dev && at.ino === home.ino);
+    if (sameFolder && !await fs.promises.stat(everyProject).then(() => true, () => false)) return true; // benign: missing is what is being asked
+  }
+  return false;
+}
+
+/** A phone may read a recording only if its chat has an open session it can see (the folder is outside every
+ *  project). `sessionsOf` maps a chat key to session ids; a key may itself be one. Other files: null. */
+export async function refuseUnseenRecording(absolutePath: unknown, ctx: MainChannelCtx, sessionsOf: (chatKey: string) => string[]): Promise<Refusal | null> {
+  if (typeof absolutePath !== 'string' || !ctx.remote) return null;
+  const rootReal = await recordingsRootReal(os.homedir());
+  const real = await fs.promises.realpath(absolutePath).catch(() => null); // benign: a missing path just means no recording is in the way; the caller refuses it next
+  const key = rootReal && real ? ownRecordingKey(real, rootReal) : null;
+  if (!key) return null;
+  const seen = [key, ...sessionsOf(key)].some((sid) => !!ctx.remote!.sessionCwd(sid));
+  return seen ? null : { ok: false, error: 'not-allowed' };
 }

@@ -44,7 +44,7 @@ export interface PrepareResult {
   /** Folder contents that do not travel ("Not included"). */
   notIncluded: string[];
   /** What "Your entries" would carry: top-level keys with their sizes. data.json itself never travels. */
-  entries: Array<{ key: string; count: number }>;
+  entries: Array<{ key: string; count: number; single?: true }>;
   /** The page's saved entries, parsed, so the caller may attach them as starterData when the switch is on. */
   entriesData: unknown;
   /** Bytes of the files that travel (starter data counted separately by the caller). */
@@ -77,16 +77,18 @@ async function readPlain(dir: string, rel: string): Promise<Buffer | null> {
   return fs.readFile(full);
 }
 
-function summariseEntries(raw: Buffer | null): { entries: Array<{ key: string; count: number }>; data: unknown } {
+function summariseEntries(raw: Buffer | null): { entries: PrepareResult['entries']; data: unknown } {
   if (!raw) return { entries: [], data: undefined };
   let parsed: unknown;
   try { parsed = JSON.parse(raw.toString('utf8')); } catch { return { entries: [], data: undefined }; }
   const data = parsed && typeof parsed === 'object' && 'data' in (parsed as object) ? (parsed as { data: unknown }).data : parsed;
-  const entries: Array<{ key: string; count: number }> = [];
+  const entries: PrepareResult['entries'] = [];
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     for (const [key, v] of Object.entries(data as Record<string, unknown>)) {
       if (Array.isArray(v)) entries.push({ key, count: v.length });
       else if (v && typeof v === 'object') entries.push({ key, count: Object.keys(v).length });
+      // A single value (a note, a code) travels with the rest, so it is named too.
+      else if (v !== null && v !== '') entries.push({ key, count: 1, single: true });
     }
   }
   return { entries, data };
@@ -150,7 +152,7 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
   const mdBytes = await readPlain(pageDir, 'page.md');
   const dataBytes = await readPlain(pageDir, 'data.json');
   const { entries, data } = summariseEntries(dataBytes);
-  if (dataBytes) changes.push('Left out your entries');
+  if (dataBytes) changes.push('Left out your saved entries');
 
   // Write the staging copy (fresh folder, exclusive creates).
   const stagingDir = path.join(opts.stagingRoot, opts.prepId);

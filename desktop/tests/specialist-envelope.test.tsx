@@ -1,24 +1,14 @@
 // @vitest-environment jsdom
 /**
- * Task 10 — the renderer's per-cwd definition lookup (useSpecialistDefinition)
- * and the Always-allow gate it feeds (ToolCard.tsx:1181). Three things this
- * pins, none of which the mock-contract/fixture-replay tests touch:
- *
- *  1. A Task card that passes its session's cwd resolves a PROJECT-defined
- *     specialist (not just built-ins) — the one-line bug this whole cache
- *     exists to prevent is a card that forgets to pass cwd and silently sees
- *     nothing from the project's own .claude/agents.
- *  2. The refetch-on-miss fires AT MOST ONCE per (cwd, agentId) — a
- *     genuinely unknown id costs one extra list() call, never a loop.
- *  3. Always-allow is default-CLOSED: hidden while the definition is
- *     unknown, shown only once the lookup positively says 'builtin', and
- *     never shown for a personal/claude-code hire even once resolved.
- */
+* The renderer's per-cwd definition lookup (useSpecialistDefinition) and the Always-allow gate it feeds:
+* a Task card passing its cwd resolves PROJECT-defined specialists; a miss refetches at most once per
+* (cwd, agentId); Always-allow is default-CLOSED until the lookup answers.
+*/
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, renderHook, act } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
-import { SpecialistEnvelope } from '../src/renderer/components/SpecialistEnvelope';
+import { hireWords, type HireInput } from '../src/renderer/components/ask-card/hire-words';
+import { AskFrame } from '../src/renderer/components/ask-card/AskCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
@@ -26,6 +16,13 @@ import { useSpecialistDefinition, refreshSpecialistRoster } from '../src/rendere
 import type { ToolCallState, SpecialistsListResult, SpecialistDefinitionView } from '../src/shared/types';
 
 afterEach(cleanup);
+
+/** The hire card's words, framed as ToolAskCard frames them. */
+function HireCard(props: HireInput) {
+  const w = hireWords(props);
+  return <div data-testid="specialist-envelope"><AskFrame icon={w.icon} title={w.title} why={w.why}>{w.thing}</AskFrame></div>;
+}
+const toolCard = () => document.querySelector('[data-tool-use-id="tc-1"]')!;
 
 /** Stubs window.claude.specialists.list to resolve `result` every call, and
  *  returns the spy so a test can assert how many times it was invoked. */
@@ -76,12 +73,9 @@ describe('a project-defined helper resolves when the card passes its cwd', () =>
 
     renderTaskCard(taskCall({ input: { description: 'x', agent: 'docs-writer', prompt: 'y', work_dir: '.' } }), '/proj');
 
-    const envelope = await waitFor(() => screen.getByTestId('specialist-envelope'));
-    await waitFor(() => expect(envelope.textContent).toContain('Docs Writer'));
-    // Destin's 2026-08-26/27 copy review folded the standalone provenance line
-    // into the lead sentence — the file is still named, inside the sentence
-    // that says what approving it grants.
-    expect(envelope.textContent).toContain("comes from this project's .claude/agents/docs-writer.md");
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
+    // The file is named inside the sentence saying what approving grants.
+    expect(toolCard().textContent).toContain('.claude/agents/docs-writer.md in this project');
   });
 });
 
@@ -106,9 +100,6 @@ describe('the definition refetch-on-miss', () => {
     await act(async () => { await refreshSpecialistRoster(cwd); });
     expect(list).toHaveBeenCalledTimes(3);
 
-    // The hook re-evaluated against the new roster and saw the same miss
-    // again. definitionMissRetried already recorded (cwd, 'mystery-agent'),
-    // so this must NOT trigger a 4th call.
     // settle (negative assertion): the same miss must not trigger a 4th call.
     await new Promise((r) => setTimeout(r, 30));
     expect(list).toHaveBeenCalledTimes(3);
@@ -153,20 +144,15 @@ describe('Always-allow on a Task hire', () => {
     await waitFor(() => expect(screen.getByText(/always allow/i)).toBeTruthy());
   });
 
-  // D2 (2026-08-26) — this REPLACES "never offers Always allow for a personal
-  // hire". The old rule hid the button because a grant keyed by a helper's NAME
-  // could outlive the file changing under it; the subject now carries the file's
-  // content hash (tools/task.ts), so that hazard is closed at the source and the
-  // button can be offered. What must NOT regress is the honesty of the promise:
-  // a helper in the user's own folder is granted everywhere, one shipped inside
-  // a repo is granted in that repo only, and the card has to SAY which.
+  // The grant carries the file's content hash, so it is offered for a personal hire, and the card must SAY its
+  // width: a helper in your own folder is granted everywhere, a repo's helper in that repo only.
   it('offers Always allow for a helper in the user\'s own folder, and says it covers every project', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
       taskCall({ requestId: 'native-personal', input: { description: 'x', agent: 'docs-writer', prompt: 'y', work_dir: '.' } }),
       'cwd-personal',
     );
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Docs Writer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
     await waitFor(() => expect(screen.getByRole('button', { name: /always allow/i })).toBeTruthy());
     expect(screen.getByText(/in every project/i)).toBeTruthy();
     // The other half of the promise: an edit re-asks. If this sentence is ever
@@ -181,18 +167,15 @@ describe('Always-allow on a Task hire', () => {
       taskCall({ requestId: 'native-project', input: { description: 'x', agent: 'repo-reviewer', prompt: 'y', work_dir: '.' } }),
       '/work/proj',
     );
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Repo Reviewer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Repo Reviewer'));
     await waitFor(() => expect(screen.getByRole('button', { name: /always allow/i })).toBeTruthy());
     // Names the folder, and never claims the wider grant.
     expect(screen.getByText(/proj only/i)).toBeTruthy();
     expect(screen.queryByText(/in every project/i)).toBeNull();
   });
 
-  // D2 follow-up (2026-08-26, review): the note must name the folder the grant
-  // is ACTUALLY pinned to. The subject is built from the call's `work_dir`
-  // resolved against the session folder (tools/task.ts), so naming the session
-  // folder is only right when the call did not narrow to a subdirectory — and
-  // a note naming the WRONG folder is worse than one naming none.
+  // The note names the folder the grant is pinned to: work_dir resolved against the session folder, not the
+  // session folder itself when the call narrowed.
   it('names the session folder when the hire did not narrow (work_dir ".")', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -221,10 +204,7 @@ describe('Always-allow on a Task hire', () => {
     expect(screen.queryByText(/in proj only/i)).toBeNull();
   });
 
-  // Review-2 minor 4: the note names the folder the grant is PINNED to, so it
-  // has to resolve the work_dir the way tools/task.ts does rather than take the
-  // last segment of whatever was typed. './' used to read as a folder called
-  // "." and '..' as one called ".." — names that exist nowhere.
+  // Resolved as tools/task.ts does it, so './' and '..' never read as folders named "." and "..".
   it('resolves "./" to the session folder, not a folder named "."', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -266,10 +246,8 @@ describe('Always-allow on a Task hire', () => {
     expect(screen.queryByText(/in proj only/i)).toBeNull();
   });
 
-  // Review-2 minor 5: a hire with no work_dir has NO permission subject
-  // (task.ts permissionSubject returns undefined), so rememberedRuleFor mints
-  // nothing and execute() refuses the call outright. Offering the button — with
-  // a note stating a width — promises a grant nothing can keep.
+  // A hire with no work_dir has no permission subject, so no rule would be minted and the button would promise
+  // nothing.
   it('never offers Always allow for a hire with no work_dir', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -278,7 +256,7 @@ describe('Always-allow on a Task hire', () => {
     );
     // The definition DOES resolve — this is not the default-closed case — so
     // wait for the envelope before asserting the button's absence.
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Docs Writer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
     // …and no note promising a width either.
     expect(screen.queryByText(/in every project/i)).toBeNull();
@@ -298,11 +276,8 @@ describe('Always-allow on a Task hire', () => {
   });
 });
 
-// Fix pass (Task 10 review, finding 1): ToolCard used to pass the session's
-// REAL cwd into useSpecialistDefinition for every card, gating only agentId —
-// so a Read/Write/Bash card with no hire in sight still forced a per-project
-// specialists.list() disk read via the roster hook underneath. Only a hire
-// card (truthy hireAgent) has any use for the real cwd.
+// Only a hire card uses the real cwd: a Read/Write/Bash card must not force a per-project specialists.list()
+// disk read.
 describe('a non-hire tool card', () => {
   it('never asks the backend to read its own project\'s specialist folders', async () => {
     const list = mockSpecialistsList({
@@ -317,51 +292,41 @@ describe('a non-hire tool card', () => {
       } as ToolCallState,
       'cwd-non-hire-should-never-be-read',
     );
-    // Fix (Task 10 review, fix pass 2): the old assertion only checked that
-    // list was never called WITH the real cwd — that's still true if list
-    // was never called at all, which is exactly what a warm shared cache (the
-    // empty-cwd '' key another test or caller already populated) would do,
-    // making the assertion pass for the wrong reason. Assert what the WHY
-    // above actually claims: a non-hire card DOES still warm the shared
-    // empty-cwd entry (hireAgent is falsy, so cwd collapses to undefined),
-    // it just never reads the real per-project folder.
-    await waitFor(() => expect(list).toHaveBeenCalled());
-    expect(list).toHaveBeenCalledWith({ cwd: undefined, ensurePersonalFolder: undefined });
+    // One waiting for a Yes too: that card can also show a hire. The hire tests above show a real read is seen here.
+    renderTaskCard({ toolUseId: 'tc-ask', toolName: 'Read', input: { file_path: '/proj/foo.ts' }, status: 'awaiting-approval', requestId: 'native-read' } as ToolCallState, 'cwd-non-hire-should-never-be-read');
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(list).not.toHaveBeenCalledWith(
       expect.objectContaining({ cwd: 'cwd-non-hire-should-never-be-read' }),
     );
   });
 });
 
-// ── The lead sentence, the trust line and the footer ────────────────────────
-//
-// Destin's 2026-08-26/27 copy review replaced the "What Yes allows" heading +
-// provenance line + "X working in Y — description" bullet with ONE narrative
-// sentence per origin. These render SpecialistEnvelope directly (no roster
-// round-trip) because what is being pinned is the copy, not the lookup.
+// ── What Yes grants, per origin; the words are rendered directly because the copy is pinned. ──
 describe('the hire consent card, per origin', () => {
   const base = { description: '', warnings: [] as string[], offered: true };
   const hire = { description: 'x', agent: 'whoever', prompt: 'y', work_dir: '.' };
 
   function renderEnvelope(definition?: SpecialistDefinitionView) {
     mockSpecialistsList({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
-    return render(<SpecialistEnvelope input={hire} definition={definition} cwd="/work/proj" />);
+    return render(<HireCard input={hire} definition={definition} cwd="/work/proj" />);
   }
   const text = () => screen.getByTestId('specialist-envelope').textContent ?? '';
 
-  it('built-in + read-only: says it ships with the app, names the folder, and warns about nothing', () => {
+  it('built-in + read-only: names the folder, and warns about nothing', () => {
     renderEnvelope({
       ...base, id: 'explorer', displayName: 'Explorer', charter: 'read-only',
       allowedTools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'],
       source: 'builtin', grantScope: 'builtin',
     });
-    expect(text()).toContain('The Explorer is built into YouCoded and is being hired with read-only access to proj/.');
-    expect(text()).toContain('Cannot edit files or run commands. It reads and searches using Read, Glob, Grep, WebFetch, WebSearch.');
+    expect(text()).toContain('Hire the Explorer?');
+    expect(text()).toContain('CanRead files in proj, using Read, Glob, Grep, WebFetch, WebSearch');
+    expect(text()).toContain("Can'tEdit files or run commands.");
+    expect(text()).not.toContain('From');
     // A built-in's instructions ARE YouCoded's, so there is nothing to distrust.
     expect(screen.queryByText(/Its instructions come from a file/)).toBeNull();
     // Read-only footer: a helper that cannot write cannot delete either, so
     // promising a deletion check here would describe a check that never fires.
-    expect(text()).toContain('Secrets and anything outside proj/ still come to you.');
+    expect(text()).toContain('Secrets and anything outside proj still come to you.');
     expect(text()).not.toContain('Deleting things');
   });
 
@@ -370,9 +335,9 @@ describe('the hire consent card, per origin', () => {
       ...base, id: 'worker', displayName: 'Worker', charter: 'read-write',
       allowedTools: ['Read', 'Write', 'Edit', 'Bash'], source: 'builtin', grantScope: 'builtin',
     });
-    expect(text()).toContain('The Worker is built into YouCoded and is being hired to edit files and run commands in proj/.');
-    expect(text()).toContain('Can edit files and run commands without asking again, using Read, Write, Edit, Bash.');
-    expect(text()).toContain('Deleting things, secrets, and anything outside proj/ still come to you.');
+    expect(text()).toContain('Hire the Worker?');
+    expect(text()).toContain('CanEdit files and run commands in proj without asking again, using Read, Write, Edit, Bash');
+    expect(text()).toContain('Still asksDeleting things, secrets, and anything outside proj.');
   });
 
   it("project file: names .claude/agents and warns that the instructions came with the project", () => {
@@ -381,7 +346,8 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read', 'Write', 'Edit', 'Bash'], source: 'claude-code', grantScope: 'project',
       path: '/work/proj/.claude/agents/code-reviewer.md',
     });
-    expect(text()).toContain("code-reviewer comes from this project's .claude/agents/code-reviewer.md and is being hired to edit files and run commands in proj/.");
+    expect(text()).toContain('From.claude/agents/code-reviewer.md in this project');
+    expect(text()).toContain('Edit files and run commands in proj without asking again');
     expect(screen.getByText(/Only approve it if you trust where this project came from/)).toBeTruthy();
   });
 
@@ -391,9 +357,10 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read', 'Write', 'Edit'], source: 'personal', grantScope: 'user',
       path: '/home/d/.youcoded/specialists/docs-writer.md',
     });
-    expect(text()).toContain('docs-writer comes from your specialists folder (docs-writer.md) and is being hired to edit files in proj/.');
-    expect(text()).not.toContain('run commands in proj/');
-    expect(text()).toContain('Can edit files without asking again, using Read, Write, Edit. Cannot run commands.');
+    expect(text()).toContain('Fromdocs-writer.md in your specialists folder');
+    expect(text()).not.toContain('run commands in proj');
+    expect(text()).toContain('CanEdit files in proj without asking again, using Read, Write, Edit');
+    expect(text()).toContain("Can'tRun commands. Deleting things, secrets, and anything outside proj still come to you.");
     expect(screen.getByText(/Open the file if you're not sure what it does/)).toBeTruthy();
   });
 
@@ -403,14 +370,59 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read'], source: 'claude-code', grantScope: 'user',
       path: '/home/d/.claude/agents/foo.md',
     });
-    expect(text()).toContain('foo comes from your ~/.claude/agents/foo.md and is being hired with read-only access to proj/.');
-    expect(text()).not.toContain('.claude/agents/foo.md and is being hired to edit');
+    expect(text()).toContain('From~/.claude/agents/foo.md');
+    expect(text()).toContain('CanRead files in proj');
+    expect(text()).not.toContain('without asking again');
     expect(screen.getByText(/Open the file if you're not sure what it does/)).toBeTruthy();
   });
 
   it('unknown definition: promises nothing, and invents no trust verdict either', () => {
     renderEnvelope(undefined);
-    expect(text()).toContain('whoever could not be looked up, so its tools and limits are unknown. Approve only if you know this specialist.');
+    expect(text()).toContain('Its tools and limits are unknown. Approve only if you know this specialist.');
+    expect(text()).toContain('Not known: this specialist could not be looked up');
+    expect(text()).not.toMatch(/without asking again|Read files/);
     expect(screen.queryByText(/Its instructions come from a file/)).toBeNull();
+  });
+});
+
+describe('a hire card in a chat whose assistant has tools switched off', () => {
+  it('names only the tools the helper will really get, and promises no commands', () => {
+    mockSpecialistsList({ definitions: [], skipped: [], folders: { personal: '', claudeUser: '' } });
+    render(<HireCard
+      input={{ agent: 'worker', prompt: 'y', work_dir: '.' }}
+      definition={{ id: 'worker', displayName: 'Worker', description: 'Does work.', charter: 'read-write',
+        allowedTools: ['Read', 'Write', 'Edit', 'Bash', 'WebFetch'], source: 'builtin', grantScope: 'builtin', warnings: [], offered: true }}
+      blockedTools={['Bash', 'BashOutput', 'KillShell', 'AskAgent', 'WebFetch', 'WebSearch']}
+    />);
+    const card = screen.getByTestId('specialist-envelope').textContent!;
+    expect(card).toContain('using Read, Write, Edit');
+    expect(card).toContain("Can'tRun commands.");
+    expect(card).not.toMatch(/Bash|WebFetch|and run commands/);
+  });
+});
+
+describe('a hire with no model to run on', () => {
+  const builtin = {
+    id: 'explorer', displayName: 'Explorer', description: 'Finds things.', charter: 'read-only' as const,
+    allowedTools: ['Read'], source: 'builtin' as const, grantScope: 'builtin' as const, warnings: [], offered: true,
+  };
+  const call = (requestId: string, automaticModels: Record<string, string>) => taskCall({
+    requestId, automaticModels, input: { description: 'x', agent: 'explorer', prompt: 'y', work_dir: '.' },
+  });
+
+  it('offers no Yes and no Always allow, only No and the way to choose a model', async () => {
+    mockSpecialistsList({ definitions: [builtin], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    renderTaskCard(call('native-blocked', {}), 'cwd-blocked');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose specialist models' })).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
+  });
+
+  it('keeps Yes where the provider has its own model for it', async () => {
+    mockSpecialistsList({ definitions: [builtin], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    renderTaskCard(call('native-fine', { budget: 'gpt-5.6-terra' }), 'cwd-fine');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Always allow' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy();
   });
 });

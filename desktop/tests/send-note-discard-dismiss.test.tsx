@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Discard / Dismiss on the "didn't send" / "not sure" note (sync-fix4, Destin: "there doesn't seem to be any way to dismiss if I don't want to send.
-// Just a send again button"). Neither button ever sends anything.
-import React from 'react';
+// Discard / Dismiss on the "didn't send" / "not sure" note: neither ever sends anything.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import UserMessage from '../src/renderer/components/UserMessage';
@@ -37,8 +35,7 @@ describe('the buttons on the note', () => {
     render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Discard', 'Send again']);
   });
-  // WHY (pinned-bubbles-review-7#V-3): the note sits inside the accent-coloured bubble, so it is drawn from the bubble's colours,
-  // red for "didn't send" and amber for "not sure", never the page's see-through tint that read too dark or too pale there.
+  // The note sits inside the accent bubble, so it takes the bubble's colours, not the page's tint.
   it('the note takes its colours from the bubble: red or amber blended into it, buttons in the bubble\'s text colour', () => {
     const { container } = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
     expect(container.querySelector('[role="status"]')!.className).toContain('notice-on-accent--danger');
@@ -164,7 +161,15 @@ describe('Discard removes the bubble and offers the words back, sending nothing'
     discardUnsent({ sessionId: S, sendId: 'id1', content: '/tmp/a.png hello there', attachments: ['/tmp/a.png'], dispatch: (a) => { s = chatReducer(s, a); } });
     window.removeEventListener(RESTORE_UNSENT_EVENT, on);
     expect(bubbles(s)).toHaveLength(0);
-    expect(heard).toEqual([{ sessionId: S, text: 'hello there' }]);
+    expect(heard).toEqual([{ sessionId: S, text: 'hello there', paths: ['/tmp/a.png'] }]);
     expect(send).not.toHaveBeenCalled();
+  });
+  it('offers back a message that was only files', () => {
+    const heard: any[] = [];
+    const on = (e: Event) => heard.push((e as CustomEvent).detail);
+    window.addEventListener(RESTORE_UNSENT_EVENT, on);
+    discardUnsent({ sessionId: S, sendId: 'id1', content: '/tmp/a.png', attachments: ['/tmp/a.png'], dispatch: () => {} });
+    window.removeEventListener(RESTORE_UNSENT_EVENT, on);
+    expect(heard).toEqual([{ sessionId: S, text: '', paths: ['/tmp/a.png'] }]);
   });
 });

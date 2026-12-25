@@ -9,15 +9,17 @@
 // Copy is minimal (same review: "if two pieces of text on one screen say the same thing, one
 // should be removed"). How automations work in general lives behind the one (i) by the title,
 // not in lines scattered across screens (A-runs note).
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
 import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState, Pill, Toggle, Tooltip } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
-import { automationsBridge, publishAutomations, refreshAutomations, useAutomations } from './use-automations';
+import { announceFailed } from '../../utils/announce';
+import { automationsBridge, handToBuilder, handToView, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft, useWantedJob } from './use-automations';
 import { OUTCOME, scheduleWords } from './automation-words';
 import { AutomationDetails, JobGlyph, blankAutomation, type DetailsTab } from './AutomationDetails';
 import type { AddStep } from './AutomationPermissions';
+import { loadAutomationStartModel } from './start-model';
 
 type Extra = { atEnd?: boolean; openFirst?: boolean; addStep?: AddStep; deleting?: boolean };
 type Open = ({ job: AutomationSummary; isNew: boolean; tab: DetailsTab } & Extra) | null;
@@ -44,18 +46,44 @@ export function AutomationsView({ visible }: { visible: boolean }) {
   // WHY cleared in an effect: strict mode runs an initializer twice, and the second would see null.
   const [pending, setPending] = useState<Pending>(() => startAt);
   useEffect(() => { startAt = null; jump = setPending; return () => { jump = null; }; }, []);
-  useEffect(() => { if (visible) void refreshAutomations(); }, [visible]);
+  // The model is also read on arrival, so Claude Code's sign-in check is warm when New automation is pressed.
+  useEffect(() => { if (visible) { void refreshAutomations(); void loadAutomationStartModel(); } }, [visible]);
+  // Finding the model can take seconds (a sign-in check, a model list), so the button waits, and a job opened meanwhile stays.
+  const [opening, setOpening] = useState(false);
+  const openNew = useCallback(() => {
+    setOpening(true);
+    void loadAutomationStartModel().then((model) => {
+      setOpening(false);
+      setOpen((now) => now ?? { job: blankAutomation(model), isNew: true, tab: 'settings' });
+    });
+  }, []);
   // A photo-only request resolves once the list has loaded.
   useEffect(() => {
     if (!pending || !loaded) return;
-    if (pending === 'new') setOpen({ job: blankAutomation(), isNew: true, tab: 'settings' });
+    if (pending === 'new') openNew();
     else {
       const job = jobs.find((j) => j.id === pending.id);
       setAddMenu(pending.addMenu);
       if (job) setOpen({ job, isNew: false, tab: pending.tab, atEnd: pending.atEnd, openFirst: pending.openFirst, addStep: pending.addStep, deleting: pending.deleting });
     }
     setPending(null);
-  }, [pending, loaded, jobs]);
+  }, [pending, loaded, jobs, openNew]);
+  // "Edit all settings" on the chat's check popup: its draft opens here, to be checked and created.
+  const handed = useBuilderDraft();
+  useEffect(() => {
+    if (!handed) return;
+    setOpen({ job: handed, isNew: true, tab: 'settings' });
+    handToBuilder(null);
+  }, [handed]);
+  const wanted = useWantedJob();
+  useEffect(() => {
+    if (!wanted) return;
+    setPending({ id: wanted, tab: 'settings', addMenu: false });
+    handToView(null);
+  }, [wanted]);
+  // Deleted somewhere else (a phone, the page's own delete) while open: close. An edit would bring it back.
+  const gone = !!open && !open.isNew && loaded && !failed && !jobs.some((j) => j.id === open.job.id);
+  useEffect(() => { if (gone) setOpen(null); }, [gone]);
 
   if (!loaded) return <LoadingState what="automations" />;
   if (failed) return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Your automations couldn't be read." onRetry={() => void refreshAutomations()} /></div>;
@@ -81,7 +109,7 @@ export function AutomationsView({ visible }: { visible: boolean }) {
             conversation opens read-only from the job; runs never appear in your chats.
           </AnchorTip>
           <div className="flex-1" />
-          <Button variant="primary" size="sm" onClick={() => setOpen({ job: blankAutomation(), isNew: true, tab: 'settings' })}>New automation</Button>
+          <Button variant="primary" size="sm" disabled={opening} onClick={openNew}>New automation</Button>
         </div>
 
         {jobs.length === 0 && <EmptyState message="No automations yet." />}
@@ -116,7 +144,8 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
   const last = job.lastRun;
   const setEnabled = async (on: boolean) => {
     const b = automationsBridge();
-    if (b) publishAutomations(await b.setEnabled(job.id, on));
+    try { if (b) publishAutomations(await b.setEnabled(job.id, on)); }
+    catch (e) { announceFailed(on ? 'turn on the automation' : 'pause the automation', e); }
   };
   return (
     <div
@@ -130,9 +159,8 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
       <div className="flex items-start gap-3">
         <JobGlyph job={job} />
         <div className="min-w-0 flex-1 flex flex-col gap-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`text-sm font-medium truncate ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
-          </div>
+          {/* The person's own name, so it wraps rather than being cut off. */}
+          <span className={`text-sm font-medium break-words ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
           <div className="flex min-w-0"><ChipRow>
             {job.links.map((l) => <Chip key={l.id}>{l.name}</Chip>)}
             <Chip>{scheduleWords(job.start)}</Chip>

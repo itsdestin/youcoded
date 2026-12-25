@@ -94,14 +94,8 @@ it('stops projecting a preview name when its source title advances', () => {
 });
 
 it('closes on save even though the rename changes the name the parent passes back', async () => {
-  // The regression Destin saw: Save made the dialog flicker and come back
-  // instead of closing. Both rename paths feed the new name straight back into
-  // the list the parent renders from, so the dialog is re-rendered with a
-  // DIFFERENT `name` prop in the same tick as the save completing. This test
-  // models exactly that: a parent that updates the name when told.
-  // The ordering that matters: main SENDS session:renamed and only THEN returns
-  // from the rename call (ipc-handlers namingRename), so the parent has already
-  // re-rendered with the new name by the time `await api.rename(...)` resumes.
+  // Save must close the dialog: main SENDS session:renamed before the rename call returns, so the parent
+  // re-renders it with a new `name` while the save is still awaiting.
   const rename = vi.fn(async (_id: string, title: string) => {
     window.dispatchEvent(new CustomEvent('youcoded:session-renamed', { detail: { id: 's1', title } }));
     await Promise.resolve();
@@ -139,4 +133,11 @@ it('keeps what you are typing when the name changes underneath you', async () =>
   view.rerender(<SessionRenameDialog id="s1" name="Named by the assistant" onClose={() => {}} />);
   await act(async () => {});
   expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('half typed');
+});
+
+it('a name that cannot be read shows the error without a spinner under it', async () => {
+  window.claude = { sessionNaming: { title: vi.fn().mockRejectedValue(new Error('gone')) } } as any;
+  render(<SessionRenameDialog id="broken" name="N" onClose={() => {}} />);
+  await screen.findByText('The session name could not be loaded.');
+  expect(screen.queryByText('Loading')).toBeNull();
 });

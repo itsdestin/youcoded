@@ -1,21 +1,13 @@
 // @vitest-environment jsdom
-//
-// Pins the hero's action collapse. The management actions (rename, the sync
-// action, and the destructive one) moved off the card and behind a cog menu;
-// only "New conversation" stays visible. These tests exist so a later change
-// can't quietly strand one of them with no entry point — which is exactly how
-// Connect 4 became unreachable on narrow viewports.
-//
-// "Open in File Explorer" and "Open <owner>/<name> on GitHub" are NOT part of
-// that collapse — they're inline links on the path/repo row instead, rendered
-// at every width (2026-07-23), so they're covered separately below rather
-// than through the cog-menu tests.
+// The hero's management actions collapse into a cog menu; only "New conversation" stays visible. These
+// keep every action reachable. The path/repo links show at every width and are covered separately.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ProjectHero } from './ProjectHero';
+import { EscCloseProvider, useEscClose } from '../../hooks/use-esc-close';
 import { getByHint, queryByHint } from '../../../../tests/helpers/hint-queries';
 
-// R4-1: the card asks the screen's capabilities whether it can open a folder in the computer's file manager.
+// The card asks the screen's capabilities whether it can open a folder in the file manager.
 vi.mock('../../platform', () => ({ getPlatform: () => 'electron', getCapabilities: () => ({ openInOs: true }) }));
 
 // The collapse is narrow-ONLY, so every test has to state which width it's
@@ -31,8 +23,6 @@ function setViewport(narrow: boolean) {
 }
 
 const baseProject = { path: '/home/d/proj', name: 'proj' } as any;
-// 2026-07-23: `artifacts` dropped from HeroStats when the Artifacts tab merged
-// into Files — this fixture no longer carries it (see ProjectHero.tsx).
 const baseStats = {
   files: 2, conversations: 3, contextFiles: 4, activeLabel: 'today',
 };
@@ -65,10 +55,8 @@ beforeEach(() => {
   setViewport(true); // narrow by default; the desktop block opts out
   (window as any).claude = {
     shell: { openPath: vi.fn(), openExternal: vi.fn() },
-    // setDescription joins rename on the folders surface, and syncSpaces gains
-    // its own setProjectDescription — the description commit picks between the
-    // two, so BOTH have to exist on the stub or the routing test can't tell a
-    // wrong branch from a missing mock.
+    // The description commit picks between these two channels, so BOTH must be stubbed or the routing test
+    // cannot tell a wrong branch from a missing mock.
     folders: {
       rename: vi.fn().mockResolvedValue(undefined),
       setDescription: vi.fn().mockResolvedValue(true),
@@ -77,12 +65,8 @@ beforeEach(() => {
   };
 });
 
-// The description slot. Its commit picks between two DIFFERENT storage channels
-// based on whether the project syncs, and a wrong branch fails silently: the
-// local-folder channel finds no matching entry for a synced project, returns
-// false, and ProjectHero's `.catch(() => {})` swallows it — the user types a
-// description, the card refreshes, and their text is gone with no error. These
-// tests are the only thing standing between that branch and a silent data loss.
+// The description commit picks its storage channel by whether the project syncs, and a wrong branch
+// fails silently: the folders channel returns false for a synced project and the typed text is lost.
 describe('ProjectHero description', () => {
   beforeEach(() => setViewport(false));
 
@@ -169,10 +153,7 @@ describe('ProjectHero on desktop', () => {
       canRemove: false,
       sync: { dot: { color: 'green' }, spaceId: 'project:x', lastSynced: null, errorMessage: null, stopped: false },
     });
-    // MOCKUP (2026-08-05): the action moved into the sync pill's popover, so
-    // the assertion is now "pill on the card, action one click inside it".
-    // The guard's INTENT is unchanged and still enforced — the sync action is
-    // reachable from the card itself, never only from the narrow-only cog.
+    // The sync action is reachable from the card itself (pill, then popover), never only from the cog.
     const pill = screen.getByLabelText('Sync status: Synced');
     expect(pill).toBeTruthy();
     fireEvent.click(pill);
@@ -190,9 +171,7 @@ describe('ProjectHero on desktop', () => {
     expect(screen.getByText('Turn on sync for this project')).toBeTruthy();
   });
 
-  // Stop-syncing moved from the actions row into the sync popover (2026-08-05).
-  // It must still ARM the on-card confirm rather than acting immediately — the
-  // consequence copy is too long for a 288px popover, and stopping is permanent.
+  // Stop syncing arms the on-card confirm rather than acting at once: stopping is permanent.
   it('arms the stop-syncing confirm from the sync popover', () => {
     renderHero({
       canRemove: false,
@@ -204,6 +183,21 @@ describe('ProjectHero on desktop', () => {
     fireEvent.click(screen.getByText('Stop syncing'));
     expect(screen.getByText(/no longer sync between them/)).toBeTruthy();
     expect(screen.getByText('Cancel')).toBeTruthy();
+  });
+
+  it("shows the computer's own reason when stopping is refused", async () => {
+    const said: string[] = []; const hear = (e: Event) => said.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', hear);
+    (window as any).claude.syncSpaces = { ...(window as any).claude.syncSpaces, stopProject: async () => ({ ok: false, error: 'Not now. Try again.' }) };
+    renderHero({
+      canRemove: false, syncedFolderName: 'proj',
+      sync: { dot: { color: 'green' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: false },
+    } as any);
+    fireEvent.click(screen.getByLabelText('Sync status: Synced'));
+    fireEvent.click(screen.getByText('Stop syncing'));
+    fireEvent.click(screen.getAllByText('Stop syncing').at(-1)!);
+    await vi.waitFor(() => expect(said).toEqual(['Not now. Try again.']));
+    window.removeEventListener('youcoded:notice', hear);
   });
 
   // A stopped project is a permanent tombstone — never re-offer the action.
@@ -248,9 +242,7 @@ describe('ProjectHero action collapse (narrow)', () => {
     expect(labels).toContain('Remove from YouCoded');
   });
 
-  // 'Open in File Explorer' / 'Open <owner>/<name> on GitHub' used to be cog
-  // rows too — they're gone from the menu because the path/repo row (below)
-  // covers the same actions at every width, cog included.
+  // The path/repo row covers these at every width, so the cog does not repeat them.
   it('does not duplicate the path/repo links in the cog menu', () => {
     renderHero({ repo: { webUrl: 'https://github.com/a/b', owner: 'a', name: 'b' } });
     openCog();
@@ -259,17 +251,8 @@ describe('ProjectHero action collapse (narrow)', () => {
     expect(labels.some(l => /GitHub|repository/.test(l))).toBe(false);
   });
 
-  // One sync ACTION per sync state — the cog no longer carries it (2026-08-06),
-  // so the guard now runs the other way: prove the cog stays silent AND the
-  // pill popover still offers the action, at narrow width, for every state.
-  // The popover trigger sits in the same (syncPill || !narrow) row as before,
-  // so it survives the narrow collapse — this is what keeps each state's one
-  // action from being stranded.
-  // cogLabel is the row this task deletes; popoverLabel is what the popover
-  // actually renders for that state — the red state's copy already differed
-  // ("Try syncing again" on the old cog row vs. "Try again" on the popover
-  // button, ProjectHero.tsx's syncPill definition) before this task touched
-  // either, so the two are asserted separately rather than assumed equal.
+  // Each sync state's one action lives in the pill popover, not the cog, and survives the narrow collapse.
+  // The cog label and popover label differ for the red state, so both are asserted.
   it.each([
     ['green', 'sp', 'Sync now', 'Sync now'],
     ['red', 'sp', 'Try syncing again', 'Try again'],
@@ -287,9 +270,7 @@ describe('ProjectHero action collapse (narrow)', () => {
     expect(screen.getByText(popoverLabel)).toBeTruthy();
   });
 
-  // Was routed through the cog; now the pill popover is the only entry point
-  // (2026-08-06) — same assertion, new (and only remaining) trigger, still
-  // exercised at narrow width to prove it isn't desktop-only.
+  // The pill popover is the only entry point; checked at narrow width.
   it('routes the sync action to onSyncNow with the space id, via the pill popover', () => {
     const onSyncNow = vi.fn();
     renderHero({
@@ -309,10 +290,7 @@ describe('ProjectHero action collapse (narrow)', () => {
     expect(screen.getByLabelText('Project nickname')).toBeTruthy();
   });
 
-  // The cog is management-only now (2026-08-06) — every sync action, including
-  // Stop syncing, lives behind the pill popover at every width instead, so
-  // there is no second entry point left to pin here. Rename stays as proof the
-  // cog itself still works, not just that it's emptied of sync rows.
+  // The cog is management-only; Rename proves it still works.
   it('leaves sync actions to the pill popover, not the cog', () => {
     renderHero({
       canRemove: false,
@@ -333,10 +311,7 @@ describe('ProjectHero action collapse (narrow)', () => {
   });
 });
 
-// The path/repo row is NOT gated by useNarrowViewport — unlike the old
-// "Open in File Explorer" / "Open repo" buttons (desktop-only / hidden below
-// 640px), these links must stay reachable at every width. Covered at both
-// widths on purpose; see the file-header note.
+// The path/repo links are not gated by useNarrowViewport, so both widths are covered.
 describe.each([
   ['desktop', false],
   ['narrow', true],
@@ -345,7 +320,7 @@ describe.each([
 
   it('opens the file explorer when the path is clicked', () => {
     renderHero();
-    fireEvent.click(getByHint(document.body, 'Open in File Explorer'));
+    fireEvent.click(getByHint(document.body, 'Show in folder'));
     expect((window as any).claude.shell.openPath).toHaveBeenCalledWith('/home/d/proj');
   });
 
@@ -364,11 +339,11 @@ describe.each([
 // Card #134 (error inventory Projects row 8): a failed read is "—", never "0 conversations" beside the notice.
 describe('ProjectHero counts that could not be read', () => {
   beforeEach(() => { cleanup(); setViewport(false); });
-  it('shows a dash, not a zero, for conversations and context files when their read failed', () => {
+  it('shows a dash, not a zero, for conversations and instruction files when their read failed', () => {
     renderHero({ stats: { ...baseStats, conversations: null, contextFiles: null, activeLabel: '—' } });
     const line = screen.getByText('conversations');
     expect(line.textContent).toBe('— conversations');
-    expect(screen.getByText('context files').textContent).toBe('— context files');
+    expect(screen.getByText('instructions & memories').textContent).toBe('— instructions & memories');
     expect(screen.queryByText('0')).toBeNull();
   });
   it('still shows real zeros when a read succeeded and found nothing', () => {
@@ -377,7 +352,7 @@ describe('ProjectHero counts that could not be read', () => {
   });
 });
 
-// Card #134 round 4: a refused description save used to vanish (.catch(() => {})); it now says so in the toast.
+// A refused description save says so in the toast.
 describe('ProjectHero when a save is refused', () => {
   beforeEach(() => setViewport(false));
   const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener('youcoded:notice', on); return { got, off: () => window.removeEventListener('youcoded:notice', on) }; };
@@ -408,5 +383,69 @@ describe('ProjectHero when a save is refused', () => {
     await vi.waitFor(() => expect(synced.props.onRenamed).toHaveBeenCalledTimes(1));
     expect(t.got).toEqual([]);
     t.off();
+  });
+});
+
+// A new chat in a folder that is not there would silently start in the home folder.
+describe('ProjectHero with a missing folder', () => {
+  beforeEach(() => setViewport(false));
+
+  it('says the folder is missing and does not offer a new conversation there', () => {
+    const { props } = renderHero({ project: { ...baseProject, missing: true } });
+    expect(screen.getByText('Folder missing')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'New conversation' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(props.onNewConversation).not.toHaveBeenCalled();
+  });
+
+  it('says nothing for a folder that is there', () => {
+    renderHero();
+    expect(screen.queryByText('Folder missing')).toBeNull();
+    expect((screen.getByRole('button', { name: 'New conversation' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// Projects itself closes on Escape, and the app's Escape listener takes the key before any field sees it.
+describe('Escape while editing on the project card', () => {
+  const view = (over: Record<string, any> = {}) => {
+    const closeView = vi.fn();
+    function ProjectsScreen() {
+      useEscClose(true, closeView);
+      return <ProjectHero {...({ project: baseProject, displayName: null, stats: baseStats, repo: null, sync: null, description: 'old words', onOpenSwitcher: vi.fn(), onNewConversation: vi.fn(), onTurnOnSync: vi.fn(), onSyncNow: vi.fn(), onRenamed: vi.fn(), canRemove: true, onRemove: vi.fn(), ...over } as any)} />;
+    }
+    render(<EscCloseProvider><ProjectsScreen /></EscCloseProvider>);
+    return closeView;
+  };
+  beforeEach(() => setViewport(false));
+
+  it('drops the new description and leaves Projects open', () => {
+    const closeView = view();
+    fireEvent.click(screen.getByText(/old words/));
+    const field = screen.getByLabelText('Project description');
+    fireEvent.change(field, { target: { value: 'new words' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.blur(field);
+    expect(closeView).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Project description')).toBeNull();
+    expect((window as any).claude.folders.setDescription).not.toHaveBeenCalled();
+    // The next Escape closes the screen as before, and a later edit saves.
+    fireEvent.click(screen.getByText(/old words/));
+    const again = screen.getByLabelText('Project description');
+    fireEvent.change(again, { target: { value: 'kept words' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    expect((window as any).claude.folders.setDescription).toHaveBeenCalledWith('/home/d/proj', 'kept words');
+  });
+
+  it('drops the new name and leaves Projects open', () => {
+    const closeView = view();
+    fireEvent.click(screen.getByRole('button', { name: /rename/i }));
+    const field = screen.getByLabelText('Project nickname');
+    fireEvent.change(field, { target: { value: 'other name' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.blur(field);
+    expect(closeView).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Project nickname')).toBeNull();
+    expect((window as any).claude.folders.rename).not.toHaveBeenCalled();
   });
 });

@@ -1,9 +1,5 @@
-// `pages:fetch` — the one door out of a page, checked in main.
-//
-// A page's own document cannot open a socket (its CSP takes the network away),
-// so everything it wants comes through here. These pin the promise the approval
-// screen makes: it reaches exactly what its approval lists, and nothing else —
-// and whatever comes back never carries the key that fetched it.
+// `pages:fetch`, the one door out of a page (its CSP removes the network): it reaches exactly what its
+// approval lists, and the answer never carries the key that fetched it.
 import { describe, it, expect, vi } from 'vitest';
 import { performPageFetch, type PageCredential, PageRateGate, MAX_PER_PAGE_PER_MINUTE, MAX_CONCURRENT_PER_PAGE, MAX_WAITING_PER_PAGE, REDACTED, redact } from '../src/main/pages/page-fetch';
 import { fingerprint, parseConnections } from '../src/main/pages/page-connections';
@@ -145,6 +141,12 @@ describe('the key never comes back out', () => {
     expect(res).toMatchObject({ ok: false });
     if (res.ok) throw new Error('unreachable');
     expect(res.message).not.toContain(KEY_VALUE);
+  });
+
+  it('says the site could not be reached without the raw error words', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+    const res = await performPageFetch(get('https://api.openweathermap.org/data'), ctx([weather], fetchMock));
+    expect(res).toMatchObject({ ok: false, message: 'The app could not reach api.openweathermap.org. Try again.' });
   });
 
   it('is redacted from a response header the service reflected', async () => {

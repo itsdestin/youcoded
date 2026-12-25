@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// like-button.test.tsx
-// Tests for the LikeButton component — optimistic update, server reconciliation,
-// and signed-out guard behavior.
+// LikeButton: optimistic update, server reconciliation, signed-out guard.
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 
@@ -29,6 +26,7 @@ function mockAuth(signedIn: boolean) {
     signInPending: false,
     signInError: null,
     startSignIn: vi.fn().mockResolvedValue(undefined),
+    cancelSignIn: vi.fn(),
     refresh: vi.fn().mockResolvedValue(undefined),
     signOut: vi.fn().mockResolvedValue(undefined),
     updateProfile: vi.fn().mockResolvedValue(undefined),
@@ -203,5 +201,14 @@ describe('LikeButton', () => {
 
     // aria-label should now reflect the updated count
     expect(getHeartButton(container).getAttribute('aria-label')).toContain('42');
+  });
+
+  it('keeps the new count after the like request finishes (prop still stale)', async () => {
+    setupApiMock(vi.fn().mockResolvedValue({ ok: true, value: { liked: true } }));
+    mockAuth(true);
+    const { container } = render(<LikeButton themeId="t" initialCount={5} />);
+    const btn = getHeartButton(container);
+    await act(async () => { fireEvent.click(btn); });
+    expect(btn.getAttribute('aria-label')).toBe('Unlike (6)');
   });
 });

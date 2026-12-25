@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
-// Pins how long file-read and command-output boxes in an opened tool card draw:
-// a read box shows a real 15-line slice when collapsed and, expanded, a
-// height-capped scroller that fills 200 lines at a time — never the whole file.
-// An expanded command-output / written-file block is height-capped too, so a
-// long output no longer pushes the chat down by its full length.
-import React from 'react';
+// Read boxes show 15 lines collapsed and fill 200 at a time in a height-capped scroller;
+// command-output and written-file blocks are height-capped too.
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';
 import ToolCard from '../src/renderer/components/ToolCard';
@@ -31,9 +29,7 @@ const catN = (n: number) =>
 const renderBody = (t: ToolCallState) =>
   render(<ChatProvider><ToolBody tool={t} sessionId="s1" /></ChatProvider>).container;
 
-// data-testid, not `.font-mono.bg-panel`: CollapsibleBlock's <pre> also
-// carries both classes, so that selector could pick up the wrong box the
-// moment a test renders both (review round 1, 2026-09-18).
+// data-testid: CollapsibleBlock's <pre> carries the same classes.
 const readBox = (c: HTMLElement) => c.querySelector('[data-testid="read-box"]') as HTMLElement;
 const readRows = (c: HTMLElement) => readBox(c).querySelectorAll(':scope > div.flex').length;
 
@@ -67,14 +63,19 @@ describe('Read box draws a slice collapsed and scrolls in chunks expanded', () =
 });
 
 describe('command output block', () => {
-  it('expanded carries the same height cap as the file boxes', () => {
+  it('is closed until opened, then fills a height-capped scroller a chunk at a time', () => {
+    const io = installFiringIntersectionObserver();
     const output = Array.from({ length: 5000 }, (_, i) => `out ${i}`).join('\n');
     const c = renderBody(tool('Bash', { command: 'seq 5000' }, output));
-    // The output <pre> — not the command's own <pre> above it.
-    const pre = () => [...c.querySelectorAll('pre')].find((p) => p.textContent!.startsWith('out 0'))!;
-    expect(pre().className).not.toContain('scroll-box-cap');
-    fireEvent.click(screen.getByText(/^Show \d+ more lines$/));
-    expect(pre().className).toContain('scroll-box-cap');
+    expect(c.textContent).not.toContain('out 0');
+    fireEvent.click(screen.getByText('5,000 lines of output'));
+    const box = screen.getByTestId('command-output');
+    expect(box.className).toMatch(/step-output.*overflow-y-auto/);
+    expect(readFileSync(join(__dirname, '../src/renderer/styles/ask-card.css'), 'utf8')).toMatch(/\.step-output \{[^}]*max-height: \d+px/);
+    expect(box.querySelectorAll('.step-output-line')).toHaveLength(200);
+    act(() => io.fireAll());
+    expect(box.querySelectorAll('.step-output-line')).toHaveLength(400);
+    io.restore();
   });
 });
 
@@ -118,14 +119,39 @@ describe('a Claude Code Workflow card', () => {
   // The steps are what the user is agreeing to: the whole card arrives open, not as a folded Yes/No.
   it('the card waiting for your OK arrives open, with its steps showing', () => {
     (window as any).claude = { on: {} };
-    const { container } = render(<ChatProvider><ToolCard tool={{ ...wf(), status: 'awaiting-approval' } as ToolCallState} sessionId="s1" /></ChatProvider>);
+    const { container } = render(<ChatProvider><ToolCard tool={{ ...wf(), status: 'awaiting-approval', requestId: 'cc-1' } as ToolCallState} sessionId="s1" /></ChatProvider>);
     expect(container.textContent).toContain('1. Check');
   });
 
   it('a stopped workflow with no result says how it ended', () => {
     // Real summary (Claude Code 2.1.340): 'Task "<description>" was stopped by the user'.
     const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Task "Two quick checks" was stopped by the user' }));
-    expect(c.textContent).toContain('Stopped. Helpers that had finished kept their results.');
+    expect(c.textContent).toContain('Stopped. Specialists that had finished kept their results.');
     expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
+});
+
+describe('a comment card is words and the file, not the raw call', () => {
+  it('shows what was commented on and what was said', () => {
+    const c = renderBody(tool('mcp__youcoded-doc-comments-4cd5f4f7__AddComment', {
+      path: '/a/essay.docx', text: 'Say when.', selector: { kind: 'text', selector: { exact: 'soon after' } },
+    }, 'ok'));
+    expect(c.textContent).toContain('essay.docx');
+    expect(c.textContent).toContain('On “soon after”');
+    expect(c.textContent).toContain('Say when.');
+    expect(c.textContent).not.toContain('selector');
+  });
+
+  it('leaves out the read tool\'s answer, which is written for the model', () => {
+    const c = renderBody(tool('ReadFileComments', { path: '/a/essay.docx' },
+      '1 comment(s) on essay.docx:\n\n[w-0] person:Assistant — open\n  "Say when."\n  replies:\n    (no replies)'));
+    expect(c.textContent).toContain('essay.docx');
+    expect(c.textContent).not.toContain('w-0');
+    expect(c.textContent).not.toContain('person:');
+  });
+});
+
+it('a connected service\'s result is shown exactly as it came', () => {
+  const c = renderBody(tool('mcp__files__where', { name: 'notes' }, 'Saved to C:\\new\\temp'));
+  expect(c.textContent).toContain('C:\\new\\temp');
 });

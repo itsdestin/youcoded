@@ -1,6 +1,4 @@
-// One expandable card in the review timeline (mockup ledger 11/12): the
-// uncommitted card and every commit card share this shell so the two states
-// cannot drift apart visually.
+// The review timeline's expandable card, shared by the uncommitted and commit cards.
 import React from 'react';
 
 export function GitReviewCard({
@@ -15,16 +13,8 @@ export function GitReviewCard({
   children?: React.ReactNode;
 }) {
   return (
-    // shrink-0 is load-bearing: the timeline is a `flex flex-col` scroll
-    // container, so without it these cards (default flex-shrink:1) COMPRESS to
-    // fit the panel instead of overflowing. That squeezed the diff (clipped by
-    // this card's overflow-hidden) AND left the timeline with nothing to scroll
-    // — scrollHeight collapsed to clientHeight. Holding natural height lets the
-    // diff show fully (or hit its own 45vh inner scroll) and lets the timeline
-    // overflow and scroll.
-    // WHY the whole card lights, not its header (Destin, submit-ticket-5#ST5-Q2, the ST4-2
-    // sweep: "the hard divider line at the bottom is bad"): opened, the header's tint ran edge
-    // to edge and stopped in a hard line above the changes. Same rule as the shared FoldRow.
+    // shrink-0 is load-bearing: without it the timeline's flex column compresses cards instead
+    // of scrolling. The whole card lights on hover, not just its header.
     <div className={`shrink-0 rounded-lg border ${accent ? 'border-accent' : 'border-edge'} bg-well overflow-hidden stepped-hover has-[>button:hover]:bg-inset`}>
       <button
         type="button"

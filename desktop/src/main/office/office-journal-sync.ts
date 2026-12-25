@@ -1,12 +1,5 @@
-// Before a window with Office documents closes, its editors send their newest edits to the recovery
-// journal (finish plan Task 8 fix round 1).
-//
-// WHY: the editor sends its edits about once a second (add-on streamEdits). A window closed within
-// that second would leave the last word or two only in the dying page. So the close asks the window
-// (OFFICE_JOURNAL_REQUEST); its editors send what they have at once and the window answers
-// (OFFICE_JOURNAL_DONE). The answer travels behind the edits on the same IPC pipe, so by the time it
-// arrives main has journaled them. Capped: a hung or slow page never holds a close past 1.5 s.
-// This is not a save — the file is written by autosave or recovered at the next open.
+// Before a window closes, its editors flush their newest edits to the recovery journal (they stream about once a
+// second). The answer travels behind the edits on the same pipe. Capped at 1.5 s. Not a save.
 import { officeIpc } from '../ipc/office';
 
 export const OFFICE_JOURNAL_REQUEST = 'office:journal-request';
@@ -20,8 +13,7 @@ interface SyncIpc {
 }
 
 let seq = 0;
-/** Ask the window's editors to journal their newest edits. Never rejects; resolves on the answer,
- *  after `capMs`, or at once when the window is gone. */
+/** Never rejects. */
 export function syncJournals(target: SyncTarget, ipc: SyncIpc = officeIpc, capMs = JOURNAL_SYNC_CAP_MS): Promise<void> {
   if (target.isDestroyed()) return Promise.resolve();
   const id = `journal-${++seq}`;

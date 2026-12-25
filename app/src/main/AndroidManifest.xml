@@ -11,6 +11,8 @@
          microphone at runtime if the app also declares it here up front; without
          this line the request silently fails and the voice button is dead. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WHY: Android 9 refuses a download into Downloads without it; Android 10 and later need no permission. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- WHY: declaring RECORD_AUDIO makes Google Play assume the app REQUIRES a
          microphone and hide it from any device without one. Saying required=false
@@ -27,6 +29,11 @@
              We target SDK 35, so the restriction definitely applies to us. -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- WHY (card 267 task 9): the same rule for Read aloud. The phone's own voice is another app's text-to-speech
+             service; without this entry TextToSpeech finds no engine and Read aloud reports the phone has none. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -57,6 +64,24 @@
             </intent-filter>
         </activity>
 
+        <!-- WHY: "Share → YouCoded" from any app (ShareActivity.kt). Invisible; copies the shared item and opens the app.
+             Exported because other apps start it, so the code trusts nothing it is handed. taskAffinity="" keeps it
+             out of the app's own task. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|locale|fontScale|density">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- WHY (2026-10-14, Android clean rebuild): runs the assistant's backend (a Node process) while YouCoded is
              in use, so a reply that is still streaming is not frozen when the screen turns off. specialUse
              (not dataSync): Android 15 caps dataSync at six hours a day, which would cut long sessions. -->
@@ -68,6 +93,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs the on-device AI assistant the user is chatting with, so replies and tool runs it started keep going while the screen is off." />
         </service>
+
+        <!-- WHY (card 267 task 11): "Open" on a made picture, sound or video hands the file to the phone's own viewer through a
+             one-time read link. Not exported: only a link this app creates and grants works (runtime/MediaOpen.kt picks which files). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.mediafiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/media_file_paths" />
+        </provider>
 
     </application>
 </manifest>

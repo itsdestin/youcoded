@@ -52,7 +52,7 @@ describe('automation runner', () => {
     const r = runner(engine);
     expect(await r.start('one', 'manual')).toMatchObject({ started: true });
     expect(runs[0].run.instruction).toBe('do it');
-    expect((await r.summaries())[0]).toMatchObject({ runsToday: 1, lastRun: { outcome: 'running', when: 'Today at 12:00' } });
+    expect((await r.summaries())[0]).toMatchObject({ runsToday: 1, going: true, lastRun: { outcome: 'running', when: 'Today at 12:00' } });
     clock += 14_000;
     runs[0].end({ summary: 'Sorted 3 emails.', news: true });
     await settle();
@@ -311,5 +311,40 @@ describe('automation runner', () => {
     runs[0].fail(new RunStopped('Stopped: YouCoded was closed before it finished.'));
     await settle();
     expect((await r.runs('one'))[0]).toMatchObject({ outcome: 'stopped', summary: 'Stopped: YouCoded was closed before it finished.' });
+  });
+});
+
+describe('two starts at the same moment', () => {
+  it('start one run, not two (a page pressing its button in a loop, a double press)', async () => {
+    await store.save(job());
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    const both = await Promise.all([r.start('one', 'button'), r.start('one', 'button')]);
+    expect(both.map((x) => x.started)).toEqual([true, false]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
+  });
+
+  it('never pass the daily limit together', async () => {
+    await store.save(job({ maxRunsPerDay: 1, overlap: 'both' }));
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    await Promise.all([r.start('one', 'manual'), r.start('one', 'manual')]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
+  });
+});
+
+describe('a page starting runs', () => {
+  it('gets one at a time even for an automation set to run alongside itself', async () => {
+    await store.save(job({ overlap: 'both' }));
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    await Promise.all([r.start('one', 'button', { oneAtATime: true }), r.start('one', 'button', { oneAtATime: true })]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
   });
 });

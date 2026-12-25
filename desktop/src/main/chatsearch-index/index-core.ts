@@ -1,13 +1,10 @@
 /**
- * chatsearch index — PURE core. No fs/path/os imports, ever.
- *
- * Turn extraction for both provider lanes. The two lanes store user messages in
- * completely different shapes (CC: raw Claude Code JSONL with string-or-block
- * content and ISO timestamps; native: TranscriptEvent with data.text and epoch-ms
- * timestamps), so each gets its own extractor and both emit the same IndexTurn.
+ * chatsearch index: PURE turn extraction, no fs/path/os imports. Claude Code JSONL and native TranscriptEvents
+ * differ in shape, so each has its own extractor; all emit IndexTurn. What the person said and what the assistant
+ * answered go in separate files: the chatsearch tool reads only the first.
  */
 
-/** One indexed user turn. Serialized to <provider>-turns.jsonl by index-store. */
+/** One indexed message. Serialized to <provider>-turns.jsonl (the person) or -replies.jsonl by index-store. */
 export interface IndexTurn {
   conversationId: string;
   /** 1-based ordinal among INDEXED turns (not among all JSONL lines). */
@@ -19,22 +16,13 @@ export interface IndexTurn {
 
 export interface ExtractResult {
   turns: IndexTurn[];
-  /**
-   * Byte offset just past the last COMPLETE line in `chunk`. The caller stores
-   * this and resumes there, so a half-written trailing line is never parsed and
-   * never double-counted once it is finished.
-   */
+  /** Byte offset past the last COMPLETE line, so a half-written line is re-read once finished. */
   consumedBytes: number;
 }
 
 /**
- * The "real conversational prompt" gate, matching session-browser.ts.
- *
- * NOTE what this does NOT do: it does not exclude tool-result carrier lines.
- * Those are type 'user' AND carry a promptId (verified: all 101 user lines in a
- * real transcript had one). They are excluded downstream because their content
- * holds no `text` blocks, so userTurnText returns '' and isIndexableText drops
- * it. Do not "optimize" that second filter away.
+ * The "real prompt" gate, matching session-browser.ts. Tool-result lines PASS it; they are dropped later because
+ * they have no `text` blocks. Do not "optimize" that second filter away.
  */
 export function isRealUserTurn(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== 'object') return false;
@@ -42,13 +30,7 @@ export function isRealUserTurn(parsed: unknown): boolean {
   return p.type === 'user' && !p.isMeta && !!p.promptId && !!p.message;
 }
 
-/**
- * Text of a CC user line. Content is a string OR an array of blocks; only `text`
- * blocks contribute, which is what collapses tool-result lines to ''.
- *
- * `joiner` defaults to '\n' (loadHistory's behavior). The title head-scan uses
- * ' '. The index uses the default.
- */
+/** Text of a CC user line: a string, or the `text` blocks of an array (tool results collapse to ''). */
 export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
   if (!parsed || typeof parsed !== 'object') return '';
   const message = (parsed as Record<string, unknown>).message;
@@ -65,15 +47,8 @@ export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
 }
 
 /**
- * Is this text worth putting in the index?
- *
- * The '<' skip removes injected wrappers (<system-reminder>, <command-name>,
- * <local-command-stdout>) that are plumbing, not what the user said. Deliberately
- * lossy: a real prompt that starts with '<' (pasted HTML/XML) is dropped too.
- *
- * WHY this is not shared with loadHistory: chat rendering MUST keep such a
- * prompt — dropping it would blank a real message in the UI. Only the index and
- * the title scan want it gone.
+ * Drops text starting '<' (injected wrappers; a real pasted-HTML prompt too). Only for the index and title scan:
+ * chat rendering must keep such a prompt.
  */
 export function isIndexableText(text: string): boolean {
   const t = text.trim();
@@ -90,24 +65,19 @@ export function normalizeTimestamp(v: unknown): string {
   return '';
 }
 
-/**
- * Split a chunk into complete lines plus the byte offset just past the last one.
- * A chunk with no trailing newline yields consumedBytes for only the complete
- * prefix, so the unfinished tail is re-read next cycle.
- */
+/** Complete lines, plus the byte offset past the last one. */
 function completeLines(chunk: string): { lines: string[]; consumedBytes: number } {
   const lastNewline = chunk.lastIndexOf('\n');
   if (lastNewline === -1) return { lines: [], consumedBytes: 0 };
   const complete = chunk.slice(0, lastNewline + 1);
   return {
     lines: complete.split('\n'),
-    // BYTE length, not character length — the caller seeks by bytes, and a
-    // character count desyncs the offset on any non-ASCII prompt.
+    // BYTES, not characters: the caller seeks by bytes.
     consumedBytes: Buffer.byteLength(complete, 'utf8'),
   };
 }
 
-/** Blank or null-byte-corrupt lines (NTFS pre-allocation gaps) are never parsed. */
+/** Blank or NUL-filled lines (NTFS pre-allocation gaps) are never parsed. */
 function isParseableLine(line: string): boolean {
   return !!line.trim() && !line.includes('\x00');
 }
@@ -141,13 +111,11 @@ export function extractCcUserTurns(
 }
 
 /**
- * Extract indexable user turns from a native harness session chunk.
- *
- * `isStartOfFile` must be true only when reading from byte 0: line 1 is the
- * NativeSessionHeader, not an event. On an incremental resume the offset is
- * already past it, so skipping a line there would silently drop a real message.
+ * `isStartOfFile` only when reading from byte 0: line 1 is the session header. Skipping it on a resume would drop
+ * a real message.
  */
-export function extractNativeUserTurns(
+function extractNative(
+  type: 'user-message' | 'assistant-text',
   chunk: string,
   conversationId: string,
   startTurn: number,
@@ -165,7 +133,7 @@ export function extractNativeUserTurns(
     try { parsed = JSON.parse(line); } catch { continue; }
     if (!parsed || typeof parsed !== 'object') continue;
     const ev = parsed as Record<string, unknown>;
-    if (ev.type !== 'user-message') continue;
+    if (ev.type !== type) continue;
     const data = ev.data as Record<string, unknown> | undefined;
     const text = typeof data?.text === 'string' ? data.text : '';
     if (!isIndexableText(text)) continue;
@@ -175,6 +143,32 @@ export function extractNativeUserTurns(
       ts: normalizeTimestamp(ev.timestamp),
       text: text.trim(),
     });
+  }
+
+  return { turns, consumedBytes };
+}
+
+export const extractNativeUserTurns = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
+  extractNative('user-message', chunk, id, startTurn, isStartOfFile);
+
+/** The assistant's words only: reasoning and tool calls are other event types. */
+export const extractNativeReplies = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
+  extractNative('assistant-text', chunk, id, startTurn, isStartOfFile);
+
+/** The `text` blocks of Claude Code's replies: not thinking, tool calls, helpers' own chats or its error lines. */
+export function extractCcReplies(chunk: string, conversationId: string, startTurn: number): ExtractResult {
+  const { lines, consumedBytes } = completeLines(chunk);
+  const turns: IndexTurn[] = [];
+  let turn = startTurn;
+
+  for (const line of lines) {
+    if (!isParseableLine(line)) continue;
+    let parsed: any;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    if (parsed?.type !== 'assistant' || parsed.isSidechain || parsed.isMeta || parsed.isApiErrorMessage) continue;
+    const text = userTurnText(parsed).trim();
+    if (!text) continue;
+    turns.push({ conversationId, turn: turn++, ts: normalizeTimestamp(parsed.timestamp), text });
   }
 
   return { turns, consumedBytes };

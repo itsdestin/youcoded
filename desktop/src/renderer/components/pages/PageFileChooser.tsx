@@ -16,7 +16,7 @@
 // (round 3) in a menu on the first item of the path. Tiles first for someone new.
 import { formatBytes } from '../../../shared/format-bytes';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { PageFileEntry, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageFileEntry, PageSummary } from '../../../shared/pages-types';
 import { fileKind } from '../../../shared/artifacts/categorization';
 import { Button, CARD_LEVEL_1, ErrorState, LoadingState, Menu, MenuRadioItem, SearchFilterPill, SectionLabel, SegmentedTabs, TextInput, Tooltip } from '../ui';
 import { ChevronDown } from '../ui/ChevronDown';
@@ -24,10 +24,7 @@ import { Dialog } from '../ui/Dialog';
 import { FileKindIcon, FolderIcon, GridViewIcon, ListViewIcon } from '../project-view/icons';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { isWorkbenchMode } from '../../workbench-mode';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** `ask`: the waiting pick or save main handed out; the listing is answered only while it waits. */
 export type FileChooserMode = { kind: 'open'; ask: string; types?: string[] } | { kind: 'save'; ask: string; suggestedName: string; types?: string[] };
@@ -152,7 +149,7 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
     <Menu open={placesOpen} onOpenChange={setPlacesOpen} label="Places on your computer"
       trigger={(
         <Button size="sm" variant="secondary" aria-label={`${root ?? 'Home'} — places on your computer`} aria-expanded={placesOpen}
-          className="shrink-0 gap-1.5 px-2" onClick={() => setPlacesOpen(!placesOpen)}>
+          className="shrink-0" onClick={() => setPlacesOpen(!placesOpen)}>
           <FolderIcon size={14} /><span className={rest.length === 0 ? 'text-fg font-medium' : ''}>{root ?? 'Home'}</span><ChevronDown className="w-3 h-3" />
         </Button>
       )}>
@@ -234,7 +231,8 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
       {failed ? <div className="p-1"><ErrorState variant="inline" message={failed} onRetry={() => setTrail([...trail])} /></div>
         : entries === null ? <div className="p-3"><LoadingState what="files" /></div>
         : shown.length === 0 ? <div className="px-2 py-3 text-xs text-fg-muted">{query ? 'Nothing here matches.' : mode.kind === 'save' ? 'Nothing here yet. Your file will be the first.' : 'No files here that this page can open.'}</div>
-        : <div className="scroll-mask max-h-104 overflow-y-auto">{view === 'list' ? list : tiles}</div>}
+        // Shorter when saving: the name box under the list has to be in view without scrolling the popup.
+        : <div className={`scroll-mask ${mode.kind === 'save' ? 'max-h-56' : 'max-h-104'} overflow-y-auto`}>{view === 'list' ? list : tiles}</div>}
       {entries !== null && others > 0 && (
         <div className="px-2 pb-0.5 text-xs text-fg-muted">{others === 1 ? '1 other file is' : `${others} other files are`} not shown: this page works with {types.join(', ')} files.</div>
       )}

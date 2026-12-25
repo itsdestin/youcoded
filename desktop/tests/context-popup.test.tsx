@@ -64,10 +64,7 @@ describe('ContextPopup — main view', () => {
 
   it('calls onClose when the X button is clicked', () => {
     const { onClose } = renderPopup();
-    // Each dialog's ✕ still has a DISTINCT accessible name (change 76), but the
-    // string is now derived by the shell rather than passed per popup: <Dialog>
-    // labels it "Close {title}". Was "Close context panel" when this component
-    // hand-rolled its own header.
+    // <Dialog> labels its ✕ "Close {title}".
     fireEvent.click(screen.getByLabelText('Close Context'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -112,7 +109,7 @@ describe('ContextPopup — the chat\'s size', () => {
     fireEvent.click(screen.getByRole('tab', { name: '250k' }));
     expect(await screen.findByText('This chat holds 310k, more than 250k. Summarize it to fit?')).toBeInTheDocument();
     expect(setContextSize).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Summarize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize to fit' }));
     await waitFor(() => expect(setContextSize).toHaveBeenLastCalledWith('sess-1', 'standard', true));
     await waitFor(() => expect(screen.queryByText(/Summarize it to fit/)).toBeNull());
   });
@@ -131,7 +128,7 @@ describe('ContextPopup — the chat\'s size', () => {
     stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'failed', reason: 'turn-in-flight' } : { status: 'needs-summary' }));
     renderPopup();
     fireEvent.click(screen.getByRole('tab', { name: '250k' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize to fit' }));
     expect(await screen.findByText('Your assistant is replying. Try again when it finishes.')).toBeInTheDocument();
   });
 
@@ -173,10 +170,7 @@ describe('ContextPopup — info view', () => {
     expect(screen.queryByText('Session management')).toBeNull();
   });
 
-  // K12 moved the explainer's header onto <Dialog>, so Back and Close are the
-  // SHELL's controls now and carry its accessible names — "Back" rather than
-  // the explainer's old "Back to settings", and "Close About Context" rather
-  // than a bare "Close". Same behavior, different owner.
+  // Back and Close are <Dialog>'s own controls and carry its accessible names.
   it('returns to the main view when Back is clicked', () => {
     renderPopup();
     fireEvent.click(screen.getByLabelText('What is this?'));
@@ -214,45 +208,45 @@ describe('ContextPopup — actions', () => {
 
   it('renders the Compact split-button', () => {
     renderPopup();
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Choose what the summary keeps/i)).toBeInTheDocument();
   });
 
   it('dispatches /compact and closes when the main Compact button is clicked', () => {
     const { onDispatch, onClose } = renderPopup();
-    fireEvent.click(screen.getByRole('button', { name: /^Compact$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Summarize$/i }));
     expect(onDispatch).toHaveBeenCalledWith('/compact');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('disables both Compact controls when sessionId is null', () => {
     renderPopup({ sessionId: null });
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeDisabled();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeDisabled();
+    expect(screen.getByLabelText(/Choose what the summary keeps/i)).toBeDisabled();
   });
 
   it('opens the inline editor when the chevron is clicked', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     expect(screen.getByPlaceholderText(/keep code decisions/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Compact with instructions/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Summarize with instructions/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Back$/i })).toBeInTheDocument();
     // The default compact button should no longer be visible in editor mode
-    expect(screen.queryByRole('button', { name: /^Compact$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Summarize$/i })).toBeNull();
   });
 
   it('returns to the default actions view when Back is clicked in editor mode', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     fireEvent.click(screen.getByRole('button', { name: /^Back$/i }));
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/keep code decisions/i)).toBeNull();
   });
 
   it('disables submit while the textarea is empty or whitespace-only', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
-    const submit = screen.getByRole('button', { name: /Compact with instructions/i });
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
+    const submit = screen.getByRole('button', { name: /Summarize with instructions/i });
     expect(submit).toBeDisabled();
     const textarea = screen.getByPlaceholderText(/keep code decisions/i);
     fireEvent.change(textarea, { target: { value: '   ' } });
@@ -263,11 +257,91 @@ describe('ContextPopup — actions', () => {
 
   it('dispatches /compact <trimmed instructions> and closes on submit', () => {
     const { onDispatch, onClose } = renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     const textarea = screen.getByPlaceholderText(/keep code decisions/i);
     fireEvent.change(textarea, { target: { value: '   keep architecture decisions  ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Compact with instructions/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Summarize with instructions/i }));
     expect(onDispatch).toHaveBeenCalledWith('/compact keep architecture decisions');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ContextPopup — Claude Code\'s auto-compact size', () => {
+  const AUTO = { size: 400_000, modelWindow: 1_000_000, enabled: true };
+  const cc = (over: Partial<React.ComponentProps<typeof ContextPopup>> = {}) =>
+    renderPopup({ provider: 'claude', contextSize: null, usedTokens: 192_736, windowTokens: 400_000, contextPercent: 52, autoCompact: AUTO, ...over });
+  const tabs = () => screen.queryByRole('tablist', { name: 'Summarize automatically at' })?.querySelectorAll('[role="tab"]');
+  const names = () => Array.from(tabs() ?? []).map((t) => t.textContent);
+  const sendInput = vi.fn();
+  function stubControl(answer: object) {
+    const control = vi.fn(async () => answer);
+    (window as any).claude = { ...(window as any).claude, session: { control, sendInput } };
+    return control;
+  }
+
+  it('offers 200k, 400k and 1M with the real setting picked', () => {
+    cc();
+    expect(names()).toEqual(['200k', '400k', '1M']);
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('a size set elsewhere is shown too', () => {
+    cc({ autoCompact: { ...AUTO, size: 600_000 } });
+    expect(names()).toEqual(['200k', '400k', '600k', '1M']);
+    expect(screen.getByRole('tab', { name: '600k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('sizes the model cannot hold are not offered', () => {
+    cc({ autoCompact: { size: 200_000, modelWindow: 500_000, enabled: true }, usedTokens: 10_000 });
+    expect(names()).toEqual(['200k', '400k']);
+  });
+  it.each([
+    [{ ...AUTO, size: 1_000_000, enabled: false }, 'Automatic summarizing is off in Claude Code'],
+    [{ ...AUTO, fixed: true as const }, 'Set on this computer, outside the app'],
+  ])('no switch when it cannot be changed here', (autoCompact, note) => {
+    cc({ autoCompact });
+    expect(tabs()).toBeUndefined();
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+  // WHY: auto-compact is Claude Code's own setting; an Antigravity chat decides its window itself, and keeps saying so even if a value reached it.
+  it('an Antigravity chat shows no auto-compact switch and says Antigravity sets its size', () => {
+    cc({ provider: 'antigravity', autoCompact: { ...AUTO, enabled: false } });
+    expect(tabs()).toBeUndefined();
+    expect(screen.getByText('Set by Antigravity')).toBeInTheDocument();
+    expect(screen.queryByText('Automatic summarizing is off in Claude Code')).toBeNull();
+  });
+  it('asks Claude Code for the size at once when the chat fits it', async () => {
+    const control = stubControl({ status: 'accepted', requestId: 'r' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    await waitFor(() => expect(control).toHaveBeenCalledWith('sess-1', { kind: 'command', command: 'autocompact', args: '1000000' }));
+    expect(screen.getByRole('tab', { name: '1M' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('asks first when the chat is already past the size, and Cancel changes nothing', async () => {
+    const control = stubControl({ status: 'accepted', requestId: 'r' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '200k' }));
+    expect(screen.getByText(/This chat holds 193k/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(control).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: '200k' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use 200k' }));
+    await waitFor(() => expect(control).toHaveBeenCalledTimes(1));
+  });
+  it.each([
+    [{ status: 'rejected', message: 'turn-in-flight' }, /Try again when it finishes/],
+    [{ status: 'rejected', message: 'x' }, /did not change/],
+    [{ status: 'unknown', message: 'x' }, /Couldn’t tell/],
+  ])('a refusal goes back to the real size and says so', async (answer, words) => {
+    stubControl(answer);
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('types the command when this chat has no direct channel', async () => {
+    stubControl({ status: 'unavailable' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith('sess-1', '/autocompact 1000000\r'));
   });
 });

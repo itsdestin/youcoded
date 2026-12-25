@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render, cleanup } from '@testing-library/react';
+import { render, renderHook, cleanup } from '@testing-library/react';
+import { useChatMessageFind } from '../src/renderer/hooks/use-chat-message-find';
 import MarkdownContent from '../src/renderer/components/MarkdownContent';
 import UserMessage from '../src/renderer/components/UserMessage';
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
@@ -13,7 +14,7 @@ describe('chat message Find corpus', () => {
   it('indexes each side of a compaction using the same stable row keys as the rendered chunks', () => {
     const turn: AssistantTurn = { id: 'reply', model: null, usage: null, stopReason: null, anthropicRequestId: null, segments: [
       { type: 'text', content: 'before needle', messageId: 'before' },
-      { type: 'system-marker', marker: { id: 'cut', timestamp: 10, label: 'Conversation compacted', variant: 'compact' } },
+      { type: 'system-marker', marker: { id: 'cut', timestamp: 10, label: 'Conversation summarized', variant: 'compact' } },
       { type: 'text', content: 'after needle', messageId: 'after' },
     ] };
     const rows = extractMessageFindRows([{ kind: 'assistant-turn', turnId: 'reply' }], new Map([['reply', turn]]));
@@ -69,9 +70,8 @@ describe('chat message Find corpus', () => {
     expect(resolveBodyRanges(body, '/tmp/find-example.txt')).toHaveLength(0);
     expect(resolveBodyRanges(body, 'hello')[0].toString()).toBe('hello');
   });
-  // Review 2026-10-04 item 5: a long code fence still being written is drawn as a frozen head (in
-  // chunks) plus a live tail. Find must treat it as ONE block: the same text as the source index,
-  // a match in the head and one in the tail both found, and the same after the fence closes.
+  // A long code fence still being written is drawn as a frozen head (in chunks) plus a live tail.
+  // Find must treat it as ONE block, the same as the source index.
   it('finds matches in the frozen head and the live tail of a streaming long fence, and after it closes', () => {
     const rows = Array.from({ length: 90 }, (_, i) => `const headword${i === 3 ? 'ZEBRA' : i} = ${i}; // tailword${i === 88 ? 'ZEBRA' : i}`);
     const open = `Here\n\n\`\`\`ts\n${rows.join('\n')}\n`;
@@ -289,5 +289,31 @@ describe('chat message Find corpus', () => {
     expect(index.search('foo').map((hit) => hit.id)).toEqual(['second', 'second']);
     index.clear();
     expect(index.search('foo')).toEqual([]);
+  });
+  // The source index splits these differently from the drawn page; one such reply used to blank the whole search.
+  it.each([
+    ['nested list', '- needle one\n  - needle two'],
+    ['numbered list with sub-bullets', '1. needle one\n   - needle two\n2. three'],
+    ['loose list', '- needle one\n\n- needle two'],
+    ['two-paragraph item', '- needle one\n\n  needle two\n\n- three'],
+    ['code in an item', '- needle one\n\n  ```\n  needle two\n  ```'],
+    ['two-paragraph quote', '> needle one\n>\n> needle two'],
+    ['task list', '- [ ] needle one\n- [x] needle two'],
+    ['footnote', 'needle one[^1]\n\n[^1]: needle two'],
+    ['empty cell and image', '| needle | |\n|---|---|\n| ![x](y.png) | needle |'],
+    ['empty code block', 'needle one\n\n```\n```\n\nneedle two'],
+  ])('Find counts and reaches every match in a reply with a %s', async (_name, content) => {
+    const view = render(React.createElement('div', null, React.createElement('div', { 'data-entry-key': 'a' },
+      React.createElement('span', { 'data-message-find-body': 0 }, React.createElement(MarkdownContent, { content, sessionId: 'test', incremental: true })))));
+    const contentRef = { current: view.container as HTMLElement };
+    const state = { timeline: [{ kind: 'assistant-turn', turnId: 'a' }], assistantTurns: new Map([['a', { id: 'a', model: null, usage: null, stopReason: null, anthropicRequestId: null, segments: [{ type: 'text', content, messageId: 'm' }] }]]) } as any;
+    const row = view.container.querySelector<HTMLElement>('[data-entry-key]')!;
+    const { result } = renderHook(() => useChatMessageFind(state, true, contentRef, () => row, () => () => {}, () => {}, () => {}));
+    const signal = new AbortController().signal;
+    const found = await result.current.search('needle', signal);
+    expect(found?.pending).toBe(false);
+    expect(found?.hits).toHaveLength(resolveBodyRanges(row.querySelector<HTMLElement>('[data-message-find-body]')!, 'needle').length);
+    expect(found?.hits.length).toBeGreaterThanOrEqual(2);
+    for (const hit of found!.hits) expect((await result.current.resolve(hit as any, 'needle', signal))?.toString()).toBe('needle');
   });
 });

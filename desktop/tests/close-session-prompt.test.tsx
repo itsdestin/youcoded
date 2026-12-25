@@ -1,20 +1,12 @@
 // @vitest-environment jsdom
-// desktop/tests/close-session-prompt.test.tsx
-//
-// The close prompt is Session details (backlog row 17, deck close-session-1): the session's
-// own card, the Tags card edited in place, one card for Pin to top and Mark complete. What
-// these pin is easy to undo by accident:
-//
-//   1. Nothing is written until Close session. The cards edit local state and the caller
-//      writes a DELTA — Cancel (the ✕) leaves nothing behind.
-//   2. Reserved flags PRELOAD from the session and round-trip: a session already pinned
-//      shows pinned, and un-pinning must CLEAR it (the old set-only contract ignored it).
-//   3. Enter closes the session only from outside the controls — Enter on a tag, a switch
-//      or "+ New tag" is that control's own (it used to close the session mid-edit).
+// The close prompt is Session details. Pinned, because easy to undo by accident:
+//   1. Nothing is written until Close session; the caller writes a DELTA, so Cancel leaves nothing behind.
+//   2. Reserved flags PRELOAD and round-trip, so un-pinning CLEARS them.
+//   3. Enter closes only from outside the controls; on a tag, switch or "+ New tag" it belongs to the control.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import CloseSessionPrompt from '../src/renderer/components/CloseSessionPrompt';
+import CloseSessionPrompt, { closeStops } from '../src/renderer/components/CloseSessionPrompt';
 
 afterEach(cleanup);
 
@@ -134,9 +126,7 @@ describe('CloseSessionPrompt', () => {
     expect(onConfirm.mock.calls[0][0].flags).toEqual({});
   });
 
-  // P-15 (2026-08-25 UI audit): header comes from the shared Dialog shell (so
-  // the ✕ exists), and "Don't show again" is a real switch on its own row
-  // rather than a bespoke pill wedged beside the buttons.
+  // The header comes from the shared Dialog shell (so the ✕ exists).
   it('uses the shared header and a real switch for "Don\'t show again"', async () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     // jsdom here has no localStorage; install a Map-backed stub (same shape
@@ -154,7 +144,7 @@ describe('CloseSessionPrompt', () => {
     await screen.findByText('No tags on this session yet');
     expect(screen.getByRole('heading', { name: 'Close session' })).toBeInTheDocument();
     expect(screen.getByText('fix chat scroll stick')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Close Close session' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
 
     const sw = screen.getByRole('switch', { name: "Don't show again" });
     expect(sw).toHaveAttribute('aria-checked', 'false');
@@ -167,7 +157,7 @@ describe('CloseSessionPrompt', () => {
   });
 
   it('Enter honours "Don\'t show again", the same as the button', async () => {
-    // Enter used to call onConfirm directly and skip the suppress write.
+    // Enter must write the suppress flag too.
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     const store = new Map<string, string>();
     const stub = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, String(v)), removeItem: (k: string) => void store.delete(k), clear: () => store.clear() };
@@ -190,8 +180,7 @@ describe('CloseSessionPrompt', () => {
   });
 });
 
-// Final review F39: the Enter that confirms a word in an input method (Japanese, Chinese…) must
-// not create the tag; the next plain Enter does.
+// The Enter that confirms a composed word in an input method must not create the tag.
 describe('creating a tag while an input method is composing', () => {
   it('waits for the Enter that is not confirming a composed word', async () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
@@ -203,5 +192,50 @@ describe('creating a tag while an input method is composing', () => {
     expect(create).not.toHaveBeenCalled();
     fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(create).toHaveBeenCalled());
+  });
+});
+
+describe('CloseSessionPrompt with messages still waiting', () => {
+  // The queue lives only while the chat is open: closing drops it, and nothing said so.
+  it('says they will not be sent', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    render(<CloseSessionPrompt open waitingMessages={2} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('2 waiting messages won’t be sent.')).toBeInTheDocument();
+    cleanup();
+    render(<CloseSessionPrompt open waitingMessages={1} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('1 waiting message won’t be sent.')).toBeInTheDocument();
+  });
+});
+
+// Closing a chat that was still working threw the work away with no word.
+describe('closing a chat that is busy', () => {
+  it('reads what would be cut off from the status dot', () => {
+    expect(closeStops('green')).toBe('working');
+    expect(closeStops('red')).toBe('waiting');
+    expect(closeStops('gray', true)).toBe('working');
+    expect(closeStops('blue')).toBeUndefined();
+    expect(closeStops(undefined)).toBeUndefined();
+  });
+
+  it('says so in the prompt', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    const props = { open: true, sessionName: 'a', sessionId: 'sess-1', onCancel: () => {}, onCloseAnyway: () => {}, onConfirm: vi.fn() };
+    const { rerender } = render(<CloseSessionPrompt {...props} stops="working" />);
+    expect(await screen.findByText(/Still working\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} stops="waiting" />);
+    expect(screen.getByText(/Waiting for you\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} />);
+    expect(screen.queryByText(/Closing stops it/)).toBeNull();
+  });
+});
+
+describe('CloseSessionPrompt for a terminal', () => {
+  // Nothing of a terminal is saved, but its tab can still be renamed from here.
+  it('keeps the rename pencil and offers no note or tags', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: false, unsupportedReason: 'Terminals are not saved.', renamable: true });
+    mount();
+    expect(await screen.findByRole('button', { name: 'Rename fix chat scroll stick' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add a note/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('Search or create a tag…')).toBeNull();
   });
 });

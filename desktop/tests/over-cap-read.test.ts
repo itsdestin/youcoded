@@ -1,12 +1,6 @@
-// The over-cap read decision (spec §4.2), pinned as a pure function.
-//
-// Why these cases and not others: each one is a shape that made a PREVIOUS
-// version of this feature show something false. A half-written last line reads
-// as file corruption; a minified file with no newline at all would have come
-// back as an empty pane; a short header line followed by one enormous line
-// would have come back as five bytes under a banner claiming megabytes; and an
-// over-cap image used to be refused by the TEXT editor's error message, which
-// is the bug this whole workstream exists to fix.
+// The over-cap read decision, as a pure function. The cases are the shapes that would show something
+// false: a half-written last line, a minified file with no newline, a short header then one huge
+// line, and an over-cap image (which must not get the text editor's error).
 import { describe, it, expect } from 'vitest';
 import { textPrefix, decideOverCapRead } from '../src/shared/artifacts/over-cap-read';
 

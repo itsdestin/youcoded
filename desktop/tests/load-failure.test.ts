@@ -1,8 +1,5 @@
-// What a failed local-model load MEANS and whether trying again can help (card #333, round 3).
-// Every engine sentence below is REAL: captured from the pinned engine (b10665) by loading files it cannot read -
-// the Qwen4 model (unknown pre-tokenizer), a missing file, an empty file, random bytes, a header cut short, and a
-// file cut off mid-way. The out-of-memory and "not ready" sentences are the upstream wording (an out-of-memory
-// load could not be provoked safely on this machine - it crashed instead), marked as such.
+// What a failed local-model load means and whether retrying helps. Every engine sentence is REAL, captured from the
+// pinned engine, except the out-of-memory and "not ready" ones (upstream wording, marked as such).
 import { describe, it, expect } from 'vitest';
 import { classifyLoadFailure, engineLoadReason, loadFailureText, isRouterLoadFailure } from '../src/main/engine/load-failure';
 

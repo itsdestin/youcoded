@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// Fix: this repo defaults vitest to the 'node' environment per-file — jsdom is
-// opt-in via this docblock (must be line 1). Without it `window` doesn't
-// exist and every test here fails before rendering anything.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import ChatsearchFindCard from '../src/renderer/components/tool-views/ChatsearchFindCard';
@@ -53,8 +50,7 @@ describe('ChatsearchFindCard', () => {
     const p = (await screen.findByRole('button', { name: COPY.preview })) as HTMLButtonElement;
     expect(p.disabled).toBe(true); expect(p.getAttribute("data-hint")).toBe(COPY.previewTombstone);
   });
-  // Destin, 2026-08-27 gate (M-states): "should just hide dead." A row naming a
-  // conversation this device has never heard of is an id and nothing else.
+  // A row for a conversation this device doesn't have is just an id, so it is hidden.
   it('hides an id it could not resolve, and counts it so the header stays honest', async () => {
     (window as any).claude.chatsearch.resolve.mockResolvedValue({
       ok: true,
@@ -111,5 +107,25 @@ describe('ChatsearchShowCard', () => {
     expect(await screen.findByRole('heading', { name: 'Permission ask timeout' })).toBeTruthy();
     expect(screen.getByRole('button', { name: COPY.preview })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Resume/ })).toBeTruthy();
+  });
+});
+
+describe('managing a chat from its search result', () => {
+  it('opens Session details from the row and saves a tag, note and complete through the Resume writers', async () => {
+    const session = {
+      getMeta: vi.fn().mockResolvedValue({ tags: [], note: '', flags: {} }),
+      setFlag: vi.fn().mockResolvedValue({ ok: true }), setTag: vi.fn(), setNote: vi.fn(),
+    };
+    Object.assign((window as any).claude, { session });
+    (window as any).claude.chatsearch.resolve.mockResolvedValue({ ok: true, results: [ok()] });
+    render(<ChatsearchFindCard shortIds={['a3f2']} />);
+    await screen.findByText('Permission ask timeout');
+    // Nothing is read until it is asked for.
+    expect(session.getMeta).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Organize Permission ask timeout' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Mark complete' }));
+    await waitFor(() => expect(session.setFlag).toHaveBeenCalledWith('a3f2aaaa-0000-4000-8000-000000000000', 'complete', true));
+    expect(screen.getByText(/^Last active /)).toBeTruthy();
+    expect(screen.getByText('Add a note')).toBeTruthy();
   });
 });

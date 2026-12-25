@@ -1,8 +1,6 @@
-// Lightweight Excel formula evaluator for the common cases — arithmetic, cell
-// references, ranges, comparisons, and the everyday functions. openpyxl / pandas
-// (how agents usually generate .xlsx) write formulas WITHOUT cached results, so
-// without this a Total column would render blank. This is NOT a full engine;
-// anything unsupported throws FormulaError and the caller falls back gracefully.
+// A small Excel formula evaluator (arithmetic, references, ranges, comparisons, common
+// functions), because generated .xlsx files carry no cached results. Unsupported input throws
+// FormulaError and the caller falls back.
 
 class FormulaError extends Error {}
 
@@ -28,9 +26,8 @@ function expandRange(a: string, b: string, bounds?: RangeBounds): string[] {
   if (!pa || !pb) throw new FormulaError('bad range');
   const c1 = colToNum(pa[1]), r1 = parseInt(pa[2], 10), c2 = colToNum(pb[1]), r2 = parseInt(pb[2], 10);
   const out: string[] = [];
-  // WHY: =SUM(A1:Z1048576) would otherwise build tens of millions of strings and
-  // freeze the app. Cells past the sheet's used area are empty anyway, so skipping
-  // them gives the same answer.
+  // =SUM(A1:Z1048576) would build tens of millions of strings; cells past the used area are
+  // empty anyway.
   const rMax = Math.min(Math.max(r1, r2), bounds ? bounds.rows : Infinity);
   const cMax = Math.min(Math.max(c1, c2), bounds ? bounds.cols : Infinity);
   for (let r = Math.min(r1, r2); r <= rMax; r++)
@@ -95,9 +92,7 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
       const op = next().v;
       const right = parseAdd();
       const a = left, b = right;
-      // Numeric compare when both sides are number/boolean/EMPTY — Excel
-      // coerces an empty cell to 0 in numeric comparisons (Z9=0 is TRUE for a
-      // blank Z9). Strings compare as strings.
+      // Numeric compare when both sides are number/boolean/empty (Excel: empty is 0).
       const numish = (x: CellValue) => typeof x === 'number' || typeof x === 'boolean' || x == null;
       const cmp = numish(a) && numish(b)
         ? [toNum(a), toNum(b)] as const
@@ -130,8 +125,7 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
       const right = parsePow();
       if (op === '/') {
         const d = toNum(right);
-        // Excel shows #DIV/0!; our documented degrade is blank-on-error, so
-        // throw rather than let Infinity/NaN render as cell text.
+        // Throw so the cell is blank rather than showing Infinity/NaN.
         if (d === 0) throw new FormulaError('division by zero');
         left = toNum(left) / d;
       } else {
@@ -177,7 +171,7 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
     throw new FormulaError('unexpected token: ' + tk.v);
   }
   function collectArgs(): { values: CellValue[]; flat: number[] } {
-    // Parse comma-separated args until ). Ranges contribute multiple numbers to `flat`.
+    // Ranges contribute several numbers to `flat`.
     next(); // consume '('
     const values: CellValue[] = [];
     const flat: number[] = [];
@@ -200,9 +194,7 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
     next();
     return { values, flat };
   }
-  // Consume the tokens of one argument WITHOUT evaluating it — used by IF to
-  // short-circuit the untaken branch. Tracks paren depth so nested calls and
-  // grouped expressions skip correctly; stops at a top-level comma or ')'.
+  // Skip one argument without evaluating it (IF's untaken branch).
   function skipArg(): void {
     let depth = 0;
     while (pos < toks.length) {
@@ -214,17 +206,13 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
     }
   }
 
-  // IF evaluates lazily like real Excel: only the TAKEN branch runs, so an
-  // unsupported function or a division-by-zero in the untaken branch can't
-  // blank an otherwise-computable cell (that was a real rendering bug —
-  // IF(cond, SUM(...), VLOOKUP(...)) always went blank).
+  // IF runs only the taken branch, so an error in the other cannot blank the cell.
   function parseIf(): CellValue {
     if (peek()?.t !== 'lp') throw new FormulaError('expected (');
     next();
     const cond = parseComparison();
     const truthy = typeof cond === 'string' ? cond.length > 0 : !!cond;
-    // Defaults match Excel-ish behavior when a branch is omitted:
-    // truthy with no value arg → 0; falsy with no else arg → FALSE.
+    // Omitted branches: truthy → 0, falsy → FALSE, like Excel.
     let result: CellValue = truthy ? 0 : false;
     if (peek()?.t === 'comma') {
       next();
@@ -251,7 +239,20 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
       case 'MAX': return flat.length ? Math.max(...flat) : 0;
       case 'COUNT': return flat.length;
       case 'COUNTA': return values.filter((v) => v != null && v !== '').length;
-      case 'ROUND': { const d = values[1] != null ? toNum(values[1]) : 0; const f = Math.pow(10, d); return Math.round(toNum(values[0]) * f) / f; }
+      case 'ROUND': {
+        // Excel rounds halves away from zero and treats 1.005 as exact: shift the decimal point
+        // through exponent text instead of multiplying.
+        const d = values[1] != null ? Math.trunc(toNum(values[1])) : 0;
+        const x = toNum(values[0]);
+        if (!Number.isFinite(x)) return x;
+        const abs = Math.abs(x);
+        const clean = Number(abs.toPrecision(15)); // drop binary noise like 1.005000000000000115
+        const shifted = Math.round(Number(`${clean}e${d}`));
+        let r = Number(`${shifted}e${-d}`);
+        // Very large/small numbers print with "e", which breaks the trick.
+        if (Number.isNaN(r)) { const f = Math.pow(10, d); r = Math.round(abs * f) / f; }
+        return x < 0 ? -r : r;
+      }
       case 'ABS': return Math.abs(toNum(values[0]));
       case 'SQRT': return Math.sqrt(toNum(values[0]));
       case 'POWER': return Math.pow(toNum(values[0]), toNum(values[1]));
@@ -266,14 +267,12 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
   return result;
 }
 
-// Evaluate a formula string (with or without a leading '='). Throws FormulaError
-// on anything it can't handle so the caller can fall back to blank.
+// Throws FormulaError on anything it cannot handle.
 export function evalFormula(formula: string, resolve: RefResolver, bounds?: RangeBounds): CellValue {
   const src = formula.replace(/^=/, '').trim();
   if (!src) return '';
   const result = evaluate(tokenize(src), resolve, bounds);
-  // A non-finite number (overflow via ^, residual Infinity from resolved cell
-  // values) must not render as "Infinity"/"NaN" text — blank instead.
+  // Never render "Infinity"/"NaN".
   if (typeof result === 'number' && !Number.isFinite(result)) {
     throw new FormulaError('non-finite result');
   }

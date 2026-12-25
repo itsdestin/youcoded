@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// Card #134 round 4: the Settings panel's small saves, rendered through the REAL SettingsPanel.
-//  - new-session defaults on the Android and desktop screens ("Couldn't save this setting." and the control returns to the last saved value)
-//  - Android plan tier ("Couldn't change the plan tier.")
-//  - Remote access password ("Couldn't set the password.", typed text kept; closing the panel clears it)
-// Each failure has a no-false-alarm partner (success, and an "unsupported here" rejection).
-import React from 'react';
+// The Settings panel's small saves (new-session defaults, remote password) through the REAL SettingsPanel:
+// each failure says so and has a no-false-alarm partner (success, and "unsupported here").
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
@@ -29,13 +25,14 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30
 
 // A window.claude that answers every call with "nothing", so unrelated sections of the panel mount quietly.
 function claude(over: Record<string, any> = {}) {
-  const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
+  // A subscription (…onX) answers with its unsubscribe, as the real bridge does.
+  const quiet = (name = ''): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet(String(k))), apply: () => (/^on[A-Z]/.test(name) ? () => {} : Promise.resolve(undefined)) });
   const base: Record<string, any> = {
     native: { supported: false },
     social: { onPresenceEvent: () => () => {} },
     account: { signedIn: async () => false, user: async () => null },
     defaults: { get: vi.fn().mockResolvedValue({ skipPermissions: true, model: 'sonnet', projectFolder: '' }), set: vi.fn().mockResolvedValue({ skipPermissions: false, model: 'sonnet', projectFolder: '' }) },
-    android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: true }) },
+    android: { getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: true }) },
     remote: {
       getConfig: vi.fn().mockResolvedValue({ enabled: true, port: 9900, hasPassword: false, weakPassword: false, clientCount: 0, keepAwakeHours: 0 }),
       devices: { list: vi.fn().mockResolvedValue([]) }, getStatus: vi.fn().mockResolvedValue(null), detectTailscale: vi.fn().mockResolvedValue({ installed: false }),
@@ -57,7 +54,7 @@ function claude(over: Record<string, any> = {}) {
 }
 
 const panel = (open = true) => (
-  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} /></AccountProvider>
+  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} /></AccountProvider>
 );
 async function mount(open = true) {
   let r!: ReturnType<typeof render>;
@@ -120,48 +117,7 @@ describe.each([['desktop', false], ['Android', true]])('new-session defaults on 
   });
 });
 
-// ── Android plan tier ────────────────────────────────────────────────────────
-describe('Android plan tier', () => {
-  beforeEach(() => { platform.android = true; });
-  async function pickDeveloper() {
-    await click(await screen.findByText('Package tier'));
-    await click(await screen.findByText('Developer essentials'));
-  }
-  it('a rejected change says "Couldn\'t change the plan tier." and keeps the old tier shown', async () => {
-    const setTier = vi.fn().mockRejectedValue(new Error('bridge down'));
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change the plan tier."]));
-    expect(setTier).toHaveBeenCalledWith('DEVELOPER');
-    expect(screen.getByText('Core')).toBeInTheDocument();
-  });
-  it('an { ok:false } answer says the same', async () => {
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: false }) } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change the plan tier."]));
-  });
-  it('a change that works shows the new tier and says nothing', async () => {
-    const setTier = vi.fn().mockResolvedValue({ ok: true });
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(screen.getByText('Developer essentials')).toBeInTheDocument());
-    await vi.waitFor(() => expect(setTier).toHaveBeenCalledWith('DEVELOPER'));
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection says nothing', async () => {
-    const setTier = vi.fn().mockRejectedValue(unsupported);
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(setTier).toHaveBeenCalled());
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-});
+
 
 // ── Remote access password ──────────────────────────────────────────────────
 describe('Remote access password (desktop)', () => {
@@ -173,6 +129,7 @@ describe('Remote access password (desktop)', () => {
     await mount();
     await opened();
     await act(async () => { fireEvent.change(field(), { target: { value: 'correct-horse-9' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'correct-horse-9' } }); });
     await click(screen.getByRole('button', { name: 'Set' }));
   }
   it('a failed Set says "Couldn\'t set the password." and keeps the typed text', async () => {

@@ -1,26 +1,6 @@
-// GGUF cache scan — the engine-off view of "what local models exist".
-// Router-mode llama-server discovers the same directory (--models-dir, NOT
-// LLAMA_CACHE — that one is vestigial), so the ids derived here MUST match what
-// GET /models reports once the engine is running — with ONE known difference:
-// the router lists one row per FILE, so a split set appears there as N rows
-// while this scan collapses it to the first part. That is listing granularity,
-// not a naming mismatch; EngineSupervisor.listModels drops the follower rows
-// (shared/gguf-split.ts) and probe-models.mjs folds them before comparing.
-// Measured on b10665, 2026-08-27, after four rows for one model reached the
-// picker and three of them 500'd. It scans that dir at BOOT and
-// never again on its own, so this scan can legitimately be AHEAD of the router
-// for a file downloaded since — that gap is what EngineSupervisor.ensureServable
-// closes, and reading a row from here as "usable" is the 2026-08-16 bug.
-// ONE scan, TWO views: scanLocalDownloads reports every download on disk in
-// whatever state it is in (the Settings list), and scanGgufCache is that
-// filtered to complete sets (everything else, including the conversation model
-// picker). Deriving one from the other is deliberate — two independent scans of
-// the same directory can disagree, and a half-downloaded split model listed as
-// installed was exactly that bug (2026-08-26).
-// The id equivalence is an EMPIRICAL contract, pinned by
-// test-engine/probe-models.mjs and recorded in docs/engine-dependencies.md —
-// if a probe run shows the router naming models differently, fix
-// ggufIdFromFileName (one function) and update the probe assertion together.
+// GGUF cache scan — the engine-off view of "what local models exist". Ids MUST match the router's GET /models
+// (pinned by test-engine/probe-models.mjs, docs/engine-dependencies.md). The router lists a split set as one row
+// per file (listModels drops the followers) and scans only at boot, so a row here is not proof it is servable.
 import * as fs from 'fs';
 import * as path from 'path';
 import type { EngineModel } from '../../shared/engine-types';
@@ -49,9 +29,8 @@ export interface LocalDownload {
   // completion now, and its `completedAt` is what answers that.
   hasManifest: boolean;
   /** The one-level subdirectory of the cache dir this download lives in, or
-   *  null when it sits flat. A model that ships a vision projector gets a
-   *  folder of its own, because the engine only pairs the two when they sit
-   *  together (design §E2); everything else stays flat, as before. */
+   *  null when it sits flat. A vision model gets its own folder: the engine
+   *  only pairs the projector when the two sit together. */
   subdir: string | null;
   /** A published `mmproj*.gguf` sits beside the weights, so the engine will
    *  load this model with `--mmproj` and it can look at images. */
@@ -69,16 +48,8 @@ export function isComplete(d: LocalDownload): boolean {
   return d.partsPresent >= d.partsDeclared;
 }
 
-/** Every GGUF download in the cache dir, complete or not — the Settings view.
- *  Groups a split set under its first part and reports published vs in-flight
- *  bytes separately. A manifest with no bytes yet is a download too (it is
- *  written before the first fetch).
- *
- *  ONE LEVEL DEEP, and no further: the flat files, plus each immediate
- *  subdirectory. That is exactly what llama-server does with `--models-dir`
- *  (probed on b10665, 2026-09-05: `deep/inner/B-Q8_0.gguf` was not listed at
- *  all, while `weird-folder/C-Q8_0.gguf` was), and this scan must agree with
- *  the router about which models exist. */
+/** Every GGUF download, complete or not (the Settings view). A split set groups under its first part; a
+ *  manifest with no bytes yet counts too. ONE level of subfolders only, as llama-server does. */
 export function scanLocalDownloads(cacheDir: string): LocalDownload[] {
   const out: LocalDownload[] = [];
   out.push(...scanOneDir(cacheDir, null));
@@ -89,16 +60,8 @@ export function scanLocalDownloads(cacheDir: string): LocalDownload[] {
   return out.sort((a, b) => a.modelId.localeCompare(b.modelId));
 }
 
-/** scanLocalDownloads without blocking the main thread — the SAME scan (same
- *  one-level walk, same grouping via foldOneDir, same sort), read through
- *  fs.promises.
- *
- *  WHY both exist (perf, 2026-09-24): the engine's model poll runs this every
- *  10 s, and every 400 ms while a model loads, and the sync form stat'ed every
- *  file in the cache folder on the main thread each time — the thread every
- *  window shares. The poll now uses this; the sync form remains for callers
- *  outside the engine that are still synchronous (see the blocking-call
- *  allowlist). Parity is pinned by cache-scan.test.ts. */
+/** scanLocalDownloads without blocking the main thread; the engine's model poll (every 10 s, 400 ms while
+ *  loading) must use this. Parity is pinned by cache-scan.test.ts. */
 export async function scanLocalDownloadsAsync(cacheDir: string): Promise<LocalDownload[]> {
   const out: LocalDownload[] = [];
   const top = await readDirentsAsync(cacheDir);
@@ -213,12 +176,8 @@ export function foldOneDir(files: SizedFile[], subdir: string | null): LocalDown
   const rows = [...sets.values()].sort((a, b) => a.firstFileName.localeCompare(b.firstFileName));
   if (subdir === null) return rows;
   if (rows.length === 0) {
-    // A folder with NO weights at all. Empty, or holding nothing we recognise:
-    // return nothing, there is no model here. The one exception is a folder
-    // holding ONLY a projector — the leftover of a download whose weights were
-    // deleted, or of a move that got half way — because a row that is never
-    // listed is also a row the user can never delete, and this one can be
-    // gigabytes. It is reported as an incomplete download, which is what it is.
+    // No weights: nothing to list, except a lone projector (an incomplete download), which must be listed
+    // or the user can never delete it.
     if (projectorBytes === 0 && projectorPartialBytes === 0) return [];
     return [{
       modelId: subdir,
@@ -234,19 +193,8 @@ export function foldOneDir(files: SizedFile[], subdir: string | null): LocalDown
       visionBytes: projectorBytes,
     }];
   }
-  // A folder is ONE model to the engine, and the engine names it by the FOLDER,
-  // not by the file inside it (probed on b10665, 2026-09-05:
-  // `weird-folder/C-Q8_0.gguf` was served as the model `weird-folder`). Using
-  // the filename here instead would give the app an id the router does not
-  // answer to — the 2026-08-16 class of bug. Anything else that happens to be
-  // in the folder is part of the same footprint: it is what `deleteModel`
-  // removes and what the row's size has to admit to.
-  //
-  // COST of that folding, for a folder our downloader did not create: the row
-  // keeps only the FIRST filename, and `installedModels` reads the manifest
-  // under that name — so a second weight set's own manifest, and the repo in it,
-  // are silently lost. Harmless today (the downloader puts exactly one set in a
-  // folder), but it is why "one folder, one model" is a rule and not a habit.
+  // The engine names a folder's model by the FOLDER, so any other id would not answer. The whole folder is one
+  // footprint (what deleteModel removes). Only the FIRST set's manifest is read: keep one set per folder.
   const primary = rows[0];
   for (const extra of rows.slice(1)) {
     primary.bytesPublished += extra.bytesPublished;
@@ -257,41 +205,23 @@ export function foldOneDir(files: SizedFile[], subdir: string | null): LocalDown
   primary.modelId = subdir;
   primary.hasProjector = hasProjector;
   primary.visionBytes = projectorBytes;
-  // A projector still arriving is in-flight bytes of THIS download — the
-  // second leg of the one job that fetched the weights (design §E2).
+  // A projector still arriving is in-flight bytes of THIS download.
   primary.bytesPartial += projectorPartialBytes;
   if (projectorPartialBytes > 0) primary.hasPartial = true;
   return [primary];
 }
 
-/** Ids of COMPLETE models whose folder holds a published vision projector —
- *  what the router will load with `--mmproj`. A half-fetched projector does
- *  not count (`hasProjector` is published files only).
- *
- *  WHY (2026-09-23, roadmap local-models): EngineManager.catalogModels reads
- *  this beside the router's own answer. A vision model downloaded while the app
- *  runs is paired with its projector only once the router re-scans, and that
- *  re-scan is fire-and-forget. A session started in between got "don't know"
- *  (or a stale text-only row), its profile was settled as text-only for good,
- *  and an attached picture silently vanished while Local Models said "vision
- *  ready". These files are exactly what the router pairs (and ensureServable
- *  re-scans before the first send to a model it has not seen), so they are a
- *  sound "yes" — used ONLY when the router gave no answer for the row (not yet
- *  re-scanned, or the engine is off). An explicit router answer, including
- *  "text only", always wins (review, 2026-09-23). Absent both, the answer
- *  stays unset ("don't know"). */
+/** Ids of COMPLETE models with a published vision projector (what the router loads with `--mmproj`). Used
+ *  only when the router gave no answer yet (not re-scanned, or off): else a new session settles as text-only
+ *  and drops pictures. An explicit router answer always wins. */
 export function visionModelIdsOnDisk(cacheDir: string): Set<string> {
   return new Set(
     scanLocalDownloads(cacheDir).filter((d) => isComplete(d) && d.hasProjector).map((d) => d.modelId),
   );
 }
 
-/** The engine-off view — complete downloads only.
- *
- *  INCOMPLETE SETS ARE OMITTED BY CONSTRUCTION. Everything downstream of this
- *  function — listModels, liveModels, engine:models, the conversation model
- *  picker — inherits that, so there is no second place to remember the rule.
- *  A half-downloaded split model listed as installed was the 2026-08-26 bug. */
+/** The engine-off view: complete downloads only. Every model list downstream (including the picker) relies
+ *  on incomplete sets being omitted here. */
 export function scanGgufCache(cacheDir: string): EngineModel[] {
   return toEngineModels(scanLocalDownloads(cacheDir));
 }

@@ -1,9 +1,5 @@
-// openrouter.ts — "Sign in with OpenRouter": status, start, cancel, one table entry each.
-//
-// WHY (2026-09-30 one-core R3-6): written twice. Starting the sign-in opens the browser ON THE COMPUTER (through
-// the runtime's own platform.openExternal, inside OpenRouterSignIn) and listens there, so a phone cannot
-// complete it: the phone's old case answered `false`, and that refusal is now declared as the entry's phone
-// policy. WHAT A PHONE SEES, before -> now: the same. status and cancel are real; sign-in answers `false`.
+// "Sign in with OpenRouter": status, start, cancel. Sign-in opens the browser ON THE COMPUTER and listens
+// there, so a phone cannot complete it: the phone policy answers `false`. status and cancel are real.
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 

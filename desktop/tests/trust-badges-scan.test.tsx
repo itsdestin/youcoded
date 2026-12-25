@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// Pins the three scan-badge states and their hover explanations.
-//
-// WHY this test exists: Destin settled on 2026-08-30 that the grey "Not
-// checked" shield STAYS (it is expected to sit on roughly half the catalog),
-// which only works if the badge earns its space — its hover text has to tell
-// the user what to DO about it, not just name a state. That sentence is the
-// whole point of the badge, so it is pinned here rather than left to drift.
+// The three scan-badge states. The grey "Not reviewed" shield earns its space only if its
+// hover text says what to DO, so that sentence is pinned.
 
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -19,16 +14,16 @@ afterEach(cleanup);
 
 describe('ScanBadge', () => {
   it('renders one badge per status with its own label', () => {
-    expect(SCAN_LABEL.checked).toBe('Likely safe');
+    expect(SCAN_LABEL.checked).toBe('Scanned');
     expect(SCAN_LABEL.caution).toBe('Caution');
-    expect(SCAN_LABEL.unchecked).toBe('Not checked');
+    expect(SCAN_LABEL.unchecked).toBe('Not reviewed');
   });
 
   it('puts the explanation on hover, keyed to the status', () => {
     const { container } = render(<ScanBadge scan={{ status: 'unchecked' }} />);
     const badge = container.querySelector('[data-scan="unchecked"]')!;
     expect(badge.getAttribute('data-hint')).toBe(scanExplainer({ status: 'unchecked' }));
-    expect(screen.getByText('Not checked')).toBeInTheDocument();
+    expect(screen.getByText('Not reviewed')).toBeInTheDocument();
   });
 
   it('counts the findings in the caution label', () => {
@@ -54,15 +49,8 @@ describe('ScanBadge', () => {
 });
 
 // ── Where it came from ──────────────────────────────────────────────────────
-//
-// WHY THIS EXISTS: until 2026-08-31 this badge said "Verified" and its hover text
-// claimed "the publisher proved they own this name (their GitHub account or website
-// matches)". No such check has ever existed in the ingest or the Worker — it was a
-// trust claim the product could not back, on the most trust-loaded word in the UI,
-// drawn as a shield with a tick right beside the real safety shield. It shipped
-// because nothing pinned it. These tests are that pin: the badge may only ever name
-// where a listing was mirrored from, and must never again imply a check of the
-// publisher or of the code.
+// The source badge may only name where a listing was mirrored from. No check of the
+// publisher or the code exists, so it must never imply one.
 describe('SourceBadge — names the list, never a vetting', () => {
   const origin = (tier: 'youcoded' | 'verified' | 'community', mirroredFrom?: string) =>
     ({ tier, ...(mirroredFrom ? { mirroredFrom } : {}) }) as CatalogMeta['origin'];
@@ -104,11 +92,7 @@ describe('SourceBadge — names the list, never a vetting', () => {
   });
 });
 
-// A detail page's chip row is ONE size (Destin, reviewing the detail pages: "the chips are
-// different sizes for some reason (install is tiny)"). The row mixed three chip recipes —
-// these badges, the shared Badge (same font size but a tighter line, so a shorter box) and
-// a thumbs summary carrying its own larger text — and nothing compared them. Pinned here as
-// the cause, not a pixel: every fact chip renders with the badges' own box.
+// A detail page's chip row is one size: every fact chip renders with the badges' box.
 describe('fact chips share the badge box', () => {
   it('renders the fact chip, the scan, source and author badges with one box', () => {
     const cls = (ui: React.ReactElement) => (render(ui).container.firstElementChild as HTMLElement).className;
@@ -118,4 +102,10 @@ describe('fact chips share the badge box', () => {
     // The author chip adds only its truncation limits on top of the same box.
     expect(cls(<AuthorBadge author="someone" />).startsWith(meta)).toBe(true);
   });
+});
+
+it('inside "What this can do" no scan result sends the person to "What this can do"', () => {
+  for (const status of ['checked', 'caution', 'unreviewed']) {
+    expect(scanExplainer({ status, findings: ['x'] } as never, true)).not.toContain('What this can do');
+  }
 });

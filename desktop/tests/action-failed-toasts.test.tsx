@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { announceFailed, APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { openExternalUrl } from '../src/renderer/components/DeliverablesCard';
 
-// Card #134 round 4: a button whose action failed says so in the app's toast, with no invented cause.
+// A button whose action failed says so in a toast, with no invented cause.
 const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
 afterEach(() => { delete (window as any).claude; vi.restoreAllMocks(); });
 

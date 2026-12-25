@@ -1,18 +1,11 @@
 // @vitest-environment jsdom
-// WHY its own file: it mocks use-narrow-viewport file-wide, while
-// ResumeBrowser.test.tsx drives the real hook through window.matchMedia.
-// Resume browser filter row — the behaviours the decks and reviews promised
-// (feature resume-filter-chips, 2026-09-10) that only a mounted browser can show:
-//
-//   * At phone width the chips live behind the search pill's filter button, in a
-//     panel; opening it must not loop. The grader caught "Maximum update depth
-//     exceeded" on the branch: a layout effect depended on a position object it
-//     rewrote on every run (contract R12).
-//   * A dropdown opened from a chip inside the panel keeps the panel open (R13).
-//   * A tap outside an open menu closes only that menu; the browser and its
-//     filters stay (UX review 2, U2 → contract R21).
+// Its own file: it mocks use-narrow-viewport file-wide, while ResumeBrowser.test.tsx uses the real hook.
+// Resume browser filter row:
+//   * At phone width the chips sit in a panel; opening it must not loop (a layout effect depending on a
+//     position object it rewrites does).
+//   * A dropdown opened from a chip keeps the panel open.
+//   * A tap outside an open menu closes only that menu.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import React from 'react';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
@@ -93,7 +86,7 @@ describe('desktop width', () => {
     render(<ResumeBrowser open onClose={onClose} onResume={() => {}} />);
     await screen.findByText('Alpha');
     fireEvent.click(chip('Tags'));
-    expect((await screen.findAllByRole('option')).length).toBe(2);
+    expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
     // Something behind the menu that a click would otherwise reach.
     const behind = vi.fn();
     document.body.addEventListener('click', behind);
@@ -108,6 +101,52 @@ describe('desktop width', () => {
     document.body.removeEventListener('click', behind);
   });
 
+  it('a press outside that makes no click (right-click) does not eat the next real click', async () => {
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    fireEvent.click(chip('Tags'));
+    await screen.findAllByRole('option');
+    const behind = vi.fn();
+    document.body.addEventListener('click', behind);
+    fireEvent.mouseDown(document.body, { button: 2 });
+    fireEvent.contextMenu(document.body);
+    fireEvent.mouseUp(document.body, { button: 2 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    fireEvent.click(document.body);
+    expect(behind).toHaveBeenCalledTimes(1);
+    document.body.removeEventListener('click', behind);
+  });
+
+  it('a slow press does not let its release click through, and a press with no release does not eat the next click', async () => {
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    const behind = vi.fn();
+    document.body.addEventListener('click', behind);
+    // WHY: slow press (held past the old 1s timer) must still be swallowed.
+    try {
+      fireEvent.click(chip('Tags'));
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
+      fireEvent.mouseDown(document.body);
+      // settle: hold past the old 1s timer before releasing, then assert the click is still swallowed
+      await new Promise((r) => setTimeout(r, 1100));
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).not.toHaveBeenCalled();
+      // WHY: scroll-bar press: mousedown but the mouseup never arrives. The
+      // next press proves it is over, so that press's click goes through.
+      fireEvent.click(chip('Tags'));
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeEventListener('click', behind);
+    }
+  });
+
   it('one pick names the chip; two show a count', async () => {
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
     await screen.findByText('Alpha');
@@ -117,5 +156,20 @@ describe('desktop width', () => {
     expect(within(chip(/^Research/)).getByText('Research')).toBeInTheDocument();
     fireEvent.click(options[1]);
     expect(chip('Tags').textContent?.replace(/\s+/g, ' ').trim()).toBe('Tags 2');
+  });
+});
+
+// Searching for a finished chat by name used to say it did not exist.
+describe('a search that only finishes chats hidden by Complete', () => {
+  beforeEach(() => { narrow = false; });
+
+  it('says how many are hidden and shows them on request', async () => {
+    (window as any).claude.session.browse.mockResolvedValue([SESSIONS[0], { ...SESSIONS[1], flags: { complete: true } }]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'Beta' } });
+    expect(await screen.findByText('1 completed session is hidden.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show complete' }));
+    expect(await screen.findByText('Beta')).toBeInTheDocument();
   });
 });

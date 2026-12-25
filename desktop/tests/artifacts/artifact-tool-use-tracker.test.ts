@@ -2,15 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createArtifactToolUseTracker } from '../../src/renderer/state/artifact-tool-use-tracker';
 import { ev, malformedEv } from '../helpers/transcript-events';
 
-/**
- * Pins the renderer half of the 2026-08-15 "YouCoded dies 16–21 s after
- * opening one big conversation" fix. Opening a conversation replays its whole
- * transcript through this handler — the events are byte-identical to live ones
- * — so a long session hands it ~1,000 Write/Edit/Read tool calls at once.
- * Before: one appendVersion AND one listSession per event. After: appends still
- * go out per event (main coalesces them; each carries the toolUseId main dedupes
- * on) and the drawer refresh runs ONCE per session after the burst settles.
- */
+/** Opening a conversation replays its transcript through this handler, ~1,000 tool calls at once: appends
+ *  go out per event (main dedupes on toolUseId) and the drawer refresh runs ONCE per session. */
 
 const ROOT = '/home/u/proj';
 
@@ -29,6 +22,12 @@ function sendUse(toolUseId: string, files: string[], sessionId = 'sess-1') {
 function toolResult(toolUseId: string, opts: { isError?: boolean; sessionId?: string } = {}) {
   return ev('tool-result', { toolUseId, toolResult: 'x', isError: opts.isError ?? false },
     { sessionId: opts.sessionId ?? 'sess-1', uuid: `r-${toolUseId}`, timestamp: Date.now() });
+}
+
+/** A call and its successful answer: a change is recorded only once it happened. */
+function ran(tracker: { handle: (e: ReturnType<typeof ev>) => void }, i: number, opts: Parameters<typeof toolUse>[1] = {}) {
+  tracker.handle(toolUse(i, opts));
+  tracker.handle(toolResult(opts.toolUseId ?? `toolu_${i}`, { sessionId: opts.sessionId }));
 }
 
 function makeTracker(overrides: Partial<Parameters<typeof createArtifactToolUseTracker>[0]> = {}) {
@@ -54,7 +53,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe('artifact tool-use tracker', () => {
   it('a 1,000-event replay burst refreshes the session drawer ONCE, not 1,000 times', async () => {
     const { tracker, appendVersion, listSession, onSessionArtifacts } = makeTracker();
-    for (let i = 0; i < 1000; i++) tracker.handle(toolUse(i));
+    for (let i = 0; i < 1000; i++) ran(tracker, i);
     // Every event still records its version (main coalesces those)...
     expect(appendVersion).toHaveBeenCalledTimes(1000);
     // ...but the drawer refresh waits for the burst to settle.
@@ -66,9 +65,24 @@ describe('artifact tool-use tracker', () => {
     expect(onSessionArtifacts).toHaveBeenCalledWith('sess-1', [{ id: 'a1' }]);
   });
 
+  it('a comment left on a file lists that file; only Word and Excel count as changed', () => {
+    const { tracker, appendVersion } = makeTracker();
+    const comment = (id: string, toolName: string, path: string) => {
+      tracker.handle(ev('tool-use', { toolName, toolUseId: id, toolInput: { path, text: 'x' } }, { sessionId: 'sess-1', uuid: `u-${id}`, timestamp: Date.now() }));
+      tracker.handle(toolResult(id));
+    };
+    comment('c1', 'AddComment', `${ROOT}/essay.docx`);
+    comment('c2', 'mcp__youcoded-doc-comments-4cd5f4f7__ReplyToComment', `${ROOT}/notes.md`);
+    comment('c3', 'ReadFileComments', `${ROOT}/other.docx`);
+    comment('c4', 'mcp__youcoded-doc-comments-evil__AddComment', `${ROOT}/evil.docx`);
+    expect(appendVersion.mock.calls.map((c) => [c[2].path, c[2].type])).toEqual([['essay.docx', 'edit'], ['notes.md', 'read']]);
+    // Marked, so the file list can say "commented" and not "edited".
+    expect(appendVersion.mock.calls.map((c) => c[2].comment)).toEqual([true, undefined]);
+  });
+
   it('every append carries the transcript toolUseId — the replay-dedupe key main uses', () => {
     const { tracker, appendVersion } = makeTracker();
-    tracker.handle(toolUse(1, { tool: 'Write', toolUseId: 'toolu_abc' }));
+    ran(tracker, 1, { tool: 'Write', toolUseId: 'toolu_abc' });
     expect(appendVersion).toHaveBeenCalledWith(ROOT, 'sess-1', expect.objectContaining({
       type: 'create',
       toolUseId: 'toolu_abc',
@@ -78,7 +92,7 @@ describe('artifact tool-use tracker', () => {
 
   it('refreshes each session separately when a burst spans two sessions', async () => {
     const { tracker, listSession } = makeTracker();
-    for (let i = 0; i < 20; i++) tracker.handle(toolUse(i, { sessionId: i % 2 ? 'sess-1' : 'sess-2' }));
+    for (let i = 0; i < 20; i++) ran(tracker, i, { sessionId: i % 2 ? 'sess-1' : 'sess-2' });
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(2);
     expect(listSession.mock.calls.map((c) => c[0]).sort()).toEqual(['sess-1', 'sess-2']);
@@ -86,46 +100,44 @@ describe('artifact tool-use tracker', () => {
 
   it('a steady trickle refreshes again after each quiet period (debounce, not throttle-once)', async () => {
     const { tracker, listSession } = makeTracker();
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(2);
   });
 
   it('a failed append still schedules the refresh (the drawer must not go stale on one error)', async () => {
     const { tracker, listSession } = makeTracker({ appendVersion: vi.fn().mockRejectedValue(new Error('nope')) });
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
   });
 
   it('dispose() cancels a pending refresh and ignores later events', async () => {
     const { tracker, appendVersion, listSession } = makeTracker();
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     tracker.dispose();
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(appendVersion).toHaveBeenCalledTimes(1);
     expect(listSession).not.toHaveBeenCalled();
   });
 
-  // App frees a closed tab's file list (SESSION_REMOVED). A refresh already in
-  // flight when the tab closed must not load it back for a tab that is gone —
-  // but a conversation resumed under the SAME id (native resume) is back in
-  // the session list, and its refresh is real and must load.
+  // A refresh in flight when a tab closes must not reload it; a conversation resumed under the same id must
+  // still load.
   it('a refresh that lands after its tab closed is dropped; a resumed tab with the same id still loads', async () => {
     let sessions = [{ id: 'sess-1', cwd: ROOT }];
     const { tracker, listSession, onSessionArtifacts } = makeTracker({ getSessions: () => sessions });
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     sessions = []; // the tab closes before the debounced refresh runs
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
     expect(onSessionArtifacts).not.toHaveBeenCalled();
 
     sessions = [{ id: 'sess-1', cwd: ROOT }]; // resumed, same id
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(onSessionArtifacts).toHaveBeenCalledWith('sess-1', [{ id: 'a1' }]);
   });
@@ -153,11 +165,31 @@ describe('artifact tool-use tracker', () => {
 
     it('maps Write → create and Edit/MultiEdit → edit', () => {
       const { tracker, appendVersion } = makeTracker();
-      tracker.handle(toolUse(1, { tool: 'Write' }));
-      tracker.handle(toolUse(2, { tool: 'Edit' }));
-      tracker.handle(toolUse(3, { tool: 'MultiEdit' }));
+      ran(tracker, 1, { tool: 'Write' });
+      ran(tracker, 2, { tool: 'Edit' });
+      ran(tracker, 3, { tool: 'MultiEdit' });
       expect(appendVersion.mock.calls.map((c) => c[2].type)).toEqual(['create', 'edit', 'edit']);
     });
+  });
+
+  it.each(['Write', 'Edit', 'MultiEdit'])('%s is listed only once it worked: a refused or failed one leaves no trace', (tool) => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool, toolUseId: 'refused', path: `${ROOT}/never.md` }));
+    expect(appendVersion).not.toHaveBeenCalled();
+    tracker.handle(toolResult('refused', { isError: true }));
+    tracker.handle(toolResult('refused'));
+    expect(appendVersion).not.toHaveBeenCalled();
+  });
+
+  it('MakeDocument is recorded as a new file only once it worked', () => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool: 'MakeDocument', toolUseId: 'bad', path: 'bad.docx' }));
+    tracker.handle(toolUse(2, { tool: 'MakeDocument', toolUseId: 'good', path: 'budget.xlsx' }));
+    expect(appendVersion).not.toHaveBeenCalled();
+    tracker.handle(toolResult('bad', { isError: true }));
+    tracker.handle(toolResult('good'));
+    expect(appendVersion).toHaveBeenCalledTimes(1);
+    expect(appendVersion).toHaveBeenCalledWith(ROOT, 'sess-1', expect.objectContaining({ path: 'budget.xlsx', type: 'create', toolUseId: 'good' }));
   });
 
   describe('SendUserFile → delivered versions', () => {
@@ -190,30 +222,9 @@ describe('artifact tool-use tracker', () => {
     });
 
     it('refreshes the drawer ONCE after a multi-file delivery', async () => {
-      // A naive implementation that schedules the refresh inside the
-      // per-file .map() (one scheduleRefresh call per file) still collapses
-      // to a single listSession call here, because the mocked appendVersion
-      // resolves instantly — all three per-file "schedule" calls land in the
-      // same microtask and re-arm/cancel the same debounce timer before it
-      // ever fires. That made the old version of this test unable to fail
-      // for the bug it's named for.
-      //
-      // To actually discriminate "schedule once, after every file settles"
-      // from "schedule once per file", give each file's appendVersion call
-      // its own controllable promise and resolve them one at a time with a
-      // gap LARGER than the debounce window. The correct implementation
-      // (Promise.all(...).finally(() => scheduleRefresh(...))) does not
-      // schedule anything until every append has resolved, so listSession
-      // still fires exactly once regardless of how spread out those
-      // resolutions are. A per-file implementation would instead re-arm (and
-      // let fire) the debounce timer on each resolution, producing multiple
-      // listSession calls when the gaps exceed the debounce window.
-      // LOAD-BEARING INVARIANT: GAP_MS must stay > REFRESH_DELAY_MS. The gap is what
-      // lets each file's refresh timer FIRE and clear before the next file resolves,
-      // so a once-per-FILE implementation books three separate listSession calls.
-      // Flip the inequality and each call merely cancel-and-rearms the same pending
-      // timer, both implementations collapse to one call, and this test silently
-      // reverts to the blind spot it was written to close (review 2026-08-25).
+      // Each file's append gets its own promise, resolved one at a time: with instant mocks a once-per-file
+      // implementation also debounces to one listSession call.
+      // GAP_MS must stay > REFRESH_DELAY_MS, or the test silently goes blind again.
       const REFRESH_DELAY_MS = 50;
       const GAP_MS = 100;
       const resolvers: Array<() => void> = [];
@@ -235,5 +246,28 @@ describe('artifact tool-use tracker', () => {
 
       expect(listSession).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('what a call did to the files', () => {
+  it.each([
+    ['Overwrote soup.md (4 chars).', 'edit'],
+    ['The file /home/u/proj/soup.md has been updated successfully.', 'edit'],
+    ['Created soup.md (4 chars).', 'create'],
+    ['File created successfully at: /home/u/proj/soup.md', 'create'],
+  ])('records a Write answered "%s" as %s', (answer, type) => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool: 'Write', path: `${ROOT}/soup.md`, toolUseId: 'w1' }));
+    tracker.handle(ev('tool-result', { toolUseId: 'w1', toolResult: answer, isError: false }, { sessionId: 'sess-1', uuid: 'r', timestamp: Date.now() }));
+    expect(appendVersion.mock.calls[0][2].type).toBe(type);
+  });
+
+  it('re-lists after a command, which raises no file event', async () => {
+    const { tracker, listSession, appendVersion } = makeTracker();
+    tracker.handle(ev('tool-use', { toolName: 'Bash', toolUseId: 'b1', toolInput: { command: 'rm a' } }, { sessionId: 'sess-1', uuid: 'u', timestamp: Date.now() }));
+    tracker.handle(toolResult('b1', { isError: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(listSession).toHaveBeenCalledWith('sess-1', ROOT);
+    expect(appendVersion).not.toHaveBeenCalled();
   });
 });

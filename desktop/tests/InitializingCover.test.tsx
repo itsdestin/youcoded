@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The cover over a starting Claude Code session: plain "Initializing" by
-// default, the terminal-view hint after a wait, and — the moment Claude Code
-// shows a dialog the app cannot turn into buttons — "Claude Code is asking
-// something" with that dialog's own heading.
-import React from 'react';
+// The cover over a starting Claude Code session: "Initializing", the terminal-view hint after a wait, and
+// "Claude Code is asking something" for a dialog the app cannot turn into buttons.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { InitializingCover, INIT_SLOW_WARNING_MS, INIT_SLOW_WARNING_ANDROID_MS } from '../src/renderer/components/InitializingCover';

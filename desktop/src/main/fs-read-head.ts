@@ -1,11 +1,11 @@
-// Main-process side of fs:read-head (see shared/read-head.ts for the contract
-// and why it is not roots-gated). One function, called by BOTH the ipcMain
-// handler and the remote-server WS case so the two cannot drift.
+// Main-process side of fs:read-head (contract: shared/read-head.ts). One function for both the desktop and
+// remote handlers.
 import fs from 'fs';
 import path from 'path';
 import { canonicalize } from '../shared/artifacts/canonicalize';
 import { looksBinary } from '../shared/artifacts/editable-path-policy';
 import { isSensitivePath } from './artifacts/read-binary-access';
+import { openRegularFile } from './regular-file';
 import { clampHeadBytes, decodeHead, type ReadHeadResult } from '../shared/read-head';
 
 export async function readFileHead(rawPath: unknown, maxBytes?: unknown): Promise<ReadHeadResult> {
@@ -23,9 +23,10 @@ export async function readFileHead(rawPath: unknown, maxBytes?: unknown): Promis
   const cap = clampHeadBytes(maxBytes);
   let fh: fs.promises.FileHandle | null = null;
   try {
-    fh = await fs.promises.open(real, 'r');
-    const st = await fh.stat();
-    if (!st.isFile()) return { ok: false, error: 'not-a-file' };
+    const opened = await openRegularFile(real);
+    if (!opened) return { ok: false, error: 'not-a-file' };
+    fh = opened.fh;
+    const { st } = opened;
     // fs.read is only contractually required to return SOME bytes — loop until
     // the cap is full or the file ends. Never allocate more than the cap.
     const buf = Buffer.allocUnsafe(cap);

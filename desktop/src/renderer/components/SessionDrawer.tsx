@@ -1,12 +1,8 @@
-// SessionDrawer — slide-in panel listing artifacts collected during a session.
-// Layout (B2 "push sidebar"): the selected artifact's content takes the full
-// panel width; a collapsible/pinnable list pushes the content narrower when
-// open. A per-file top bar offers click-to-rename (the filename itself is the
-// trigger), copy, download, and expand-to-fullscreen.
-//
-// History: Task 6.x scaffolded a fixed 180px-list + viewer split. This file
-// replaced that split with the push-sidebar layout (2026-06).
+// SessionDrawer — slide-in panel listing the files collected during a session ("push sidebar"): the selected
+// file takes the full panel width and a collapsible, pinnable list narrows it. The per-file top bar offers
+// click-to-rename, copy, download and fullscreen.
 import { announceFailed } from '../utils/announce';
+import { openFile } from '../utils/open-file';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { copyText } from './context-menu/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,17 +12,16 @@ import { clampDrawerWidth, applyDrawerWidthVar } from '../state/drawer-width';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useProjectWatch } from '../hooks/useProjectWatch';
 import { useGitFileStatus } from '../hooks/useGitFileStatus';
-import { useMissingArtifacts, refreshMissingArtifacts } from '../hooks/useMissingArtifacts';
+import { useMissingArtifacts, refreshMissingArtifacts, checkableArtifactIds } from '../hooks/useMissingArtifacts';
 import { gitFooterState } from '../utils/git-footer';
 import { ActiveArtifactView, type ActiveArtifactHandle, type CommentsHeaderState } from './artifact-views/ActiveArtifactView';
 import { MenuIcon } from './context-menu/menu-icons';
+import { Menu, MenuItem } from './ui/Menu';
 import { CommentsFloatingActions } from './comments/CommentsFloatingActions';
 import { commentTargetFor } from './comments/comment-target';
 import SessionPreviewPane from './SessionPreviewPane';
-// 6b: COPY was originally added ONLY for the "Referenced
-// conversations" list block below (a cut candidate — see Task 6 brief 6b).
-// The A1/A2/A4 preview header (Resume + tag/note sheet) now uses COPY too, so
-// this import no longer goes away if that block is cut.
+// COPY serves the "Referenced conversations" list below and the preview header (Resume + tag/note sheet), so
+// this import stays if that list is removed.
 import { COPY } from '../../shared/chatsearch-refs';
 import { useArtifactContent, contentPathFor } from './artifact-views/useArtifactContent';
 import { useUnsavedGuard } from './artifact-views/UnsavedChangesDialog';
@@ -34,11 +29,12 @@ import { ContentFindBar } from './ContentFindBar';
 import { GitReviewView } from './git/GitReviewView';
 import { DiscardConfirmDialog } from './git/DiscardConfirmDialog';
 import { runGuardedDiscard } from './git/discard-guard';
-import type { ArtifactRecord, VersionEvent } from '../../shared/artifacts/types';
 import { fileTypeGroup } from '../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../shared/artifacts/categorization';
-import { getCapabilities, isRemoteMode } from '../platform';
-import { downloadFile } from './artifact-views/download-file';
+import { getCapabilities } from '../platform';
+import { useFileVersionsScreen } from './artifact-views/use-file-versions-screen';
+import { HistoryGlyph } from './office/office-icons';
+import { downloadFile, fileExit } from './artifact-views/download-file';
 import { formatRelativeTime } from '../utils/format-time';
 import { Button, CloseButton, Dialog, EmptyState, ErrorState, FieldError, Pill, SearchFilterPill, SectionLabel, Tooltip } from './ui';
 import { FileFilterPopover } from './project-view/FileFilterPopover';
@@ -46,6 +42,7 @@ import { useResolvedConversations } from '../hooks/useResolvedConversations';
 import { useTagRegistry } from '../hooks/useTagRegistry';
 import { usePreviewMeta } from '../hooks/usePreviewMeta';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
+import { useNarrowByRef } from '../hooks/use-container-narrow';
 import { resumeBlockedReason, requestResume } from './tool-views/SessionRefActions';
 import { TagGlyph } from './tags/glyphs';
 import { SessionCardTags, SessionCardMeta, CompleteToggle } from './SessionCardDetails';
@@ -53,16 +50,18 @@ import { useResumeOptions, ResumeOptionsForm } from './ResumeOptions';
 import type { PastSession } from '../../shared/types';
 import { triggerTip } from './guide/tips';
 import { SessionDetails } from './tags/SessionDetails';
-import { ArtifactThumbnail } from './ArtifactThumbnail';
 import { useScrollFade } from '../hooks/useScrollFade';
 import './ui/Dialog.css';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
-import { officeHeaderAction, useOfficeEditScreen } from './office/use-office-edit-screen';
+import { officeHeaderAction, useOfficeEditScreen, useOfficeVersions } from './office/use-office-edit-screen';
 import { PanelIcon as Ic, PanelIconButton as IconBtn } from './panel-icon-button';
-import { formatBytes } from '../../shared/format-bytes';
+import { ArtifactListItem, statusInfo, lastModifiedInSession, fileNameOf, baseName, extOf, formatSize } from './session-drawer/file-row';
 
-// 'type' removed 2026-07-23 — the Type FILTER supersedes sorting by type.
 type SortKey = 'recent' | 'name';
+
+// Under this width the list (210px) leaves the file too thin to read, so the two take turns. The default 480px
+// panel keeps both.
+const ONE_PANE_BELOW_PX = 440;
 
 // Maps the rename IPC's error codes to user-facing copy. Falls back to a
 // generic message so an unexpected code still surfaces *something* rather than
@@ -79,7 +78,9 @@ function renameErrorCopy(code: unknown): string {
     // fix a bad stored path, so this needs its own message (error-message
     // standards: accurate, not a guess that sends the user down a dead end).
     case 'no-path': return 'This file’s saved location is invalid, so it can’t be renamed.';
-    default: return 'Couldn’t rename the file. Try a different name.';
+    case 'protected-path': return 'This file is protected, so it can’t be renamed here.';
+    case 'permission-denied': return 'This computer didn’t allow the rename. The file or folder may be read-only.';
+    default: return 'Couldn’t rename the file.';
   }
 }
 
@@ -101,21 +102,13 @@ interface Props {
   cwd: string;
 }
 
-// Floating Comments button (doc comments mockup). Round 4 put it in the
-// header icon row; round 5 (Destin: "try putting the comment button just to
-// the left of the edit button") moved it into the floating Edit cluster, in
-// the same pill shape as the Cancel button there. Pressed (accent ring) while
-// Comments mode is on; the count badge is the header Files button's recipe
-// (HeaderBar.tsx).
+// Floating Comments button, in the floating Edit cluster just left of Edit. Pressed (accent ring) while
+// Comments mode is on; the count badge uses the header Files button's recipe (HeaderBar.tsx).
 function CommentsBtn({ state, onClick }: { state: CommentsHeaderState; onClick: () => void }) {
   const title = state.active ? 'Back to reading' : 'Comments';
   return (
-    // WHY the shared Button (guide "File viewers" known deviation, 2026-10-13; G-1 "one primitive,
-    // one look"): this was a hand-made pill (rounded-full, its own hover). `raised` is the shared
-    // button for a control sitting ON content — a solid panel fill and outline, so it stays
-    // readable over the document it floats on; its corners now come from the theme (decisions
-    // "Control shape follows the theme"). The accent ring while Comments is on stays (G-8: the
-    // accent may paint an on-state), as does the floating shadow.
+    // The shared Button: `raised` is for a control sitting ON content (solid fill and outline, so it stays
+    // readable over the document).
     <Button
       variant="raised"
       size="lg"
@@ -146,12 +139,39 @@ function RevealFolderIc({ size = 15 }: { size?: number }) {
   );
 }
 
-/** The header's "open elsewhere" button: Open in Office for a file Office edits, otherwise
- *  Open with the default app. WHY a component (final review, finding 7): the choice used to be
- *  an inline IIFE crammed onto one line of the header. */
+/** The header's "open elsewhere" button: Open in Office for a file Office edits, otherwise Open with the
+ *  default app. */
 function OpenElsewhereBtn({ office, onOpenExternal }: { office: ReturnType<typeof officeHeaderAction>; onOpenExternal: () => void }) {
   if (office) return <IconBtn title={office.title} glyph={office.glyph} onClick={office.onClick} />;
   return <IconBtn name="external" title="Open with the default app" onClick={onOpenExternal} />;
+}
+
+interface FileAction { label: string; name?: 'share' | 'download' | 'copypath'; glyph?: React.ReactNode; run: () => void }
+
+/** The open file's extra actions: a row of icons, or one "More" menu where the panel is thin. */
+function FileActions({ actions, folded, copied }: { actions: Array<FileAction | false | null | '' | undefined>; folded: boolean; copied: boolean }) {
+  const [open, setOpen] = useState(false);
+  const list = actions.filter((a): a is FileAction => !!a);
+  if (list.length === 0) return null;
+  if (!folded) {
+    return <>{list.map((a) => (a.name === 'copypath'
+      ? <IconBtn key={a.label} name={copied ? 'check' : 'copypath'} title={copied ? 'Copied' : a.label} onClick={a.run} />
+      : <IconBtn key={a.label} name={a.name} glyph={a.glyph} title={a.label} onClick={a.run} />))}</>;
+  }
+  return (
+    <Menu open={open} onOpenChange={setOpen} align="right" label="File actions" className="w-44"
+      trigger={<IconBtn name={copied ? 'check' : undefined} glyph={copied ? undefined : <MoreDots />} title={copied ? 'Copied' : 'More'} onClick={() => setOpen((v) => !v)} />}>
+      {list.map((a) => <MenuItem key={a.label} onSelect={a.run}>{a.label}</MenuItem>)}
+    </Menu>
+  );
+}
+
+function MoreDots() {
+  return (
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+    </svg>
+  );
 }
 
 // React.memo, and the reason it is worth the wrapper: this component lives
@@ -163,10 +183,8 @@ function OpenElsewhereBtn({ office, onOpenExternal }: { office: ReturnType<typeo
 // of the artifact store (per-key selectors below), so another session's file
 // activity does not redraw it either.
 export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, projectRoot, projectId, projectName, cwd }: Props) {
-  // WHY one selector per value (perf, 2026-09-23): each reads only THIS
-  // session's entry, so the drawer redraws when its own state moves and not
-  // when another session writes a file. Defaults (`?? []`) stay outside the
-  // selectors — a fresh array inside one would read as a change every time.
+  // One selector per value: each reads only THIS session's entry, so another session's file write does not
+  // redraw this drawer. Defaults (`?? []`) stay outside the selectors: a fresh array inside reads as a change.
   const dispatch = useArtifactDispatch();
   const { showDeletedArtifacts, setShowDeletedArtifacts, drawerWidth, setDrawerWidth, resetDrawerWidth } = useTheme();
   const allArtifacts = useArtifactSelector((s) => s.sessionArtifacts[sessionId]) ?? [];
@@ -177,17 +195,12 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // A previewed past conversation occupies the content pane INSTEAD of an
   // artifact — mutually exclusive with activeArtifactId (see artifact-tracker.ts).
   const activePreview = useArtifactSelector((s) => s.activeSessionPreviewBySession[sessionId] ?? null);
-  // "Referenced conversations" list (6b, cut candidate — see Task 6 brief).
+  // "Referenced conversations" list.
   const referenced = useArtifactSelector((s) => s.referencedSessionsBySession[sessionId]) ?? [];
 
-  // ── Preview header: Resume + tag/note sheet (spec A1/A2/A4, 2026-08-26) ──
-  // Called HERE, unconditionally, rather than inside the `activePreview ?`
-  // branch below — this component has an early return further down (`if
-  // (!active && !activePreview) return <aside>…`), and rules of hooks means
-  // every hook this component calls must run on every render regardless of
-  // which branch is about to be taken. useResolvedConversations is a no-op
-  // (no chatsearch:resolve call) when passed `[]`, so an idle drawer viewing
-  // a real file — or with nothing open at all — costs nothing extra.
+  // ── Preview header: Resume + tag/note sheet ──
+  // Called unconditionally (there is an early return below; rules of hooks). useResolvedConversations is a
+  // no-op for `[]`, so an idle drawer costs nothing.
   const previewResolved = useResolvedConversations(activePreview ? [activePreview.id] : []);
   const previewRow = activePreview
     ? previewResolved.results.find((r) => (r.status === 'ok' ? r.id === activePreview.id : r.query === activePreview.id)) ?? null
@@ -214,19 +227,16 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       .claude?.defaults?.get?.()
       .then((d) => { if (d) setSessionDefaults({ model: d.model ?? 'sonnet', skipPermissions: !!d.skipPermissions }); })
       .catch(() => {});
-  }, []);
+    // Read again per preview: the Skip permissions unlock may have changed in Settings since.
+  }, [activePreview?.id]);
   // Session details is a Dialog now: it closes itself on Esc and on a click outside.
   // Sheet must not survive a preview swap/close — reopening on a DIFFERENT
   // conversation's Preview click must not silently show the outgoing one's
   // still-open tag sheet.
   useEffect(() => { setPreviewSheetOpen(false); }, [activePreview?.id]);
 
-  // The resume card at the foot of the preview (2026-09-16: Destin asked the
-  // side panel to match the Projects preview, which carries the Resume
-  // browser's own action card). `previewRow` is only a resumable `Ok`
-  // conversation once `chatsearch:resolve` answers 'ok'; until then — or when
-  // it cannot be resumed here — the card says why in words instead of offering
-  // a Resume button (spec A2's reasons, same copy).
+  // The resume card at the foot of the preview. `previewRow` is resumable only once `chatsearch:resolve`
+  // answers 'ok'; until then, or when it cannot be resumed here, the card says why instead of offering Resume.
   const previewOk = previewRow && previewRow.status === 'ok' ? previewRow : null;
   const previewBlockedReason = previewOk ? resumeBlockedReason(previewOk) : null;
   const previewNotReadyReason = previewOk
@@ -265,28 +275,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // (Subscribed below, after listRetry exists: a reconnect re-lists through it.)
   // Set when a pill click couldn't resolve; cleared on next click/selection/close.
   const pillError = useArtifactSelector((s) => s.pillError?.[sessionId] ?? null);
-  // Set while a tapped file is still being looked up (the file's name). WHY:
-  // the drawer used to open onto "Nothing here yet" for the whole lookup — up
-  // to seconds on a phone — contradicting the file just tapped (2026-09-11).
+  // Set while a tapped file is still being looked up (its name), or the drawer would open onto "Nothing here
+  // yet" for seconds on a phone.
   const pillPending = useArtifactSelector((s) => s.pillPending?.[sessionId] ?? null);
 
-  // Re-list this session's files whenever the drawer opens against a resolved
-  // project root.
-  //
-  // WHY this exists (perf cycle 2): the list used to be loaded once by ChatView
-  // at session mount, keyed on the session's `cwd`, and then refreshed as a SIDE
-  // EFFECT of transcript replay — the artifact tool-use tracker listens to
-  // transcript events, so re-streaming a whole conversation's history happened to
-  // re-list its files. Paged history no longer streams history through that
-  // channel, which left the drawer showing whatever ChatView saw at mount.
-  // Opening the Files drawer should show what is on disk NOW, and it should key
-  // off the RESOLVED projectRoot (useActiveProject), which is not always the raw
-  // cwd ChatView used.
-  // The real message when the list could not be fetched. WHY: over remote access
-  // the host refused this channel until batch 3, the refusal rejected, and the
-  // catch below swallowed it — so a phone read "Nothing here yet" for a session
-  // with thirteen files (found 2026-09-10). A failure is a state with a Retry,
-  // never an empty state that claims to know.
+  // Re-list this session's files whenever the drawer opens against a RESOLVED project root (useActiveProject),
+  // which is not always the raw cwd: the drawer must show what is on disk now.
+  // The real message when the list could not be fetched: a failure is a state with a Retry, never an empty
+  // list that claims to know.
   const [listError, setListError] = useState<string | null>(null);
   const [listRetry, setListRetry] = useState(0);
   // Over remote access the files the assistant touched while the phone was
@@ -297,9 +293,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     if (!drawerOpen || !projectRoot || !sessionId) return;
     let cancelled = false;
     setListError(null);
-    (window.claude as any).artifacts?.listSession?.(sessionId, projectRoot)
+    window.claude.artifacts?.listSession?.(sessionId, projectRoot)
       .then((r: any) => {
-        if (cancelled || !r?.ok || !Array.isArray(r.artifacts)) return;
+        if (cancelled) return;
+        if (r && r.ok === false) { setListError(typeof r.error === 'string' ? r.error : ''); return; }
+        if (!r?.ok || !Array.isArray(r.artifacts)) return;
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
       })
       .catch((err: any) => {
@@ -310,27 +308,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     return () => { cancelled = true; };
   }, [drawerOpen, projectRoot, sessionId, dispatch, listRetry]);
 
-  // Multi-select type filter; EMPTY set = all types. Matches Project View
-  // (Destin, 2026-07-23 — the drawer gained the Type group).
+  // Multi-select type filter; EMPTY set = all types. Matches Project View.
   const [types, setTypes] = useState<ReadonlySet<FileTypeGroup>>(() => new Set());
-  // Orphans — artifacts whose file is gone from disk, folded into the same
-  // "deleted" UI state as explicit delete versions.
-  //
-  // Fix (2026-08-30, the deleted-rows flash): this used to be component-local
-  // state that reset to EMPTY on every close, so each open rendered the whole
-  // list and then removed rows an IPC round trip later. The verdict now lives
-  // in a project-scoped shared cache the header badge has already warmed, and
-  // it is never cleared before its replacement arrives — so the list is
-  // settled on the first painted frame. See hooks/useMissingArtifacts.ts.
-  //
-  // Exclude DISCOVERED (on-disk) records: their id is a relative path, not a
-  // sidecar id, so checkExistence would treat them as "missing" and wrongly
-  // mark a file that is literally on disk as deleted. They exist by definition
-  // (discovery only lists real files), so they are never asked about.
-  const checkableIds = useMemo(
-    () => allArtifacts.filter((a) => !(a as any).discovered).map((a) => a.id),
-    [allArtifacts]
-  );
+  const [searchQuery, setSearchQuery] = useState('');  // filter the artifact list
+  const searchQueryLower = searchQuery.trim().toLowerCase();
+  // Orphans (files gone from disk) are folded into the same "deleted" state as explicit delete versions. The
+  // verdict lives in a project-scoped shared cache that is never cleared before its replacement arrives, so the
+  // list is settled on the first frame (hooks/useMissingArtifacts.ts).
+  const checkableIds = useMemo(() => checkableArtifactIds(allArtifacts), [allArtifacts]);
   const { missingIds: orphanIds, known: orphansKnown } =
     useMissingArtifacts(cwd || null, checkableIds);
   // Opening the drawer re-verifies disk state even when the id set has not
@@ -339,14 +324,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   useEffect(() => {
     if (!drawerOpen || !cwd || checkableIds.length === 0) return;
     void refreshMissingArtifacts(cwd, checkableIds);
-    // Dep is the whole ARRAY (plus the drawer-open edge), not just the id set
-    // the hook itself watches: a rename, a status flip, or Claude re-creating a
-    // file it had deleted all change what is on disk WITHOUT changing the id
-    // list, and a stale "deleted" that only clears on close/reopen is exactly
-    // the kind of wrong-looking list this change exists to prevent. Same dep
-    // the pre-2026-08-30 effect used. Identical back-to-back requests coalesce
-    // inside refreshMissingArtifacts, so this and the hook's own refresh never
-    // produce two round trips.
+    // Dep is the whole ARRAY (plus the drawer-open edge), not the id set the hook watches: a rename, status flip
+    // or re-created file changes what is on disk without changing ids. Back-to-back requests coalesce.
   }, [drawerOpen, cwd, allArtifacts, checkableIds]);
 
   const artifacts = useMemo(() => {
@@ -358,6 +337,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     });
   }, [allArtifacts, showDeletedArtifacts, orphanIds, types]);
   const hiddenCount = allArtifacts.length - artifacts.length;
+  // Deleted files "Show deleted" would add to the list as it is filtered and searched now.
+  const hiddenDeletedCount = useMemo(() => {
+    if (showDeletedArtifacts) return 0;
+    const q = searchQueryLower;
+    return allArtifacts.filter((a) => (a.status === 'deleted' || orphanIds.has(a.id))
+      && (types.size === 0 || types.has(fileTypeGroup(a.path)))
+      && (!q || (a.path.split('/').pop() ?? a.path).toLowerCase().includes(q))).length;
+  }, [allArtifacts, showDeletedArtifacts, orphanIds, types, searchQueryLower]);
   // Look up the open document in the UNFILTERED list — toggling "Hide code" /
   // "Show deleted" while viewing a now-filtered-out file must not blank the
   // content pane (the file is still open; only the LIST hides it).
@@ -365,10 +352,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Photo-only build: `shoot` opens a file in the viewer by id (fixture files a-sent-chart,
   // a-sent-diagram, a-sent-pdf).
   useScreenOpen('chat/files/open', (id) => { if (id) dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }); }, allArtifacts.map((a) => a.id));
-  // Read lifecycle (fetch + null-gate on switch + loading/missing/error
-  // phases) lives in the shared useArtifactContent hook — this drawer and
-  // FilesTab used to carry duplicate effects that conflated "loading" with
-  // "no longer on disk" (the flash bug).
+  // Fetch, null-gate on switch and loading/missing/error phases live in useArtifactContent, so "loading" is
+  // never read as "no longer on disk".
   const { content, setContent, contentInfo, contentState, retryRead, applyDiskRead } =
     useArtifactContent(projectRoot, active?.id ?? null, contentPathFor(active));
 
@@ -389,9 +374,23 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Edit control is owned by ActiveArtifactView; the header drives it through
   // this ref + mirrors its state so the toolbar can swap pencil ↔ save/cancel.
   const editRef = useRef<ActiveArtifactHandle>(null);
+  useFileVersionsScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }));
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean; bannerHeight?: number }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
+  // The floating buttons stand on the strip under the file, which can wrap onto more lines.
+  const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
+  const [footerHeight, setFooterHeight] = useState(0);
+  useEffect(() => {
+    if (!footerEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setFooterHeight(footerEl.offsetHeight));
+    ro.observe(footerEl);
+    return () => ro.disconnect();
+  }, [footerEl]);
+  // A bar over the foot of the file (Large file, View only) takes the buttons' spot: stand above it.
+  const floatBottom = Math.max(36, footerHeight);
+  // 68 clears a one-line bar; a wrapped one (phone width) is taller.
+  const bannerLift = editState.banner ? Math.max(68, (editState.bannerHeight ?? 0) + 22) : 0;
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
@@ -408,15 +407,22 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // clicking list rows.
   const contentRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLDivElement>(null);
+  const tightPanel = useNarrowByRef(asideRef, ONE_PANE_BELOW_PX);
+  // A phone already takes turns by CSS; a thin side panel does the same.
+  const oneAtATime = narrowViewport || tightPanel;
   const [findOpen, setFindOpen] = useState(false);     // Ctrl+F find-in-document
-  const [searchQuery, setSearchQuery] = useState('');  // filter the artifact list
   const [sortBy, setSortBy] = useState<SortKey>('recent');
+  // Taking turns, an open list hides the content: anything opened from elsewhere (a chat pill, a row under
+  // "referenced", a panel dragged thin) must put it away. A count, not the file id: re-opening the same file counts.
+  const openedCount = useArtifactSelector((s) => s.openedCountBySession?.[sessionId]);
+  // Also when nothing is left open: the list shows by itself then, and a leftover "open" would swallow an Escape.
+  const nothingOpen = !active && !activePreview;
+  useEffect(() => {
+    if (oneAtATime) setListOpen(false);
+  }, [oneAtATime, openedCount, nothingOpen]);
 
-  // Change 38: sort + the two visibility toggles moved behind ONE sliders
-  // trigger into the shared FileFilterPopover (Destin: "a filter toggle menu
-  // thing like project view"). Click-outside is owned HERE — the popover's
-  // contract (FileFilterPopover.tsx:9-11) is that the parent wraps the trigger
-  // AND the popover in one ref and closes on mousedown outside it.
+  // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
+  // parent wraps trigger AND popover in one ref and closes on mousedown outside it.
   const [filterOpen, setFilterOpen] = useState(false);
   const filterWrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -434,15 +440,12 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Footer git status only for the open file, only while the drawer is visible.
   const gitStatus = useGitFileStatus(projectRoot, active && canGit ? active.path : null, drawerOpen, active?.id ?? null);
   const gitFooter = gitFooterState(gitStatus);
-  // L3 discard confirm (Task 9). discardError is the ONE error surface for the
-  // review view — rendered via GitReviewView's externalError prop, cleared (a)
-  // whenever a new git op runs inside the view and (b) whenever review closes,
-  // so a stale discard failure can never linger into a reopened review.
+  // Discard confirm. discardError is the review view's one error surface (its externalError prop), cleared when
+  // a new git op runs inside the view and when review closes.
   const [discardAsk, setDiscardAsk] = useState<{ willTrash: boolean } | null>(null);
   const [discardError, setDiscardError] = useState<string | null>(null);
-  // Monotonic token for in-flight discards (see runGuardedDiscard): bumped on
-  // close so a discard still in flight when the review closes is SUPERSEDED —
-  // its late error must not surface in a reopened review (2026-07-22 bug).
+  // Token for in-flight discards (runGuardedDiscard): bumped on close so a late error cannot surface in a
+  // reopened review.
   const discardRunRef = useRef(0);
   const closeGitReview = useCallback(() => {
     discardRunRef.current += 1;
@@ -483,15 +486,25 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       setRenameError(null);
       return;
     }
+    // A file with no record changes id when renamed, which would strand unsaved typing.
+    if ((active as any).discovered && editRef.current?.dirty) {
+      setRenameError('Save or cancel your changes first.');
+      renameActiveRef.current = true;
+      return;
+    }
     let res: any;
-    try { res = await (window.claude as any).artifacts.rename(projectRoot, active.id, next); }
-    catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is (card #134).
+    try { res = await window.claude.artifacts.rename(projectRoot, active.id, next); }
+    catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is.
       if (isUnsupportedHere(e)) { setRenaming(false); setRenameError(null); return; } res = { ok: false, rejected: e }; }
     if (res?.ok) {
       setRenaming(false);
       setRenameError(null);
+      // No record holds a file opened from a chat link: move the one on screen to its new path.
+      if ((active as any).discovered && res.newPath) {
+        dispatch({ type: 'SESSION_ARTIFACT_UPSERTED', sessionId, artifact: { ...active, id: res.newPath, path: res.newPath }, replaces: active.id });
+      }
       // Re-list from the (now-updated) sidecar so the header + list show the new name.
-      const r = await (window.claude as any).artifacts.listSession(sessionId, projectRoot);
+      const r = await window.claude.artifacts.listSession(sessionId, projectRoot);
       if (r?.ok && Array.isArray(r.artifacts)) {
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
       }
@@ -515,11 +528,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     : '';
 
   // ── Toolbar actions ──
-  // A tick for a moment after Copy path, because on a phone the hover hint that
-  // used to be the only acknowledgement never shows (tester U5, 2026-09-10).
+  // A tick after Copy path: a phone never shows the hover hint.
   const [copiedPath, setCopiedPath] = useState(false);
-  // WHY a held, cleared timer: the tick's 1.5 s reset used to fire after the drawer closed,
-  // setting state on a gone component (it failed a test run whose page had already been torn down).
+  // A held, cleared timer: the reset must not fire after the drawer has gone.
   const copiedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
   const handleCopyPath = useCallback(() => {
@@ -533,22 +544,20 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [absolutePath]);
 
   const handleReveal = useCallback(() => {
-    if (absolutePath) (window.claude as any).shell?.showItemInFolder?.(absolutePath);
+    if (absolutePath) window.claude.shell?.showItemInFolder?.(absolutePath);
   }, [absolutePath]);
+
+  const officeVersions = useOfficeVersions(active ? absolutePath : null, () => { retryRead(); setListRetry((n) => n + 1); });
 
   // Open the file with the OS default app (HTML→browser, .docx→Word, etc.) —
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
-    // shell.openPath answers with the OS's error text when it fails ('' on success); a rejection is a failure too (card #134).
-    if (absolutePath) void Promise.resolve((window.claude as any).shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
+    if (absolutePath) openFile(absolutePath);
   }, [absolutePath]);
 
-  // Remote access batch 3 (questions deck 2026-09-10, Q-7 yes): a phone cannot
-  // reveal or open a file that lives on another computer, so it gets Download —
-  // the file lands in the phone's own downloads folder without blocking the chat.
-  // The project and record go along so the host can authorize a tracked file
-  // through its record (T7 review, finding 9).
+  // A phone cannot reveal or open a file on another computer, so it gets Download. The project and record go
+  // along so the host can authorize a tracked file through its record.
   const handleDownload = useCallback(() => {
     if (absolutePath) void downloadFile(absolutePath, active ? { projectRoot, artifactId: active.id } : undefined);
   }, [absolutePath, active, projectRoot]);
@@ -597,11 +606,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [orphansKnown]);
   const listSettling = !!cwd && !orphansKnown && !holdExpired && checkableIds.length > 0;
 
-  // Collapse the list once the user actually engages the previewed artifact:
-  // a click into the content pane or a scroll within it. Scroll is captured
-  // (third arg true) because the real scroll happens on an inner overflow
-  // container, and scroll events don't bubble. Wheel covers the case where the
-  // user spins the wheel before the scroll position moves.
+  // Collapse the list once the person engages the previewed file: a click, wheel or swipe. Not 'scroll':
+  // viewers scroll themselves (a PDF keeps its page when the pane narrows), which closed the list at once.
   useEffect(() => {
     if (!listOpen) return;
     const node = contentRef.current;
@@ -609,21 +615,21 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     const close = () => setListOpen(false);
     node.addEventListener('mousedown', close);
     node.addEventListener('wheel', close, { passive: true });
-    node.addEventListener('scroll', close, true);
+    node.addEventListener('touchmove', close, { passive: true });
     return () => {
       node.removeEventListener('mousedown', close);
       node.removeEventListener('wheel', close);
-      node.removeEventListener('scroll', close, true);
+      node.removeEventListener('touchmove', close);
     };
   }, [listOpen]);
 
-  // Ctrl/Cmd+F opens find-in-document — but only when the pointer is over the
+  // Ctrl/Cmd+F opens find-in-document — but only when the pointer or the keyboard is in the
   // drawer, so it doesn't hijack Ctrl+F while the user is working in the chat.
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
-        if (active && asideRef.current?.matches(':hover')) {
+        if (active && (asideRef.current?.matches(':hover') || asideRef.current?.contains(document.activeElement))) {
           e.preventDefault();
           // CodeMirror viewers get CM6's own search panel — ContentFindBar
           // walks rendered DOM text and CM6 virtualizes, so it would silently
@@ -642,36 +648,30 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // contract as rename on mobile.
   const handleRemoveRecord = useCallback(async (artifactId: string) => {
     let res: any;
-    try { res = await (window.claude as any).artifacts.removeRecord?.(projectRoot, artifactId); } catch (e) { announceFailed('remove this from the list', e); return; }
+    try { res = await window.claude.artifacts.removeRecord?.(projectRoot, artifactId); } catch (e) { announceFailed('remove this from the list', e); return; }
     // An answered refusal is a failure the person should hear about. No removeRecord at all (phone stub) stays quiet: nothing was attempted.
     if (!res?.ok) { if (res) announceFailed('remove this from the list', res.error); return; }
     if (activeArtifactId === artifactId) dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId });
-    const refreshed = await (window.claude as any).artifacts.listSession(sessionId, projectRoot);
+    const refreshed = await window.claude.artifacts.listSession(sessionId, projectRoot);
     if (refreshed?.ok && Array.isArray(refreshed.artifacts)) {
       dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: refreshed.artifacts });
     }
   }, [projectRoot, sessionId, activeArtifactId, dispatch]);
 
-  // Task 12: ArtifactListItem is React.memo'd on data props alone (artifact/
-  // isActive/isDeleted/sessionId — see below), so onSelectId/onRemoveId must
-  // be the SAME function identity across every one of THIS component's own
-  // re-renders (typing in search, toggling a filter, expanding/collapsing) or
-  // every row's shallow-props comparison fails and the whole list redraws on
-  // every keystroke, defeating the memo. `rowActions` holds the latest values
-  // the click logic needs; the two callbacks below read through it instead of
-  // closing over render-scoped state, so a row whose render WAS skipped still
-  // fires the newest select/remove behaviour — the same "latest handlers ref"
-  // idea SkillCard.tsx and ResumeBrowser's RowMemo use.
+  // ArtifactListItem is React.memo'd on data props alone, so onSelectId/onRemoveId must keep one identity across
+  // this component's re-renders (search typing, filters) or every row redraws. `rowActions` holds the latest
+  // values and the two callbacks read through it, so a skipped row still fires the newest behaviour (the latest
+  // handlers ref that SkillCard and ResumeBrowser's RowMemo use).
   const rowActions = useRef({
-    renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch,
+    renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch,
     sessionId, setListOpen, cancelRename, handleRemoveRecord,
   });
   rowActions.current = {
-    renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch,
+    renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch,
     sessionId, setListOpen, cancelRename, handleRemoveRecord,
   };
   const onSelectId = useCallback((id: string) => {
-    const { renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch, sessionId, setListOpen, cancelRename } = rowActions.current;
+    const { renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch, sessionId, setListOpen, cancelRename } = rowActions.current;
     // Preview-on-click: set the active artifact but KEEP the list open so the
     // user can click across artifacts to preview them. The list collapses
     // only when they engage the content pane (see the contentRef effect:
@@ -679,11 +679,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     // Cancel any in-progress rename first so its open field doesn't bleed
     // onto the newly-selected artifact.
     if (renameActiveRef.current || renaming) cancelRename();
-    // On a phone the list and the file take turns (stack navigation, see
-    // drawer-body below), so a tap must SHOW the file — the first phone
-    // tester (2026-09-10, U3) tapped a row, saw only a title bar appear above
-    // the same list, and assumed the tap had failed.
-    const keepListOpen = !narrowViewport;
+    // Where the list and the file take turns (drawer-body below), a tap must SHOW the file.
+    const keepListOpen = !oneAtATime;
     // Re-selecting the open file never discards anything — skip the guard.
     if (id === activeArtifactId) { setListOpen(keepListOpen); return; }
     guardUnsaved(() => {
@@ -710,22 +707,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     dispatch({ type: 'DRAWER_CLOSED', sessionId });
   }, [findOpen, editState.editing, expanded, gitReviewOpen, listOpen, activePreview, activeArtifactId, dispatch, cancelRename, sessionId, guardUnsaved, closeGitReview]);
 
-  // WHY layeredWhile (review 2026-09-23, F2): the drawer sits beside the chat
-  // and the app opens it itself mid-reply, while Escape is how the user stops
-  // the assistant. It takes at most one Escape while the keyboard is in the
-  // chat (as before); peeling back through its layers applies only while focus
-  // is inside the drawer. See use-esc-close.tsx EscStore.activeTop.
+  // layeredWhile: the app opens this drawer itself mid-reply, and Escape is how the user stops the assistant. It
+  // takes at most one Escape while the keyboard is in the chat; layer-by-layer peeling applies only while focus
+  // is inside (use-esc-close.tsx EscStore.activeTop).
   const focusInsideDrawer = useCallback(() => !!asideRef.current?.contains(document.activeElement), []);
   useEscClose(drawerOpen, handleBack, { layeredWhile: focusInsideDrawer });
 
-  // Drag-to-resize state (youcoded#105). These three hooks MUST stay above the
-  // `!drawerOpen` early return below — they used to sit next to the pointer
-  // handlers ~130 lines down, which made them conditional. Every mount site
-  // currently gates on the same drawerOpenBySession value, so the early return
-  // never actually fired and the bug stayed dormant; the moment anyone renders
-  // SessionDrawer unconditionally (which that guard invites) React throws
-  // "Rendered more hooks than during the previous render". Found by
-  // react-hooks/rules-of-hooks.
+  // Drag-to-resize state. These hooks MUST stay above the `!drawerOpen` early return (rules of hooks).
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
   const dragRaf = useRef(0);
   const [dragging, setDragging] = useState(false);
@@ -739,12 +727,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const listInner = (
     <>
       <div data-session-files-header className="flex items-center justify-between min-h-14 px-4 py-3 shrink-0">
-        {/* "Session files" (Destin, 2026-07-23) — was "Session artifacts"
-            (2026-07-20, which itself superseded reserving "Artifacts" for the
-            Project View tab). "Files" is the plain word for what this actually
-            lists; the "Session" qualifier still carries the distinction: this
-            drawer is one session's activity log (created/edited/viewed all
-            appear), vs the project-wide set in Project View. */}
+        {/* "Files" is the plain word for what this lists; "Session" marks it as one session's activity log, vs
+            the project-wide set in Project View. */}
         <span className="text-base font-semibold text-fg">Session files{listSettling ? '' : ` (${listedArtifacts.length})`}</span>
         {/* Only in the list-only shape (no artifact, no preview) — once
             either is showing, the top bar's own Close icon covers this, and
@@ -758,11 +742,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           </Tooltip>
         )}
       </div>
-      {/* Search + filter. Uses the SHARED SearchFilterPill so this row and the
-          Project View files toolbar are the same control (Destin, 2026-07-23:
-          "if the goal is consistency, we should try to better match"). The
-          click-outside listener stays here — the popover requires one ref around
-          both trigger and popover, which the pill forwards. */}
+      {/* Search + filter use the SHARED SearchFilterPill, the same control as the Project View files toolbar. The
+          click-outside listener stays here: the popover needs one ref around trigger and popover, which the pill
+          forwards. */}
       {/* WHY: the tapered header is the sole decorative divider; search has no second rule. */}
       <div className="px-2 py-1.5 shrink-0">
         <SearchFilterPill
@@ -796,8 +778,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       <div ref={listScrollRef} data-session-files-scroll className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
         {/* A pill click that couldn't resolve — shown INSTEAD of letting the
             generic empty state contradict the file the user just clicked. */}
-        {/* break-words on both notes: a long unbroken file name otherwise forces
-            the drawer to scroll sideways on a phone (review 2026-09-11). */}
+        {/* break-words on both notes: a long unbroken file name forces sideways scroll on a phone. */}
         {pillError && (
           // whitespace-pre-line: the more-than-one-folder note lists each location on its own line.
           <div className="mx-2 mt-2 px-2.5 py-2 text-2xs text-fg rounded-md border border-edge bg-well break-words whitespace-pre-line">
@@ -832,34 +813,35 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                popover — NOT "toggle off above", which went stale when change 38
                moved those toggles off the drawer body and behind the sliders icon. */
             <EmptyState
-              /* BLOCK, not inline: centered + stacked, matching the Resume
-                 browser (Destin, 2026-07-23). Inline laid the message and button
-                 out in a left-aligned row, which also clipped in a narrow drawer.
-                 px-3 keeps the text off the edges at small drawer widths. */
+              /* BLOCK, not inline: centered and stacked like the Resume browser; inline clips in a narrow drawer.
+                 px-3 keeps the text off the edges at small widths. */
               className="px-3"
               message={
                 searchQuery.trim()
                   ? <>No files match “{searchQuery.trim()}”.</>
                   : types.size > 0 && hiddenCount > 0
                     ? <>No files of the selected type{types.size === 1 ? '' : 's'} — {hiddenCount} hidden by the filter.</>
-                    : <>Nothing here yet. Files Claude writes or edits in this chat will appear here.</>
+                    // With no search or type filter, only moved or deleted files are ever hidden.
+                    : types.size === 0 && hiddenCount > 0
+                      ? <>This chat’s files were moved or deleted.</>
+                      : <>Nothing here yet. Files Claude writes or edits in this chat will appear here.</>
               }
               action={
                 searchQuery.trim()
                   ? { label: 'Clear search', onClick: () => setSearchQuery('') }
                   : types.size > 0 && hiddenCount > 0
                     ? { label: 'Show all types', onClick: () => setTypes(new Set()) }
-                    : undefined
+                    : types.size === 0 && hiddenCount > 0
+                      ? { label: 'Show deleted', onClick: () => setShowDeletedArtifacts(true) }
+                      : undefined
               }
             />
           )
         ) : (
-          // Task 12: onSelectId/onRemoveId are the SAME function on every row
-          // (see rowActions above) — an id-taking prop instead of a fresh
-          // per-row closure, so React.memo's default shallow compare on
-          // ArtifactListItem's props actually holds across a re-render this
-          // list's own state (search, filters…) causes.
-          listedArtifacts.map((a) => (
+          // onSelectId/onRemoveId are the SAME function on every row (rowActions above): an id-taking prop, not a
+          // per-row closure, so ArtifactListItem's React.memo holds.
+          <>
+          {listedArtifacts.map((a) => (
             <ArtifactListItem
               key={a.id}
               artifact={a}
@@ -870,19 +852,23 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               onSelectId={onSelectId}
               onRemoveId={onRemoveId}
             />
-          ))
+          ))}
+          {hiddenDeletedCount > 0 && (
+            <div className="px-2 py-2">
+              <EmptyState
+                variant="inline"
+                message={`${hiddenDeletedCount} deleted`}
+                action={{ label: 'Show', onClick: () => setShowDeletedArtifacts(true) }}
+              />
+            </div>
+          )}
+          </>
         )}
       </div>
-      {/* "Referenced conversations" — KEPT. Destin, 2026-08-27 gate (D1):
-          picked "keep it", with "just show title in this list, not assistant
-          or whateva", so the lane label that used to trail each row is gone.
-          The row is deliberately title-only: at the list's width anything
-          after the title truncates the title itself. */}
+      {/* Referenced conversations. Title-only rows: anything after the title would truncate it. */}
       {referenced.length > 0 && (
         <div className="mt-3 border-t border-edge pt-2">
-          {/* WHY SectionLabel, not the old uppercase caption (fix batch 1,
-              2026-09-24): design guide small label — normal case, no
-              letter-spacing. Padding on the wrapper: SectionLabel owns only
+          {/* SectionLabel: normal case, no letter-spacing. Padding on the wrapper, since SectionLabel owns only
               margin (design-lint no-restyle). */}
           <div className="px-3 pb-1">
             <SectionLabel>{COPY.referencedHeading}</SectionLabel>
@@ -891,9 +877,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             <button
               key={`${r.provider}:${r.id}`}
               type="button"
-              // WHY bg-accent/10 for selected, not bg-well (fix batch 1,
-              // 2026-09-24): was the same token as hover — the collision this
-              // batch's job D exists to fix. Hover only applies unselected.
+              // bg-accent/10 for selected: hover has its own bg-well and applies only unselected.
               className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ${
                 activePreview?.id === r.id ? 'bg-accent/10 text-fg' : 'text-fg-dim hover:bg-well'
               }`}
@@ -951,12 +935,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     </Tooltip>
   );
 
-  // Expanded just fills the framed-shell content region (ChatView hides the chat
-  // pane via the .drawer-expanded class) — the header/input chrome stay put.
-  // relative: positioning context for the resize handle. Width follows the
-  // same var as the parent .drawer-pane so the two can't drift (youcoded#105).
-  // WHY bg-panel (Destin, 2026-10-20): the files/browser side panels match the game
-  // panel and the Projects/Pages screens, which all sit on --panel.
+  // Expanded fills the framed-shell content region (ChatView hides the chat pane via .drawer-expanded).
+  // relative: context for the resize handle. Width uses the same var as .drawer-pane so they cannot drift.
+  // bg-panel, like the game panel and the Projects/Pages screens.
   const asideClass = expanded
     ? 'relative flex-1 min-w-0 h-full flex flex-col bg-panel'
     // drawer-aside: hook for the <=700px override in globals.css. Without it
@@ -983,7 +964,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const fileName = active ? (active.path.split('/').pop() ?? active.path) : '';
 
   return (
-    <aside ref={asideRef} className={asideClass}>
+    <aside ref={asideRef} className={asideClass} data-find-owner={active ? '' : undefined}>
       <ScreenMark name="chat/files" />
       {resizeHandle}
       {unsavedDialog}
@@ -993,11 +974,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           willTrash={discardAsk.willTrash}
           onConfirm={() => {
             setDiscardAsk(null);
-            // Real stderr or nothing — the review view refreshes itself via
-            // git:changed. Guarded by discardRunRef so a close mid-flight
-            // drops this attempt's late result (see discard-guard.ts).
+            // Real stderr or nothing; the review view refreshes itself via git:changed. runGuardedDiscard drops a late
+            // result after a close (discard-guard.ts).
             void runGuardedDiscard(
-              () => (window as any).claude?.git?.discard?.(projectRoot, active.path),
+              () => window.claude?.git?.discard?.(projectRoot, active.path),
               discardRunRef,
               setDiscardError,
             );
@@ -1005,23 +985,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           onCancel={() => setDiscardAsk(null)}
         />
       )}
-      {/* top bar. The filename/rename cluster and the file-scoped actions
-          (open-external, copy-path, reveal) only make sense for a real
-          artifact — while a preview is showing, `active` is null (exclusivity
-          rule), so those collapse away. The conversation title takes the same
-          slot the filename does (below), and this is now the ONLY close
-          button for either case — SessionPreviewPane used to draw its own
-          second title/close row in its body; that was the "two X's" bug
-          Destin flagged, so it no longer renders one. Don't add one back. */}
-      {/* WHY data-session-files-header, not border-b (guide "File viewers" known deviation,
-          2026-10-13; decisions "Card levels": never a full-width line in a popup or panel, and
-          "Header divider colour"): the same tapered card-outline line the file list's own header
-          and every shared popup (Dialog.css) draw under their title. */}
+          {/* Top bar. The filename/rename cluster and file actions collapse during a preview (`active` is null). The
+              conversation title takes the filename's slot, and this is the ONLY close button for either case:
+              SessionPreviewPane must not draw its own title/close row. */}
+      {/* data-session-files-header, not border-b: the same tapered card-outline line as the file list's header and
+          every shared popup (no full-width line in a popup or panel). */}
       <div data-session-files-header className="flex items-center gap-1 px-2 py-1.5 shrink-0">
-        {narrowViewport && active && !listOpen ? (
-          // A phone has no hover hint to explain a bare list glyph, and a file
-          // that has replaced the list needs a way BACK that reads as one
-          // (tester U3, 2026-09-10): a labelled button, like every phone app.
+        {oneAtATime && !listOpen ? (
+          // Where the list is not beside the file, the way back is a labelled button.
           <Button variant="ghost" size="sm" className="shrink-0 px-1.5" onClick={() => setListOpen(true)} aria-label="Back to the file list">
             ‹ Files
           </Button>
@@ -1030,9 +1001,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
         )}
         {active ? (renaming ? (
           <div className="flex items-center gap-2 min-w-0 px-1 relative">
-            {/* WHY border-destructive, not border-red-500 (guide "File viewers" known deviation,
-                2026-10-13; principle 2, colours are theme tokens): the theme's own red, the one the
-                shared error box's border uses (Callout CALLOUT_DANGER_SURFACE). */}
+            {/* border-destructive, not border-red-500: colours are theme tokens (as the shared error box). */}
             <span className={`inline-flex items-center border rounded-md overflow-hidden ${renameError ? 'border-destructive' : 'border-accent'}`}>
               <input
                 ref={renameInputRef}
@@ -1040,15 +1009,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 value={renameDraft}
                 onChange={(e) => { setRenameDraft(e.target.value); if (renameError) setRenameError(null); }}
                 onBlur={() => commitRename(false)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(true); } }}
-                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-[150px] outline-none"
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitRename(true); } }}
+                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-37.5 outline-none"
               />
               <span className="text-xs text-fg-muted font-mono px-2">{extOf(fileName)}</span>
             </span>
-            {/* Inline failure note — keeps the field open so the user can correct it. */}
-            {/* WHY a solid bg-panel backing under the box (final review F18): this note floats over
-                the file list, and the shared FieldError is a see-through red tint — on its own the
-                rows showed through it. Same box, same corner, now opaque. */}
+            {/* Inline failure note; keeps the field open. Solid bg-panel backing: FieldError's tint is
+                see-through and the file list would show through. */}
             {renameError && (
               <div className="absolute left-1 top-full mt-1 z-10 rounded-md bg-panel">
                 <FieldError size="2xs" className="whitespace-nowrap">
@@ -1081,11 +1048,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           </div>
         ) : null}
         <div className="flex-1" />
-        {/* Tag/note sheet and Complete: `☰ list · title · (spacer) · 🏷 tag ·
-            ✓ complete · ⛶ expand · ✕ close`. Resume moved to the card at the
-            foot of the preview (2026-09-16). Both are `activePreview`-only — a
-            real artifact never shows them, and the file-only icons below stay
-            `active &&`-gated exactly as before. */}
+        {/* Tag/note sheet and Complete: `☰ list · title · (spacer) · 🏷 tag · ✓ complete · ⛶ expand · ✕ close`.
+            Resume is in the card at the foot of the preview. Both are `activePreview`-only; the file-only icons
+            below stay `active &&`-gated. */}
         {activePreview && (
           <>
             <div className="relative">
@@ -1103,12 +1068,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                     shared so it can't drift between the two surfaces. */}
                 <TagGlyph className="w-4 h-4" />
               </button>
-              {/* Session details as a popup, the same as the status bar's and Resume's
-                  (resume-sheet-4, Destin 2026-10-04). */}
+              {/* Session details as a popup, the same as the status bar's and Resume's. */}
               <Dialog noScreen="Session details again, from a preview header; photographed as chat/resume/organize" open={previewSheetOpen} onClose={() => setPreviewSheetOpen(false)} title="Session details" size="panel">
-                {/* An unreadable note is reported, never opened as an empty editor — a
-                    save writes the whole note, so typing would replace the one nobody
-                    was shown (code review 2026-09-11, F1). */}
+                {/* An unreadable note is reported, never opened as an empty editor: a save writes the whole note,
+                    so typing would replace one nobody was shown. */}
                 {previewMeta.unreadable ? (
                   <ErrorState
                     variant="inline"
@@ -1118,6 +1081,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 ) : (
                   <SessionDetails
                     name={activePreview.title || COPY.untitled}
+                    chat={{ sessionId: activePreview.id, provider: previewOk?.provider, projectSlug: previewOk?.projectSlug }}
                     appliedIds={new Set(previewMeta.tags)}
                     onToggleTag={previewMeta.toggleTag}
                     registry={previewTagRegistry}
@@ -1137,19 +1101,23 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             />
           </>
         )}
-        {/* Edit/Save moved to the floating button at the bottom-right of the
-            doc pane (Destin, 2026-07-22) — see the cluster below the content div. */}
+        {/* Edit/Save are the floating button at the bottom-right of the doc pane (below the content div). */}
         {active && canOpenInOs && (
           <OpenElsewhereBtn
             office={officeHeaderAction(absolutePath, dispatch, () => editRef.current?.cancelEdit())}
             onOpenExternal={handleOpenExternal}
           />
         )}
-        {active && isRemoteMode() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
-        {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
-        {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
-        {/* Expand is a no-op at phone width — the drawer is already the whole
-            screen — so it is not offered there (tester U6, 2026-09-10). */}
+        {officeVersions.dialog}
+        {/* A thin panel keeps the name readable: the rarer file actions go behind one button. */}
+        <FileActions folded={tightPanel} copied={copiedPath} actions={!active ? [] : [
+          editState.versions && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: () => editRef.current?.openVersions() },
+          officeVersions.open && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: officeVersions.open },
+          fileExit() && { label: fileExit()!, name: fileExit() === 'Share' ? 'share' as const : 'download' as const, run: handleDownload },
+          { label: 'Copy path', name: 'copypath' as const, run: handleCopyPath },
+          canOpenInOs && { label: 'Reveal in folder', glyph: <RevealFolderIc />, run: handleReveal },
+        ]} />
+        {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}
         {!narrowViewport && (
           <IconBtn name={expanded ? 'shrink' : 'expand'} title={expanded ? 'Shrink panel' : 'Expand panel'} active={expanded} onClick={() => dispatch({ type: 'DRAWER_EXPAND_TOGGLED' })} />
         )}
@@ -1166,22 +1134,18 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       <div className="drawer-body flex-1 flex min-h-0" data-list-open={showList ? 'true' : undefined}>
         <div
           className={`drawer-list shrink-0 overflow-hidden bg-well transition-[width] duration-200 flex flex-col ${
-            showList ? 'w-[210px] border-r border-edge' : 'w-0'
+            !showList ? 'w-0' : tightPanel ? 'w-full' : 'w-[210px] border-r border-edge'
           }`}
         >
           {/* keep the list mounted (width-collapsed) so toggling is instant */}
-          <div className="drawer-list-inner w-[210px] flex flex-col h-full">{listInner}</div>
+          <div className={`drawer-list-inner ${showList && tightPanel ? 'w-full' : 'w-[210px]'} flex flex-col h-full`}>{listInner}</div>
         </div>
         {/* Positioning parent for the find bar. contentRef is the INNER div so
             the find bar (a sibling) isn't itself walked by the search. */}
-        <div className="drawer-content flex-1 min-w-0 overflow-hidden relative flex flex-col">
+        <div className={`drawer-content ${showList && tightPanel ? 'hidden ' : ''}flex-1 min-w-0 overflow-hidden relative flex flex-col`}>
           {activePreview ? (
-            // Preview replaces the whole content column — find bar, metadata
-            // strip, and git review don't apply to a read-only transcript.
-            // Title + close now live in the top bar above (same slot a file
-            // uses), so the pane itself no longer takes title/onClose props.
-            // The Projects preview's layout: the conversation over one tinted
-            // surface, the Resume browser's action card at the foot.
+            // Preview replaces the whole content column (no find bar, metadata strip or git review on a
+            // read-only transcript): the conversation over one tinted surface, the action card at the foot.
             <div className="flex h-full min-h-0 flex-col preview-backdrop">
               <div className="min-h-0 flex-1">
                 <SessionPreviewPane
@@ -1223,13 +1187,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               </div>
             </div>
           ) : gitReviewOpen && active ? (
-            // Standard top bar (above) stays; find bar, content, edit cluster, and
-            // the metadata strip below are all swapped out while review is open
-            // (locked decision, ledger 10).
+            // The top bar stays; find bar, content, edit cluster and metadata strip are swapped out while
+            // review is open.
             <GitReviewView
               projectRoot={projectRoot}
               relPath={active.path}
               fileName={fileName}
+              artifactId={active.id}
               onBack={closeGitReview}
               onRequestDiscard={(willTrash) => setDiscardAsk({ willTrash })}
               externalError={discardError}
@@ -1251,15 +1215,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 />
               )}
               
-              {/* WHY (card #40, seen 2026-10-29): with a file open and the list hidden, a tapped
-                  file that could not open put its note only in the hidden list — the chip looked
-                  dead. The note shows here too whenever the list is not on screen. */}
+              {/* The note shows here too when the list is off screen, or a file that cannot open looks like a dead tap. */}
               {pillError && !showList && (
                 <div role="status" className="mx-2 mt-1 mb-1 shrink-0 px-2.5 py-2 text-2xs text-fg rounded-md border border-edge bg-well break-words whitespace-pre-line">
                   {pillError}
                 </div>
               )}
-              <div ref={contentRef} className="flex-1 min-h-0 overflow-hidden artifact-content-pane">
+              <div ref={contentRef} className="flex-1 min-h-0 overflow-hidden artifact-content-pane"
+                // WHY: keep the text being typed (and the bottom lines of the editor) above the on-screen keyboard.
+                style={editState.editing ? { paddingBottom: 'var(--kb-offset, 0px)' } : undefined}>
                 <ActiveArtifactView
                   ref={editRef}
                   findBarOpen={findOpen}
@@ -1268,77 +1232,62 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   contentInfo={contentInfo}
                   contentState={contentState}
                   onRetryRead={retryRead}
+                  // Re-list, so the file's small picture is redrawn from its new time.
+                  onRestored={() => setListRetry((n) => n + 1)}
                   projectRoot={projectRoot}
                   projectId={projectId}
                   projectName={projectName}
                   sessionId={sessionId}
                   onContentChange={setContent}
                   onDiskRead={applyDiskRead}
-                  controlsInHeader
                   onEditStateChange={setEditState}
                   onCommentsStateChange={setCommentsState}
                 />
               </div>
-              {/* Floating Edit ↔ Save cluster, bottom-right of the doc pane.
-                  Pops IN when the artifact list collapses (doc goes full-width)
-                  and back OUT when the list reopens — kept mounted so both
-                  directions animate. While EDITING it stays visible regardless,
-                  so Save can never be hidden by opening the list. */}
-              {/* Doc comments (round 5): the cluster is now a right-aligned
-                  column. Bottom row: [Comments] [Edit]. In Comments mode,
-                  "Show resolved" and "Ask Your Assistant" float above that row,
-                  over the comment column — no bar or panel of their own
-                  (Destin: "they should float over the same … panel"). The
-                  column itself ignores the pointer so the gaps between pills
-                  never block the document; each pill opts back in. */}
-              {/* Round 6 (Destin: "it should pop in and disappear the same
-                  way the edit button does"): the WHOLE cluster now shares
-                  Edit's pop — in when the file list folds away, out when it
-                  reopens (still always shown while editing, so Save can't
-                  hide). `inert` while faded, because each pill re-enables
-                  pointer events for itself and would otherwise stay
-                  clickable while invisible. Clicking Comments folds the list
-                  away, like clicking Edit does, so the buttons Comments mode
-                  needs are on screen the moment it opens. */}
-              {/* Ask Your Assistant at the foot
-                  of the comment column — w-60 = the margin's card width, right-2
-                  = the cards' 8px inset from the edge (measured). Round 10
-                  (Destin: "should only appear when the full pane is actually
-                  visible, and should disappear if the pane is hidden"): shown
-                  only while the full column is on screen — not with the file
-                  list's pop-in rule, and not over the collapsed marker rail. */}
+                  {/* Floating Edit ↔ Save cluster, bottom-right of the doc pane.
+                      Pops IN when the artifact list collapses (doc goes full-width)
+                      and back OUT when the list reopens — kept mounted so both
+                      directions animate. While EDITING it stays visible regardless,
+                      so Save can never be hidden by opening the list. */}
+                  {/* Doc comments: a right-aligned column. Bottom row [Comments] [Edit]; in Comments mode "Show
+                      resolved" and "Ask Your Assistant" float above it over the comment column, no panel of their
+                      own. The column ignores the pointer so gaps never block the document; each pill opts back in. */}
+                  {/* The whole cluster shares Edit's pop (in when the list folds away, out when it reopens; always
+                      shown while editing so Save cannot hide). `inert` while faded, because each pill re-enables
+                      pointer events. Comments folds the list, like Edit. */}
+              {/* Ask Your Assistant at the foot of the comment column (w-60 = the margin's card width, right-2
+                  the cards' inset). Shown only while the full column is on screen, not over the collapsed rail. */}
               {active && commentsState.paneVisible && (
-                // Lined up with the cards' measured edges (ActiveArtifactView,
-                // rounds 11/15) — right with or without a scrollbar.
-                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom }}>
-                  {/* After sending, leave Comments mode so the chat — and the
-                      message just sent — is in view; in the (auto-)expanded
-                      pane the send happened out of sight and the button
-                      "doesn't seem clickable" (review deck R-5). */}
-                  {/* Card #207: same comment location as the open file's own panel (comment-target.ts). */}
-                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.toggleComments()} />
+                // Lined up with the cards' measured edges (ActiveArtifactView), with or without a scrollbar.
+                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom + bannerLift }}>
+                  {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
+                      pane the send happens out of sight and the button seems dead. */}
+                  {/* Same comment location as the open file's own panel (comment-target.ts). */}
+                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.showChat()} />
                 </div>
               )}
               {active && (
                 <div
                   inert={!(editState.editing || !showList)}
-                  className={`absolute inset-x-0 bottom-9 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
+                  // WHY bottom in style: the iPhone keyboard covered Save/Cancel while editing (it reports its height as
+                  // --kb-offset); lift the row by it.
+                  style={{ bottom: `calc(${floatBottom + bannerLift}px + var(--kb-offset, 0px))` }}
+                  className={`absolute inset-x-0 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
                     editState.editing || !showList ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
                   }`}
                 >
                   {/* Comments + Edit sit over the DOCUMENT: in Comments mode they
                       move left past the 256px comment column (right-68 = 16px
                       clearance + 256px), otherwise their usual 16px from the edge. */}
-                  {/* In Comments mode: 16px clear of the comment pane's measured
-                      left edge (rounds 13/15). */}
+                  {/* In Comments mode: 16px clear of the comment pane's measured left edge. */}
                   <div
                     className="absolute bottom-0 flex items-center gap-2"
-                    // bottom: the wrapper sits at bottom-9 (36px); in Comments
+                    // bottom: the wrapper sits at floatBottom; in Comments
                     // mode this row's bottom edge matches the floating comment
                     // actions' measured bottom, so the two rows line up.
                     style={{
                       right: commentsState.paneVisible ? commentsState.paneLeft + 16 : 16,
-                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - 36 : 0,
+                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - floatBottom : 0,
                     }}
                   >
                   {commentsState.available && !editState.editing && (
@@ -1347,19 +1296,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                       onClick={() => editRef.current?.toggleComments()}
                     />
                   )}
-              {/* Round 7 (Destin: "the button should stay in the same spot next
-                  to edit when selected"): Edit stays visible in Comments mode —
-                  hiding it slid the Comments button sideways on every toggle. */}
+              {/* Edit stays visible in Comments mode: hiding it slid the Comments button sideways. */}
               {(editState.editing || editState.isEditable) && (
                 <div className="flex items-center gap-2 pointer-events-auto">
                   {editState.editing ? (
                     <>
-                      {/* WHY the shared Button for Cancel / Save / Edit (guide "File viewers" known
-                          deviation, 2026-10-13; G-1 "one primitive, one look"): these were
-                          hand-made pills. Save and Edit are the filled `primary` — kept solid on
-                          wallpaper themes by solid-accent, as Ask Your Assistant beside them
-                          (CommentsFloatingActions) is; Cancel is `raised`, the shared button that
-                          sits on content, like Comments. Corners now follow the theme. */}
+                      {/* The shared Button for Cancel / Save / Edit (one primitive, one look). Save and Edit are
+                          `primary`, kept solid on wallpaper themes by solid-accent like Ask Your Assistant
+                          (CommentsFloatingActions); Cancel is `raised`, the button that sits on content. */}
                       {!editState.autosaves && <Button
                         variant="raised"
                         size="lg"
@@ -1395,22 +1339,22 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   </div>
                 </div>
               )}
-              {/* metadata strip — bottom of the DOC column (not a full-width row up
-                  top), so it shares the document's width and expands/shrinks with
-                  the artifact list (Destin, 2026-07-22). */}
-              <div className="flex items-center gap-2 px-3.5 py-1 text-2xs text-fg-muted border-t border-edge-dim bg-well shrink-0">
+              {/* Metadata strip at the bottom of the DOC column, so it shares the document's width. */}
+              {/* Wraps: beside the file list this column is narrow, and Review changes was pushed off the window. */}
+              <div ref={setFooterEl} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-1 text-2xs text-fg-muted whitespace-nowrap border-t border-edge-dim bg-well shrink-0">
                 {/* WHY: status shown as a word, not a ●◐○ glyph (user-disliked — see dislikes-status-glyphs memory). */}
                 <span>{statusWord}</span>
                 <span className="text-fg-faint">·</span>
                 <span>{formatRelativeTime(lastModifiedInSession(active, sessionId))}</span>
                 {content !== null && <><span className="text-fg-faint">·</span><span>{formatSize(content, contentInfo?.sizeBytes)}</span></>}
-                <div className="flex-1" />
-                <GitFooterEntry
-                  counts={gitFooter.counts}
-                  show={gitFooter.show}
-                  conflicted={gitFooter.conflicted}
-                  onOpenReview={() => dispatch({ type: 'GIT_REVIEW_OPENED', sessionId })}
-                />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                  <GitFooterEntry
+                    counts={gitFooter.counts}
+                    show={gitFooter.show}
+                    conflicted={gitFooter.conflicted}
+                    onOpenReview={() => dispatch({ type: 'GIT_REVIEW_OPENED', sessionId })}
+                  />
+                </div>
               </div>
             </>
           ) : null}
@@ -1428,8 +1372,7 @@ export function GitFooterEntry({
 }: {
   counts: { added: number; removed: number } | null;
   show: boolean;
-  /** mid-merge unmerged file — renders the warning "Conflict" pill before the
-   *  counts (2026-07-22 bug: these files used to vanish from the footer). */
+  /** Mid-merge unmerged file: a warning "Conflict" pill before the counts. */
   conflicted?: boolean;
   onOpenReview: () => void;
 }) {
@@ -1450,10 +1393,7 @@ export function GitFooterEntry({
         </>
       )}
       <Tooltip text="Review this file's changes">
-      {/* WHY the shared outlined Button (known deviations fixed by existing rules, 2026-10-13):
-          it was grey text with its own hand-set corners — a bare text button. The guide: a
-          less-important action is outlined, never bare text (decisions "Secondary buttons");
-          small, as the inline row actions are (EngineCard, provider rows). */}
+      {/* Outlined shared Button: a less-important action is never bare text (design guide). */}
       <Button variant="secondary" size="sm" onClick={onOpenReview}>
         Review changes <Ic name="forward" size={11} />
       </Button>
@@ -1461,159 +1401,3 @@ export function GitFooterEntry({
     </>
   );
 }
-
-// ─── Filter toggles (extracted so both layouts share them) ───────────────────
-
-// ─── ArtifactListItem ────────────────────────────────────────────────────────
-
-interface ListItemProps {
-  artifact: ArtifactRecord;
-  projectRoot: string;
-  isActive: boolean;
-  isDeleted: boolean;
-  // WHY: the row's word/timestamp describe what THIS session did to the file,
-  // not the record's whole history — see statusInfo/lastModifiedInSession.
-  sessionId: string;
-  // Task 12: id-taking instead of a bound closure — the SAME function on
-  // every row (see `rowActions`/onSelectId/onRemoveId in SessionDrawer above)
-  // so this component's React.memo wrapper can bail out on unaffected rows.
-  // A skipped render still calls the CURRENT behaviour: the handler reads it
-  // through a ref, not through this prop's closure.
-  onSelectId: (id: string) => void;
-  onRemoveId: (id: string) => void;
-}
-
-function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sessionId, onSelectId, onRemoveId }: ListItemProps) {
-  const statusWord = statusInfo(artifact, isDeleted, sessionId);
-  const relTime = formatRelativeTime(lastModifiedInSession(artifact, sessionId));
-  const fileName = artifact.path.split('/').pop() ?? artifact.path;
-  // Discovered (on-disk-only) records have no sidecar entry to remove — read
-  // off the artifact DATA itself (same check the old per-row
-  // `onRemove={discovered ? undefined : …}` made) rather than as a separate
-  // prop, so every prop this component takes stays either data or the one
-  // shared stable handler — exactly what the memo below needs.
-  const canRemove = !(artifact as any).discovered;
-
-  return (
-    // group/relative wrapper hosts the hover-revealed remove × (a button can't
-    // nest inside the select button) — same pattern as ProjectSwitcher rows.
-    // WHY: keep the card unclipped so the remove button's 44px coarse-hit
-    // pseudo-element can extend into the row gutter on touch screens.
-    <div className="group relative mx-2 my-1.5 rounded-lg border border-edge-dim bg-inset">
-      <Tooltip text={isDeleted ? 'Deleted (file is no longer on disk)' : ''}>
-      <button
-        // WHY bg-accent/10, not bg-inset, when selected (fix batch 1,
-        // 2026-09-24): both this and the hover state used the SAME token, so
-        // a hovered-but-not-selected row looked identical to the actually
-        // selected one (inventory/cards-rows-spacing.md's hover/selected
-        // collision finding). Selected gets an accent tint, matching
-        // ModelPicker/FolderSwitcher; hover only applies when NOT selected.
-        className={`w-full text-left rounded-lg px-2 py-2.5 ${canRemove ? 'pr-8' : ''} transition-colors ${
-          isActive ? 'bg-accent/10' : 'hover:bg-inset'
-        } ${isDeleted ? 'opacity-50' : ''}`}
-        onClick={() => onSelectId(artifact.id)}
-      >
-        {/* WHY: the real file preview identifies a row faster than another file-type word;
-            text centers against its 48px height; status remains a word, not a glyph. */}
-        <div className="flex items-center gap-2 min-w-0">
-          <ArtifactThumbnail artifact={artifact} projectPath={projectRoot} className="shrink-0 rounded border border-edge-dim w-21 h-12" bgClass="bg-canvas" />
-          <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
-            <span className={`font-medium text-xs truncate ${isDeleted ? 'line-through' : ''}`}>{fileName}</span>
-            <div className="text-3xs text-fg-muted">{statusWord} · {relTime}</div>
-          </div>
-        </div>
-      </button>
-      </Tooltip>
-      {canRemove && (
-        <Tooltip text={`Remove ${fileName} from this list (the file itself is not deleted)`}>
-          <CloseButton
-            // w-6 h-6 survives as a className override: hover-revealed row affordance,
-            // sized to the row rather than the standard 28px panel-header closer.
-            className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-6 h-6 rounded-md"
-            label={`Remove ${fileName} from this list`}
-            onClick={(e) => { e.stopPropagation(); onRemoveId(artifact.id); }}
-          />
-        </Tooltip>
-      )}
-    </div>
-  );
-}
-
-// Task 12 ("Side drawer rows memoised"): default shallow compare is safe
-// because every prop is DATA — projectRoot (stable), artifact (same object
-// across a `listedArtifacts` recompute: filter/slice/sort never clone
-// elements — see the useMemo above), isActive/isDeleted (primitives,
-// `===` per row), sessionId (this drawer's own session, constant while it
-// draws one session's list) — or the ONE stable onSelectId/onRemoveId pair
-// every row shares. Before this, `onSelect`/`onRemove` were fresh closures
-// built inside the `.map()` on every SessionDrawer render (a keystroke in
-// the search box included), so every row redrew regardless of whether ITS
-// data had changed.
-const ArtifactListItem = React.memo(ArtifactListItemImpl);
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-// WHY: the drawer is a per-session activity log, but every row/footer label
-// used RECORD-GLOBAL data (all versions across every session that ever
-// touched the file). A file edited weeks ago in another session and merely
-// read in THIS session showed "edited · <that other session's old date>" —
-// neither the word nor the date described what this session actually did.
-// This helper scopes version lookups to `sessionId` so callers can compute
-// both the status word and the timestamp from only this session's events.
-function versionsInSession(artifact: ArtifactRecord, sessionId: string): VersionEvent[] {
-  return artifact.versions.filter((v) => v.sessionId === sessionId);
-}
-
-// Session-scoped status word: deleted (unchanged short-circuit), viewed (this
-// session's versions are all 'read'), delivered (this session's versions are
-// all 'read'/'delivered' with at least one 'delivered'), edited (>1 modifying
-// version THIS session), created (exactly one). Falls back to the
-// record-global count only if this session somehow has zero version events
-// for the artifact — that shouldn't happen (the artifact wouldn't be in this
-// session's list at all), but an empty label would be worse than the old
-// (still-wrong) global word.
-function statusInfo(artifact: ArtifactRecord, isDeleted: boolean, sessionId: string): string {
-  if (isDeleted) return 'deleted';
-  const sessionVersions = versionsInSession(artifact, sessionId);
-  const versions = sessionVersions.length > 0 ? sessionVersions : artifact.versions;
-  // 'read' and 'delivered' are not modifications. A delivered-only file says
-  // "delivered" (more than a view, less than an edit) — spec 2026-08-25 §4.2.
-  const modifying = versions.filter((v) => v.type !== 'read' && v.type !== 'delivered').length;
-  if (modifying === 0) return versions.some((v) => v.type === 'delivered') ? 'delivered' : 'viewed';
-  if (modifying > 1) return 'edited';
-  return 'created';
-}
-
-// Session-scoped row timestamp: the latest version THIS session logged for
-// the artifact, not the record's global lastModified cache (which can be
-// weeks stale relative to what this session did). Falls back to the global
-// cache for the same no-events-this-session edge case as statusInfo above.
-function lastModifiedInSession(artifact: ArtifactRecord, sessionId: string): string {
-  const sessionVersions = versionsInSession(artifact, sessionId);
-  if (sessionVersions.length === 0) return artifact.lastModified;
-  return sessionVersions.reduce((latest, v) => (v.ts > latest ? v.ts : latest), sessionVersions[0].ts);
-}
-
-function fileNameOf(a: ArtifactRecord): string {
-  return a.path.split('/').pop() ?? a.path;
-}
-
-function baseName(p: string): string {
-  const fn = p.split('/').pop() ?? p;
-  const dot = fn.lastIndexOf('.');
-  return dot > 0 ? fn.slice(0, dot) : fn;
-}
-
-function extOf(fileName: string): string {
-  const dot = fileName.lastIndexOf('.');
-  return dot > 0 ? fileName.slice(dot) : '';
-}
-
-// sizeBytes (from artifacts:get) wins over measuring the string: once a big
-// file is served as a PREFIX, the string in memory is 400 bytes and the file is
-// 8.4 MB. Measuring the string would state the wrong size with total confidence.
-function formatSize(content: string, sizeBytes?: number): string {
-  const bytes = sizeBytes ?? new Blob([content]).size;
-  return formatBytes(bytes); // 1000-based (card #143, Destin 2026-11-12)
-}
-

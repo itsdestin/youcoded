@@ -1,12 +1,13 @@
-import { fingerSized } from '../device';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InteractivePrompt } from '../state/chat-types';
-import { THEME_PICKER_TITLE, TRUST_PROMPT_TITLE } from '../../shared/ink-select-parser';
-import { CheckIcon } from './Icons';
-import { FolderIcon } from './project-view/icons';
-import { Button, ButtonVariant } from './ui/Button';
+import { LOGIN_TITLE, THEME_PICKER_TITLE, TRUST_PROMPT_TITLE } from '../../shared/ink-select-parser';
+import { CheckIcon, ChevronIcon } from './Icons';
+import { Button, Menu, MenuRadioItem } from './ui';
+import { AskBox, AskBubble, AskButton, AskFoot, AskFrame } from './ask-card/AskCard';
+import type { Glyph } from './ask-card/glyphs';
+import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useTheme } from '../state/theme-context';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../utils/is-typing-target';
 import { useCardKeysLive } from '../state/card-keys-context';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import { PROMPT_FAILURE_COPY, PROMPT_UNKNOWN_FAILURE, type PromptAnswerResult } from '../state/prompt-input';
@@ -32,19 +33,11 @@ interface Props {
    *  navigation, which can refuse (the menu changed) — the card then says so
    *  instead of pretending it was answered. */
   onSelect: (button: PromptCardButton, label: string) => void | Promise<PromptAnswerResult>;
-  /** Window-level Arrow/Enter/1–9 handling. Off for feeds that mount several
-   *  cards at once (the buddy overlay), where a global listener per card would
-   *  race. */
-  keyboardShortcuts?: boolean;
 }
 
-/** A sticky choice: it writes a preference into Claude Code's global config
- *  rather than just answering this prompt, so a mis-click follows the user
- *  forever. "Don't ask me again" on the Resume Session menu sets
- *  `resumeReturnDismissed: true` in ~/.claude.json and the prompt then never
- *  appears again on ANY session (read out of CC 2.1.220's bundle, 2026-07-26).
- *  These get a confirm step — the same treatment ToolCard gives a deny-listed
- *  "Always allow". */
+/** A sticky choice writes a preference into Claude Code's global config (e.g. "Don't ask me again" sets
+ *  `resumeReturnDismissed`), so a mis-click follows the user into every session. These get a confirm step, as
+ *  ToolCard does for a deny-listed "Always allow". */
 function isSticky(label: string): boolean {
   // "Use this and all future MCP servers in this project" (CC 2.1.281) is the
   // same kind of choice: it turns on every MCP server the folder ever adds.
@@ -52,16 +45,21 @@ function isSticky(label: string): boolean {
 }
 
 /**
- * The folder Claude Code's trust dialog names ("Accessing workspace:" then the path on the next line, ink-select-parser's
- * extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
+ * The folder Claude Code's trust dialog names (up to 2.1.329 "Accessing workspace:" then the path on the next line; from
+ * 2.1.353 the path alone, then "Files here can run code without asking"; ink-select-parser's extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
  * back to showing Claude Code's own words, so a reworded dialog is never summarised wrongly.
  */
-function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
+export function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
   if (prompt.title !== TRUST_PROMPT_TITLE || prompt.buttons.length !== 2) return null;
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
-  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)/.exec(prompt.description ?? '');
+  const text = prompt.description ?? '';
+  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(text)
+    // The newer dialog: the whole text must start with the path, so a sentence elsewhere cannot name a folder.
+    ?? /^((?:\/|~\/|[A-Za-z]:\\|\\\\)[^\n]*)((?:\n[^\s\n]+(?=\n))*)\n+Files here can run code without asking\b/.exec(text);
   if (!m) return null;
-  const path = m[1].trim();
+  // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
+  // with no space is more of the path; its own next sentence always has spaces.
+  const path = (m[1].trimEnd() + m[2].replace(/\n/g, '')).trim();
   const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
   return { name, path };
 }
@@ -88,9 +86,28 @@ function defaultIndex(buttons: PromptCardButton[], cliDefault?: number): number 
   return recommended >= 0 ? recommended : 0;
 }
 
-function variantFor(label: string, index: number, defIdx: number): ButtonVariant {
-  if (isSticky(label) || isExit(label)) return 'danger-outline';
-  return index === defIdx ? 'primary' : 'secondary';
+/** Claude Code's sign-in rows in plain words. A row it adds later keeps Claude Code's own. */
+const SIGN_IN: Array<[RegExp, string, string]> = [
+  [/^claude account with subscription\b/i, 'My Claude plan', 'Pro, Max, Team or Enterprise'],
+  [/^anthropic console account\b/i, 'Pay as you go', 'Anthropic Console account'],
+  [/^3rd-party platform\b/i, 'Another company', 'Bedrock, Foundry or Google'],
+];
+function rowWords(label: string): { name: string; about?: string } {
+  const known = SIGN_IN.find(([is]) => is.test(label));
+  if (known) return { name: known[1], about: known[2] };
+  const [name, ...rest] = label.split(' · ');
+  return { name, about: rest.join(' · ') || undefined };
+}
+
+const DARK = /^dark mode$/i;
+const LIGHT = /^light mode$/i;
+
+function ThemeSample({ dark }: { dark: boolean }) {
+  return (
+    <span className="ask-sample" data-dark={dark || undefined} aria-hidden="true">
+      <span>❯ fix the header</span><span data-line="del">- Home</span><span data-line="add">+ Welcome back</span>
+    </span>
+  );
 }
 
 /**
@@ -114,30 +131,28 @@ function shortcutOf(button: PromptCardButton): string | null {
  * real DOM focus, Enter to activate, and a consequence-confirm on the one choice
  * that can't be taken back. Plus the CLI's own 1–9 number keys.
  */
-export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortcuts = true }: Props) {
-  // WHY (Destin, 2026-11-01 phone retest: "make this copy a bit prettier while making it take up less space … does this
-  // styling match existing permission cards?"): the folder-trust card is a permission ask, so it is drawn like one —
-  // a short summary of Claude Code's paragraph, the folder named, and green Yes first / red No like the permission row.
-  // Only when the folder could be read from Claude Code's text; otherwise the card stays the plain one below.
+export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
+  // The folder-trust card is a permission ask, so it is drawn like one (folder named, No then Yes). Only when the folder can be read from Claude Code's text; otherwise the plain card.
   const trust = useMemo(() => trustSummary(prompt), [prompt]);
   const buttons = useMemo(
-    () => (trust ? [...prompt.buttons].sort((a, b) => Number(isExit(a.label)) - Number(isExit(b.label))) : prompt.buttons),
+    () => (trust ? [...prompt.buttons].sort((a, b) => Number(isExit(b.label)) - Number(isExit(a.label))) : prompt.buttons),
     [trust, prompt.buttons],
   );
-  // WHY (2026-11-01): on Claude Code's first-run theme picker the card starts on the plain "Dark mode" / "Light mode" row that matches the
-  // app's own look, instead of wherever Claude Code's cursor happens to sit — the owner asked for the app theme as the sensible default.
-  // Only a nudge to which button is highlighted; nothing is sent until the user presses one.
+  // On Claude Code's first-run theme picker, highlight the plain Dark/Light row matching the app's look rather
+  // than wherever the cursor sits. Highlight only; nothing is sent until a press.
   const appIsDark = useTheme().activeTheme?.dark;
   const defIdx = useMemo(() => {
     if (prompt.title === THEME_PICKER_TITLE && typeof appIsDark === 'boolean') {
-      const want = appIsDark ? /^dark mode$/i : /^light mode$/i;
+      const want = appIsDark ? DARK : LIGHT;
       const i = buttons.findIndex((b) => want.test(b.label.trim()));
       if (i >= 0) return i;
     }
-    // Claude Code's default is an index into ITS order; the trust card shows Yes first, so find that button again.
+    // Claude Code's default is an index into ITS order; the trust card may show another order, so find that button again.
     const cliDefault = prompt.buttons[defaultIndex(prompt.buttons, prompt.defaultIndex)];
     return Math.max(0, buttons.indexOf(cliDefault));
   }, [buttons, prompt.buttons, prompt.defaultIndex, prompt.title, appIsDark]);
+  const narrow = useNarrowViewport();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [focusIdx, setFocusIdx] = useState(defIdx);
   // Index of a sticky button awaiting its second click, or -1.
   const [confirmIdx, setConfirmIdx] = useState(-1);
@@ -154,6 +169,12 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
+  // Only what is drawn as a tile: the rarer colours are in a menu with arrows of its own.
+  const tiles = useMemo(() => {
+    const pair = [LIGHT, DARK].map((want) => buttons.findIndex((b) => want.test(b.label.trim())));
+    return prompt.title === THEME_PICKER_TITLE && pair.every((i) => i >= 0) ? pair : null;
+  }, [buttons, prompt.title]);
+
   const activate = useCallback(
     (index: number) => {
       const button = buttons[index];
@@ -169,8 +190,7 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
         sendingRef.current = true;
         setSending(true);
         setError(null);
-        // A rejection must still release the card (second review F1): a
-        // thrown answer used to leave every button dead for good.
+        // A rejection must still release the card, or every button stays dead.
         void (outcome as Promise<PromptAnswerResult>).then((r) => {
           sendingRef.current = false;
           if (!mounted.current) return;
@@ -194,30 +214,31 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
   // A card in a hidden chat (every session's ChatView stays mounted) must not
   // answer keys meant for the chat on screen — see state/card-keys-context.ts.
   const keysLive = useCardKeysLive();
-  const shortcutsOn = keyboardShortcuts && keysLive;
   const popupOpen = usePopupOpen();
   useEffect(() => {
-    if (completed || !shortcutsOn) return;
+    if (completed || !keysLive) return;
     const handler = (e: KeyboardEvent) => {
       // A key InputBar already acted on (it sends on a body-level Enter) is not
       // an answer to this card.
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, its keys are its own —
-      // Enter on an empty spot in the popup answered this card behind it, and a digit could too.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         setConfirmIdx(-1);
         setFocusIdx((prev) => {
-          const count = buttons.length;
-          const next = e.key === 'ArrowRight' ? (prev + 1) % count : (prev - 1 + count) % count;
+          const order = tiles ?? buttons.map((_b, i) => i);
+          const at = order.indexOf(prev);
+          const next = order[e.key === 'ArrowRight' ? (at + 1) % order.length : (Math.max(at, 0) - 1 + order.length) % order.length];
           buttonsRef.current[next]?.focus();
           return next;
         });
         return;
       }
       if (e.key === 'Enter') {
+        // A focused button or link gets its own Enter, not the highlighted choice.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         activate(focusIdx);
         return;
@@ -232,7 +253,7 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [completed, shortcutsOn, buttons, focusIdx, activate, popupOpen]);
+  }, [completed, keysLive, buttons, tiles, focusIdx, activate, popupOpen]);
 
   if (completed) {
     return (
@@ -241,7 +262,7 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
           <div className="border border-edge rounded-lg px-3 py-2 flex items-center gap-1.5">
             <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
             <span className="text-fg-faint text-xs select-none">|</span>
-            <span className="text-xs font-medium text-fg-2">{/[?:]$/.test(prompt.title) ? prompt.title : `${prompt.title}:`}</span>{/* WHY: "Trust This Folder?:" (2026-11-01 phone test) — no colon after a question */}
+            <span className="text-xs font-medium text-fg-2">{/[?:]$/.test(prompt.title) ? prompt.title : `${prompt.title}:`}</span>{/* No colon after a question ("Trust This Folder?:"). */}
             <span className="text-xs text-fg font-medium">{completed}</span>
           </div>
         </div>
@@ -249,116 +270,120 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
     );
   }
 
-  // Tracks focusIdx (the roving selection), NOT :focus-visible — same reasoning
-  // as ToolCard's permission row: the arrow keys move real DOM focus, so leaving
-  // ui/Button's focus ring on as well would stack two rings on one button.
-  const ring = 'ring-2 ring-accent/50';
+  const failed = error && <p role="alert" className="px-1.5 pt-2 text-xs leading-snug text-fg-2">{error}</p>;
+  const reg = (index: number) => (el: HTMLButtonElement | null) => { buttonsRef.current[index] = el; };
+  const pick = (index: number) => ({
+    ref: reg(index), disabled: sending, onClick: () => activate(index),
+    onMouseEnter: () => setFocusIdx(index), onFocus: () => setFocusIdx(index),
+  });
+  // data-prompt-id: a refused send's "Show card" scrolls here (utils/focus-chat-card.ts).
+  const card = (body: React.ReactNode) => <AskBubble><div data-prompt-id={prompt.promptId}>{body}{failed}</div></AskBubble>;
 
   if (trust) {
-    const pad = fingerSized() ? 'py-2' : 'py-1';
-    return (
-      <div className="flex justify-start px-4 py-1">
-        <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-inset px-2 py-1">
-          <div className="border border-edge rounded-lg overflow-hidden" data-prompt-id={prompt.promptId}>
-            <div className="flex items-center gap-1.5 px-3 py-2">
-              <span className="shrink-0 text-fg-dim"><FolderIcon size={14} /></span>
-              <span className="text-fg-faint text-xs select-none">|</span>
-              <span className="text-xs font-medium text-fg-2">Trust this folder?</span>
-            </div>
-            <div className="px-3 py-2 border-t border-edge space-y-1">
-              {/* The folder by name, its full path under it: the one fact the user is judging. */}
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-fg break-words">{trust.name}</div>
-                <div className="text-3xs text-fg-muted font-mono break-all">{trust.path}</div>
-              </div>
-              <p className="text-xs text-fg-dim leading-snug">Claude Code will be able to read, change and run files here. Only say yes to folders you know.</p>
-            </div>
-            {/* Same buttons as the permission row (ToolCard PermissionButtons): status green/red, not theme
-                surfaces, and the same roving ring — so the two "answer this now" cards read as one family. */}
-            <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-edge bg-inset/30">
-              {buttons.map((btn, index) => (
-                <button
-                  key={btn.label}
-                  ref={(el) => { buttonsRef.current[index] = el; }}
-                  disabled={sending}
-                  onClick={() => activate(index)}
-                  onMouseEnter={() => setFocusIdx(index)}
-                  className={`px-3 ${pad} text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${isExit(btn.label)
-                    ? 'bg-red-400/60 hover:bg-red-400/80 text-red-100'
-                    : 'bg-green-400/60 hover:bg-green-400/80 text-green-100'} ${focusIdx === index ? 'ring-2 ring-white/40' : ''}`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-            </div>
-            {error && (
-              <div role="alert" className="px-3 py-1.5 text-xs text-fg-dim leading-relaxed border-t border-edge">
-                {error}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+    return card(
+      <AskFrame icon="folder" title="Trust this folder?" why="Claude Code can read, change and run files here."
+        aside={buttons.map((btn, index) => (
+          <AskButton key={btn.label} inline tone={isExit(btn.label) ? 'no' : 'yes'} current={focusIdx === index} aria-label={btn.label} {...pick(index)}>
+            {isExit(btn.label) ? 'No' : 'Yes'}
+          </AskButton>
+        ))}>
+        <AskBox mono>{trust.path}</AskBox>
+      </AskFrame>,
     );
   }
 
-  return (
-    <div className="flex justify-start px-4 py-1">
-      <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-inset px-2 py-1">
-        {/* data-prompt-id: a refused send's "Show card" scrolls here
-            (utils/focus-chat-card.ts). */}
-        <div className="border border-edge rounded-lg overflow-hidden" data-prompt-id={prompt.promptId}>
-          {/* Header — the prompt's title, as the parser resolved it */}
-          <div className="flex items-center gap-1.5 px-3 py-2">
-            <span className="text-fg-faint text-xs select-none">|</span>
-            <span className="text-xs font-medium text-fg-2">{prompt.title}</span>
-          </div>
-          {/* Description — the prompt's OWN body text. The parser bounds it to
-              CC's prompt box, so replayed transcript output can't leak in here */}
-          {prompt.description && (
-            <div className="px-3 py-1.5 text-xs text-fg-dim leading-relaxed border-t border-edge whitespace-pre-line break-words">
-              {linkifyDescription(prompt.description)}
-            </div>
-          )}
-          {/* Options wrap rather than overflow: these labels are CC's own
-              sentences ("Resume full session as-is"), not Yes/No, and three of
-              them don't fit one row on a phone. */}
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-edge bg-inset/30">
-            {buttons.map((btn, index) => {
-              const shortcut = shortcutOf(btn);
-              const confirming = confirmIdx === index;
-              const selected = focusIdx === index ? ring : '';
-              return (
-                <Button
-                  key={btn.label}
-                  ref={(el) => { buttonsRef.current[index] = el; }}
-                  size="sm"
-                  variant={confirming ? 'danger' : variantFor(btn.label, index, defIdx)}
-                  // py-2 on Android for a touch-sized target, same as ToolCard's
-                  // permission buttons (`pad`).
-                  className={[fingerSized() ? 'py-2' : '', selected].filter(Boolean).join(' ')}
-                  disabled={sending}
-                  onClick={() => activate(index)}
-                  onMouseEnter={() => setFocusIdx(index)}
-                  title={confirming ? 'Sets a Claude Code preference for every future session' : undefined}
-                >
-                  {shortcut && (
-                    <span className="text-3xs opacity-60 tabular-nums" aria-hidden>
-                      {shortcut}
-                    </span>
-                  )}
-                  {confirming ? 'Click again to confirm' : btn.label}
-                </Button>
-              );
-            })}
-          </div>
-          {error && (
-            <div role="alert" className="px-3 py-1.5 text-xs text-fg-dim leading-relaxed border-t border-edge">
-              {error}
-            </div>
-          )}
+  const light = buttons.findIndex((b) => LIGHT.test(b.label.trim()));
+  const dark = buttons.findIndex((b) => DARK.test(b.label.trim()));
+  if (prompt.title === THEME_PICKER_TITLE && light >= 0 && dark >= 0) {
+    const rarer = buttons.map((_b, i) => i).filter((i) => i !== light && i !== dark);
+    const chosenRarer = rarer.includes(focusIdx) ? buttons[focusIdx].label : null;
+    return card(
+      <AskFrame icon="palette" title="Pick Claude Code's colors">
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Colors">
+          {[light, dark].map((index) => (
+            <button key={index} type="button" role="radio" aria-checked={focusIdx === index} className="ask-tile" data-on={focusIdx === index || undefined}
+              ref={reg(index)} disabled={sending} onFocus={() => setFocusIdx(index)} onClick={() => setFocusIdx(index)}
+              // Space picks; Enter takes it, as on the other cards.
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); e.stopPropagation(); activate(index); } }}>
+              <ThemeSample dark={index === dark} />
+              <span className="flex items-center gap-2 px-1.5 py-1.5 text-sm font-medium text-fg"><span className="ask-dot" data-on={focusIdx === index || undefined} aria-hidden="true" />{index === dark ? 'Dark' : 'Light'}</span>
+            </button>
+          ))}
         </div>
+        <div className="flex items-center justify-between gap-2 pt-2.5">
+          {rarer.length > 0 ? (
+            <Menu open={moreOpen} onOpenChange={setMoreOpen} label="More colors" className="ask-menu"
+              trigger={<AskButton tone="quiet" inline menu aria-haspopup="menu" aria-expanded={moreOpen} disabled={sending} onClick={() => setMoreOpen((o) => !o)}>{chosenRarer ?? 'More'}</AskButton>}>
+              {rarer.map((index) => <MenuRadioItem key={index} checked={focusIdx === index} onSelect={() => setFocusIdx(index)}>{buttons[index].label}</MenuRadioItem>)}
+            </Menu>
+          ) : <span />}
+          <Button disabled={sending} onClick={() => activate(focusIdx)}>Continue</Button>
+        </div>
+      </AskFrame>,
+    );
+  }
+
+  const signIn = prompt.title === LOGIN_TITLE;
+  const icon: Glyph = signIn ? 'person' : 'question';
+  const title = signIn ? 'How do you want to sign in?' : prompt.title;
+  // The prompt's OWN body text, bounded by the parser to Claude Code's box, so transcript output cannot leak in.
+  const why = prompt.description ? <span className="whitespace-pre-line break-words">{linkifyDescription(prompt.description)}</span> : undefined;
+
+  // A plain yes-or-no menu gets the same two buttons as every other request.
+  const yesNo = buttons.length === 2 && buttons.filter((b) => isExit(b.label)).length === 1 && !buttons.some((b) => isSticky(b.label));
+  if (yesNo) {
+    const order = isExit(buttons[0].label) ? [0, 1] : [1, 0];
+    return card(
+      <AskFrame icon={icon} title={title} why={why}>
+        <AskFoot>
+          {order.map((index) => (
+            <AskButton key={index} tone={isExit(buttons[index].label) ? 'no' : 'yes'} current={focusIdx === index} className="ask-btn-wrap" {...pick(index)}>{buttons[index].label}</AskButton>
+          ))}
+        </AskFoot>
+      </AskFrame>,
+    );
+  }
+
+  if (signIn && !narrow && buttons.length <= 3) {
+    return card(
+      <AskFrame icon={icon} title={title} why={why}>
+        <div className="flex gap-2">
+          {buttons.map((btn, index) => {
+            const { name, about } = rowWords(btn.label);
+            return (
+              <button key={btn.label} type="button" className="ask-tile ask-tile-words" data-current={focusIdx === index || undefined} {...pick(index)}>
+                <span className="block text-sm leading-snug font-medium text-fg">{name}</span>
+                {about && <span className="block pt-0.5 text-xs leading-snug text-fg-dim">{about}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </AskFrame>,
+    );
+  }
+
+  return card(
+    <AskFrame icon={icon} title={title} why={why}>
+      <div className="ask-panel p-1">
+        {buttons.map((btn, index) => {
+          const { name, about } = signIn ? rowWords(btn.label) : { name: btn.label, about: undefined };
+          const confirming = confirmIdx === index;
+          const shortcut = shortcutOf(btn);
+          return (
+            <React.Fragment key={btn.label}>
+              {index > 0 && <div className="tapered-rule" />}
+              <button type="button" className="ask-option ask-option-middle" data-current={focusIdx === index || undefined} data-confirming={confirming || undefined} {...pick(index)}>
+                {shortcut && !signIn && <span className="text-xs text-fg-muted tabular-nums" aria-hidden="true">{shortcut}</span>}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-fg break-words">{confirming ? `Press again: ${name}` : name}</span>
+                  {(confirming || about) && <span className="block text-xs leading-snug text-fg-dim">{confirming ? 'Claude Code remembers this for every future chat.' : about}</span>}
+                </span>
+                <ChevronIcon className="w-3.5 h-3.5 -rotate-90 shrink-0 text-fg-muted" />
+              </button>
+            </React.Fragment>
+          );
+        })}
       </div>
-    </div>
+    </AskFrame>,
   );
 });

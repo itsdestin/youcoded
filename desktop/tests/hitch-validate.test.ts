@@ -127,9 +127,7 @@ describe('fuzz: nothing free-form reaches the written line', () => {
   });
 });
 
-// WHY (integration re-check 2026-10-05): the invoker used to be accepted on main when it merely used a safe character set, so a
-// charset-clean string (a token, a draft pasted as one word, an id with dashes) would have been written. The reduction the
-// preload does (TAG.onevent / "url" / "other" / a short dotted API name) is now enforced on main too.
+// Main enforces the preload's invoker reduction too: a charset-clean string could still be a token or a pasted draft.
 describe('invoker (iv) is a shape, not just a character set', () => {
   const iv = (v: unknown, it = 'event-listener') => (validateBatch(batch({ entries: [frame({ sc: [{ it, iv: v, fn: '', src: 'index-a.js', pos: 1, d: 9, fl: 0 }] })] }), NOW)!.entries[0] as any).sc[0].iv;
   it.each(['BUTTON.onclick', 'H1.onkeydown', 'my-element.onclick', 'Window.requestAnimationFrame', 'TimerHandler:setTimeout', 'url', 'other', 'FrameRequestCallback'])('keeps the legitimate shape %s', (v) => {
@@ -153,7 +151,7 @@ describe('script source names', () => {
   });
 });
 
-// ── Switch marks (2026-10-05): the `sw` array of a batch ─────────────────────────────────────────────────────────────
+// ── Switch marks: the `sw` array of a batch ──────────────────────────────────────────────────────────────────────────
 const sw = (over: Record<string, unknown> = {}) => ({
   t: NOW - 5, cause: 'pill', vm: 'chat', dk: 'claude', str: false, cold: true, open: 6, ff: 40, st: 190, end: 'settled',
   e1: 120, e2: 140, mut: 33, ls: 1, lsv: 0.0123456, loaf: 2, loafMs: 180, ind: 130, gap: 2500, drain: null, ...over,

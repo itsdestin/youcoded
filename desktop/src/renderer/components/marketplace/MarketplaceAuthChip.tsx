@@ -1,24 +1,13 @@
-// MarketplaceAuthChip.tsx
-// Persistent marketplace auth entry point shown top-left of MarketplaceScreen,
-// just before the "Marketplace" title.
-//
-// Signed out: circular GitHub octocat icon with a small red dot indicator
-//             (mirrors the settings-gear danger badge — see HeaderBar.tsx).
-//             Click → opens the device-code OAuth flow in the system browser.
-// Signed in : the user's GitHub avatar inside the same circle. Click toggles
-//             a tiny popover with "@login" and a Sign out button.
-//
-// Why a red dot: the user explicitly compared this to the settings menu's
-// red badge — same data-loss-vs-friction signal. Sign-in is opt-in but
-// without it likes/reviews silently fail, which surprises users who don't
-// realize there's an account at all.
+// Marketplace sign-in, top left of the screen. Signed out: GitHub mark, "Sign in" and a red dot (likes
+// and reviews fail without an account); click starts device-code OAuth. Signed in: avatar with
+// a Sign out menu.
 
 import { useState, useCallback } from "react";
-import { useAccount } from "../../state/account-context";
+import { signInFailureText, useAccount } from "../../state/account-context";
 import { FieldError, Menu, MenuItem, MenuNote } from "../ui";
 import { Tooltip } from '../ui';
 
-function GitHubMark({ size = 16 }: { size?: number }) {
+export function GitHubMark({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -35,7 +24,6 @@ function GitHubMark({ size = 16 }: { size?: number }) {
 export default function MarketplaceAuthChip() {
   const { signedIn, user, signInPending, signInError, startSignIn, signOut } = useAccount();
   const [popoverOpen, setPopoverOpen] = useState(false);
-  // Avatar load failure → fall back to the octocat so we never render a broken image
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const handleClick = useCallback(() => {
@@ -46,7 +34,6 @@ export default function MarketplaceAuthChip() {
     }
   }, [signedIn, startSignIn]);
 
-  // The shared Menu closes itself when an item is chosen.
   const handleSignOut = useCallback(async () => {
     await signOut();
   }, [signOut]);
@@ -55,23 +42,17 @@ export default function MarketplaceAuthChip() {
   const title = signedIn
     ? `Signed in as @${user?.login ?? "github user"}`
     : signInPending
-      ? "Sign-in pending — complete in your browser"
-      // knowledge-debt #6: reflect a failed sign-in in the tooltip too (the chip is
-      // an icon; the anchored error popover below carries the full message).
+      ? "Finish signing in in your web browser"
       : signInError
-        ? `Sign-in failed: ${signInError}. Click to try again.`
+        ? signInFailureText(signInError, 'Click to try again.')
         : "Sign in to YouCoded";
 
   return (
-    // WHY the shared Menu (games-social friction, proposal 8): the signed-in popover was a
-    // hand copy of the friends card's status menu — its own outside-click listener, no Escape,
-    // 14px text. The Menu owns the popover now: outside click, Escape, arrow keys, roles.
-    // The outer box stays the anchor for the sign-in error note below (not a menu).
+    // The outer box also anchors the sign-in error.
     <div className="relative shrink-0">
       <Menu
         open={popoverOpen && signedIn}
-        // Signed out there is nothing to show: the chip starts sign-in instead (handleClick), and
-        // an arrow key on it must not leave a menu waiting to pop open once sign-in finishes.
+        // Signed out, an arrow key must not leave a menu waiting to open after sign-in.
         onOpenChange={(o) => setPopoverOpen(o && signedIn)}
         label="Your account"
         className="min-w-44"
@@ -81,25 +62,22 @@ export default function MarketplaceAuthChip() {
               type="button"
               onClick={handleClick}
               aria-label={title}
-              className="relative w-7 h-7 rounded-full overflow-hidden flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors"
+              className={`relative h-7 rounded-full flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors ${signedIn ? 'w-7' : 'gap-1.5 px-2.5 text-xs'}`}
             >
               {showAvatar ? (
                 <img
                   src={user!.avatar_url}
                   alt=""
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover rounded-full"
                   onError={() => setAvatarFailed(true)}
                 />
               ) : (
                 <GitHubMark size={14} />
               )}
-              {/* Red dot — same shape/position as the settings-gear danger badge in
-                  HeaderBar.tsx. Only shown when signed-out so first-time users have
-                  an obvious "you need to do something here" cue. */}
+              {!signedIn && <span>Sign in</span>}
               {!signedIn && !signInPending && (
                 <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-red-500 ring-1 ring-canvas" />
               )}
-              {/* Pending spinner replaces the red dot while we wait for the browser */}
               {!signedIn && signInPending && (
                 <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-500 ring-1 ring-canvas animate-pulse" />
               )}
@@ -111,17 +89,13 @@ export default function MarketplaceAuthChip() {
         <MenuItem onSelect={() => void handleSignOut()}>Sign out</MenuItem>
       </Menu>
 
-      {/* knowledge-debt #6: signed-out sign-in error — anchored under the chip so a
-          failed sign-in isn't silently swallowed. No scrim (matches the signed-in popover). */}
-      {/* WHY FieldError, not text-destructive-fg (guide: no red/coloured body
-          text for messages); it carries its own role="alert", so the outer
-          box no longer needs one. */}
+      {/* A failed sign-in is said under the chip. */}
       {signInError && !signedIn && !signInPending && (
         <div
           className="layer-surface absolute left-0 top-full mt-2 min-w-[200px] max-w-[260px] rounded-md p-2 text-xs shadow-md"
           style={{ zIndex: 62 }}
         >
-          <FieldError as="span" size="2xs">Sign-in failed: {signInError}. Click the icon to try again.</FieldError>
+          <FieldError as="span" size="2xs">{signInFailureText(signInError, 'Click Sign in to try again.')}</FieldError>
         </div>
       )}
     </div>

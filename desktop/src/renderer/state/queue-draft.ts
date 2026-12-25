@@ -1,5 +1,5 @@
 import type { QueueDraftSnapshot } from './queued-edit-actions';
-/** Synchronous local draft authority, not React's deferred render snapshot. */
+/** The local draft authority, synchronous (React's render snapshot lags). */
 export function createQueueDraft(sessionId: string) {
  let session = sessionId, revision = 0, text = '', files: string[] = [];
  return {

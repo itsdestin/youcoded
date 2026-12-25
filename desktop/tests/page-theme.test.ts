@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
-// The document a page is framed in is the first of the two things that keep
-// Phase 2's promise ("a page reaches exactly what its approval lists"), so what
-// is pinned here is that OUR shell always wins: the policy, the theme and the
-// bootstrap cannot be moved, commented out or faked by anything the page's
-// author writes, and the bootstrap only believes the host.
+// OUR shell must always win over the page's author: the policy, theme and bootstrap cannot be moved,
+// commented out or faked, and the bootstrap only believes the host.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 
 const THEME = ':root { --canvas: #fff; }';
 const KIT = 'body { margin: 0; }';
@@ -253,10 +250,8 @@ describe('what a page can call', () => {
   });
 });
 
-// ── See-through (owner, 2026-10-05: "peek through to the real theme background") ──────────────
-// A page turns see-through ONLY when the app's page pane is glass AND the person has the page's
-// switch on. These pin the three places that decide it: the pane test, the first-paint document,
-// and the live message the page's own bootstrap obeys.
+// ── See-through ── a page turns see-through ONLY when the app's page pane is glass AND the person has
+// the page's switch on: the pane test, the first-paint document and the live message.
 import { paneIsGlass, readThemeCss, watchThemeCss, PAGE_SEE_THROUGH_ATTR } from '../src/renderer/components/pages/page-theme';
 import { PAGES_SOLID_ATTR } from '../src/renderer/themes/look-overrides';
 import { PAGE_KIT_CSS } from '../src/renderer/components/pages/page-kit';
@@ -355,7 +350,7 @@ describe('the watcher', () => {
   });
 });
 
-// U1 (ux review 2, 2026-10-05): Esc that the PAGE used (closing its own pop-up) must not also drop the Pages view back to chat.
+// Esc that the PAGE used (closing its own pop-up) must not also drop the Pages view back to chat.
 describe('Escape inside a page', () => {
   afterEach(() => { vi.useRealTimers(); });
   it('is forwarded to the app when the page left it alone (old behaviour)', () => {
@@ -383,16 +378,13 @@ describe('Escape inside a page', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §2): the page asks the app to open the
-// new-conversation window with a message waiting. Only a page whose manifest
-// declares it gets the call at all (feature detection keeps older pages'
-// fallbacks working), and a broken page's empty or runaway message never
-// reaches the host.
+// The startSession call exists only if the page's manifest declares it (older pages' fallbacks keep
+// working), and an empty or runaway message never reaches the host.
 describe('opening a new conversation from a page', () => {
   const SESSION = [{ kind: 'session', id: 'start-session', approved: true }];
   it('is only there when the page declares it and the person allowed it', () => {
     expect(runBootstrap().yc.startSession).toBeUndefined();
-    // Declared but still waiting for a yes (review F7): no call at all.
+    // Declared but not yet allowed: no call at all.
     expect(runBootstrap('<p>hi</p>', [{ kind: 'session', id: 'start-session', approved: false }]).yc.startSession).toBeUndefined();
     expect(typeof runBootstrap('<p>hi</p>', SESSION).yc.startSession).toBe('function');
   });
@@ -460,8 +452,7 @@ describe('opening a new conversation from a page', () => {
   });
 });
 
-// Chats and programs (spec 2026-10-16). Like startSession, a page gets the calls only when its manifest line
-// is allowed — and only the access it was allowed (a look-up line has no way to change anything at all).
+// A page gets the calls only when its manifest line is allowed, and only the access allowed.
 describe('seeing chats from a page', () => {
   const chats = (access: 'lookup' | 'full', approved = true) => [{ kind: 'chats', id: 'chats', approved, access }];
   const api = (r: ReturnType<typeof runBootstrap>) => r.yc.chats as unknown as Record<string, (...a: unknown[]) => Promise<unknown>> | undefined;
@@ -662,5 +653,48 @@ describe("a page's automation button", () => {
     expect(await started).toEqual({ ok: false, message: 'Its last run is still going.' });
     win.youcoded.automations.event('list-changed', { n: 3 });
     expect(posted.at(-1)).toMatchObject({ op: 'event', event: 'list-changed', data: '{"n":3}' });
+  });
+});
+
+// A personal page's own Copy, Print and errors: each was dropped by the sandbox with nothing said.
+describe('what the sandbox would drop in silence', () => {
+  it('copies through the app on a press, and tells the page when it did not', async () => {
+    const { win, posted, deliver } = runBootstrap();
+    const clip = (win.navigator as { clipboard: { writeText(t: string): Promise<void> } }).clipboard;
+    const done = clip.writeText('hello');
+    expect(posted[0]).toMatchObject({ type: 'youcoded:copy', text: 'hello' });
+    deliver({ type: 'youcoded:copy:result', id: posted[0].id, result: { ok: true } });
+    await expect(done).resolves.toBeUndefined();
+    const refused = clip.writeText('again');
+    deliver({ type: 'youcoded:copy:result', id: posted[1].id, result: { ok: false } });
+    await expect(refused).rejects.toThrow('could not be copied');
+    (win.navigator as { userActivation: { isActive: boolean } }).userActivation.isActive = false;
+    await expect(clip.writeText('on a timer')).rejects.toThrow('presses something');
+    expect(posted).toHaveLength(2);
+  });
+
+  it('reports print, and only the first script error', () => {
+    const src = /<script>([\s\S]*?)<\/script>/.exec(prepareHostedDocument('<p>hi</p>', THEME, KIT))![1];
+    const listeners: Record<string, ((e: unknown) => void)[]> = {};
+    const win = { addEventListener: (t: string, fn: (e: unknown) => void) => { (listeners[t] ??= []).push(fn); }, navigator: {} } as Record<string, unknown>;
+    const posted: Record<string, unknown>[] = [];
+    new Function('window', 'document', 'parent', src)(win, { getElementById: () => null }, { postMessage: (m: Record<string, unknown>) => { posted.push(m); } });
+    (win.print as () => void)();
+    for (const fn of listeners.error) fn({ message: 'ResizeObserver loop limit exceeded' });
+    for (const fn of listeners.error) fn({ message: 'Uncaught ReferenceError: draw is not defined' });
+    for (const fn of listeners.unhandledrejection) fn({ reason: new Error('later') });
+    expect(posted.map((m) => [m.type, m.kind, m.text])).toEqual([
+      ['youcoded:blocked', 'print', ''],
+      ['youcoded:blocked', 'error', 'Uncaught ReferenceError: draw is not defined'],
+    ]);
+  });
+});
+
+describe('the copy request', () => {
+  it('carries the app’s key, and its script takes itself out of the page before the page’s own code runs', () => {
+    const doc = prepareHostedDocument('<p>x</p>', '', '');
+    expect(doc).toContain(JSON.stringify(PAGE_COPY_KEY));
+    expect(doc.indexOf('document.currentScript.remove()')).toBeGreaterThan(-1);
+    expect(doc.indexOf('document.currentScript.remove()')).toBeLessThan(doc.indexOf('<p>x</p>'));
   });
 });

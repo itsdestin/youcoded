@@ -1,5 +1,4 @@
-// Plaid on a page's behalf (main/pages/plaid.ts) — finance dashboard, 2026-10-05.
-// A fake Plaid answers each endpoint; nothing touches the network.
+// Plaid on a page's behalf (main/pages/plaid.ts), against a fake Plaid; no network.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

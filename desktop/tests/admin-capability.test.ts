@@ -1,10 +1,6 @@
-// admin-capability.test.ts — Destin, 2026-09-26: one settled AdminCapability
-// per app lifetime, decided BEFORE any session may start, drives exactly one
-// true sentence in the Bash tool description (bash-env.test.ts pins the
-// sentences themselves). This file pins the settling mechanics — readiness
-// gating, idempotency, byte-stability across "turns" — and the two
-// detection halves (sudo-flavour parsing, platform branching) with fakes,
-// plus one real-machine check of the actual sudo installed here.
+// One AdminCapability per app lifetime, settled before any session starts, drives the sentence in the Bash
+// tool description (bash-env.test.ts pins the sentences). Pins the settling and the detection (sudo
+// flavour, platform) with fakes, plus one real check of the installed sudo.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import {
@@ -190,10 +186,7 @@ describe('settleAdminCapability / adminCapabilityReady: the readiness gate itsel
     settleAdminCapability('card');
     const late = getSettledAdminCapability();
     expect(late).toBe('card');
-    // The early read is NOT retroactively corrected (it already happened),
-    // which is exactly why session creation must be gated on
-    // adminCapabilityReady() rather than reading the getter directly —
-    // this test documents that contract, not a claim the getter self-heals.
+    // The early read is not corrected later, so session creation must wait for adminCapabilityReady().
   });
 
   it('settles on the conservative answer if the startup check never finishes, so conversations never hang', async () => {

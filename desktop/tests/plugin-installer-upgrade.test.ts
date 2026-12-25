@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 let home: string; let origHome: string | undefined;
@@ -47,12 +48,9 @@ describe('plugin-installer upgrade primitives', () => {
     const mod = await import('../src/main/plugin-installer');
     fs.mkdirSync(cacheDir(), { recursive: true });
     const r = await mod.upgradePluginFromLocal('nope', 'nope', 'youcoded');
-    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/Source not found in cache: nope/);
+    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/not found in the downloaded marketplace: nope/);
   });
-  // Review finding 2: the "never leave the user with no plugin" guarantee is
-  // the entire reason upgradePluginFromLocal stages into a temp dir instead
-  // of deleting-then-copying — nothing exercised the actual crash-mid-swap
-  // restore path until this test.
+  // A crash mid-swap must restore the old tree: the reason for staging in a temp dir.
   it('restores the old tree, reports failed, and cleans up staging when the swap dies mid-rename', async () => {
     const mod = await import('../src/main/plugin-installer');
     w(path.join(cacheDir(), 'test-plugin', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
@@ -62,10 +60,8 @@ describe('plugin-installer upgrade primitives', () => {
 
     const realRename = fs.renameSync;
     let renameCalls = 0;
-    // First renameSync call (live tree -> retired) must go through for real so
-    // the retired copy actually exists to restore from; the SECOND call
-    // (staging -> live) is the one that throws, simulating e.g. a Windows
-    // handle still open on a file in the tree being replaced.
+    // The first rename (live → retired) must really happen so there is something to restore; the second
+    // (staging → live) throws, as an open Windows handle would.
     const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
       renameCalls += 1;
       if (renameCalls === 2) throw new Error('EPERM: simulated rename failure mid-swap');
@@ -119,19 +115,20 @@ describe('plugin-installer upgrade primitives', () => {
     }
   });
 
-  // Fix (Track B final review, Finding F1): sweepStaleUpgradeDirs() clears
-  // litter a killed mid-swap upgradePluginFromLocal() leaves behind. Mirrors
-  // Android's LocalSkillProvider.sweepStaleUpgradeDirs() tests.
+  // sweepStaleUpgradeDirs() clears the litter of a killed mid-swap upgrade.
   it('sweepStaleUpgradeDirs removes stale .old-/.upgrade- dirs, leaving the real plugin and a same-prefix decoy untouched', async () => {
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
+    // The id of a process that has really ended. A made-up number can be alive: Windows reads 4242 as 4240.
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
     w(path.join(pluginsDir(), 'test-plugin', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
-    w(path.join(pluginsDir(), '.old-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.1.0"}');
-    w(path.join(pluginsDir(), '.upgrade-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
+    w(path.join(pluginsDir(), `.old-test-plugin-${gone}`, 'plugin.json'), '{"name":"test-plugin","version":"0.1.0"}');
+    w(path.join(pluginsDir(), `.upgrade-test-plugin-${gone}`, 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
+    w(path.join(pluginsDir(), `.own-my-copy-${gone}`, 'plugin.json'), '{"name":"my-copy"}');
     // A real plugin legitimately named "old-fashioned-plugin" — no leading
     // dot, so name-PREFIX matching on ".old-" must not touch it.
     w(path.join(pluginsDir(), 'old-fashioned-plugin', 'plugin.json'), '{"name":"old-fashioned-plugin","version":"1.0.0"}');
 
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     const remaining = fs.readdirSync(pluginsDir()).sort();
     expect(remaining).toEqual(['old-fashioned-plugin', 'test-plugin']);
@@ -139,6 +136,6 @@ describe('plugin-installer upgrade primitives', () => {
 
   it('sweepStaleUpgradeDirs is a no-op when the plugins dir does not exist yet', async () => {
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
-    expect(() => sweepStaleUpgradeDirs()).not.toThrow();
+    await expect(sweepStaleUpgradeDirs()).resolves.toBeUndefined();
   });
 });

@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// The strip above a conversation. It is the ONLY way into the panel (review-5
-// Q-1 chose "never" for opening by itself), so how pressable it is matters more
-// here than on a control with a second route to the same place.
-import React from 'react';
+// The strip above a conversation is the ONLY way into the panel, so how pressable it is matters.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -17,9 +14,7 @@ const fits: SessionContext = {
 };
 
 describe('the whole row opens the panel', () => {
-  // Destin, 2026-09-10: "i want the whole row thing to be a clickable button
-  // that opens the popup." Before this, only the small Details control was
-  // pressable — on a touchscreen, most of the strip did nothing.
+  // The whole row is the button.
   it('pressing the sentence opens it, not just the corner', () => {
     const onOpen = vi.fn();
     render(<SessionContextBanner context={fits} onOpen={onOpen} />);
@@ -28,10 +23,7 @@ describe('the whole row opens the panel', () => {
   });
 
   it('is ONE control, not a control inside a control', () => {
-    // A <button> may not contain another interactive element: browsers disagree
-    // about what a nested one does, and a screen reader announces two things
-    // where there is one. So "Details" wears the look and gives up the
-    // mechanism — if anyone makes it a real <Button> again, this fails.
+    // A <button> may not contain another interactive element, so "Details" only looks like one.
     render(<SessionContextBanner context={fits} onOpen={vi.fn()} />);
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
@@ -44,6 +36,20 @@ describe('the whole row opens the panel', () => {
     expect(row).toHaveFocus();
     fireEvent.click(row);   // what Enter/Space dispatch on a real <button>
     expect(onOpen).toHaveBeenCalled();
+  });
+
+  it('does not claim anything was left out for a small model with no skills to leave out', () => {
+    render(<SessionContextBanner context={{ ...fits, skillsOffered: false, skills: [] }} onOpen={vi.fn()} />);
+    expect(screen.queryByText(/were left out/)).toBeNull();
+  });
+
+  it('calls a window small only when its size is known', () => {
+    const cut: SessionContext = { ...fits, skillsOffered: false, contextWindowTokens: 8000 };
+    const { rerender } = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
+    expect(screen.getByText(/context window is small/)).toBeInTheDocument();
+    rerender(<SessionContextBanner context={{ ...cut, contextWindowTokens: null }} onOpen={vi.fn()} />);
+    expect(screen.queryByText(/small/)).toBeNull();
+    expect(screen.getByText(/doesn’t know this model’s context window, so some rules and skills were left out/)).toBeInTheDocument();
   });
 
   it('goes amber and says so when something was left out', () => {

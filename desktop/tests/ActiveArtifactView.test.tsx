@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
-// ActiveArtifactView — the file pane's viewer and editor: what may be edited and
-// saved, how a read's phases (loading / ready / missing / error) render through
-// useArtifactContent, and the conflict check that guards every save. Each section
-// keeps its own window.claude bridge fake and hooks, so they stay inside it.
+// The file pane's viewer and editor: what may be edited and saved, the read phases, and the conflict check.
+// Each section keeps its own window.claude fake and hooks.
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 import { render, act, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { ActiveArtifactView, type ActiveArtifactHandle } from '../src/renderer/components/artifact-views/ActiveArtifactView';
+import { withLineEndings } from '../src/renderer/components/artifact-views/line-endings';
 import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
+import { takeDraft } from '../src/renderer/components/artifact-views/draft-store';
 import { flushRecoveryDrafts, readRecoveryDraft, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 
 // WHY: CodeMirror schedules range measurements, but jsdom supplies no range
@@ -44,14 +44,11 @@ vi.mock('../src/renderer/state/ArtifactContext', async (original) => ({
   useArtifactSelectorOptional: () => commentLayout.expanded,
 }));
 
-// Pins the D4-unlock safety behavior of ActiveArtifactView (plan step 4):
-// 1. THE §2.2 EMPTY-FILE GUARANTEE — while content is null (fetch transient /
-//    orphan / binary) a save must be hard-blocked: both hosts setContent(null)
-//    before the get resolves, and a save in that window would truncate the
-//    file to an empty draft. This is the highest-risk regression in the
-//    workstream; if this test starts failing, do not ship.
-// 2. The renderer's D5 mirror hides editability for denied paths.
-// 3. dirty only when edit mode holds real divergence from resolved content.
+// Safety rules for editing:
+// 1. While content is null (read pending, orphan, binary) a save is hard-blocked, or it truncates the
+//    file to an empty draft. If this fails, do not ship.
+// 2. Denied paths are not editable.
+// 3. Dirty only when edit mode really diverges from resolved content.
 // 4. The concurrency token from startEdit's refresh rides into the save.
 describe('edit and save guards', () => {
   const save = vi.fn();
@@ -118,9 +115,31 @@ describe('edit and save guards', () => {
       expect(big.ref.current!.isEditable).toBe(false);
     });
 
-    // Found in Workbench review 2026-08-25: a file served as a PREFIX still
-    // offered Edit, directly under a banner saying "Read-only". Saving would have
-    // written the 2 MB prefix over the whole 8.4 MB file.
+    // Earlier versions is for text the assistant can rewrite; on a picture it would only ever be empty.
+    it('offers Earlier versions for a text file, not for a picture or an unreadable binary', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      const offered = (overrides: object) => {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange, ...overrides }).utils.unmount();
+        return onEditStateChange.mock.calls.at(-1)![0].versions;
+      };
+      expect(offered({})).toBe(true);
+      expect(offered({ artifact: { id: 'a3', kind: 'internal', path: 'photo.png' } as any, content: null })).toBe(false);
+      expect(offered({ artifact: { id: 'a4', kind: 'internal', path: 'blob.dat' } as any, content: null, contentInfo: { binary: true } })).toBe(false);
+    });
+
+    // A paired screen may save and rename, but the list of earlier versions is still refused to it.
+    it('offers no Earlier versions on a paired screen, which may otherwise change files', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      setConnectionMode('remote');
+      try {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange }).utils.unmount();
+        expect(onEditStateChange.mock.calls.at(-1)![0].versions).toBe(false);
+      } finally { setConnectionMode('local'); }
+    });
+
+    // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
     it('a file served as a prefix offers no Edit and refuses to save', async () => {
       const { ref } = mountView({
         artifact: { id: 'a9', kind: 'internal', path: 'logs/server.log' } as any,
@@ -176,6 +195,39 @@ describe('edit and save guards', () => {
       expect(save.mock.calls[0][6]).toMatchObject({ baseMtimeMs: 7 });
     });
 
+    it('says a recovered draft is older than the file, and does not save over it unasked', async () => {
+      const first = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any });
+      await act(async () => { first.ref.current!.startEdit(); });
+      fireEvent.change(first.utils.container.querySelector('textarea')!, { target: { value: 'my old draft' } });
+      first.utils.unmount();
+      const second = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any, content: 'changed since' });
+      await waitFor(() => expect(second.ref.current!.editing).toBe(true));
+      expect(second.utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
+      await act(async () => { expect(await second.ref.current!.saveEdit()).toBe(false); });
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('a stale draft parked after the file was only touched still cannot be saved unasked', async () => {
+      const artifact = { id: 'stale-touched', kind: 'internal', path: 'notes.md' } as any;
+      const first = mountView({ artifact });
+      await act(async () => { first.ref.current!.startEdit(); });
+      fireEvent.change(first.utils.container.querySelector('textarea')!, { target: { value: 'my old draft' } });
+      first.utils.unmount();
+      get.mockResolvedValue({ ok: true, content: 'changed since', orphan: false, mtimeMs: 77 });
+      const second = mountView({ artifact, content: 'changed since' });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: artifact.id, kind: 'change' }); });
+      second.utils.unmount();
+      expect(takeDraft('/proj|stale-touched')?.mtimeMs).toBeNull(); // the quit prompt's Save then asks first
+    });
+
+    it('keeps no draft of a link that ends at a password or key file', async () => {
+      const { ref, utils } = mountView({ artifact: { id: 'linked-key', kind: 'internal', path: 'notes.md' } as any, contentInfo: { secret: true } });
+      await act(async () => { ref.current!.startEdit(); });
+      fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'SECRET=1' } });
+      flushRecoveryDrafts();
+      expect(readRecoveryDraft('file:/proj|linked-key')).toBeNull();
+    });
+
     it('round-trips the mtime token captured at startEdit into the save', async () => {
       const { ref } = mountView();
       await act(async () => { ref.current!.startEdit(); });
@@ -187,10 +239,7 @@ describe('edit and save guards', () => {
     });
 
     it('stashes a dirty draft on unmount and restores it on remount (unguarded-discard safety net)', async () => {
-      // Any layout change that unmounts the drawer (games panel, terminal
-      // toggle, Project View, pill click) must degrade to draft-survives — the
-      // review found three such paths in one pass, so the net, not the
-      // enumeration, is what gets pinned.
+      // Any layout change that unmounts the drawer must keep the draft: pin the safety net, not each path.
       const first = mountView();
       await act(async () => { first.ref.current!.startEdit(); });
       await waitFor(() => expect(get).toHaveBeenCalled());
@@ -237,9 +286,18 @@ describe('edit and save guards', () => {
       expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
     });
 
-    // Typing in the editor used to unsubscribe and resubscribe the on-disk watcher
-    // on every keystroke. It now subscribes once per file — and an external change
-    // that lands after typing still compares against the LATEST draft.
+    it('a failed re-read after a save conflict shows the could-not-be-re-read message instead of rejecting', async () => {
+      save.mockResolvedValue({ ok: false, error: 'conflict' });
+      const { ref, utils } = mountView();
+      await act(async () => { ref.current!.startEdit(); });
+      get.mockReset().mockRejectedValue(new Error('bridge dropped'));
+      let ok: boolean | undefined;
+      await act(async () => { ok = await ref.current!.saveEdit(); });
+      expect(ok).toBe(false);
+      expect(utils.getByText(/could not be re-read/i)).toBeTruthy();
+    });
+
+    // One watcher subscription per file, not per keystroke; a later external change compares with the latest draft.
     it('keeps one change-watcher subscription while typing, and still flags an external change against the latest draft', async () => {
       let subscribes = 0;
       const onChanged = (window as any).claude.artifacts.onChanged;
@@ -269,11 +327,66 @@ describe('edit and save guards', () => {
       await waitFor(() => expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy());
     });
 
-    // WHY: the conflict banner's "View diff" wraps UnifiedDiff in its own scroll
-    // box (overflow-auto max-h-[40%]) — it must pass `fill` so that box stays the
-    // ONLY scroller. A 20-line draft vs a one-line disk version produces >15 diff
-    // rows, enough for UnifiedDiff's own 15-line cap + "Show … more lines" button
-    // to appear if `fill` regressed away.
+    // The conflict banner's diff box is the only scroller, so UnifiedDiff gets `fill` (no "Show more" button).
+    // Reading or delivering the file also sends a change event: unsaved typing alone is not a conflict.
+    it('raises no conflict when the file on disk is still the one being edited, and takes its new token', async () => {
+      const { ref, utils } = mountView({ content: 'hello' });
+      await act(async () => { ref.current!.startEdit(); });
+      await act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello, typing' } }); });
+      get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      expect(utils.queryByText(/changed on disk while you were editing/i)).toBeNull();
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][6]).toEqual({ baseMtimeMs: 77 });
+      utils.unmount();
+    });
+
+    // Editors hand text back with LF only: a Windows-style file must not be rewritten line by line.
+    // The watcher hears our own write. Its re-read can land after the save answered but before the screen
+    // redrew; it must not put the old text back (the size moved on while the words stayed old).
+    it('a change notice for our own save cannot put the old text back', async () => {
+      const onContentChange = vi.fn();
+      const onDiskRead = vi.fn();
+      let answerSave!: (v: unknown) => void;
+      let answerRead: ((v: unknown) => void) | null = null;
+      save.mockImplementation(() => new Promise((r) => { answerSave = r; }));
+      const { ref, utils } = mountView({ onContentChange, onDiskRead });
+      await act(async () => { ref.current!.startEdit(); });
+      act(() => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello and more' } }); });
+      let saving!: Promise<boolean>;
+      await act(async () => { saving = ref.current!.saveEdit(); });
+      get.mockImplementation(() => new Promise((r) => { answerRead = r; }));
+      await act(async () => { changedCb({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      await act(async () => {
+        answerSave({ ok: true, mtimeMs: 100 });
+        await saving;
+        answerRead!({ ok: true, content: 'hello and more', orphan: false, mtimeMs: 100 });
+        await Promise.resolve();
+      });
+      expect(onDiskRead.mock.calls.at(-1)![0].content).toBe('hello and more');
+    });
+
+    it('keeps a Windows file’s line endings, and undoing the typing is not an unsaved change', async () => {
+      get.mockResolvedValue({ ok: true, content: 'a\r\nb\r\n', orphan: false, mtimeMs: 42 });
+      const { ref, utils } = mountView({ content: 'a\r\nb\r\n' });
+      await act(async () => { ref.current!.startEdit(); });
+      const type = (value: string) => act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value } }); });
+      await type('a\nB\n');
+      await type('a\nb\n');
+      expect(ref.current!.dirty).toBe(false);
+      await type('a\nB\nc\n');
+      expect(ref.current!.dirty).toBe(true);
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][4]).toBe('a\r\nB\r\nc\r\n');
+      utils.unmount();
+    });
+
+    it('writes a file with mixed endings back untouched when nothing changed, and LF files stay LF', () => {
+      expect(withLineEndings('a\nb\nc\n', 'a\r\nb\nc\r\n')).toBe('a\r\nb\nc\r\n');
+      expect(withLineEndings('x\ny\n', 'a\nb\n')).toBe('x\ny\n');
+      expect(withLineEndings('x\ny\n', 'a\r\nb\nc\n')).toBe('x\ny\n');
+    });
+
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
       save.mockResolvedValue({ ok: false, error: 'conflict' });
       get.mockResolvedValue({ ok: true, content: 'disk version', orphan: false, mtimeMs: 99 });
@@ -281,15 +394,13 @@ describe('edit and save guards', () => {
       const { ref, utils } = mountView({ content: longContent });
       await act(async () => { ref.current!.startEdit(); });
       await act(async () => { await ref.current!.saveEdit(); });
-      await act(async () => { fireEvent.click(utils.getByText('View diff')); });
+      await act(async () => { fireEvent.click(utils.getByText('View changes')); });
       expect(utils.queryByText(/more lines/i)).toBeNull();
     });
   });
 
-  // Content and the FACTS about content must travel together. Every editability
-  // guard reads contentInfo; the watcher can swap the pane's text underneath it.
-  // If the size does not ride along, a file that grew past the cap while open
-  // keeps its Edit button and saving writes the prefix over the whole file.
+  // Content and its facts must travel together: edit guards read contentInfo, and a file that grew past the
+  // cap with a stale size keeps Edit, and saving writes the prefix over the whole file.
   describe('content updates always carry their metadata', () => {
     it('hands the whole read to onDiskRead when the file grows past the cap while open', async () => {
       const onDiskRead = vi.fn();
@@ -310,9 +421,7 @@ describe('edit and save guards', () => {
       view.utils.unmount();
     });
 
-    // The watcher's `disk !== content` guard used to wrap the metadata update
-    // too, so an append past the cap left the visible prefix byte-identical and
-    // the size stale — the exact shape that fails OPEN.
+    // Metadata updates even when the visible prefix is unchanged, or an append past the cap leaves size stale.
     it('updates metadata even when the visible text is unchanged', async () => {
       const onDiskRead = vi.fn();
       const view = mountView({ content: 'same', contentInfo: { sizeBytes: 100 }, onDiskRead });
@@ -326,7 +435,7 @@ describe('edit and save guards', () => {
       view.utils.unmount();
     });
 
-    // Card #134 round 4: "Load the whole file" that fails says so in the toast; one that works says nothing.
+    // A failed "Load the whole file" toasts; a good one says nothing.
     it('Load the whole file: a refused or rejected read toasts "Couldn\'t load the whole file."; a good one does not', async () => {
       const got: string[] = [];
       const on = (e: Event) => got.push((e as CustomEvent).detail.message);
@@ -347,6 +456,17 @@ describe('edit and save guards', () => {
       await waitFor(() => expect(onDiskRead).toHaveBeenCalledWith(expect.objectContaining({ content: 'WHOLE' })));
       expect(got).toEqual([]);
       window.removeEventListener('youcoded:notice', on);
+      view.utils.unmount();
+    });
+
+    it('a change on disk after "Load the whole file" re-reads all of it, not the first part', async () => {
+      const onDiskRead = vi.fn();
+      const view = mountView({ content: 'PREFIX', contentInfo: { sizeBytes: 9_000_000, truncated: true }, onDiskRead });
+      get.mockResolvedValue({ ok: true, content: 'WHOLE', binary: false, truncated: false, sizeBytes: 9_000_000, mtimeMs: 3 });
+      await act(async () => { fireEvent.click(view.utils.getByRole('button', { name: /Load the whole file/i })); });
+      get.mockClear();
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'modify' }); });
+      expect(get).toHaveBeenCalledWith('/proj', 'a1', { full: true });
       view.utils.unmount();
     });
 
@@ -381,18 +501,11 @@ describe('edit and save guards', () => {
   });
 });
 
-// Pins the artifact-pane read lifecycle (the "no longer on disk" flash fix).
-// content === null used to be ONE signal meaning both "read in flight" and
-// "file is gone", so EVERY artifact open flashed the alarming missing-file
-// message until the read resolved. useArtifactContent + ArtifactContentState
-// now keep loading / ready / missing / error apart. Pinned here:
-//   1. While the read is pending: NO missing-file message — a quiet
-//      loading placeholder instead.
-//   2. A read that resolves orphan:true (the handler's genuine not-found
-//      signal) shows "This file is no longer on disk."
-//   3. A read that resolves with content shows the content.
-//   4. A read ERROR is surfaced as the real error with Retry — never mapped
-//      to "no longer on disk" (a permissions failure is not a deleted file).
+// Read lifecycle (content === null alone cannot tell in-flight from gone):
+//   1. Pending: a quiet loading placeholder, no missing-file message.
+//   2. orphan:true shows "This file is no longer on disk."
+//   3. Content shows.
+//   4. A read error shows as itself with Retry, never as "no longer on disk".
 describe('read lifecycle through useArtifactContent', () => {
   const get = vi.fn();
   const save = vi.fn();
@@ -456,6 +569,38 @@ describe('read lifecycle through useArtifactContent', () => {
     await act(async () => { fn(); });
   }
 
+  describe('a file removed outside the app', () => {
+    const remove = (id: string) => changedCb!({ projectRoot: '/proj', artifactId: id, kind: 'remove', by: 'external' });
+    const open = async (id: string) => {
+      const ref = React.createRef<ActiveArtifactHandle>();
+      const view = render(<Host artifact={{ ...mdArtifact, id }} viewerRef={ref} />);
+      await settle(() => pending[0].resolve({ ok: true, content: 'old words', sizeBytes: 9, mtimeMs: 1 }));
+      return { view, ref };
+    };
+    const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 450)));
+
+    it('says it is no longer on disk', async () => {
+      const { view } = await open('gone');
+      await settle(() => remove('gone'));
+      await wait();
+      await settle(() => pending[1].resolve({ ok: true, orphan: true }));
+      await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.getByText(MISSING_MSG)).toBeTruthy();
+      expect(view.queryByText('old words')).toBeNull();
+    });
+
+    it('keeps unsaved typing on screen', async () => {
+      const { view, ref } = await open('typing');
+      await settle(() => ref.current!.startEdit());
+      await settle(() => pending[1].resolve({ ok: true, content: 'old words', mtimeMs: 1 }));
+      fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my draft' } });
+      await settle(() => remove('typing'));
+      await wait();
+      if (pending[2]) await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.container.querySelector('textarea')!.value).toBe('my draft');
+    });
+  });
+
   describe('artifact pane read lifecycle', () => {
     it.each([['before event', false], ['while pending', false], ['while pending', true]] as const)('keeps typed edits and the original token when a watcher resolves after typing %s with truncated=%s', async (timing, truncated) => {
       const ref = React.createRef<ActiveArtifactHandle>();
@@ -472,7 +617,7 @@ describe('read lifecycle through useArtifactContent', () => {
       const sizeBytes = truncated ? 9_000_000 : 13;
       await settle(() => pending[2].resolve({ ok: true, content: 'external edit', sizeBytes, truncated, mtimeMs: 99 }));
       expect(view.container.querySelector('textarea')!.value).toBe('my unsaved typing');
-      expect(view.getByRole('button', { name: 'Use disk version' })).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Use the saved file' })).toBeTruthy();
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'original', contentInfo: { sizeBytes, truncated } });
       await act(async () => { expect(await ref.current!.saveEdit()).toBe(false); });
       expect(save).not.toHaveBeenCalled();
@@ -497,7 +642,7 @@ describe('read lifecycle through useArtifactContent', () => {
           fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
           await settle(() => changedCb!({ projectRoot: '/proj', artifactId: a.id, kind: 'change' }));
           await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external edit', mtimeMs: 99 }));
-          fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+          fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
         } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
         return pending.at(-1)!;
       };
@@ -681,7 +826,7 @@ describe('read lifecycle through useArtifactContent', () => {
         fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
         await settle(() => changedCb!({ projectRoot: '/proj', artifactId: artifact.id, kind: 'change' }));
         await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external', mtimeMs: 99 }));
-        fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+        fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
       } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
       await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'explicit disk', truncated: false, sizeBytes: 13 }));
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'explicit disk', contentInfo: { truncated: false, sizeBytes: 13 } });
@@ -773,8 +918,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('hands an image recorded through ../ to the viewer at the location the host judged', async () => {
-      // The record still holds `../notes/shot.png`; reading that by path would
-      // resolve against the app's own folder (F3, review 2026-09-23).
+      // A record like `../notes/shot.png` must not be read by that path: it resolves against the app's own folder.
       const readBinary = vi.fn(() => new Promise(() => {}));
       (window as any).claude.artifacts.readBinary = readBinary;
       const shot = { id: 'img', kind: 'external', path: 'shot.png', absolutePath: '../notes/shot.png' } as any;
@@ -785,11 +929,11 @@ describe('read lifecycle through useArtifactContent', () => {
       }
       render(<ImgHost />);
       await settle(() => pending[0].resolve({ ok: true, content: null, orphan: false, binary: true, sizeBytes: 3, resolvedPath: '/home/u/notes/shot.png' }));
-      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png'));
+      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png', { raw: true }));
     });
 
     it('offers a phone Download of a too-large ../ file at the location the host judged', async () => {
-      // Re-review C5: the Download used the record's relative location.
+      // Download must not use the record's relative location.
       setConnectionMode('remote');
       try {
         const download = vi.fn().mockResolvedValue({ ok: true });
@@ -899,10 +1043,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('routes a text-extension file that sniffed BINARY to BinaryFallback, not a blank text viewer', async () => {
-      // PR #303 follow-up bug: a .md (or .ts, …) containing NUL bytes resolves
-      // with content:null + binary:true. The pane routed by EXTENSION to
-      // MarkdownView/CodeEditorView, which rendered an empty pane from the null
-      // content — a quiet blank instead of an honest "can't preview".
+      // A .md or .ts with NUL bytes reads as content:null + binary:true; routing by extension would leave a
+      // blank pane instead of "can't preview".
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({
         ok: true, content: null, orphan: false, binary: true, sizeBytes: 128,
@@ -914,10 +1056,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('routes a sniffed-binary .html to BinaryFallback, not a perpetual "Loading…"', async () => {
-      // Review gap on the same bug class: HtmlView also renders from the text
-      // content prop (srcDoc) and with content:null shows "Loading…" FOREVER —
-      // an unresolvable claim, worse than blank. Fallback + "Open in default
-      // app" (→ browser) is the honest treatment.
+      // HtmlView renders from the text content too and would show "Loading…" forever; show the fallback.
       const utils = render(<Host artifact={{ id: 'a4', kind: 'internal', path: 'page.html' } as any} />);
       await settle(() => pending[0].resolve({
         ok: true, content: null, orphan: false, binary: true, sizeBytes: 128,
@@ -927,10 +1066,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('a real binary-viewer extension (.png) routes to its viewer with no text read at all', async () => {
-      // Control for the test above: files whose registered viewer already handles
-      // bytes (Image/Pdf/…) must NOT land in the fallback. Since 2026-08-25 they
-      // also never request text — the hook settles synchronously into
-      // binary:true/ready, so there is no pending read to resolve here.
+      // Control: files whose viewer handles bytes must not land in the fallback; they never request text.
       const utils = render(<Host artifact={{ id: 'a3', kind: 'internal', path: 'shot.png' } as any} />);
       await settle(() => {});
       expect(pending).toHaveLength(0);
@@ -941,10 +1077,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('recovers from missing when the file reappears on disk (watcher refetch → onContentChange)', async () => {
-      // PR #303 review regression: ActiveArtifactView's onChanged effect hands
-      // refetched bytes back via onContentChange WITHOUT re-running the hook's
-      // read — the phase must reconcile to ready, not stay stuck on "missing"
-      // until reselect. Pre-tri-state this auto-recovered.
+      // onChanged hands bytes back through onContentChange without re-running the hook's read: the phase must
+      // still reconcile to ready, not stay "missing".
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({ ok: true, content: null, orphan: true }));
       expect(utils.getByText(MISSING_MSG)).toBeTruthy();
@@ -961,10 +1095,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
   });
 
-  // ── Byte-only routing: images/PDFs/Office docs never take the text path ──
-  // THE REPORTED BUG (2026-08-25): a 2.3 MB PNG was refused by the TEXT editor's
-  // 2 MB cap, even though images are governed by the 50 MB byte ceiling and never
-  // use the text at all.
+  // Images, PDFs and Office docs never take the text path, whose 2 MB cap is not theirs (50 MB bytes).
   describe('byte-only files never take the text path', () => {
     it('does not call artifacts.get for a png', async () => {
       const { result } = renderHook(() => useArtifactContent('/proj', 'a1', 'shot.png'));
@@ -1021,11 +1152,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
   });
 
-  // ── Partial-view metadata must survive the trip from response to banner ──
-  // Caught in Workbench review 2026-08-25: useArtifactContent copied the get()
-  // response into contentInfo field by field and silently dropped `truncated`,
-  // so the banner never rendered for ANY over-cap file. Nothing failed; the
-  // notice was simply absent.
+  // useArtifactContent must carry truncated and sizeBytes into contentInfo, or the partial-view banner
+  // silently never renders.
   describe('over-cap text reaches the partial-view banner', () => {
     it('carries truncated and sizeBytes from the response into contentInfo', async () => {
       const { result } = renderHook(() => useArtifactContent('/proj', 'a9', 'server.log'));
@@ -1061,23 +1189,9 @@ describe('read lifecycle through useArtifactContent', () => {
   });
 });
 
-/**
- * A save never writes blind over a file that may have changed.
- *
- * The "this file changed on disk" check
- * rides on a modification-time token, and the ONLY place a first edit gets that token is
- * the artifacts:get that startEdit fires. If that read failed (or had not landed yet),
- * the editor opened anyway with no token, the save sent no `baseMtimeMs`, and main's
- * write-authorization skips the conflict check when none arrives — so another writer's
- * newer version was silently overwritten while the user saw a normal, successful save.
- *
- * Now a save with no token reads the file first: unchanged since the editor loaded it →
- * save WITH that read's token; changed → the existing conflict banner; unreadable →
- * refuse, and say the check could not be made.
- *
- * Same harness as the "edit and save guards" section above, which pins the token when
- * startEdit's read DOES work.
- */
+// A save never writes blind over a changed file. The conflict check needs the mtime token from startEdit's
+// read; main skips the check when none arrives. So a save with no token reads first: unchanged → save with
+// that token; changed → conflict banner; unreadable → refuse.
 describe('first save without a conflict token', () => {
   const save = vi.fn();
   const get = vi.fn();
@@ -1143,7 +1257,7 @@ describe('first save without a conflict token', () => {
       expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
     });
 
-    // Card #134 round 4: a save that REJECTS used to do nothing (editor open, no banner).
+    // A save that rejects shows the banner.
     it('a save that rejects shows the Save failed banner with the real reason, keeps the editor open and the draft', async () => {
       get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
       save.mockRejectedValue(new Error('EACCES: permission denied'));
@@ -1171,17 +1285,8 @@ describe('first save without a conflict token', () => {
   });
 });
 
-/**
- * CHANGE (Destin, testing the dev instance): a fresh code-file comment used
- * to force a switch into the whole Comments panel (the old bug fix this
- * block used to pin — selecting text, right-clicking "Add comment", typing
- * a note only worked once ActiveArtifactView auto-flipped commentsMode).
- * Code now matches markdown/text files exactly: the draft gets the SAME
- * small floating box (CodeCommentPopover, anchored through CM6's own
- * `coordsAtPos`) right over the selection, in Reading mode, with no mode
- * switch at all — see CodeCommentPopover.tsx and ActiveArtifactView.tsx's
- * own WHY at the old effect's former call site.
- */
+// A new code-file comment opens the small floating box over the selection (CodeCommentPopover, placed by
+// CM6 coordsAtPos), with no switch to the Comments panel, like markdown files.
 describe('shrinking the comments panel', () => {
   afterEach(() => {
     commentLayout.narrow = false;
@@ -1225,10 +1330,7 @@ describe('code files show the small popover for a fresh draft, not the panel', (
   const PATH = 'total.py';
 
   beforeAll(() => {
-    // jsdom never lays out real geometry — CodeCommentPopover's own
-    // `visibleEditorFor` needs `getClientRects().length > 0` (same
-    // precedent as use-code-comment-anchors.test.tsx), and CM6's
-    // `coordsAtPos` needs real layout to answer at all.
+    // jsdom has no layout: CodeCommentPopover's visibleEditorFor needs client rects, and coordsAtPos a result.
     Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
     vi.spyOn(EditorView.prototype, 'coordsAtPos').mockReturnValue({ left: 10, right: 10, top: 20, bottom: 30 } as any);
   });
@@ -1269,5 +1371,39 @@ describe('code files show the small popover for a fresh draft, not the panel', (
     // anymore, and the panel's own chrome (Show Resolved) is absent.
     expect(onCommentsStateChange).not.toHaveBeenCalledWith(expect.objectContaining({ active: true }));
     expect(container.querySelector('[data-comments-list]')).toBeNull();
+  });
+});
+
+describe('sending the comments from a full-width viewer', () => {
+  afterEach(() => { commentLayout.narrow = false; commentLayout.expanded = undefined; commentLayout.dispatch = undefined; });
+  const open = async (narrow: boolean, expanded: boolean) => {
+    (window as any).claude = { artifacts: { onChanged: () => () => {} } };
+    Object.assign(commentLayout, { narrow, expanded, dispatch: vi.fn() });
+    const ref = React.createRef<ActiveArtifactHandle>();
+    const props = {
+      artifact: { id: 'md-send', kind: 'internal', path: 'notes.md' } as any,
+      content: 'A document to discuss.', projectRoot: '/proj', projectId: 'p1',
+      projectName: 'Proj', sessionId: 's1', onContentChange: vi.fn(),
+    };
+    const view = render(<ActiveArtifactView ref={ref} {...props} />);
+    await waitFor(() => expect(ref.current).toBeTruthy());
+    act(() => { ref.current!.toggleComments(); });
+    return { ref, again: () => view.rerender(<ActiveArtifactView ref={ref} {...props} />) };
+  };
+
+  it('shrinks a viewer the person had expanded, so the chat is in view', async () => {
+    const { ref } = await open(false, true);
+    act(() => { ref.current!.showChat(); });
+    expect(commentLayout.dispatch!.mock.calls).toEqual([[{ type: 'DRAWER_EXPAND_TOGGLED' }]]);
+  });
+
+  it('shrinks once when Comments did the expanding', async () => {
+    const { ref, again } = await open(true, false);
+    commentLayout.expanded = true;
+    again();
+    act(() => { ref.current!.showChat(); });
+    commentLayout.expanded = false;
+    again();
+    expect(commentLayout.dispatch).toHaveBeenCalledTimes(2);
   });
 });

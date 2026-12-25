@@ -1,14 +1,6 @@
-// desktop/tests/chess-engine.test.ts
-//
-// Chess's rules module (spec §5.3). The RULES are chess.js's job — these tests
-// do not re-derive them, they pin the CONTRACT this app depends on:
-//
-//   1. `applyMove` returns null for an illegal move instead of throwing or
-//      half-applying it. Both clients call it on every move that arrives over
-//      the socket, so "returns null" IS the anti-cheat (`chess-room.ts` is a
-//      relay and validates nothing).
-//   2. The four rules people notice when they are wrong — castling, en passant,
-//      promotion, and the endings — actually come through the wrapper.
+// The contract this app needs from the rules module (chess.js owns the rules): `applyMove` returns null
+// for an illegal move (the only anti-cheat, since `chess-room.ts` validates nothing), and castling,
+// en passant, promotion and the endings come through the wrapper.
 import { describe, it, expect } from 'vitest';
 import {
   applyMove,

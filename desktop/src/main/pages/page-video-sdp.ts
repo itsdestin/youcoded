@@ -1,12 +1,7 @@
-// What the app lets through from a camera's WebRTC answer (spec 2026-10-04,
-// Part 2, R2-7 / R3-5).
-//
-// WHY: the answer comes from the approved device, but it names network
-// addresses the app's own peer connection will then dial. A device (or whatever
-// sits between it and the app) must not be able to make the app dial this
-// computer, a cloud-metadata address or a link-local address, nor an address
-// that is only a name (a name is looked up later, where no home-address check
-// runs). Anything that breaks the rule is dropped; the rest passes untouched.
+// What the app lets through from a camera's WebRTC answer. The answer comes from the approved device but
+// names network addresses the app's own peer connection will dial, so it must not make the app dial this
+// computer, a cloud-metadata or link-local address, or an address that is only a name (looked up later,
+// where no home-address check runs). Anything breaking the rule is dropped; the rest passes untouched.
 import { isIP } from 'node:net';
 import { isNeverDialIp } from '../harness/tools/net-guard';
 

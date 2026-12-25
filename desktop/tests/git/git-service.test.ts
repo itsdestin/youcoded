@@ -31,11 +31,7 @@ function sh(cwd: string, args: string[]): string {
 describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   let root: string;
   beforeEach(async () => {
-    // WHY realpath: on macOS os.tmpdir() is a /var -> /private/var symlink
-    // alias; git's own toplevel answer is always canonical. Tests below
-    // compare absolute paths (e.g. shell.trashItem args) against `root` —
-    // without this, those assertions would fail on macOS CI even with the
-    // production fix applied, since `root` itself would be the alias form.
+    // WHY realpath: on macOS os.tmpdir() is a symlink alias and git answers with the canonical path.
     root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-svc-')));
     invalidateRepoRootCache();
     sh(root, ['init', '-b', 'main']);
@@ -134,10 +130,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   });
 
   it('fileReview: untracked symlink outside the repo renders as binary stub, never follows the link', async () => {
-    // A malicious/careless untracked symlink pointing outside the repo root
-    // (e.g. at /etc/passwd) must never have its TARGET content read into
-    // hunks — that would leak arbitrary filesystem content through the git
-    // review surface. lstat (not stat) is what prevents the follow.
+    // lstat, not stat: an untracked symlink pointing outside the repo must never have its target read.
     const outside = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-symlink-target-')));
     try {
       const secretPath = path.join(outside, 'secret.txt');
@@ -191,6 +184,25 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r.log[0].subject).toBe('test: from the drawer');
   });
 
+  it('commit with a file path commits in the nested repo that file lives in, not the outer one', async () => {
+    // WHY: a project can contain an independent nested repo (e.g. a worktree folder). Staging goes
+    // to the file's own repo, so the commit must too.
+    const nested = path.join(root, 'inner');
+    await fs.promises.mkdir(nested);
+    sh(nested, ['init', '-b', 'main']);
+    sh(nested, ['config', 'core.autocrlf', 'false']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'x\n');
+    sh(nested, ['add', '.']);
+    sh(nested, ['commit', '-m', 'nested initial']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'y\n');
+    invalidateRepoRootCache();
+    expect((await gitStage(root, 'inner/n.txt')).ok).toBe(true);
+    const c = await gitCommit(root, 'nested change', 'inner/n.txt');
+    expect(c).toEqual({ ok: true });
+    expect(sh(nested, ['log', '-1', '--format=%s']).trim()).toBe('nested change');
+    expect(sh(root, ['log', '-1', '--format=%s']).trim()).toBe('initial');
+  });
+
   it('commit with empty index fails with real git stderr', async () => {
     const c = await gitCommit(root, 'nothing to commit');
     expect(c.ok).toBe(false);
@@ -204,6 +216,19 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     const d = await gitCommitFileDiff(root, sha, 'a.txt');
     expect(d.ok).toBe(true);
     expect(d.hunks[0].lines).toContain('+three');
+  });
+
+  it('commitFileDiff asked for one file refuses a folder, whose diff would show every file in it', async () => {
+    await fs.promises.mkdir(path.join(root, 'd', '.ssh'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'd', '.ssh', 'id_rsa'), 'SECRET\n');
+    await fs.promises.writeFile(path.join(root, 'd', 'ok.txt'), 'fine\n');
+    sh(root, ['add', '.']); sh(root, ['commit', '-m', 'folder']);
+    const sha = sh(root, ['rev-parse', 'HEAD']).trim();
+    for (const dir of ['d', 'd/', '.']) {
+      const refused = await gitCommitFileDiff(root, sha, dir, undefined, { exactFile: true });
+      expect(refused, dir).toMatchObject({ ok: false, hunks: [] });
+    }
+    expect((await gitCommitFileDiff(root, sha, 'd/ok.txt', undefined, { exactFile: true })).hunks[0].lines).toContain('+fine');
   });
 
   it('commitFileDiff rejects a malformed sha before touching git', async () => {
@@ -233,6 +258,14 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     // Index no longer holds it (the mocked trash leaves the file on disk, so
     // git now sees it as plain untracked — proving rm --cached ran).
     expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? staged-new.txt');
+  });
+
+  it('discard of a staged rename restores the old file and trashes the new one', async () => {
+    sh(root, ['mv', 'a.txt', 'moved.txt']);
+    expect((await gitDiscard(root, 'moved.txt')).ok).toBe(true);
+    expect(shell.trashItem).toHaveBeenCalledWith(path.join(root, 'moved.txt'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+    expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? moved.txt');
   });
 
   it('fileStatus sees an untracked file inside an untracked directory', async () => {
@@ -287,10 +320,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   });
 
   it('handles non-ASCII filenames despite core.quotepath default (fix: -c core.quotepath=false)', async () => {
-    // With the default core.quotepath=true, git C-quotes "café.md" as
-    // "caf\303\251.md" in porcelain/numstat output, which never matches the
-    // plain `rel` string this service compares against — undercounting
-    // stagedCount and dropping the file's review card entirely.
+    // With core.quotepath=true git C-quotes "café.md", which never matches the plain path the service compares.
     const name = 'café.md';
     await fs.promises.writeFile(path.join(root, name), 'one\n');
     sh(root, ['add', '.']);
@@ -326,17 +356,9 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     // commits) — Windows process-spawn latency blows past vitest's 5000ms default.
   }, 60000);
 
-  // Rename-tracking regression: `git log --follow` lists a file's commits
-  // across a rename, but per-commit diffs must ask `git show` with the
-  // HISTORICAL path (the name the file had AT that commit), not its current
-  // path — otherwise every pre-rename commit's diff comes back empty even
-  // though the timeline lists it as touching the file.
+  // Per-commit diffs must use the HISTORICAL path the file had at that commit, or pre-rename diffs are empty.
   it('gitFileReview + gitCommitFileDiff follow a rename: historical paths, empty rename-only diff', async () => {
-    // WHY this exact content: --follow's rename detection is CONTENT-based
-    // (-M), not name-based — if old.md's content ever became byte-identical
-    // to a.txt's ('one\ntwo\n', committed in beforeEach), git would spuriously
-    // attach a.txt's unrelated "initial" commit to this file's history too.
-    // Keep old.md's content disjoint from a.txt's at every step.
+    // --follow detects renames by CONTENT, so old.md must never match a.txt or its history gets attached.
     await fs.promises.writeFile(path.join(root, 'old.md'), 'alpha\n');
     sh(root, ['add', '.']); sh(root, ['commit', '-m', 'add old.md']);
     await fs.promises.writeFile(path.join(root, 'old.md'), 'alpha\nbeta\n');
@@ -363,10 +385,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(editOld.counts).toEqual({ added: 1, removed: 0 });
     expect(moveCommit.counts).toEqual({ added: 0, removed: 0 });
 
-    // THE BUG, pinned: asking for the pre-move edit commit's diff with the
-    // CURRENT path returns nothing — this is what shipped and read as "No
-    // direct changes to this file in this commit." despite the timeline
-    // listing the commit.
+    // Asking with the CURRENT path returns nothing.
     const buggy = await gitCommitFileDiff(root, editOld.sha, 'docs/new.md');
     expect(buggy.ok).toBe(true);
     expect(buggy.hunks).toEqual([]);
@@ -384,16 +403,9 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(moveDiff.hunks).toEqual([]);
   });
 
-  // Regression for the macOS/Windows CI failure: locate() computed
-  // `path.relative(repoRoot, abs)` from the CALLER's projectRoot while
-  // repoRoot came from `git rev-parse --show-toplevel`, which git resolves to
-  // the CANONICAL physical path. Any non-canonical alias for the same
-  // directory (macOS `/var` -> `/private/var` symlink, Windows short 8.3
-  // names, or — as reproduced here — a plain symlink into the repo) makes
-  // `rel` a garbage `../../...` string and every git call fails as
-  // "outside repository". This test builds that exact symlink-alias
-  // situation on Linux (where it wouldn't otherwise occur, since /tmp isn't
-  // a symlink) so the bug is caught here without needing macOS/Windows CI.
+  // `rel` must be computed against git's canonical toplevel: through a path alias (macOS /var, Windows 8.3, a
+  // symlink) it becomes `../..` and every git call fails "outside repository". Built with a symlink so Linux
+  // catches it.
   it('resolves paths through a symlinked projectRoot alias (macOS /var + Windows short-path regression)', async () => {
     const parent = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-symlink-alias-'));
     try {
@@ -421,13 +433,8 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     } finally { await fs.promises.rm(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 
-  // Reproduces the youcoded-dev workspace shape: `worktrees/<name>` is
-  // gitignored by the outer project repo and holds a LINKED WORKTREE of a
-  // completely different repo (per CLAUDE.md's "use worktrees for non-trivial
-  // work" convention). locate() used to resolve the repo root from the fixed
-  // projectRoot, so `git status`/`git rev-list` always ran against the OUTER
-  // repo — which can never see a path it gitignores — silently hiding real
-  // changes (and the Review changes button) for every file under a worktree.
+  // `worktrees/<name>` is gitignored by the outer repo and holds another repo's worktree: status must resolve
+  // against the file's OWN repo or changes are hidden.
   it('fileStatus: a file inside a gitignored linked worktree resolves against the WORKTREE\'s own repo, not the outer project repo', async () => {
     await fs.promises.writeFile(path.join(root, '.gitignore'), 'worktrees/\n');
     sh(root, ['add', '.gitignore']);
@@ -460,9 +467,126 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     }
   });
 
-  // Fix (2026-07-22 bug): the porcelain parser skipped `u` (unmerged) lines,
-  // so a repo mid-merge reported its conflicted files as CLEAN — no counts,
-  // no review card. The mirror must never lie about a conflict.
+  /** Leaves the repo mid-merge: `side` and `main` changed the same lines. */
+  async function midMerge(side: () => Promise<void>, main: () => Promise<void>) {
+    sh(root, ['config', 'user.name', 'Test']);
+    sh(root, ['config', 'user.email', 't@t.t']);
+    sh(root, ['checkout', '-b', 'side']);
+    await side();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'side change']);
+    sh(root, ['checkout', 'main']);
+    await main();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'main change']);
+    try { sh(root, ['merge', 'side']); } catch { /* expected: conflict */ }
+  }
+  const put = (name: string, text: string | Buffer) => fs.promises.writeFile(path.join(root, name), text);
+
+  it('a conflict fixed by hand can be included and committed', async () => {
+    await put('b.txt', 'b\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    await midMerge(
+      async () => { await put('a.txt', 'side\ntwo\n'); await put('b.txt', 'b side\n'); },
+      async () => { await put('a.txt', 'main\ntwo\n'); await put('b.txt', 'b main\n'); },
+    );
+    // Markers still in both files.
+    let r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    await put('a.txt', 'main and side\ntwo\n');
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(false);
+    // Resolved by hand but not yet included: git still refuses the commit.
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    await put('b.txt', 'b both\n');
+    expect((await gitStage(root, 'b.txt')).ok).toBe(true);
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.unmerged).toEqual([]);
+    expect(r.stagedCount).toBe(2);
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+  });
+
+  it('a merge resolved back to what was there before can still be committed', async () => {
+    await midMerge(() => put('a.txt', 'side\ntwo\n'), () => put('a.txt', 'main\ntwo\n'));
+    await put('a.txt', 'main\ntwo\n');
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ uncommitted: null, stagedCount: 0, unmerged: [], mergeReady: true });
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+    expect((await gitFileReview(root, 'a.txt')).mergeReady).toBe(false);
+  });
+
+  it.each([
+    ['deleted on one side', () => fs.promises.rm(path.join(root, 'a.txt')), () => put('a.txt', 'main\ntwo\n')],
+    ['a binary file', () => put('a.txt', Buffer.from([0, 1, 2])), () => put('a.txt', Buffer.from([0, 3, 4]))],
+  ])('a conflict with no markers to check (%s) stays conflicted', async (_n, side, main) => {
+    await midMerge(side as () => Promise<void>, main as () => Promise<void>);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.mergeReady).toBe(false);
+  });
+
+  it('fileReview: the next page of history carries on where the first ended, among other files\' commits', async () => {
+    for (let i = 1; i <= LOG_PAGE + 4; i++) {
+      await fs.promises.writeFile(path.join(root, 'a.txt'), `v${i}\n`);
+      sh(root, ['commit', '-am', `a${i}`]);
+      await fs.promises.writeFile(path.join(root, 'other.txt'), `o${i}\n`);
+      sh(root, ['add', 'other.txt']);
+      sh(root, ['commit', '-m', `other${i}`]);
+    }
+    const first = await gitFileReview(root, 'a.txt');
+    const second = await gitFileReview(root, 'a.txt', { logSkip: first.log.length });
+    expect(first.log.map((e) => e.subject)).toEqual(Array.from({ length: LOG_PAGE }, (_, i) => `a${LOG_PAGE + 4 - i}`));
+    expect(second.log.map((e) => e.subject)).toEqual(['a4', 'a3', 'a2', 'a1', 'initial']);
+    expect(second.hasMore).toBe(false);
+  });
+
+  // Either setting left the review with no lines changed while Revert was still offered.
+  it.each([['color.ui', 'always'], ['diff.external', 'true']])('shows the diff with %s=%s configured', async (key, value) => {
+    sh(root, ['config', key, value]);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\nTWO\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.counts).toEqual({ added: 1, removed: 1 });
+    const past = await gitCommitFileDiff(root, r.log[0].sha, 'a.txt');
+    expect(past.hunks[0]?.lines).toEqual(['+one', '+two']);
+  });
+
+  it('fileReview: counts every staged file in the repo, a rename once', async () => {
+    await fs.promises.writeFile(path.join(root, 'b.txt'), 'bee\nbee\nbee\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    sh(root, ['mv', 'b.txt', 'c.txt']);
+    await fs.promises.writeFile(path.join(root, 'new file.txt'), 'n\n');
+    sh(root, ['add', 'new file.txt']);
+    await fs.promises.writeFile(path.join(root, 'untracked.txt'), 'u\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ ok: true, branch: 'main', uncommitted: null, stagedCount: 2, unmerged: [] });
+  });
+
+  // Git leaves your own version, unmarked, in all of these: 'no markers' there does not mean anyone resolved it.
+  it.each([
+    ['marked -merge', 'a.txt -merge\n', 'side\n'],
+    ['marked binary', 'a.txt binary\n', 'side\n'],
+    ['whose merge driver failed', 'a.txt merge=boom\n', 'side\n'],
+    ['binary on the other side only', '', Buffer.from([0, 1, 2])],
+  ])('a conflict git never wrote markers for (a file %s) stays conflicted', async (_n, attributes, theirs) => {
+    sh(root, ['config', 'merge.boom.driver', 'false']);
+    await put('.gitattributes', attributes);
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '--allow-empty', '-m', 'attributes']);
+    await midMerge(() => put('a.txt', theirs), () => put('a.txt', 'main\ntwo\n'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('main\ntwo\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt']);
+  });
+
+  // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);
     await fs.promises.writeFile(path.join(root, 'a.txt'), 'side\ntwo\n');
@@ -486,7 +610,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     const r = await gitFileReview(root, 'a.txt');
     expect(r.ok).toBe(true);
     expect(r.uncommitted?.conflicted).toBe(true);
-    // The review card shows the real conflict-marked diff, like any modified file.
+    // The review card shows the conflict-marked diff, like any modified file.
     expect(r.uncommitted?.hunks.length).toBeGreaterThan(0);
     expect(r.uncommitted?.hunks.flatMap((h) => h.lines).some((l) => l.includes('<<<<<<<'))).toBe(true);
     expect(r.stagedCount).toBe(0);
@@ -550,7 +674,7 @@ describe('file names Git has to quote', () => {
       const raw = await execGit(root, ['status', '--porcelain=v2', '-z', '--branch']);
       expect(raw.stdout.endsWith('\0')).toBe(true);
       expect(parsePorcelainV2(raw.stdout).files).toEqual([
-        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false },
+        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false, origPath: name },
       ]);
       const num = await execGit(root, ['diff', '--cached', '--numstat', '-z']);
       expect([...parseNumstat(num.stdout)]).toEqual([[dest, { added: 0, removed: 0, binary: false }]]);
@@ -564,5 +688,58 @@ describe('file names Git has to quote', () => {
       const diff = await gitCommitFileDiff(root, review.log[1].sha, review.log[1].pathAtCommit!);
       expect(diff.hunks[0].lines).toContain('+THREE');
     });
+  });
+});
+
+// A new picture or document has no lines: read as text it is a page of symbols with meaningless counts.
+describe.skipIf(!hasGit())('git-service: binary and oversized changes', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-bin-')));
+    invalidateRepoRootCache();
+    sh(root, ['init', '-b', 'main']);
+    sh(root, ['config', 'core.autocrlf', 'false']); // Windows runners would write restored files back with CRLF
+    await fs.promises.writeFile(path.join(root, 'big.csv'), 'a\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'initial']);
+  });
+  afterEach(async () => {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+  });
+
+  it('a new binary file is binary, with no counts and no lines', async () => {
+    await fs.promises.writeFile(path.join(root, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x00, 0x01, 0x0a, 0xff]));
+    expect((await gitFileStatus(root, 'pic.png')).counts).toEqual({ added: 0, removed: 0 });
+    const r = await gitFileReview(root, 'pic.png');
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], counts: { added: 0, removed: 0 } });
+  });
+
+  it('a change too large to diff still answers, with the history', async () => {
+    await fs.promises.writeFile(path.join(root, 'big.csv'), `${'x'.repeat(100)}\n`.repeat(180_000));
+    const r = await gitFileReview(root, 'big.csv');
+    expect(r.ok).toBe(true);
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], inHead: true });
+    expect(r.log.map((e) => e.subject)).toEqual(['initial']);
+  });
+
+  it('offers review for a file whose folder was deleted', async () => {
+    await fs.promises.mkdir(path.join(root, 'docs', 'old'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'docs', 'old', 'note.md'), 'one\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'note']);
+    await fs.promises.rm(path.join(root, 'docs'), { recursive: true });
+    invalidateRepoRootCache();
+    expect(await gitFileStatus(root, 'docs/old/note.md')).toMatchObject({ isRepo: true, counts: { added: 0, removed: 1 }, hasHistory: true });
+    const r = await gitFileReview(root, 'docs/old/note.md');
+    expect(r.uncommitted).toMatchObject({ inHead: true, counts: { added: 0, removed: 1 } });
+    expect(await gitDiscard(root, 'docs/old/note.md')).toEqual({ ok: true });
+    expect(await fs.promises.readFile(path.join(root, 'docs', 'old', 'note.md'), 'utf8')).toBe('one\n');
+  });
+
+  it('unstaging a renamed file also unstages the old name’s deletion', async () => {
+    sh(root, ['mv', 'big.csv', 'small.csv']);
+    expect(await gitUnstage(root, 'small.csv')).toEqual({ ok: true });
+    expect(sh(root, ['diff', '--cached', '--name-status'])).toBe('');
+    expect(await fs.promises.readFile(path.join(root, 'small.csv'), 'utf8')).toBe('a\n');
   });
 });

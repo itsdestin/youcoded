@@ -1,5 +1,5 @@
-// Security hardening 2026-10-30: private files stay private (owner-only) and shared-temp folders
-// cannot be squatted. POSIX permission bits only exist off Windows.
+// Private files stay owner-only and shared-temp folders cannot be squatted. POSIX permission bits only exist
+// off Windows.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

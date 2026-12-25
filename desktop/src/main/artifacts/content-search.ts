@@ -1,59 +1,42 @@
-// Project-wide CONTENT search for the Files tab (roadmap follow-up to the
-// Tier 1 code editor; design decision 2026-07-22: no name/contents toggle —
-// the renderer ranks name matches above these content hits in ONE list).
-//
-// Engine: the bundled @vscode/ripgrep the agent's Grep tool already uses.
-// This module spawns it with --json for STRUCTURED results (grep.ts returns
-// raw stdout because its consumer is a model; a UI needs line numbers and
-// snippets it can render). The hard-won spawn defenses carry over from
-// grep.ts: explicit cwd (never inherit Electron's ambient cwd), resolveRgPath
-// (an inside-asar binary path throws spawn ENOTDIR synchronously), and the
-// synchronous try/catch around spawn itself.
-//
-// The QUERY IS LITERAL TEXT (-F), case-insensitive: this is a user typing
-// words they remember into a search box, not a regex surface. It needs a
-// ripgrep binary (the phone's bundled runtime ships one in app/runtime/pins.env).
+// Project-wide content search for the Files tab, using bundled ripgrep (--json for line numbers). The query is
+// literal, case-insensitive text. Spawn guards mirror grep.ts: explicit cwd, resolveRgPath (a path inside asar throws
+// ENOTDIR), try/catch around spawn.
 import { spawn } from 'child_process';
+import { StringDecoder } from 'string_decoder';
 import { SENSITIVE_SEGMENTS, SENSITIVE_BASENAMES, SENSITIVE_SUBPATHS } from '../../shared/artifacts/editable-path-policy';
 import { resolveRgPath } from '../harness/tools/grep';
+import { log } from '../logger';
 import { PHONE_DENY_SEARCH_GLOBS } from '../harness/tools/credential-paths';
 
 export interface ContentHit {
-  /** Project-relative path, forward slashes. */
   path: string;
-  /** 1-indexed line number of the match. */
+  /** 1-indexed. */
   line: number;
-  /** The matching line, trimmed and capped for display. */
+  /** Trimmed and capped. */
   text: string;
 }
 
 export interface ContentSearchResult {
   ok: boolean;
   hits: ContentHit[];
-  /** True when a cap cut the result set — the UI should say "showing first N". */
   truncated: boolean;
+  /** A line too long to read was passed over. Separate from `truncated`: searching again cannot reach it. */
+  skippedLongLines?: boolean;
+  /** Plain words: the Files tab shows it. */
   error?: string;
 }
 
-/** Total hits returned to the renderer — a search box, not an audit tool. */
 export const MAX_HITS = 200;
-/** Per-file cap so one giant log file cannot eat the whole result budget. */
 const MAX_PER_FILE = 20;
-/** Stdout accumulation gate (the grep.ts 200KB lesson, scaled for --json
- * verbosity) — kill the process rather than buffer unboundedly. */
-const MAX_STDOUT_BYTES = 1_000_000;
-/** Wall-clock kill switch; rg is fast, a hung mount should not hang the UI. */
+/** Kill rather than parse unbounded output. */
+const MAX_OUTPUT_CHARS = 8_000_000;
+/** rg --json prints the whole matched line; a longer one (data export, minified script) is skipped, not counted. */
+const MAX_LINE_CHARS = 1_048_576;
+/** So a hung mount cannot hang the UI. */
 const TIMEOUT_MS = 5000;
 const SNIPPET_MAX_CHARS = 200;
 
-/** Parse one line of `rg --json` output into a hit, or null for the other
- * event types (begin/end/summary) and malformed lines. Pure — unit-pinned. */
-/**
- * ripgrep globs for the sensitive set (shared/artifacts/editable-path-policy):
- * a bare name matches that file or directory at any depth, the subpaths are
- * anchored with `**`, and dotenv is the same trio isDotenvBasename accepts.
- * Built from the shared sets so the search cannot drift from the reads.
- */
+// Globs from the shared editable-path-policy sets, so search cannot drift from reads.
 const SENSITIVE_GLOBS: readonly string[] = [
   ...[...SENSITIVE_SEGMENTS].map((seg) => `!${seg}`),
   ...[...SENSITIVE_BASENAMES].map((base) => `!${base}`),
@@ -61,6 +44,10 @@ const SENSITIVE_GLOBS: readonly string[] = [
   ...SENSITIVE_SUBPATHS.map((sub) => `!**${sub}**`),
 ];
 
+// rg's stderr form for one file or folder it could not read: "rg: ./name: Permission denied (os error 13)".
+const UNREADABLE_PATH = /^(?:rg: )?(.+?): .*\(os error \d+\)\s*$/;
+
+/** One line of rg --json; null for non-match events and bad lines. */
 export function parseRgJsonLine(line: string): ContentHit | null {
   if (!line) return null;
   let evt: any;
@@ -75,34 +62,28 @@ export function parseRgJsonLine(line: string): ContentHit | null {
   const text = evt.data?.lines?.text;
   if (typeof path !== 'string' || typeof lineNumber !== 'number' || typeof text !== 'string') return null;
   return {
-    // rg reports "./x" for a "." search root — strip it so paths line up with
-    // the artifact records the renderer compares against.
+    // Match the path form of artifact records.
     path: path.replace(/\\/g, '/').replace(/^\.\//, ''),
     line: lineNumber,
     text: text.trim().slice(0, SNIPPET_MAX_CHARS),
   };
 }
 
-export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean }): Promise<ContentSearchResult> {
+export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean; skip?: (rel: string) => boolean }): Promise<ContentSearchResult> {
   const q = query.trim();
   if (!q) return Promise.resolve({ ok: true, hits: [], truncated: false });
 
   const rgArgs = [
     '--no-config', '--hidden', '--json',
-    // WHY (2026-10-01 one-core R3-SEC review): a phone's deny globs must also match ID_RSA / X.KEY on a case-insensitive disk.
+    // Deny globs must also match ID_RSA / X.KEY on a case-insensitive disk.
     ...(opts?.refusePrivate ? ['--glob-case-insensitive'] : []),
     '-F', '-i',                          // literal, case-insensitive
     '--max-count', String(MAX_PER_FILE),
-    // rg respects .gitignore in git projects; these keep non-git projects from
-    // drowning in dependency/bookkeeping noise and match the discovery pass.
+    // .gitignore covers git projects; these cover the rest.
     '--glob', '!.git', '--glob', '!.youcoded', '--glob', '!node_modules',
-    // The same private paths artifacts:get and read-binary refuse. WHY here
-    // too: `--hidden` walks dot-directories, so a search for "BEGIN" inside a
-    // root that holds .ssh or .env used to print the matching lines of the very
-    // files every other read hides — and over remote access (batch 3) a phone
-    // can search a root (2026-09-10 review of T6, finding 1).
+    // --hidden would otherwise print lines from files every read path refuses, including to a phone.
     ...SENSITIVE_GLOBS.flatMap((g) => ['--glob', g]),
-    // WHY (2026-10-01 one-core R3-SEC): a phone's search also skips the phone deny list (keys, .git-credentials, .npmrc…).
+    // A phone's search also skips the phone deny list.
     ...(opts?.refusePrivate ? PHONE_DENY_SEARCH_GLOBS.flatMap((g) => ['--glob', g]) : []),
     '--', q, '.',
   ];
@@ -112,23 +93,30 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     try {
       child = spawn(resolveRgPath(), rgArgs, { cwd: projectRoot, windowsHide: true });
     } catch (e: any) {
-      // Surface the REAL failure (error-message-standards) — the renderer
-      // shows res.error verbatim when it is present.
-      resolve({ ok: false, hits: [], truncated: false, error: `could not start ripgrep (${e?.message ?? e})` });
+      log('WARN', 'ContentSearch', 'the search tool could not start', { error: String(e?.message ?? e) });
+      resolve({ ok: false, hits: [], truncated: false, error: 'the search tool could not start' });
       return;
     }
 
     const hits: ContentHit[] = [];
     let truncated = false;
-    let bytes = 0;
+    let skippedLong = false;
+    let kept = 0;
     let buffer = '';
+    // Inside an over-long line: drop everything up to its newline.
+    let skipping = false;
+    // A chunk can end mid-character.
+    const decoder = new StringDecoder('utf8');
     let settled = false;
 
     const finish = (error?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(error ? { ok: false, hits, truncated, error } : { ok: true, hits, truncated });
+      const res: ContentSearchResult = { ok: !error, hits, truncated };
+      if (skippedLong) res.skippedLongLines = true;
+      if (error) res.error = error;
+      resolve(res);
     };
     const timer = setTimeout(() => {
       truncated = true;
@@ -137,13 +125,23 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     }, TIMEOUT_MS);
 
     child.stdout.on('data', (d: Buffer) => {
-      bytes += d.length;
-      buffer += d.toString('utf8');
+      let text = decoder.write(d);
+      if (skipping) {
+        const end = text.indexOf('\n');
+        if (end === -1) return;
+        text = text.slice(end + 1);
+        skipping = false;
+      }
+      buffer += text;
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
-        const hit = parseRgJsonLine(buffer.slice(0, nl));
+        const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
-        if (hit) {
+        if (line.length > MAX_LINE_CHARS) { skippedLong = true; continue; }
+        kept += line.length;
+        const hit = parseRgJsonLine(line);
+        // A skipped (refused) file does not count toward the hit limit.
+        if (hit && !opts?.skip?.(hit.path)) {
           if (hits.length >= MAX_HITS) {
             truncated = true;
             child.kill('SIGKILL');
@@ -153,19 +151,49 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
           hits.push(hit);
         }
       }
-      if (bytes > MAX_STDOUT_BYTES) {
+      if (buffer.length > MAX_LINE_CHARS) {
+        buffer = '';
+        skipping = true;
+        skippedLong = true;
+      }
+      if (kept > MAX_OUTPUT_CHARS) {
         truncated = true;
         child.kill('SIGKILL');
         finish();
       }
     });
-    child.on('error', (e: any) => finish(`ripgrep failed to run (${e?.message ?? e})`));
+    // rg exits 2 for any single file or folder it may not read, after searching everything else. Reading
+    // stderr also keeps a long list of those from filling the pipe and stalling rg.
+    let errText = '';
+    let unreadable = false;
+    let rootRefused = false;
+    let otherError = '';
+    const judgeErrorLine = (line: string) => {
+      if (!line.trim()) return;
+      const path = UNREADABLE_PATH.exec(line)?.[1];
+      if (path === undefined) otherError ||= line;
+      else if (/^\.[/\\]?$/.test(path)) rootRefused = true;
+      else unreadable = true;
+    };
+    child.stderr?.on('data', (d: Buffer) => {
+      const lines = (errText + d.toString('utf8')).split('\n');
+      errText = (lines.pop() ?? '').slice(0, 4096);
+      lines.forEach(judgeErrorLine);
+    });
+    child.on('error', (e: any) => {
+      log('WARN', 'ContentSearch', 'the search tool could not run', { error: String(e?.message ?? e) });
+      finish('the search tool could not run');
+    });
     child.on('close', (code) => {
-      // Exit 1 = no matches (not an error); null = we killed it (caps/timeout).
       const tail = parseRgJsonLine(buffer);
-      if (tail && hits.length < MAX_HITS) hits.push(tail);
-      if (code !== null && code !== 0 && code !== 1) finish(`ripgrep exited with code ${code}`);
-      else finish();
+      if (tail && hits.length < MAX_HITS && !opts?.skip?.(tail.path)) hits.push(tail);
+      judgeErrorLine(errText);
+      // 0 and 1 are "matched" and "no match"; with hits, or only unreadable paths, the search did its job.
+      const searched = code === null || code === 0 || code === 1 || hits.length > 0
+        || (code === 2 && unreadable && !rootRefused && !otherError);
+      if (searched || settled) { finish(); return; }
+      log('WARN', 'ContentSearch', 'search inside files failed', { code, rootRefused, error: otherError });
+      finish(rootRefused ? 'the project folder could not be read' : 'the search tool stopped with an error');
     });
   });
 }

@@ -1,6 +1,5 @@
-// relistenIfDeleted (src/main/socket-repair.ts): re-creating a socket file that was
-// deleted while the app runs (2026-10-22: the live app's hook socket vanished from
-// /tmp and every new session sat on "Initializing session…").
+// relistenIfDeleted: re-creating a socket file deleted while the app runs (a vanished /tmp hook socket leaves
+// new sessions "Initializing…").
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -10,7 +9,8 @@ import { relistenIfDeleted } from '../src/main/socket-repair';
 
 const servers: net.Server[] = [];
 const dirs: string[] = [];
-const tempDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-sr-')); dirs.push(d); return d; };
+// macOS cuts a socket path off past 103 bytes, and the run's own temp folder there is already that long.
+const tempDir = () => { const d = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'yc-sr-')); dirs.push(d); return d; };
 const listen = (p: string) => new Promise<net.Server>((resolve) => { const s = net.createServer(); servers.push(s); s.listen(p, () => resolve(s)); });
 const connects = (p: string) => new Promise<boolean>((resolve) => {
   const c = net.createConnection(p, () => { c.end(); resolve(true); });
@@ -81,8 +81,9 @@ describe.skipIf(process.platform === 'win32')('relistenIfDeleted', () => {
 describe('every long-lived socket is re-checked at session start', () => {
   const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', f), 'utf8');
   it.each([
-    ['main.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
-    ['headless/headless-boot.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['launch-chores.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['main.ts', /startCoreServices\(sessionManager, hookRelay/],
+    ['headless/headless-boot.ts', /startCoreServices\(sessionManager, hookRelay/],
     ['assistant-browser/browser-main.ts', /on\('session-created',[^\n]*server\.ensureListening\(\)/],
     ['harness/admin-password-startup.ts', /onSessionCreated\?\.\([^\n]*server\.ensureListening\(\)/],
     ['create-runtime.ts', /sessionManager\.on\?\.\('session-created', cb\)/],

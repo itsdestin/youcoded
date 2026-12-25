@@ -3,7 +3,7 @@
 // opponent asked first; it greys out only after WE ask.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { GameProvider, useGameDispatch } from '../src/renderer/state/game-context';
 import type { GameAction } from '../src/renderer/state/game-types';
 import GameOverlay from '../src/renderer/components/game/GameOverlay';
@@ -44,5 +44,13 @@ describe('GameOverlay rematch button', () => {
   it('we asked: "Rematch requested", disabled', () => {
     setup([{ type: 'REMATCH_REQUESTED' }]);
     expect((screen.getByText('Rematch requested').closest('button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('opponent left after asking: button is disabled and does not start a rematch', () => {
+    const requestRematch = setup([{ type: 'OPPONENT_REMATCH_REQUESTED' }, { type: 'OPPONENT_DISCONNECTED' }]);
+    const btn = screen.getByText('Rematch').closest('button') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(btn);
+    expect(requestRematch).not.toHaveBeenCalled();
   });
 });

@@ -2,18 +2,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { EventEmitter } from 'events';
+import { access, realpath, stat } from 'fs/promises';
 
 // Must mock before importing the module
 vi.mock('fs');
+vi.mock('fs/promises');
 vi.mock('os');
 
-// child_process.execFile is required() inside detectTailscale. We intercept
-// it so each test can deterministically simulate the tailscale CLI's behavior.
-// vi.hoisted is required because vi.mock factories run before normal `const`
-// declarations are initialized — without hoisting, the closure would capture
-// an undefined execFileMock and the real binary would run.
-const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
+// execFile and spawn are mocked, or the real tailscale (and pkexec's password box) would run; vi.hoisted
+// because mock factories run before normal consts.
+const { execFileMock, spawnMock } = vi.hoisted(() => ({ execFileMock: vi.fn(), spawnMock: vi.fn() }));
 vi.mock('child_process', () => ({
+  spawn: (file: string, args: string[]) => spawnMock(file, args),
   execFile: (file: string, args: string[], cb: (err: Error | null, result?: { stdout: string; stderr: string }) => void) => {
     try {
       const stdout = execFileMock(file, args);
@@ -167,6 +168,132 @@ describe('RemoteConfig', () => {
     expect(config.trustTailscale).toBeUndefined();
   });
 
+  describe('setting Tailscale up where it needs help', () => {
+    const realPlatform = process.platform;
+    const platform = (value: string) => Object.defineProperty(process, 'platform', { value, configurable: true });
+    beforeEach(() => {
+      execFileMock.mockReset();
+      spawnMock.mockReset();
+      vi.mocked(fs.accessSync).mockImplementation(() => { throw new Error('ENOENT'); });
+      execFileMock.mockImplementation(() => { throw new Error('spawn brew ENOENT'); });
+      vi.mocked(access).mockRejectedValue(new Error('ENOENT'));
+      systemCopy('/usr/bin/tailscale');
+    });
+
+    /** What the administrator-owned part of the disk looks like: one tailscale at `at`, leading to `target`. */
+    const systemCopy = (at: string | null, target = at, writable: string[] = []) => {
+      vi.mocked(realpath).mockImplementation((async (p: string) => {
+        if (p !== at) throw new Error('ENOENT');
+        return target;
+      }) as never);
+      vi.mocked(stat).mockImplementation((async (p: string) => (
+        p.startsWith('/mock/home') || writable.includes(p) ? { uid: 1000, mode: 0o775 } : { uid: 0, mode: 0o755 }
+      )) as never);
+    };
+    const DENIED = 'Access denied: checkprefs access denied\n';
+    const NEEDS_PASSWORD = 'Tailscale needs an administrator password to sign in on this computer.';
+    afterEach(() => platform(realPlatform));
+
+    /** A stand-in `tailscale up`: says `output`, then exits with `code`. */
+    const run = (code: number, output = '') => {
+      const child: any = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      setImmediate(() => { if (output) child.stderr.emit('data', Buffer.from(output)); child.emit('close', code); });
+      return child;
+    };
+
+    it.each(['linux', 'darwin'])('says it cannot install on %s with no installer, in plain words', async (os) => {
+      platform(os);
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.detectTailscale(9900)).toMatchObject({ installed: false, canInstall: false });
+      expect(await RemoteConfig.installTailscale()).toEqual({ success: false, error: "YouCoded can't install Tailscale on this computer." });
+    });
+
+    it('asks for the administrator password when Linux refuses to sign in without it', async () => {
+      platform('linux');
+      spawnMock
+        .mockImplementationOnce(() => run(1, 'Access denied: checkprefs access denied\n'))
+        .mockImplementationOnce(() => run(0));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.startTailscaleAuth()).toEqual({ url: null });
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/tailscale', 'up']]);
+    });
+
+    // The app's PATH starts with folders the person (and anything running as them) can write to.
+    it('never runs a tailscale from the person\'s own folders as administrator', async () => {
+      platform('linux');
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => run(0));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      vi.spyOn(RemoteConfig, 'resolveTailscalePath').mockReturnValue('/mock/home/.local/bin/tailscale');
+      await RemoteConfig.startTailscaleAuth();
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/tailscale', 'up']]);
+    });
+
+    it.each([
+      ['there is no system copy', () => systemCopy(null)],
+      ['the folder it sits in can be written by others', () => systemCopy('/usr/local/bin/tailscale', '/usr/local/bin/tailscale', ['/usr/local/bin'])],
+      ['it leads to a file in the person\'s own folders', () => systemCopy('/usr/local/bin/tailscale', '/mock/home/.local/bin/tailscale')],
+    ])('asks for no password at all when %s', async (_why, disk) => {
+      platform('linux');
+      disk();
+      spawnMock.mockImplementationOnce(() => run(1, DENIED));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.startTailscaleAuth()).toEqual({ url: null, error: NEEDS_PASSWORD, details: DENIED });
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs a snap install through snap itself', async () => {
+      platform('linux');
+      systemCopy('/snap/bin/tailscale', '/usr/bin/snap');
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => run(0));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      await RemoteConfig.startTailscaleAuth();
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/snap', 'run', 'tailscale', 'up']]);
+    });
+
+    it('a password box nobody answers is not a sign-in', async () => {
+      platform('linux');
+      const waiting: any = new EventEmitter();
+      waiting.stdout = new EventEmitter();
+      waiting.stderr = new EventEmitter();
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => waiting);
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const answer = RemoteConfig.startTailscaleAuth();
+        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(await answer).toEqual({ url: null, error: "Tailscale couldn't sign in.", details: '' });
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('a refused password reads as one sentence, never an exit code', async () => {
+      platform('linux');
+      spawnMock
+        .mockImplementationOnce(() => run(1, 'Access denied: checkprefs access denied\n'))
+        .mockImplementationOnce(() => run(126, 'Request dismissed\n'));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.startTailscaleAuth()).toEqual({
+        url: null,
+        error: 'Tailscale needs an administrator password to sign in on this computer.',
+        details: 'Request dismissed\n',
+      });
+    });
+
+    it('any other failure keeps the program\'s words as details, not as the message', async () => {
+      platform('linux');
+      spawnMock.mockImplementationOnce(() => run(1, 'failed to connect to local tailscaled\n'));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.startTailscaleAuth()).toEqual({
+        url: null,
+        error: "Tailscale couldn't sign in.",
+        details: 'failed to connect to local tailscaled\n',
+      });
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('detectTailscale', () => {
     beforeEach(() => {
       execFileMock.mockReset();
@@ -192,6 +319,7 @@ describe('RemoteConfig', () => {
         ip: null,
         hostname: null,
         url: null,
+        canInstall: expect.any(Boolean),
       });
     });
 
@@ -307,10 +435,8 @@ describe('RemoteConfig', () => {
   });
 });
 
-// Dev-profile config isolation. Before this, every profile shared the built
-// app's ~/.claude/youcoded-remote.json, so save() had to be a hard no-op —
-// which meant remote access could never be enabled from a dev instance and
-// remote features were untestable outside a production install.
+// A dev profile has its own remote config, so remote access can be enabled without touching the built
+// app's youcoded-remote.json.
 describe('RemoteConfig dev-profile isolation', () => {
   const ORIGINAL_PROFILE = process.env.YOUCODED_PROFILE;
 
@@ -347,8 +473,9 @@ describe('RemoteConfig dev-profile isolation', () => {
     config.save();
 
     expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const [writePath, body] = vi.mocked(fs.writeFileSync).mock.calls[0];
-    expect(writePath).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
+    const body = vi.mocked(fs.writeFileSync).mock.calls[0][1];
+    // Written beside the target, then renamed over it.
+    expect(vi.mocked(fs.renameSync).mock.calls[0][1]).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
     expect(JSON.parse(body as string).enabled).toBe(true);
   });
 

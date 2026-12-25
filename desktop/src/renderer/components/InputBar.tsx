@@ -1,23 +1,31 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
-import { announceFailed } from '../utils/announce';
+import { mayTakeFocus } from '../hooks/use-focus-composer-after-switch';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
+import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
-import QuickChips, { QuickChip } from './QuickChips';
+import QuickChips from './QuickChips';
 import { useToastClearance } from '../hooks/useToastClearance';
 import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
-import { pendingQueueSend } from '../state/pending-queue-send';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
-// Round 2 (Destin): reference tokens ride INSIDE the draft as invisible
-// markers, with a real pill drawn over each by the mirror layer below — see
-// compose-ref.ts's own header comment for the full WHY. Ported from the
-// "inline & conversational" mockup (session/comments-mock-c).
+// "@" file list and long-paste card (both self-contained; this file only hands them the box).
+import { useFileMention } from './composer/use-file-mention';
+import { useLongPaste } from './composer/use-long-paste';
+import { PastedTextDialog } from './composer/PastedTextDialog';
+import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
+import { rememberPastedText, inlinePastedText } from '../state/pasted-text-store';
+import { ScreenMark, useScreenOpen } from '../shoot-mode';
+import { originalFileName } from '../../shared/upload-name';
+// Reference tokens ride INSIDE the draft as invisible markers, with a pill drawn over each by the mirror layer
+// below (why: compose-ref.ts header).
 import { makeDraftToken, splitDraftTokens, draftTokenRanges, expandDraftTokens, draftRef, dispatchRefHover, jumpToRef, type ComposeRef } from './context-menu/compose-ref';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { installChatRefHighlight } from './context-menu/chat-ref-highlight';
+import { COMPOSE_INSERT, type ComposeInsert } from './context-menu/compose-insert';
 import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
@@ -29,58 +37,75 @@ import { useRemeasureOnFontOrWidth } from '../hooks/use-remeasure-on-font-or-wid
 import { useNativeStartup } from '../hooks/use-native-startup';
 import { getNativeStartup } from '../state/native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
-import { useVoiceInput } from '../hooks/useVoiceInput';
+import { useComposerVoice } from './composer/use-composer-voice';
+import { useComposerRecording } from '../recording/useComposerRecording';
+import { stripWrittenCopies } from '../recording/copy';
+import { RecordingStrip } from '../recording/RecordingStrip';
+import type { DrawerKey } from '../state/drawer-filter-store';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
 import StopButton from './StopButton';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../utils/is-typing-target';
+import { SEND_HELD_BACK, commandNeedsEmptyBox } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
+import { noteThemeBuild } from '../state/theme-context';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
+import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
-import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
+import { sendBlock, hasPendingInteraction, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
-import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
+import { sendToClaudeCode, sendToNative, retainFailedOutgoing, typeIntoTerminal, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
+import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
+import { joinDrafts, offerMovingDraft, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
+import { NOT_CONNECTED_DRAFT_KEPT } from '../state/not-connected';
 import { reportSendFailure } from '../state/native-send-copy';
-import { raiseCommandNotHere } from '../state/raise-notice';
+import { raiseCommandNotHere, raiseNotice } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
-import { takeCaretAtStart } from './pages/page-prompt-caret';
-import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
+import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
+import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
+import { usePendingUploads } from './composer/use-pending-uploads';
+import { useDraftSync } from './composer/use-draft-sync';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
 import { newSendId } from '../state/send-ids';
 
-// WHY: the composer auto-focus listener must leave controls and composite widgets
-// with their own keyboard behavior focused so they can handle Enter and arrows.
-const isInteractiveTarget = (el: Element | null | undefined): boolean => {
-  const target = el as HTMLElement | null;
-  if (!target) return false;
-  return !!target.closest(
-    'button, a[href], input, textarea, select, summary, [role="application"], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]',
-  );
+// Keys that move the cursor or edit what is typed. Up, Down, Home and End stay with chat scrolling.
+const isEditingKey = (e: KeyboardEvent): boolean => {
+  if (e.altKey) return false;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Delete') return true;
+  return (e.ctrlKey || e.metaKey) && ['a', 'c', 'x', 'z', 'y'].includes(e.key.toLowerCase());
 };
 
 export interface InputBarHandle {
   queueDraftSnapshot: () => import('../state/queued-edit-actions').QueueDraftSnapshot;
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
-  clear: () => void;
+  /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
+  clearSlashSearch: () => void;
+  clearLoneSlash: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
-  /** True when the composer currently holds a non-empty (trimmed) draft. */
+  /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
-  /** Take focus after the user switched session — only when that is safe (see the method). */
-  focusAfterSwitch: () => void;
-  /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
-  readDraft: (sessionId?: string) => string;
+  /** Take focus after the user switched session — only when that is safe (see the method). `asked`: the person
+   *  pressed a button for this box, so focus still on a button is taken too (never out of a field or a page). */
+  focusAfterSwitch: (asked?: boolean) => void;
+  /** Any chat's unsent words and files. */
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
-  /** Carry text and attachments to an admitted session without submitting either. */
+  /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
   transferDraft: (fromId: string, toId: string) => void;
+  /** The chat left for another window. `moved`: its unsent words went with it, so this box forgets them. */
+  releaseDraft: (sessionId: string, moved: boolean) => void;
+  /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
+  returnToDraft: (sessionId: string, text: string, files: string[]) => void;
+  /** Add what another app shared, after anything already typed there. No focus: a phone would raise its keyboard. */
+  addShared: (sessionId: string, text: string, files: string[]) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
   fillDraft: (text: string, files?: string[]) => void;
 }
@@ -88,16 +113,21 @@ export interface InputBarHandle {
 interface Props {
   sessionId: string;
   disabled?: boolean;
+  /** The hint a switched-off box shows. */
+  disabledReason?: string;
   /** Keep the draft editable while refusing every submit path during a freshness check. */
   sendBlocked?: boolean;
   minimal?: boolean;
   compact?: boolean;                // NEW: hides QuickChips for buddy chat
-  /** One more tool beside Attach (the buddy's screenshot button, buddy rebuild 2026-10-25). */
-  extraTool?: React.ReactNode;
+  /** Floating notices sit above this bar. Default: every bar but a compact one. */
+  toastClearance?: boolean;
   view?: ViewMode;                  // Current view mode — forwarded to dispatcher (e.g. /config behaves differently in terminal view)
+  covered?: boolean;                // A full-screen page is over the chat, so this box cannot be seen
   onOpenDrawer?: (searchMode: boolean) => void;
   onCloseDrawer?: () => void;
   onDrawerSearch?: (query: string) => void;
+  /** Keys for the open "/" list; true = it took the key, so the box does nothing with it. */
+  onDrawerKey?: (key: DrawerKey) => boolean;
   onResumeCommand?: () => void;
   // /cost and /usage — App provides the snapshot factory since stats live in statusData.
   getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null;
@@ -112,7 +142,7 @@ interface Props {
   onSendBlocked?: (retry: () => void, block: NonNullable<ReturnType<typeof sendBlock>>) => void;
   /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
    *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
-  onSendInstead?: (message: HeldMessage) => void;
+  onSendInstead?: (message: HeldMessage) => boolean | string;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -126,9 +156,11 @@ interface Props {
   initialInput?: string;
   /** File paths handed to a newly admitted detached window, never autosent. */
   initialAttachments?: string[];
+  /** The chat's folder: what "@" lists. Absent = "@" is ordinary text. */
+  folder?: string;
   /** Runtime backend of the active session. Native sessions have no PTY, so the
    *  send path routes through native:send instead of the PTY paste machinery. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** A phone's connection state, drawn as a band above the box (ConnectionStrip). Never set on the computer's own window. */
   connection?: Omit<ConnectionStripProps, 'sessionId'>;
 }
@@ -149,11 +181,9 @@ function isImagePath(p: string): boolean {
   return IMAGE_EXTS.some((ext) => lower.endsWith(ext));
 }
 
-function fileNameFromPath(p: string): string {
-  return p.replace(/\\/g, '/').split('/').pop() || p;
-}
+const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: originalFileName(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, extraTool, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, toastClearance, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -161,9 +191,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // WHY: crash recovery and queue checkout share the same synchronous draft authority;
   // restored text/files must block a late edit response just like newly typed input.
   const [text, setTextState] = useState(() => readComposerDraft(`composer:${sessionId}`)?.text ?? '');
-  const [attachments, setAttachmentsState] = useState<Attachment[]>(() =>
-    (readComposerDraft(`composer:${sessionId}`)?.attachments ?? []).map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+  const [attachments, setAttachmentsState] = useState<Attachment[]>(() => chipsFor(readComposerDraft(`composer:${sessionId}`)?.attachments ?? []));
   const textValue = useRef(text); const filesValue = useRef<Attachment[]>(attachments);
   const initialDraftAuthority = useRef(false);
   if (!initialDraftAuthority.current) {
@@ -184,143 +212,58 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const attachmentsRef = useRef(attachments); // Stable listeners read the current files.
   attachmentsRef.current = attachments;
 
-  // Voice prompting (deck 2026-09-05). The draft stays the one source of truth:
-  // `text` holds what was typed plus the words the engine has SETTLED on;
-  // `voiceTail` is the engine's newest few words, still liable to change, drawn
-  // grey in the mirror layer and appended to the textarea value so both layers
-  // measure the same height (Q-2: "the newest few in grey until they settle").
-  // `voiceBaseRef` is the draft as it stood when the mic opened — every partial
-  // replaces everything after it, so a rewritten word never leaves a stale copy.
-  const [voiceTail, setVoiceTail] = useState('');
-  const voiceBaseRef = useRef('');
-  const textRef = useRef('');
-  const voice = useVoiceInput({
-    onPartial: (committed, tail) => {
-      setText(voiceBaseRef.current + committed);
-      setVoiceTail(tail ? (committed ? ' ' : '') + tail : '');
-    },
-    onFinal: (final) => {
-      setVoiceTail('');
-      // Q-4: the text waits in the box with the caret at the end — nothing is
-      // sent until the user presses Send.
-      const next = voiceBaseRef.current + final + (final ? ' ' : '');
-      setText(next);
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(next.length, next.length);
-      });
-    },
-  });
-  const startVoice = useCallback(() => {
-    // The textarea is the truth here, not React state: a keystroke from a
-    // fraction of a second ago may not have reached state yet. (There is no
-    // space to take back — a space bar held for the walkie-talkie never types
-    // one in the first place. See the gesture note below.)
-    const cur = inputRef.current?.value ?? textRef.current;
-    // Dictation continues the draft: a typed half-sentence keeps its place and
-    // the spoken words follow after one space.
-    voiceBaseRef.current = cur.trim() ? cur.replace(/\s*$/, ' ') : '';
-    setText(voiceBaseRef.current);
-    void voice.start();
-  }, [voice.start]); // eslint-disable-line react-hooks/exhaustive-deps -- reads the draft through the textarea on purpose
-  // Q-3 note (Destin): "press and hold the spacebar in a bare input box for
-  // walkie-talkie mode" — since widened to any box, with or without text.
-  //
-  // WHY: defer one space until release/another key; a mature hold starts dictation.
-  // Track the hold ourselves: Linux Electron does not reliably mark event.repeat.
-  // Commit before the next character so fast typing cannot reorder its space.
-  const SPACE_HOLD_MS = 350;
-  const spaceHoldTimer = useRef<number | null>(null);
-  const spaceHeld = useRef(false);
-  /** Type the space a pending hold swallowed, at the caret. */
-  const commitPendingSpace = useCallback(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const at = el.selectionStart ?? el.value.length;
-    const to = el.selectionEnd ?? at;
-    // WHY: insert the space and place the caret before the browser inserts
-    // the next character; a deferred frame can overwrite newer input's caret.
-    el.setRangeText(' ', at, to, 'end');
-    setText(el.value);
-  }, []);
-  /** Call off the countdown; answers whether one was actually running. */
-  const cancelSpaceHold = useCallback(() => {
-    if (spaceHoldTimer.current === null) return false;
-    window.clearTimeout(spaceHoldTimer.current);
-    spaceHoldTimer.current = null;
-    return true;
-  }, []);
-  const voiceCanStart = voice.supported && voice.readiness?.state === 'ready' && voice.phase === 'idle';
-  // Round-2 alternatives for WHERE the listening feedback lives (see VoiceStyle).
-  const voiceStyle = useContext(VoiceStyleContext);
-  const voiceListening = voice.phase === 'listening';
-  // Read by the window-level key handler further down, which is installed once
-  // and must not be torn down and rebuilt every time the mic's phase changes.
-  const voiceListeningRef = useRef(false);
-  voiceListeningRef.current = voiceListening;
-  const voiceStopRef = useRef(voice.stop);
-  voiceStopRef.current = voice.stop;
-  // Read by `send`, which cannot depend on them without rebuilding on every
-  // partial — the same reason voiceListeningRef exists.
-  const voicePhaseRef = useRef(voice.phase);
-  voicePhaseRef.current = voice.phase;
-  const voiceCancelRef = useRef(voice.cancel);
-  voiceCancelRef.current = voice.cancel;
+  const saved = useDraftSync(sessionId, covered, (d) => { setText(d.text); setAttachments(chipsFor(d.attachments)); });
 
-  // Let go of the walkie-talkie, whatever the reason.
-  //
-  // WHY this is not simply "on key-up": the hold has TWO stages, and both can
-  // leak. For the first quarter second nothing is listening yet — only a timer
-  // is counting down — and if the user alt-tabs in that window the timer still
-  // fires, the microphone opens with the app in the background, and no key-up
-  // ever arrives to close it. After that quarter second the microphone IS open,
-  // and the same alt-tab would leave it open until the two-second silence stop
-  // drops whatever the room said into the message box. So losing the box (or
-  // the window, or the whole tab) cancels the countdown AND closes the mic.
-  const releaseSpaceHold = useCallback(() => {
-    if (spaceHoldTimer.current !== null) { window.clearTimeout(spaceHoldTimer.current); spaceHoldTimer.current = null; }
-    if (spaceHeld.current) { spaceHeld.current = false; void voice.stop(); }
-  }, [voice.stop]); // eslint-disable-line react-hooks/exhaustive-deps -- voice.stop is the only member read
-  useEffect(() => {
-    const onVisibility = () => { if (document.visibilityState === 'hidden') releaseSpaceHold(); };
-    window.addEventListener('blur', releaseSpaceHold);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('blur', releaseSpaceHold);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [releaseSpaceHold]);
+  const textRef = useRef('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const recordingRef = useRef(false);
+  const {
+    voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation, dropHeldWrites,
+  } = useComposerVoice({ setText, textRef, inputRef, recordingRef });
+  // Where the listening feedback lives (see VoiceStyle).
+  const voiceStyle = useContext(VoiceStyleContext);
+  // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
+  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addToDraft: (id, path) => returnToDraftRef.current(id, '', [path]), addAttachment: (a) => { saved.sync(); setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])); } });
+  const recording = rec.phase !== 'idle';
+  recordingRef.current = recording;
+  // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
+  // buttons with it: close the microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
+  const offScreen = covered || (view === 'terminal' && !minimal);
+  useEffect(() => {
+    if (offScreen) { void voice.stop(); void rec.stop(); }
+  }, [offScreen]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as the box leaves the screen
   const formRef = useRef<HTMLFormElement>(null);
-  // The message box's scroll fade (2026-10-15, the one-fade pass; guide: "grows to three
-  // lines, then scrolls under a fade") is CSS on the text's wrapper below, not on the textarea:
-  // the text you see is the mirror layer behind a see-through textarea, so the fade must cover
-  // both. The wrapper follows the textarea's scroll (`scroll-mask--follow` /
-  // `scroll-mask-source`), and the textarea's scroll padding keeps the caret's line clear of
-  // the fade, so what is being typed is never dimmed. The old `.scroll-fade` here never drew
-  // anything (a <textarea> paints no ::before/::after).
-  // Mirror content rendered behind the transparent textarea so ultrathink /
-  // ultraplan / plan / brainstorm can flow with a gradient while the user types.
-  // We translateY the inner div to keep its position in sync with the
-  // textarea's scrollTop (overflow:hidden + transform is more reliable across
-  // browsers than setting scrollTop on a hidden-overflow element).
+  // The scroll fade (grows to three lines, then scrolls under a fade) is CSS on the text's wrapper, not the
+  // textarea: the visible text is the mirror layer behind a see-through textarea, so the fade must cover both
+  // (a <textarea> paints no ::before/::after). The wrapper follows the textarea's scroll, and scroll padding
+  // keeps the caret's line clear of the fade.
+  // The mirror renders behind the transparent textarea so the keywords can flow with a gradient while typed.
+  // The inner div is translateY'd to the textarea's scrollTop (more reliable across browsers than setting
+  // scrollTop on a hidden-overflow element).
   const mirrorContentRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  useToastClearance(barRef, !compact); // notices sit above the chips and the box, not over them
+  // Notices sit above the chips and the box. One bar per window may say where: a page's chat pane is compact and sits
+  // beside the main bar, and closing it would take the main bar's value with it.
+  useToastClearance(barRef, toastClearance ?? !compact);
   const dispatch = useChatDispatch();
   // WHY: a primitive cached selector keeps streaming tokens from redrawing the
   // controlled textarea. An in-flight turn keeps Stop reachable even when stalled.
-  const showStop = useStreamingGate(sessionId);
-  // WHY a second gate: `showStop` keeps the button reachable through stalls and
-  // permission asks; `stopLive` only animates it while the turn is really working
-  // (stop-button-alive questions deck Q-1/Q-2, 2026-09-10). Same cheap selector.
-  const stopLive = useTurnIsWorking(sessionId);
+  const compacting = useStoppableCompaction(sessionId, provider);
+  const replyRunning = useStreamingGate(sessionId);
+  const showStop = replyRunning || compacting;
+  // `showStop` keeps the button reachable through stalls and permission asks; `stopLive` animates it only while
+  // the turn is really working.
+  const turnWorking = useTurnIsWorking(sessionId);
+  const stopLive = turnWorking || compacting;
 
   // Per-session draft store — keeps input text and attachments separate
   // across sessions so switching away and back preserves your draft.
-  const draftsRef = useRef<Map<string, { text: string; attachments: Attachment[] }>>(new Map());
+  const draftsRef = useRef<Map<string, { text: string; attachments: Attachment[]; at: number }>>(new Map());
+  const heldDraft = (id: string) => {
+    const held = draftsRef.current.get(id);
+    return held && saved.stillHeld(id, held.at) ? held : undefined;
+  };
   const activeSessionRef = useRef(sessionId);
   activeSessionRef.current = sessionId;
   const prevSessionRef = useRef<string>(sessionId);
@@ -330,31 +273,37 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const prev = prevSessionRef.current;
     draftStorageSession.current=null;
     if (prev === sessionId) {
-      const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-      const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
-      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
+      const recovered=readQueueTransferDraft(sessionId);
+      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(chipsFor(recovered.files));}
       draftStorageSession.current=sessionId;return;
     }
     // Save outgoing session's draft (read DOM directly to avoid stale closure)
     const outgoingText = inputRef.current?.value ?? text;
     if (movedDraftFromRef.current === prev) {
       movedDraftFromRef.current = null;
+    } else if (saved.changedElsewhere(prev)) {
+      draftsRef.current.delete(prev); // another box's words are newer than these
     } else if (outgoingText || attachments.length > 0) {
-      draftsRef.current.set(prev, { text: outgoingText, attachments });
+      draftsRef.current.set(prev, { text: outgoingText, attachments, at: Date.now() });
       writeComposerDraft(`composer:${prev}`, { text: outgoingText, attachments: attachments.map((a) => a.path) });
     } else {
       draftsRef.current.delete(prev);
       clearRecoveryDraft(`composer:${prev}`);
     }
+    // WHY: one box serves every chat, so dictation ends with the chat it was started in (the heard words are saved above).
+    // Unconditional: cancel also calls off a mic that is still opening, and does nothing when idle.
+    void voiceCancelRef.current();
+    dropHeldWrites();
+    setVoiceTail('');
+    voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
-    const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-    const saved = readComposerDraft(`composer:${sessionId}`);
-    const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
-    const restored = draftsRef.current.get(sessionId) ?? (saved ? {
-      text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
-        ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
-    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)}))} : undefined);
+    const stored = readComposerDraft(`composer:${sessionId}`);
+    const recovered=readQueueTransferDraft(sessionId);
+    saved.note(sessionId);
+    // Saved copy first, as draftOf does: the box beside a page may have typed here since.
+    const restored = (stored ? { text: stored.text, attachments: chipsFor(stored.attachments ?? []) } : heldDraft(sessionId))
+      ?? (recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
@@ -365,7 +314,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     if (skipDraftSaveRef.current) { skipDraftSaveRef.current = false; return; }
     writeComposerDraft(`composer:${sessionId}`, { text, attachments: attachments.map((a) => a.path) });
-  }, [sessionId, text, attachments]);
+    saved.note(sessionId);
+  }, [sessionId, text, attachments]); // eslint-disable-line react-hooks/exhaustive-deps -- `saved` only holds stable callbacks
 
   // Prefill support — used by dev:open-session-in (and any other caller that
   // supplies initialInput on a SessionInfo).  We track consumed session IDs in
@@ -385,21 +335,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const oldest = consumedPrefillIds.current.values().next().value;
       if (oldest !== undefined) consumedPrefillIds.current.delete(oldest);
     }
-    setText(initialInput ?? '');
+    // A moved draft carries chips as reference markers.
+    const shown = tokenizeComposeRefs(initialInput ?? '');
+    setText(shown);
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
-    if (initialAttachments?.length) setAttachments(initialAttachments.map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
-    // Focus the textarea so the user can review / edit / submit immediately.
-    // WHY (page start session, review F4): a message a page wrote gets the
-    // caret at its START, so a long one shows its beginning, not its tail.
-    // Every other prefill keeps it at the end, ready to type on.
-    const caret = takeCaretAtStart(initialInput ?? '') ? 0 : (initialInput ?? '').length;
+    if (initialAttachments?.length) setAttachments(chipsFor(initialAttachments));
+    // Focus so the user can edit or submit immediately, caret at the end: what they type follows the message.
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
-        inputRef.current.setSelectionRange(caret, caret);
-        if (caret === 0) inputRef.current.scrollTop = 0;
+        inputRef.current.setSelectionRange(shown.length, shown.length);
       }
     });
   }, [sessionId, initialInput, initialAttachments]);
@@ -414,7 +360,40 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => unknown) | null>(null);
 
+  /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
+  const draftOf = (id: string): { text: string; attachments: string[] } => {
+    if (id === sessionId) return saved.sync() ?? { text: inputRef.current?.value ?? text, attachments: attachments.map((a) => a.path) };
+    // Saved copy first: the box beside a page may have typed in that chat since this one last held it.
+    const stored = readComposerDraft(`composer:${id}`);
+    if (stored) return { text: stored.text, attachments: stored.attachments ?? [] };
+    const held = heldDraft(id);
+    return { text: held?.text ?? '', attachments: held?.attachments.map((a) => a.path) ?? [] };
+  };
+  const putDraft = (id: string, draft: { text: string; attachments: string[] }): void => {
+    if (id === sessionId) { setText(draft.text); setAttachments(chipsFor(draft.attachments)); return; }
+    draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments), at: Date.now() });
+    writeComposerDraft(`composer:${id}`, draft);
+  };
+  // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
+  const draftOfRef = useRef(draftOf);
+  draftOfRef.current = draftOf;
+  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id), (id, words, files) => returnToDraftRef.current(id, words, files))), [compact]);
+  /** A draft about to be changed. For the chat on screen that is the box's own words as of this moment: two changes can land between
+   *  renders, and what the box shows may carry words still being heard, which must not be written in. */
+  const draftToChange = (id: string): { text: string; attachments: string[] } =>
+    id === sessionId ? saved.sync() ?? { text: textValue.current, attachments: filesValue.current.map((a) => a.path) } : draftOf(id);
+  // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
+  const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
+  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id)));
+  // Words that were given back and have since gone after all (a skill started by "Try again") leave the box, or Enter
+  // would run them twice. Only while the words are still exactly what is there; files that did not go with them stay.
+  const takeBackRef = useRef<(id: string, words: string, sent: string[]) => void>(() => {});
+  takeBackRef.current = (id, words, sent) => {
+    const draft = draftToChange(id);
+    if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments.filter((p) => !sent.includes(p)) });
+  };
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
     fillQueuedDraftIfCurrent: (before,draftText,paths) => {
@@ -426,65 +405,65 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (!draftAuthority.current.fill(before,shown,paths)) return false;
       // Commit refs synchronously before scheduling React so two in-flight edit
       // responses cannot both see an empty draft or discard attachment-only input.
-      setText(shown); setAttachments(paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      setText(shown); setAttachments(chipsFor(paths));
       if (inputRef.current) inputRef.current.value = shown;
       return true;
     },
-    clear: () => {
-      clearRecoveryDraft(`composer:${sessionId}`);
-      setText('');
-      setAttachments([]);
-      if (inputRef.current) inputRef.current.style.height = 'auto';
-    },
-    // Task 11: read the LIVE DOM value (not the `text` state closure) — mirrors
-    // send()'s currentText read above, same stale-closure rationale.
-    hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0,
-    // WHY (2026-10-05): see hooks/use-focus-composer-after-switch.ts. Every refusal below is a case
-    // where taking focus would surprise someone: a touch device (raises the on-screen keyboard), a
-    // narrow screen, a dialog on top, a box that cannot be typed in, or focus deliberately sitting
-    // in another field or editor. Focus resting on the strip's own button (the pill just clicked)
-    // or on nothing is what we replace. No layout read, no scroll.
-    focusAfterSwitch: () => {
+    clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
+    // A dismissed list leaves no stray "/" for the next message to start with.
+    clearLoneSlash: () => { if (textValue.current === '/') setText(''); },
+    // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
+    hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0 || filesValue.current.length > 0,
+    // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
+    // surprise: touch (raises the keyboard), narrow screen, a dialog on top, an unusable box, or focus in
+    // another field or editor. Focus on the pill just clicked, or on nothing, is replaced. No layout read.
+    focusAfterSwitch: (asked) => {
       const el = inputRef.current;
       if (!el || disabled || el.disabled) return;
       if (isAndroid() || lastPointerWasTouch.current || window.matchMedia?.('(pointer: coarse)')?.matches === true
         || window.matchMedia?.(NARROW_VIEWPORT_QUERY)?.matches === true) return;
       if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       const active = document.activeElement;
-      if (active && active !== document.body && active !== el && !active.closest('[data-session-strip]')) return;
+      if (active !== el && !mayTakeFocus(active, asked)) return;
       el.focus({ preventScroll: true });
     },
-    readDraft: (id = sessionId) => id === sessionId ? (inputRef.current?.value ?? text) : (draftsRef.current.get(id)?.text ?? ''),
-    readDraftPayload: (id = sessionId) => {
-      const draft = id === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(id);
-      return { text: draft?.text ?? '', attachments: draft?.attachments.map((a) => a.path) ?? [] };
-    },
+    readDraftPayload: (id = sessionId) => draftOf(id),
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's
       // conversation ID. Admission changes that key without sending anything.
-      const draft = fromId === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(fromId);
-      if (draft) {
-        draftsRef.current.set(toId, draft);
-        writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: draft.attachments.map((a) => a.path) });
-      }
+      const draft = draftOf(fromId);
+      if (draft.text.trim() || draft.attachments.length) putDraft(toId, joinDrafts(draft, draftOf(toId)));
       clearRecoveryDraft(`composer:${fromId}`);
-      movedDraftFromRef.current = fromId;
+      // WHY only for the chat on screen: the mark means "do not save this box under its old id when it is left". Set for a chat that is not
+      // on screen it would wait, and swallow that chat's next draft.
+      if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
     },
-    // Mirrors the initialInput prefill effect above (setText + focus + caret
-    // at the end) so an edited queued message gets the same "ready to review/
-    // send" placement.
+    releaseDraft: (id, moved) => {
+      // WHY: a chat that comes back is filled again from what it brings, not from what was left here.
+      consumedPrefillIds.current.delete(id);
+      const draft = draftOf(id);
+      if (!moved && (draft.text.trim() || draft.attachments.length)) return;
+      draftsRef.current.delete(id);
+      clearRecoveryDraft(`composer:${id}`);
+      if (id === sessionId) movedDraftFromRef.current = id;
+    },
+    returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),
+    addShared: (id, words, files) => {
+      const added = { text: words, attachments: files };
+      if (id !== sessionId) { putDraft(id, joinDrafts(draftOf(id), added)); return; }
+      saved.sync();
+      // WHY the updater forms: a prefill from this same commit is in the refs but not yet on screen.
+      if (words) setText((prev) => joinDrafts({ text: prev, attachments: [] }, added).text);
+      addFiles(files);
+    },
+    // Same placement as the initialInput prefill above, so an edited queued message is ready to review/send.
     fillDraft: (sentText: string, paths?: string[]) => {
-      // WHY (card #62 fault c): a native queued message with files comes back as words + chips; its words are in sent form, so reference markers
-      // become chips again as in the Claude Code edit (fillQueuedDraftIfCurrent). Files already in the box are kept, the restored ones added after.
+      // A native queued message with files comes back as words (sent form) + chips, so reference markers become
+      // chips again. Files already in the box are kept, the restored ones added after.
       const draftText = paths?.length ? tokenizeComposeRefs(sentText) : sentText;
       setText(draftText);
-      if (paths?.length) setAttachments((cur) => [...cur, ...paths.filter((p) => !cur.some((a) => a.path === p))
-        .map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }))]);
+      if (paths?.length) addFiles(paths);
       requestAnimationFrame(() => {
         if (inputRef.current) {
           inputRef.current.focus();
@@ -503,9 +482,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // preventDefault and send — otherwise the browser inserts a newline
   // into the newly-focused textarea instead of submitting the message.
   const popupOpen = usePopupOpen();
+  // The desktop terminal view and a full-screen page keep this box mounted but hidden: its keys are not its own there,
+  // and Enter would send a draft nobody can see.
+  const hiddenRef = useRef(false);
+  hiddenRef.current = offScreen;
+  // Read by the once-installed handler below: a waiting card owns Left and Right.
+  const cardWaitingRef = useRef<() => boolean>(() => false);
+  cardWaitingRef.current = () => {
+    const chat = getSessionState?.(sessionId);
+    return !!chat && hasPendingInteraction(chat);
+  };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (disabled) return;
+      if (disabled || hiddenRef.current) return;
       if (e.defaultPrevented) return;
       // isTypingTarget: covers INPUT/TEXTAREA and the CodeMirror editor (a
       // contenteditable DIV) — without it, every printable key typed in the
@@ -513,16 +502,25 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // WHY: a focused prompt/menu control owns Enter and arrows. Taking focus
       // here briefly moves it to the composer before that control can respond.
       if (isTypingTarget(e.target as Element) || isInteractiveTarget(e.target as Element)) return;
+      // A popup holds focus: a letter typed at it must not jump to the box behind.
+      if ((e.target as Element).closest?.('[role="dialog"]')) return;
       // Focus textarea for paste shortcuts so Ctrl+V lands in the input
       // even after the idle blur timer has unfocused it
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
         inputRef.current?.focus();
         return;
       }
+      // The idle unfocus must not cost the draft its cursor and undo keys. Not when something elsewhere is selected:
+      // focusing the box would drop it, and Ctrl+C would copy nothing.
+      if (isEditingKey(e)) {
+        if (!textValue.current || popupOpen() || window.getSelection()?.toString()) return;
+        if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cardWaitingRef.current()) return;
+        inputRef.current?.focus();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, Enter belongs to the popup.
-      // This listener ran first, sent the draft and marked the key handled, so the popup's own
-      // Enter (Close session) stood down and a message went out behind it.
+      // With a popup open, Enter belongs to the popup: this listener runs first and would otherwise send the
+      // draft behind it.
       if (e.key === 'Enter' && popupOpen()) return;
       if (e.key !== 'Backspace' && e.key !== 'Enter' && e.key.length !== 1) return;
       // WHY: a key arriving while no text field has focus came from a physical
@@ -546,31 +544,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener('keydown', handler);
   }, [disabled, popupOpen]);
 
-  // Unfocus textarea after idle so global shortcuts (e.g. Shift to open
-  // session switcher, Shift+Space to cycle model) work without conflicting.
-  // Skip wherever a soft keyboard is in play: blurring the textarea dismisses
-  // it, so the user has to re-tap the field after every brief pause. Those
-  // global shortcuts are physical-keyboard-only (Shift-hold, Shift+Space,
-  // Shift+Tab) and have no touch equivalent, so keeping focus costs nothing.
-  //
-  // Fix: this used to test isAndroid() alone, which missed a phone browser on
-  // remote access — at the time the shim adopted the host's platform:'desktop'
-  // from auth:ok, so the device reported as neither 'android' nor 'browser'
-  // (a touch-first browser reports 'browser' now; a mouse-first one still
-  // 'desktop'). Feature-detect a coarse pointer instead of trusting the
-  // platform string: it's the actual question being asked, and it correctly
-  // keeps idle-blur ON for a desktop browser connecting remotely (real
-  // keyboard, shortcuts useful, no soft keyboard to dismiss).
-  //
-  // Fix (2026-09-10): the coarse-pointer check still misses a touchscreen
-  // laptop. "pointer" describes the PRIMARY pointer, which Chromium reports as
-  // "fine" whenever any touchpad or mouse-like device is attached — on the ROG
-  // Flow Z13 it stayed "fine" with the keyboard cover detached, most likely
-  // because a ydotool virtual mouse counts. It was also read once at mount, so docking or
-  // undocking never changed it. So the per-pause decision follows how the user
-  // last pointed: a finger or pen tap keeps focus (that is what raises the
-  // on-screen keyboard), a touchpad/mouse click or physical typing restores
-  // the unfocus (see lastPointerWasTouch in the auto-focus handler above).
+  // Unfocus the textarea after idle so global shortcuts (Shift, Shift+Space) work. Skipped wherever a soft
+  // keyboard is in play: blurring dismisses it, and those shortcuts are physical-keyboard-only.
+  // Not isAndroid() (a phone browser on remote access is not 'android') and not coarse-pointer alone (that
+  // describes the PRIMARY pointer, "fine" on a touchscreen laptop with any mouse-like device, and can change
+  // on docking). So each pause follows how the user last pointed: a finger or pen tap keeps focus, a
+  // mouse/touchpad click or physical typing restores the unfocus (lastPointerWasTouch, above).
   const idleBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const el = inputRef.current;
@@ -585,22 +564,29 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const resetTimer = () => {
       if (idleBlurTimer.current) clearTimeout(idleBlurTimer.current);
       idleBlurTimer.current = setTimeout(() => {
-        // Never blur out from under a space-hold dictation. The hold releases on
-        // blur, and this timer fires 750 ms after the last keydown — which is
-        // fine while a held key repeats faster than that, but the repeat delay is
-        // a system setting that can be longer, or switched off entirely. On such
-        // a machine a walkie-talkie dictation would have been cut off silently,
-        // three-quarters of a second in. Found reviewing T9, 2026-09-05.
-        if (spaceHeld.current || spaceHoldTimer.current !== null) return;
+        // Never blur during a space-hold dictation: the hold releases on blur, and the key-repeat delay is a
+        // system setting that can exceed this timer (or be off).
+        if (holdingSpace()) return;
+        // Beside a full-screen page the shortcuts this frees are off, and so is type-anywhere: a box that let
+        // go there lost every later key, Enter included.
+        if (globalShortcutsBlocked()) return;
+        // Reading the "@" list is not idling: blurred, Enter and the arrows would act on the chat instead.
+        if (mentionOpenRef.current) return;
         if (lastPointerWasTouch.current) return;
+        // Nor on a "/..." line: its command list counts as a popup, so Enter would be ignored once the box let go.
+        if (el.value.startsWith('/')) return;
         if (document.activeElement === el) el.blur();
       }, 750);
     };
+    // A click in the box calls off a pending unfocus, or the cursor vanished just after being placed.
+    const keepFocus = () => { if (idleBlurTimer.current) clearTimeout(idleBlurTimer.current); };
+    el.addEventListener('pointerdown', keepFocus);
     el.addEventListener('keydown', resetTimer);
     el.addEventListener('input', resetTimer);
     el.addEventListener('paste', resetTimer);
     return () => {
       window.removeEventListener('pointerdown', notePointer, true);
+      el.removeEventListener('pointerdown', keepFocus);
       el.removeEventListener('keydown', resetTimer);
       el.removeEventListener('input', resetTimer);
       el.removeEventListener('paste', resetTimer);
@@ -609,21 +595,61 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, []);
 
   const addFiles = useCallback((paths: string[]) => {
-    setAttachments((prev) => {
-      const existing = new Set(prev.map((a) => a.path));
-      const newOnes = paths
-        .filter((p) => !existing.has(p))
-        .map((p) => ({ path: p, name: fileNameFromPath(p), isImage: isImagePath(p) }));
-      return [...prev, ...newOnes];
-    });
-  }, []);
+    saved.sync(); // an upload can finish after another box has changed this draft
+    setAttachments((prev) => [...prev, ...chipsFor(paths.filter((p) => !prev.some((a) => a.path === p)))]);
+  }, [saved.sync, setAttachments]);
 
-  // External attach-file entry point. Used by the buddy floater's
-  // desktop-capture action — main writes the screenshot to a temp PNG and
-  // pushes the path via BUDDY_ATTACH_FILE; BuddyChat re-dispatches as this
-  // window CustomEvent so InputBar picks it up without prop threading.
-  // The same addFiles path handles it (identical to clipboard-image paste),
-  // so no special-casing for capture vs paste.
+  // A paste is saved in the background: by then another chat may be on screen, so it lands in its own chat's draft.
+  // Through a ref, so a late caller reads where the person is now.
+  const changeDraftRef = useRef<(id: string, change: (d: { text: string; attachments: string[] }) => { text: string; attachments: string[] }) => void>(() => {});
+  changeDraftRef.current = (id, change) => putDraft(id, change(draftToChange(id)));
+  const longPaste = useLongPaste({
+    sessionId,
+    enabled: !minimal,
+    box: barRef,
+    attach: (id, path) => changeDraftRef.current(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
+    insert: (id, words) => changeDraftRef.current(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
+  });
+  const uploads = usePendingUploads();
+  /** A file that arrives later belongs to the chat it was added in, even if another is shown by then. */
+  const addFilesTo = useCallback((id: string, paths: string[]) => {
+    if (activeSessionRef.current === id) addFiles(paths);
+    else returnToDraftRef.current(id, '', paths);
+  }, [addFiles]);
+  const [openPaste, setOpenPaste] = useState<string | null>(null);
+  useEffect(() => { setOpenPaste(null); }, [sessionId]);
+
+  const fileMention = useFileMention({
+    sessionId,
+    folder,
+    // A "/" line is a command: its drawer owns the typing.
+    enabled: !minimal && !disabled && !text.startsWith('/'),
+    text,
+    inputRef,
+    onPick: (next, path) => {
+      setText(next.text);
+      addFiles([path]);
+      requestAnimationFrame(() => inputRef.current?.setSelectionRange(next.caret, next.caret));
+    },
+  });
+  const mentionOpenRef = useRef(false);
+  mentionOpenRef.current = fileMention.open;
+
+  // Photo-only build: `shoot` opens these by name.
+  useScreenOpen('chat/at-files', (sub) => {
+    const words = `Summarise the notes in @${sub === 'typed' ? 'plan' : sub === 'none' ? 'zzz' : ''}`;
+    setText(words); fileMention.openForShot(words);
+  }, ['typed', 'none']);
+  const shotPaste = () => {
+    const path = '/home/me/.cache/youcoded/pastes/youcoded-paste-1-abc123.txt';
+    rememberPastedText(path, 'Meeting notes from Tuesday\n\n'.concat('The budget review moved to Friday, and the venue still needs a deposit.\n'.repeat(90)));
+    setAttachments(chipsFor([path]));
+    return path;
+  };
+  useScreenOpen('chat/pasted', () => { shotPaste(); });
+  useScreenOpen('chat/pasted-open', () => { setOpenPaste(shotPaste()); });
+
+  // The buddy's screenshot arrives as a window event (BuddyChat), so it attaches like a pasted image.
   useEffect(() => {
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ filePath?: string }>).detail;
@@ -637,41 +663,46 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // No focus() on purpose: on a phone that would pop the keyboard up over a button press that was meant to get rid of something.
   useEffect(() => {
     const listener = (e: Event) => {
-      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; restored?: boolean }>).detail;
-      if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; sendId?: string; restored?: boolean }>).detail;
+      if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId) return;
+      const newer = saved.sync();
+      if (newer ? newer.text || newer.attachments.length : !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
-      if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      if(d.paths)setAttachments(chipsFor(d.paths));
       // Tells settleSavedQueueSends the words are back on screen, so it may forget its saved copy.
       d.restored = true;
+      // A bubble kept for these words comes down with that: never two copies.
+      if (d.sendId) dispatch({ type: 'SEND_DISCARD', sessionId, sendId: d.sendId });
     };
     window.addEventListener(RESTORE_UNSENT_EVENT, listener);
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
-  }, [sessionId]);
+  }, [sessionId, dispatch]);
 
   useEffect(() => {
-    const listener = () => {
+    const listener = (e: Event) => {
+      // Asked on the other box on screen (the chat beside a page): that one takes it.
+      if (e.target instanceof Node && !barRef.current?.contains(e.target)) return;
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
-      void window.claude.dialog.saveClipboardImage().then((saved) => {
-        if (saved) addFiles([saved]);
+      // Same hold as Ctrl+V: a phone or browser has to upload this picture, and the chat on screen may change meanwhile.
+      let uploaded: (() => void) | undefined;
+      void window.claude.dialog.saveClipboardImage(undefined, () => { uploaded = uploads.start(sessionId); }).then((saved) => {
+        if (saved) addFilesTo(sessionId, [saved]);
         // WHY silent on null/undefined: the menu fires this whenever the clipboard has no words, not knowing a picture is there,
         // so null is usually "nothing to paste"; undefined = a phone cannot paste a picture. Only a call that breaks is announced.
-      }, (err) => announceFailed('attach the pasted image', err));
+      }, (err) => announceFailed('attach the pasted image', err)).finally(() => uploaded?.());
     };
     window.addEventListener('youcoded:composer-paste-image', listener);
     return () => window.removeEventListener('youcoded:composer-paste-image', listener);
-  }, [addFiles]);
+  }, [addFilesTo, sessionId, uploads.start]);
 
-  // External "insert a reference token into the composer" entry point
-  // (round 2, ported from session/comments-mock-c — compose-ref.ts has the
-  // full WHY for the marker-in-text approach). The right-click menu's "Ask
-  // about this" ('youcoded:compose-insert', one ref) lands here, appended at
-  // the END of the current draft — never prepended — so typing before/after
-  // a right-click builds the sentence in the order the user actually did it.
-  const insertRefs = useCallback((refs: ComposeRef[]) => {
+  // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
+  // about this"). Appended at the END of the draft, never prepended.
+  const insertRefs = useCallback((refs: ComposeRef[]) => endDictation(() => {
     // Display-sized tokens, not full markers — see compose-ref.ts "Draft tokens".
     const markers = refs.map(makeDraftToken).join(' ');
+    saved.sync(); // a covered box may be behind the one beside a page
     setText((prev) => {
       const sep = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
       return `${prev}${sep}${markers} `;
@@ -682,12 +713,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     });
-  }, []);
+  }), []);
 
-  // Chips point back at their source text (Destin, 2026-09-24: "click the
-  // chip and have it focus/highlight the originating text… hover sensitive
-  // as well"). The mirror layer sits UNDER the textarea with pointer events
-  // off, so the pointer is hit-tested against the chips' own rects here.
+  // Chips point back at their source text on click and hover. The mirror layer sits UNDER the textarea with
+  // pointer events off, so the pointer is hit-tested against the chips' own rects here.
   const openFile = useOpenFilepath(sessionId);
   // Chat-message chips light up their message (one global listener pair).
   useEffect(() => installChatRefHighlight(), []);
@@ -740,12 +769,31 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   useEffect(() => {
     const listener = (e: Event) => {
-      const ref = (e as CustomEvent<{ ref?: ComposeRef }>).detail?.ref;
+      const { sessionId: to, ref, path } = (e as CustomEvent<ComposeInsert>).detail ?? {};
+      // Two boxes can be on screen. The one beside a page takes what names its own chat or was asked inside its chat
+      // area (compose-insert.ts); the main one takes everything else. The buddy's small box is its window's only one.
+      const besidePage = !!barRef.current?.closest('[data-page-chat]');
+      const area = e.target instanceof Element ? e.target.closest('[data-chat-drop]') : null;
+      if (besidePage
+        ? (to ? to !== activeSessionRef.current : area !== barRef.current?.closest('[data-chat-drop]'))
+        : !to && area?.matches('[data-page-chat]')) return;
+      // A sender that names its chat (the Browser panel, which reads the page first) may answer after the person
+      // has switched: it goes into that chat's saved draft, never the one now on screen.
+      if (to && to !== activeSessionRef.current) {
+        changeDraftRef.current(to, (d) => ({
+          text: ref ? `${d.text}${d.text && !/\s$/.test(d.text) ? ' ' : ''}${makeDraftToken(ref)} ` : d.text,
+          attachments: path ? [...d.attachments, path] : d.attachments,
+        }));
+        return;
+      }
       if (ref) insertRefs([ref]);
+      if (path) { addFiles([path]); requestAnimationFrame(() => inputRef.current?.focus()); }
+      // Terminal view hides this box, and the Browser panel is open there too: say where it went.
+      if (view === 'terminal' && !minimal) announce('Added to your message in Chat view.');
     };
-    window.addEventListener('youcoded:compose-insert', listener);
-    return () => window.removeEventListener('youcoded:compose-insert', listener);
-  }, [insertRefs]);
+    window.addEventListener(COMPOSE_INSERT, listener);
+    return () => window.removeEventListener(COMPOSE_INSERT, listener);
+  }, [insertRefs, addFiles, view, minimal]);
 
   // Comments mode's "Send to assistant" — ONE system with "Ask about this"
   // above (same ComposeRef/pill), but this one calls the composer's normal
@@ -755,47 +803,74 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
-      if (!detail?.refs?.length) return;
-      // WHY (2026-09-28 PR review): this used to REPLACE the box's text and
-      // send at once, so anything the user was halfway through typing was
-      // silently thrown away. With a draft (or attached files) waiting, the
-      // comments chip is added to it instead and nothing is sent — sending
-      // would also send the unfinished text. The user finishes and presses
-      // Send. An empty box keeps the one-click send.
-      if ((inputRef.current?.value ?? '').trim() || attachmentsRef.current.length > 0) {
-        insertRefs(detail.refs);
-        return;
-      }
-      const markers = detail.refs.map(makeDraftToken).join(' ');
-      setText(`${detail.lead ?? ''} ${markers}`.trim());
-      // A React state update isn't visible to the DOM textarea until the next
-      // paint — send() deliberately reads inputRef.current.value (see its own
-      // WHY) to dodge stale-closure races, so it must run AFTER that paint.
-      requestAnimationFrame(() => sendRef.current(false));
+      const refs = detail?.refs;
+      // Comments are only in the main window's own screens, never a side chat's.
+      if (!refs?.length || compact) return;
+      endDictation(() => {
+        // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
+        // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
+        const newer = saved.sync();
+        if (newer ? newer.text.trim() || newer.attachments.length : (inputRef.current?.value ?? '').trim() || attachmentsRef.current.length) {
+          insertRefs(refs);
+          return;
+        }
+        const markers = refs.map(makeDraftToken).join(' ');
+        setText(`${detail.lead ?? ''} ${markers}`.trim());
+        // A React state update isn't visible to the DOM textarea until the next
+        // paint — send() deliberately reads inputRef.current.value (see its own
+        // WHY) to dodge stale-closure races, so it must run AFTER that paint.
+        requestAnimationFrame(() => sendRef.current(false));
+      });
     };
     window.addEventListener('youcoded:compose-send-comments', listener);
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);
-  }, [insertRefs]);
+  }, [insertRefs, compact]);
+
+  // An Antigravity command chosen in the drawer. WHY here: the message box owns sending (bubble, queue strip, refusal handling) and its draft.
+  // A command that takes arguments only FILLS an empty box (a draft is never overwritten); one that does not is sent now, as `/name` prompt text.
+  useEffect(() => {
+    if (provider !== 'antigravity') return;
+    const listener = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId: string; text: string; send: boolean }>).detail;
+      if (!d || d.sessionId !== sessionId) return;
+      e.preventDefault(); // WHY: tells a button outside the chat (Build new theme) that a message box took it (run-settings-command.ts)
+      if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
+      // WHY textValue, not the textarea: a "/" search cleared in this same click has not been redrawn yet.
+      const newer = saved.sync();
+      if (newer ? !newer.text.trim() && !newer.attachments.length : !textValue.current.trim() && filesValue.current.length === 0) setText(d.text);
+      else raiseNotice(sessionId, 'warn', 'command-needs-empty-box', commandNeedsEmptyBox(d.text.trim()));
+    };
+    window.addEventListener(AGY_COMMAND_EVENT, listener);
+    return () => window.removeEventListener(AGY_COMMAND_EVENT, listener);
+  }, [provider, sessionId]);
 
   const removeAttachment = useCallback((path: string) => {
     setAttachments((prev) => prev.filter((a) => a.path !== path));
-  }, []);
+    discardRecording(path); // a recording taken out before it was sent has no other use: its file goes too
+  }, [discardRecording]);
 
 
   // Returns true when the message was consumed (input can clear), false when
   // the send was refused and the draft should stay in the input bar.
+  // 'keep-files': one of the app's own commands ran. None takes attachments, so only the words clear.
   const sendMessage = useCallback(
-    (message: string, files: Attachment[] = [], force = false): boolean => {
-      // A past chat on the phone (Destin, 2026-12-07: "the transition from resumable to active should feel pretty
-      // much seamless"): nothing is running yet, so no gate or slash command applies. The bubble goes up now, with
-      // a send id the restarted chat's real send reuses (submit-outgoing `sendId`), and App starts the chat.
+    (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
+      noteThemeBuild(message); // first: a continued past chat returns below
+      // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
+      // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
-        const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
+        const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path), provider);
         if (!outgoing) return true;
         const sendId = newSendId();
-        // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
+        // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
+        // A string is why this chat cannot be continued at all.
+        const answer = onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
+        if (answer !== true) {
+          onToast?.(answer || SEND_HELD_BACK.initializing);
+          return false;
+        }
+        // noTurn: no thinking dots until the restarted chat really sends it.
         dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
-        onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
         return true;
       }
       // WHY read the live gate again: a status push can precede React's next render.
@@ -803,24 +878,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         onToast?.('This conversation is not ready to send yet. Your message is still here.');
         return false;
       }
-      // Prompt gate: while a permission request / AskUserQuestion / plan
-      // approval / trust prompt is pending, Claude Code's native Ink select
-      // menu is LIVE in the PTY. Anything we write would be interpreted as
-      // menu keystrokes — the trailing \r would press Enter on the highlighted
-      // option, silently answering the prompt with the user's text lost.
-      // Refuse the send (keeping the draft) and tell the user why.
-      //
-      // Native sessions have no PTY and no Ink select menu — the pending-
-      // interaction gate is a PTY-only concern, so skip it. (A provider/stream
-      // failure surfaces on the error banner instead of blocking sends.)
-      // `force` is the "Send anyway" override (below): the gate already refused
-      // once and the user chose to push through, so skip the re-check.
-      if (!force && provider !== 'native') {
-        // WHY the screen too (2026-09-29): the chat state only knows what the
-        // hook system and the known-title detector reported. A Claude Code
-        // pop-up nobody reports (auto-mode setup, compaction and billing
-        // notices, the agents view) swallowed the message while its bubble
-        // looked sent. sendBlock also reads the live terminal.
+      // Prompt gate: while a permission request, question, plan approval or trust prompt is pending, Claude
+      // Code's Ink menu is LIVE in the PTY, and the trailing \r would answer it with the highlighted option,
+      // losing the text. Refuse the send, keep the draft, say why. `force` ("Send anyway") skips the re-check.
+      // isClaudeCode, not "not native": only a Claude PTY has an Ink menu; an Antigravity chat sends through
+      // native:send and has no terminal screen to read.
+      if (!force && isClaudeCode(provider)) {
+        // The screen too: a Claude Code pop-up the hooks and title detector do not report (auto-mode setup,
+        // compaction and billing notices, agents view) would swallow a message that looks sent.
         const block = sendBlock(getSessionState?.(sessionId), sessionId);
         if (block) {
           // Offer an ESC-first escape hatch instead of a dead-end toast: press
@@ -834,6 +899,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               // Wait for the pop-up to actually close before typing: text sent
               // while it is still closing would land in it.
               void waitForMessageBox(sessionId).then((cleared) => {
+                // WHY: send() takes whatever chat the box shows, with the check skipped; another chat's draft is not this press.
+                if (activeSessionRef.current !== sessionId) return;
                 if (cleared) sendRef.current(true);
                 else onToast?.("Claude Code didn't close it — switch to terminal view to answer it. Your message is still here.");
               });
@@ -850,15 +917,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Contract row R2: while the connection is down what you typed stays a draft and
       // waits for you to press Send. It is NOT queued — queueing is what let a message the
       // app had already reported as failed run minutes later, after a reconnect.
-      if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+      // WHY Antigravity's usage card is let through: it is drawn from figures the screen has, and nothing is sent (agy-slash-commands.ts).
+      if (window.claude.session.canSend?.() === false && !(provider === 'antigravity' && isAgyUsageCard(message))) {
+        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
 
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
-      const dispatchResult = dispatchSlashCommand({
+      // WHY skipped for Antigravity: the dispatcher's commands (/compact, /clear, /model ...) drive Claude Code's PTY or YouCoded's own harness. An
+      // Antigravity chat has the agent's OWN commands (the drawer lists them from agy:side-update), which agy runs when it reads `/name args` as the prompt.
+      // The few YouCoded answers itself (the usage card, Compact, Clear) are named in agy-slash-commands.ts.
+      const dispatchResult = provider === 'antigravity' && !isAppCommandInAgyChat(message) ? { handled: false as const } : dispatchSlashCommand({
         raw: message,
         sessionId,
         view: view ?? 'chat',
@@ -866,56 +937,55 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         dispatch,
         timeline: [], // Day 1: unused; will wire per-session timeline on Day 2 when commands need it
         callbacks: { onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, getSessionState, onOpenModelPicker, onModelSwitchCommand },
-        // Native /clear is durable-first — see deferUiEffectsToRuntime.
-        deferUiEffectsToRuntime: provider === 'native',
+        // Native (and Antigravity) /clear is durable-first — see deferUiEffectsToRuntime.
+        deferUiEffectsToRuntime: provider === 'native' || provider === 'antigravity',
       });
       // routeSlashResult owns the ordering: nativeAction is consulted BEFORE
       // `handled`, because an unrecognized slash command is handled:false — so
       // Claude Code still forwards it to the PTY untouched — while carrying an
       // invoke-skill intent for native sessions (M3 item 1).
       const route = routeSlashResult(provider, dispatchResult);
+      const ran = dispatchResult.handled && files.length > 0 ? 'keep-files' as const : true;
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        void runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
+        // A skill takes words only, so attached files go in them as paths, as an ordinary message carries them.
+        const paths = route.action.kind === 'invoke-skill' ? files.map((f) => f.path) : [];
+        const action = route.action.kind === 'invoke-skill' && paths.length
+          ? { ...route.action, args: [route.action.args, ...paths].filter(Boolean).join(' ') } : route.action;
+        const run = runNativeSlashAction(action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId,
+          onRetried: () => takeBackRef.current(sessionId, message, paths) });
+        if (route.action.kind !== 'invoke-skill') return ran;
+        // A skill that did not start (mistyped name, a reply still running) has explained itself; give the words back.
+        void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, paths); });
         return true;
       }
       if (route.via === 'pty') {
         // Selected commands change Claude's own state through the mod; all other commands keep the existing PTY path.
         sendClaudeCommand(sessionId, route.text);
-        return true;
+        return ran;
       }
       if (route.via === 'none-native-no-pty') {
         // Native sessions have no PTY to forward to, and this command has no
         // harness equivalent yet. Tell the user rather than silently dropping.
         // WHY the strip (waiting-notice T2): it is about THIS chat, so it shows in this chat's own strip, not as a floating toast.
         raiseCommandNotHere(sessionId, route.command);
-        return true;
+        return ran;
       }
-      if (route.via === 'none') return true;
+      if (route.via === 'none') return ran;
       // Dispatcher may rewrite the message (e.g. strip escape-hatch backslash).
       // The `handled` test is what narrows the union for TS — reaching here means
       // routeSlashResult returned 'passthrough', which only the unhandled branch
       // produces, but the compiler can't see that through the route value.
       const effectiveMessage = (!dispatchResult.handled && dispatchResult.rewritten) || message;
 
-      // Ref-token markers (compose-ref.ts) already ride INSIDE effectiveMessage
-      // (InputBar's own insertRefs put them there) — round 2 dropped the
-      // separate references/refTokens plumbing round 1 had here: a real
-      // Claude Code session reads the marker as plain text (same as before),
-      // and UserMessage.tsx decodes the identical marker back into a pill
-      // straight from `content`, no extra field needed.
-      //
-      // One sanitized source string for BOTH the optimistic bubble and the PTY
-      // send. The transcript confirms the bubble by EXACT content match, so if
-      // the bubble kept newlines the send stripped, a multiline message could
-      // never be confirmed — `pending` stayed set forever and
-      // useSubmitConfirmation fired a stray recovery \r. See outgoing-message.ts.
-      // Draft tokens become full reference markers only now, at send — the
-      // composer holds display-sized tokens so its caret lines up (see
-      // compose-ref.ts "Draft tokens"). A refused send restores
+      // Ref-token markers ride INSIDE effectiveMessage: Claude Code reads them as plain text and
+      // UserMessage.tsx decodes them back into pills from `content`.
+      // ONE source string for BOTH the optimistic bubble and the send: the transcript confirms the bubble
+      // by matching it, else it stays `pending` and useSubmitConfirmation fires a stray \r (outgoing-message.ts).
+      // Draft tokens become full markers only now (compose-ref.ts "Draft tokens"); a refused send restores
       // effectiveMessage, which still holds the display tokens.
       const expandedMessage = expandDraftTokens(effectiveMessage);
-      const outgoing = buildOutgoingMessage(expandedMessage, files.map((f) => f.path));
+      const outgoing = buildOutgoingMessage(expandedMessage, files.map((f) => f.path), provider);
       // The bubble a past chat's tab drew for this message, if this is that message's send (auto-send below).
       const heldSendId = heldSendIdRef.current;
       heldSendIdRef.current = undefined;
@@ -931,37 +1001,36 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // (see the `queued` branch in chat-reducer.ts USER_PROMPT). So the
       // native branch awaits the ack FIRST and dispatches (or toasts) after —
       // it RETURNs before the CC/PTY dispatch and paste machinery below.
-      if (provider === 'native') {
+      if (provider === 'native' || provider === 'antigravity') {
         void (async () => {
-          // The host's own send() never rejects, but the invoke() HOP to it can (version skew, or over remote access the WebSocket dropping
-          // mid-round-trip: then the host MAY have the message). sendToNative turns every case into one of four answers; see submit-outgoing.ts.
-          // (Error inventory 2026-09-10, false message 5: that a rejected send "didn't go anywhere" is NOT known, so an unanswered send is worded
-          // "couldn't confirm" — or, new in R5-4b, drawn as a bubble that says "Not sure this was sent" and is checked against the computer's record.)
-          // One-core R6-2: on a phone with nothing running, the bubble goes up now, before the computer answers (the composer was already cleared by `send()`).
+          // send() never rejects, but the invoke() hop can (version skew, or a remote WebSocket dropping, when
+          // the host MAY have the message), so an unanswered send is never worded "didn't go anywhere"
+          // (submit-outgoing.ts). With nothing running, a phone (or any
+          // screen sending a picture) draws the bubble before the answer.
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
+          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, drawNow: connected() && canDrawSendNow(getSessionState?.(sessionId)), sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
-          if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
+          const newer = activeSessionRef.current === sessionId ? saved.sync() : null; // typed beside a page since
+          if (activeSessionRef.current !== sessionId || (newer ? newer.text.trim() || newer.attachments.length : (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length)) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;
           }
           // A failed ack must not silently lose the draft (the file's own invariant: a refused send keeps the draft). `send()` already ran
           // setText('')/setAttachments([]) right after this function returned `true`, so restore what was in the textarea (pre-sanitize, keeps
           // newlines) and the original files — but only if nothing new was typed or attached meanwhile (never clobber newer input).
-          setText((cur) => (cur.trim() ? cur : effectiveMessage));
+          // Without the written copy a recording added: it is added again on the next Send.
+          setText((cur) => (cur.trim() ? cur : stripWrittenCopies(effectiveMessage)));
           setAttachments((cur) => (cur.length > 0 ? cur : files));
         })();
         return true;
       }
 
-      // CC/PTY path: the optimistic bubble goes up BEFORE the write — Claude Code's transcript watcher confirms it once the JSONL line lands
-      // (see TRANSCRIPT_USER_MESSAGE dedup). Claude Code's input handler auto-resolves file paths into attachments, but paths arriving within Ink's
-      // 500ms PASTE_TIMEOUT coalesce into one paste and each new path REPLACES the staged attachment (a 4-image send showed only the last), so each path
-      // goes FILE_GAP_MS apart and the text + \r goes last as one write (the pty-worker splits it with its own gap). All of that is in submit-outgoing.ts.
-      // WHY expandedMessage, never effectiveMessage (2026-10-22): the queue sends originalText as typed into Claude Code's box.
-      // A draft chip's invisible key characters were dropped by that box, the exact read-back failed and the message sat
-      // there "Unconfirmed". The restore path turns the expanded markers back into chips (tokenizeComposeRefs).
+      // CC/PTY path: the optimistic bubble goes up BEFORE the write; the transcript watcher confirms it. Ink
+      // coalesces paths arriving within its 500ms PASTE_TIMEOUT and each REPLACES the staged attachment, so
+      // paths go FILE_GAP_MS apart and text + \r goes last (submit-outgoing.ts).
+      // expandedMessage, never effectiveMessage: the queue types originalText into Claude Code's box, which
+      // drops a draft chip's invisible key characters and then fails the read-back.
       sendToClaudeCode({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, drawNow: canDrawSendNow(getSessionState?.(sessionId)), sendId: heldSendId });
       return true;
     },
@@ -972,17 +1041,24 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (!firstPending || disabled || sendBlocked) return;
     const held = takeFirstMessage(sessionId);
     if (!held) return;
-    // WHY sent directly, not put in the box first (2026-12-07): its bubble is already on screen, and the box is
-    // the person's own (any draft in it stays untouched). A refused send takes its bubble down and puts the words
-    // in the box, as any refused send keeps its draft.
+    // Sent directly, not put in the box first: its bubble is already on screen and the box is the person's own.
+    // A refused send takes the bubble down and puts the words in the box.
     heldSendIdRef.current = held.sendId;
-    const ok = sendMessage(held.words, held.paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p } as Attachment)), false);
+    const ok = sendMessage(held.words, chipsFor(held.paths), false);
+    const noSend = heldSendIdRef.current !== undefined; // a real send takes the id over
     heldSendIdRef.current = undefined;
+    // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
+    if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+    if (ok === 'keep-files') setAttachments((cur) => chipsFor([...new Set([...held.paths, ...cur.map((a) => a.path)])]));
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
-      setText((t) => (t.trim() ? `${t}\n\n${held.words}` : held.words));
+      // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
+      // still shows the other chat's text.
+      const back = joinDrafts({ text: tokenizeComposeRefs(held.words), attachments: held.paths }, { text: textValue.current, attachments: filesValue.current.map((a) => a.path) });
+      setText(back.text);
+      setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, sendBlocked, sessionId, setText, sendMessage, dispatch]);
+  }, [firstPending, disabled, sendBlocked, sessionId, provider, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {
@@ -1017,11 +1093,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useRemeasureOnFontOrWidth(inputRef, autoResize);   // a box measured in a stand-in font kept the wrong height
 
   const send = useCallback((force = false) => {
+    // The recording attaches only once it is saved and written out; sending now would leave it behind.
+    if (recordingRef.current) return;
+    // A long paste or an upload is still on its way: sending now would leave it behind.
+    if (longPaste.busy(sessionId) || uploads.busy(sessionId)) return;
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
-    // WHY here and not in handleSubmit: Enter, global keys, the comments path and "Send anyway"
-    // all call send() directly, so only this spot sees every send (independent review A1).
+    // Nothing to send, so no gate to meet: an empty Enter must not report a message the computer "couldn't take".
+    if (!currentText.trim() && attachments.length === 0) return;
+    // Here, not in handleSubmit: Enter, global keys, comments and "Send anyway" all call send() directly.
     // A send puts this chat's strip notice away; a refused send raises a fresh one.
     if (sessionId) clearChatNotice(sessionId);
     // A refused send (pending prompt gate, disabled session) keeps the draft
@@ -1029,140 +1110,208 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // anyway" override, which re-enters here past the gate (see sendMessage).
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
-    if (sendBlocked || !sendMessage(currentText, attachments, force)) return;
-    // The message has gone, so the dictation behind it goes too. Without this,
-    // sending mid-sentence sent the unsettled GREY words along with it AND left
-    // them in the box, and the next thing the engine said re-typed the whole
-    // utterance — so the user had to delete a copy of what they had just sent,
-    // with the microphone still open. `cancel` emits nothing (the event contract
-    // in voice-types.ts), so no late words can arrive after this either.
-    // Found reviewing T9, 2026-09-05.
+    const out = inlinePastedText(currentText, attachments);
+    const sent = !sendBlocked && sendMessage(withWrittenCopies(out.text, out.files), out.files, force);
+    if (!sent) return;
+    // The message has gone, so the dictation behind it goes too, or the unsettled grey words are sent AND left
+    // in the box to be re-typed. `cancel` emits nothing (voice-types.ts), so no late words arrive.
     setVoiceTail('');
     voiceBaseRef.current = '';
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
-    setAttachments([]);
+    setAttachments(sent === 'keep-files' ? out.files : []);
     draftsRef.current.delete(sessionId); // Clear stored draft after sending
     clearRecoveryDraft(`composer:${sessionId}`);
     onCloseDrawer?.();
     // Reset height after clearing
     if (inputRef.current) inputRef.current.style.height = 'auto';
-  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId]);
+  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId, withWrittenCopies]);
 
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
   useEffect(() => { sendRef.current = send; }, [send]);
+  useEffect(() => { sendMessageRef.current = sendMessage; }, [sendMessage]);
 
-  // Leaving a chat counts as your next action there: its "can't do that now" notice is gone when you
-  // come back (Destin, K-3: "auto-dismiss ... on next command"). Held-back notices stay (independent review A2).
+  // Leaving a chat counts as your next action there: its "can't do that now" notice is gone on return.
+  // Held-back notices stay.
   useEffect(() => () => { if (sessionId) chatNoticeUserActed(sessionId); }, [sessionId]);
+
+  // The phone's terminal view: the line goes straight into the terminal, with no bubble.
+  const sendFromTerminalView = () => {
+    if (recordingRef.current || uploads.busy(sessionId)) return; // as send()
+    // Ask canSend first: over remote access session:input is refused while the connection is down, and clearing the box
+    // then loses the words (R2).
+    if (window.claude.session.canSend?.() === false) {
+      onToast?.(NOT_CONNECTED_DRAFT_KEPT);
+      return;
+    }
+    const line = expandDraftTokens(inputRef.current?.value ?? text);
+    const paths = attachments.map((a) => a.path);
+    // pty-worker auto-splits text+\r with a 600ms gap so Ink sees Enter as a distinct keystroke after the paste commits.
+    if (paths.length) typeIntoTerminal(sessionId, paths, line);
+    else window.claude.session.sendInput(sessionId, line + '\r');
+    clearRecoveryDraft(`composer:${sessionId}`);
+    setText('');
+    setAttachments([]);
+    if (inputRef.current) {
+      inputRef.current.value = '';
+      inputRef.current.style.height = 'auto';
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (sendBlocked) return;
-    // A send puts this chat's strip notice away (Destin, K-1: "leaves once the question is answered or you send").
-    // The terminal-touch branch below never reaches send(), so it clears here too.
+    // Cleared here too: the terminal-touch branch below never reaches send().
     if (sessionId) clearChatNotice(sessionId);
-    if (minimal && sessionId) {
-      const val = inputRef.current?.value ?? text;
-      // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
-      // swallowed by Ink's paste buffer. No renderer-side setTimeout needed.
-      // A false return means the connection is down: keep the draft (R2).
-      if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
-        return;
-      }
-      window.claude.session.sendInput(sessionId, val + '\r');
-      clearRecoveryDraft(`composer:${sessionId}`);
-      setText('');
-      if (inputRef.current) {
-        inputRef.current.value = '';
-        inputRef.current.style.height = 'auto';
-      }
-    } else {
-      send();
-    }
+    if (minimal && sessionId) sendFromTerminalView();
+    else send();
   };
 
-  const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
+  const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text, endDictation);
 
   const handleAttachClick = useCallback(async () => {
+    let uploaded: (() => void) | undefined;
     try {
-      const paths = await window.claude.dialog.openFile();
+      // `onUploading` is called by a phone or browser once files are picked there; the computer's own have nothing to upload.
+      const paths = await window.claude.dialog.openFile(formRef.current, () => { uploaded = uploads.start(sessionId); });
       if (paths.length > 0) {
-        addFiles(paths);
+        addFilesTo(sessionId, paths);
       }
     } catch (err) {
-      // Card #134 round 4: the console line was the only trace; the person pressed Attach and nothing opened.
+      // A console line alone would leave Attach silently doing nothing.
       announceFailed('open the file picker', err);
-    }
-  }, [addFiles]);
+    } finally { uploaded?.(); }
+  }, [addFilesTo, sessionId, uploads.start]);
+
+  // Files handed over by a drop or a paste.
+  const attachFiles = useCallback((files: File[]) => {
+    // WHY: Electron removed File.path, so on desktop a file's path comes from the preload's webUtils bridge
+    // (dialog.pathForFile). A remote page has no such bridge and no paths: it uploads, below.
+    const pathForFile = window.claude?.dialog?.pathForFile;
+    const paths = files
+      .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
+      .filter(Boolean);
+    const upload = window.claude?.dialog?.uploadFile;
+    // WHY say it: the computer app cannot upload, so an item that is not a file on disk would just vanish.
+    const lost = upload ? [] : files.filter((f) => !pathForFile?.(f));
+    if (lost.length) announceFailed(lost.length === 1 ? `attach ${lost[0].name || 'the dropped item'}` : `attach ${lost.length} of the dropped items`);
+    if (paths.length > 0) { addFiles(paths); return; }
+    // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
+    if (!upload || files.length === 0) return;
+    const done = uploads.start(sessionId);
+    void (async () => {
+      try {
+        for (const file of files) {
+          const uploaded = await upload(file);
+          if (uploaded) addFilesTo(sessionId, [uploaded]);
+        }
+      } catch (err) { announceFailed('attach the file', err); }
+      finally { done(); }
+    })();
+  }, [addFiles, addFilesTo, sessionId, uploads.start]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
-    if (!e.clipboardData || !isImageOnlyClipboard(e.clipboardData)) return;
+    if (!e.clipboardData) return;
+    // A copied file (file manager) attaches like a dropped one. A screenshot has no path and takes the picture route.
+    const files = Array.from(e.clipboardData.files ?? []);
+    const pathForFile = window.claude?.dialog?.pathForFile;
+    const onDisk = !!pathForFile && files.some((f) => pathForFile(f));
+    // A browser gets no paths, so it uploads; never in place of words (a spreadsheet copy carries a picture too).
+    const upload = !pathForFile && files.some((f) => !f.type.startsWith('image/')) && !e.clipboardData.getData('text/plain');
+    if (onDisk || upload) { e.preventDefault(); attachFiles(files); return; }
+    if (!isImageOnlyClipboard(e.clipboardData)) {
+      // Not onto a "/" command line: there the paste is the command's own words.
+      if (!(inputRef.current?.value ?? '').startsWith('/') && longPaste.take(e.clipboardData.getData('text/plain'))) e.preventDefault();
+      return;
+    }
     e.preventDefault();
-    // WHY (card #134): a phone cannot reach the desktop's clipboard, so take the picture out of the paste itself.
-    // Must happen before the first await: the browser empties clipboardData once the event ends. Desktop ignores it.
+    // A phone cannot reach the desktop clipboard, so take the picture from the paste itself, before the
+    // first await (the browser empties clipboardData once the event ends). Desktop ignores it.
     const pastedFile = Array.from(e.clipboardData.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile?.() ?? undefined;
-    // Card #134 round 4: the clipboard said it held an image, so "nothing came back" or a rejection is a real failure to
-    // attach it (it used to vanish with no word). A successful save attaches it exactly as before.
+    // The clipboard said it held an image, so "nothing came back" or a rejection is a real failure to report.
+    let uploaded: (() => void) | undefined;
     try {
-      const saved = await window.claude.dialog.saveClipboardImage(pastedFile);
-      if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
+      const saved = await window.claude.dialog.saveClipboardImage(pastedFile, () => { uploaded = uploads.start(sessionId); });
+      if (saved) addFilesTo(sessionId, [saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
       // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
     } catch (err) { announceFailed('attach the pasted image', err); }
-  }, [addFiles]);
+    finally { uploaded?.(); }
+  }, [addFilesTo, attachFiles, longPaste.take, sessionId, uploads.start]);
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
   // highlight. Only drags carrying Files light it (a session pill carries none); the depth
   // counter absorbs the enter/leave pairs each child fires mid-drag.
   const [fileDragOver, setFileDragOver] = useState(false);
   const fileDragDepth = useRef(0);
-  const carriesFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
+  const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const handleDragEnter = useCallback((e: DragEvent) => {
     if (!carriesFiles(e)) return;
     fileDragDepth.current += 1;
     setFileDragOver(true);
   }, []);
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
+  const handleDragLeave = useCallback((e: DragEvent) => {
     if (!carriesFiles(e)) return;
     fileDragDepth.current = Math.max(0, fileDragDepth.current - 1);
     if (fileDragDepth.current === 0) setFileDragOver(false);
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
+  const handleDrop = useCallback((e: DragEvent) => {
+    // Dragged text is the text box's to insert.
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     fileDragDepth.current = 0;
     setFileDragOver(false);
-    // WHY: Electron removed File.path, so on desktop a dropped file's path comes from the preload's
-    // webUtils bridge (dialog.pathForFile). Remote/Android have no such bridge and fall back to the
-    // old File.path read, which behaves exactly as before there.
-    const pathForFile = window.claude?.dialog?.pathForFile;
-    const paths = Array.from(e.dataTransfer.files)
-      .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
-      .filter(Boolean);
-    if (paths.length > 0) addFiles(paths);
-  }, [addFiles]);
+    attachFiles(Array.from(e.dataTransfer?.files ?? []));
+  }, [attachFiles]);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
+  const handleDragOver = useCallback((e: DragEvent) => {
+    if (carriesFiles(e)) e.preventDefault();
+  }, []);
+
+  // WHY listeners on the whole chat area ([data-chat-drop]), not the box alone: a file let go over the conversation
+  // did nothing, and in a browser opened the file in place of the app.
+  const dragRef = useRef({ handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: false });
+  dragRef.current = { handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: hiddenRef.current };
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const area = bar.closest<HTMLElement>('[data-chat-drop]') ?? bar;
+    // The desktop terminal view hides the box, so a file taken there would attach out of sight.
+    const run = (name: 'handleDrop' | 'handleDragOver' | 'handleDragEnter' | 'handleDragLeave') => (e: DragEvent) => { if (!dragRef.current.off && !ownDrag) dragRef.current[name](e); };
+    const drop = run('handleDrop'), over = run('handleDragOver'), enter = run('handleDragEnter'), leave = run('handleDragLeave');
+    // A picture already on screen says it carries "Files" too when a browser drags it. Something dragged from inside
+    // the app is not being attached; a drag from outside the window fires no dragstart here.
+    let ownDrag = false;
+    const began = () => { ownDrag = true; };
+    const ended = () => { ownDrag = false; };
+    document.addEventListener('dragstart', began);
+    document.addEventListener('dragend', ended);
+    document.addEventListener('pointerdown', ended, true); // the dragged element can vanish before its dragend
+    // Each event named in full: the wheel/touch listener guard reads these calls.
+    area.addEventListener('drop', drop);
+    area.addEventListener('dragover', over);
+    area.addEventListener('dragenter', enter);
+    area.addEventListener('dragleave', leave);
+    return () => {
+      document.removeEventListener('dragstart', began);
+      document.removeEventListener('dragend', ended);
+      document.removeEventListener('pointerdown', ended, true);
+      area.removeEventListener('drop', drop);
+      area.removeEventListener('dragover', over);
+      area.removeEventListener('dragenter', enter);
+      area.removeEventListener('dragleave', leave);
+    };
   }, []);
 
   textRef.current = text;
 
   return (
     <div
-      // select-none: the composer's chrome (buttons, the placeholder/mirror
-      // layer, attachment chips) is not highlightable or copyable (Destin,
-      // 2026-09-10). The textarea itself stays selectable: globals.css
-      // re-enables text fields.
-      // `relative` holds the file-drag highlight below (nothing else positions against it).
+      // select-none: composer chrome is not highlightable or copyable (globals.css re-enables the textarea).
+      // `relative` holds the file-drag highlight below.
       ref={barRef}
       className="input-bar-container relative shrink-0 select-none"
-      onDrop={handleDrop}
-      onDragOver={handleDragOver}
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
     >
       {/* The session-tab drop highlight's own look (SessionDropZone.tsx): dashed accent
           outline over a faint accent tint. No label — the drop needs no words here. */}
@@ -1176,21 +1325,29 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {chipChoice.strip}
       {!minimal && !compact && <QuickChips onChipTap={chipChoice.onChip} />}
 
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || longPaste.busy(sessionId) || uploads.busy(sessionId)) && (
         <div className="scroll-mask-x flex gap-2 px-3 py-2 overflow-x-auto">
-          {/* Design C (Destin, 2026-08-27, ledger P-19): a 128×96 card with a
-              real preview — picture, RENDERED markdown, or mono text — the name
-              in a strip along the bottom, and the ✕ always visible. The card
-              itself lives in AttachmentChip.tsx; the mock-up page renders the
-              same component so the two cannot drift. */}
+          {/* The card lives in AttachmentChip.tsx; the mock-up page renders the same component. */}
           {attachments.map((att) => (
             <AttachmentChip
               key={att.path}
               path={att.path}
               name={att.name}
               onRemove={() => removeAttachment(att.path)}
+              onOpen={isPastedTextPath(att.path) ? () => setOpenPaste(att.path) : undefined}
             />
           ))}
+          {attachments.some((a) => isPastedTextPath(a.path)) && <ScreenMark name="chat/pasted" />}
+          {longPaste.busy(sessionId) && (
+            <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
+              Adding {PASTED_TEXT_LABEL.toLowerCase()}…
+            </div>
+          )}
+          {uploads.busy(sessionId) && (
+            <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
+              Adding file…
+            </div>
+          )}
         </div>
       )}
 
@@ -1209,6 +1366,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           <VoiceListeningStrip level={voice.level} seconds={voice.seconds} micSilent={voice.micSilent} onStop={() => { void voice.stop(); }} />
         </div>
       )}
+      {(recording || rec.unsaved) && <RecordingStrip rec={rec} />}
+      {fileMention.list}
+      <PastedTextDialog
+        open={openPaste !== null}
+        path={openPaste}
+        onClose={() => setOpenPaste(null)}
+        onPutBack={(path, words) => {
+          setOpenPaste(null);
+          removeAttachment(path);
+          setText((cur) => (cur.trim() ? `${cur.replace(/\n+$/, '')}\n${words}` : words));
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+      />
       <div className="px-2 sm:px-3 pb-1 sm:pb-1.5">
         <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
           <BrailleBurst
@@ -1219,7 +1389,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           >
             <AttachIcon className="w-5 h-5" />
           </BrailleBurst>
-          {extraTool}
           {/* WHY `onOpenDrawer`: the skills drawer belongs to the main window. The buddy's compact bar has no drawer to
               open, and drew a compass that did nothing when pressed. */}
           {!minimal && (!compact || onOpenDrawer) && (
@@ -1274,6 +1443,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             </div>
           <textarea
             ref={inputRef}
+            onFocus={saved.sync}
             value={text + voiceTail}
             rows={1}
             // Disable spellcheck — with transparent text + mirror overlay, the
@@ -1296,21 +1466,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             }}
             onChange={(e) => {
               const val = e.target.value;
-              // Typing is "your next action" (Destin, K-3): a can't-do-that notice leaves; a held-back one stays.
+              // Typing is "your next action": a can't-do-that notice leaves; a held-back one stays.
               if (sessionId) chatNoticeUserActed(sessionId);
               if (minimal && sessionId && consumeCtrlLetter(sessionId, text, val)) return;   // a held Ctrl: sent as Ctrl+letter
-              // Typing while the mic is open ends dictation, and EVERYTHING in the
-              // box stays — including the grey, still-being-reconsidered words.
-              //
-              // Fix (whole-branch review F4): this comment used to say the grey
-              // words were dropped, which is the opposite of what happens. The
-              // textarea's value is the solid text plus the grey tail, so a
-              // keystroke arrives as all of it plus the new character, and the
-              // line below promotes the lot to solid. That is the RIGHT behaviour
-              // — words the user watched appear must not vanish when they reach
-              // for the keyboard — but the comment claiming otherwise would have
-              // sent the next session "fixing" it in the wrong direction.
+              // Typing while the mic is open ends dictation and EVERYTHING in the box stays, including the grey words:
+              // the textarea's value is solid text plus grey tail, and setText promotes the lot. Deliberate: words the
+              // user watched appear must not vanish.
               if (voice.phase !== 'idle') { void voice.cancel(); setVoiceTail(''); }
+              fileMention.onChange(val, text, e.target.selectionStart ?? val.length);
               setText(val);
               // Detect "/" typed as first character — open drawer in search mode
               if (val === '/' && text === '') {
@@ -1324,7 +1487,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                 onCloseDrawer?.();
               }
             }}
+            onSelect={fileMention.onCaret}
             onKeyDown={(e) => {
+              // The "@" list takes arrows, Enter and Tab while it has something to pick.
+              if (fileMention.onKeyDown(e)) return;
               // A reference pill rides as an invisible plain-text marker with
               // a real pill drawn over it by the mirror layer above —
               // Backspace or Delete right at its edge must remove the WHOLE
@@ -1356,96 +1522,37 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   }
                 }
               }
-              // Hold Space anywhere in the box = walkie-talkie (see spaceHoldTimer).
-              if (e.key === ' ' && !minimal) {
-                // Already talking: the space bar belongs to the microphone.
-                if (spaceHeld.current) { e.preventDefault(); return; }
-                // A hold is already counting down, so this is the keyboard
-                // repeating itself — swallowed WITHOUT asking the event whether
-                // it is a repeat, which is the question that made this a gamble.
-                if (spaceHoldTimer.current !== null) { e.preventDefault(); return; }
-                if (voiceCanStart) {
-                  // Type nothing yet. Either the hold matures and this was never
-                  // meant to be a space, or it does not and the space goes in
-                  // below — in the right place, exactly once.
-                  e.preventDefault();
-                  spaceHoldTimer.current = window.setTimeout(() => {
-                    spaceHoldTimer.current = null;
-                    spaceHeld.current = true;
-                    startVoice();
-                  }, SPACE_HOLD_MS);
-                  return;
-                }
-              }
-              // Any other key while a hold is counting down means the user was
-              // typing, not reaching for the microphone. The swallowed space goes
-              // in BEFORE this key does.
-              if (spaceHoldTimer.current !== null && e.key !== ' ') {
-                cancelSpaceHold();
-                commitPendingSpace();
-              }
+              // While the "/" list has something to pick, arrows move through it, Tab takes the outlined one, and so does Enter
+              // once the arrows have been used (CommandDrawer decides). Not in the
+              // terminal view, where "/…" is being typed at Claude Code itself.
+              if (!minimal && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Tab') && text.startsWith('/')
+                && !e.shiftKey && !e.nativeEvent.isComposing && onDrawerKey?.(e.key)) { e.preventDefault(); return; }
+              // Hold Space anywhere in the box = walkie-talkie.
+              if (e.key === ' ' && !minimal && onSpaceKeyDown(e)) return;
+              onOtherKeyDown(e);
               // Enter sends, Shift+Enter inserts newline
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                // Enter while the mic is open STOPS it and sends nothing: the
-                // words wait in the box and a second Enter sends them, exactly
-                // as if they had been typed (deck V-6, contract R3).
+                // Enter while the mic is open STOPS it and sends nothing; a second Enter sends the words.
                 //
-                // WHY the guard is here and in the window-level handler above,
-                // and NOT inside send(): the Send button submits the form
-                // through send(), and so does the "Send anyway" retry after a
-                // blocked send. A guard inside send() would silently turn both
-                // of those into a stop — a button that says Send and doesn't.
+                // The guard is here and in the window-level handler above, NOT inside send(): the Send button and
+                // "Send anyway" go through send(), and a guard there would silently turn them into a stop.
                 if (voiceListening) { void voice.stop(); return; }
                 // WHY the touch-terminal Enter path bypasses send(): keep the
                 // same freshness fence even when the user changes view.
                 if (sendBlocked) return;
-                if (minimal && sessionId) {
-                  // WHY ask canSend first (error inventory 2026-09-10, false message 6):
-                  // this branch sent and cleared unconditionally. Over remote access
-                  // session:input is refused while the connection is down, so the box
-                  // emptied as if the line had gone through and the words were lost.
-                  // Same check, same sentence as the composer's own send path.
-                  if (window.claude.session.canSend?.() === false) {
-                    onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
-                    return;
-                  }
-                  // Terminal mode: send text + Enter directly to PTY.
-                  // pty-worker auto-splits text+\r with a 600ms gap so Ink
-                  // sees Enter as a distinct keystroke after paste commits.
-                  const val = inputRef.current?.value ?? text;
-                  window.claude.session.sendInput(sessionId, val + '\r');
-                  clearRecoveryDraft(`composer:${sessionId}`);
-                  setText('');
-                  if (inputRef.current) {
-                    inputRef.current.value = '';
-                    inputRef.current.style.height = 'auto';
-                  }
-                } else {
-                  send();
-                }
+                if (minimal && sessionId) sendFromTerminalView();
+                else send();
               }
             }}
-            onKeyUp={(e) => {
-              if (e.key !== ' ') return;
-              // Let go before the hold matured: that was a space, not a walkie-
-              // talkie. This is the only place a held space ever becomes text.
-              const wasPending = cancelSpaceHold();
-              releaseSpaceHold();
-              if (wasPending) commitPendingSpace();
-            }}
+            onKeyUp={onSpaceKeyUp}
             // The box losing focus mid-hold ends the hold too — see
             // releaseSpaceHold. (The idle-unfocus timer below cannot trip this:
             // a held key repeats, and every repeat resets that timer.)
-            onBlur={releaseSpaceHold}
+            onBlur={() => { releaseSpaceHold(); fileMention.close(); }}
             onPaste={handlePaste}
-            // WHY unconditional (Destin, 2026-09-10): "replace any direct references to
-            // 'claude' with 'the assistant' … and make sure they work with native
-            // sessions". This was provider-conditional — "Message Claude…" on a PTY
-            // session, "your assistant" on a native one — which was right under the older
-            // policy and is superseded: the app is the product, and which model is behind
-            // it is a setting. Product names still stay (utils/assistant-name.ts).
-            placeholder={disabled ? 'Waiting for approval...' : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : 'Message your assistant...'}
+            // Never names the model or provider (utils/assistant-name.ts).
+            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : provider === 'shell' ? 'Type a command...' : 'Message your assistant...'}
             disabled={disabled}
             // Text color is transparent so the mirror div behind it shows
             // through (with animated keyword spans). caret-color keeps the
@@ -1464,27 +1571,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             // picked slightly different break points — every subsequent line's
             // offset compounded, so the caret drift got worse the longer the
             // message. Both layers now use overflow-wrap: break-word.
+            data-chat={sessionId}
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>
-          {/* Task 10: stop control moved here from ChatView (beside the
-              ThinkingIndicator) per Destin's placement ruling — immediately
-              left of send, same size="icon" scale, shrink-0 so it doesn't
-              squeeze the textarea.
-              `visible` is useStreamingGate(sessionId) — "a turn is in flight
-              and has not ENDED". It is NO LONGER `isThinking &&
-              attentionState === 'ok'` (that stale wording was corrected here
-              on 2026-08-16): the button deliberately stays through the amber
-              stall warning and the red parked card, because those turns are
-              still running and that is precisely when a user with no ESC key
-              needs a way out. See useStreamingGate.ts. */}
-          {/* Voice prompting: the mic sits where the eye already goes to
-              send. Hidden entirely when the host has no speech engine
-              (remote browser, older builds) and in terminal view. */}
-          {/* WHY a group: Destin asked for the mic "a smidge closer to the stop button"
-              (live deck L-2, 2026-09-10). gap-1 inside the pair tightens only that
-              space; Send keeps the form's own gap. Rendered only when one of them shows,
-              because an empty flex child would still claim a gap in the row. */}
+              {/* The stop control sits immediately left of send (same size, shrink-0 so it doesn't squeeze the
+                  textarea). `visible` is useStreamingGate(sessionId), "a turn is in flight and has not ENDED": it stays
+                  through the amber stall warning and red parked card, when a user with no ESC key needs a way out. */}
+              {/* Voice prompting: the mic sits where the eye already goes to
+                  send. Hidden entirely when the host has no speech engine
+                  (remote browser, older builds) and in terminal view. */}
+          {/* A group so gap-1 tightens only the mic-to-stop space. Rendered only when one of them shows, since an
+              empty flex child would still claim a gap. */}
           {((!minimal && voice.supported) || showStop) && (
           <div className="flex items-center gap-1 shrink-0">
           {!minimal && voice.supported && (
@@ -1495,11 +1593,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               seconds={voice.seconds}
               error={voice.error}
               notice={voice.notice}
-              disabled={disabled}
+              refused={voice.refused}
+              startFailed={voice.startFailed}
+              disabled={disabled || recording}
+              onAttachRecording={rec.available && !rec.unsaved ? () => { void rec.start(); } : undefined}
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}
-              onRecheck={() => { void voice.recheck(); }}
+              onCancelDownload={() => { void voice.cancelDownload(); }}
+              micBlocked={voice.micBlocked}
+              onRecheck={voice.recheck}
               onClearError={voice.clearError}
               onReady={() => onToast?.('Voice is ready — tap the mic to talk.')}
             />
@@ -1520,7 +1623,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             type="submit"
             size="icon"
             aria-label="Send message"
-            disabled={disabled || sendBlocked || (!minimal && !text.trim() && attachments.length === 0)}
+            disabled={disabled || sendBlocked || recording || longPaste.busy(sessionId) || uploads.busy(sessionId) || (!minimal && !text.trim() && attachments.length === 0)}
             className="shrink-0 disabled:opacity-30"
           >
             <svg className="w-4 h-4 text-on-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

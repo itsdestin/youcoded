@@ -4,20 +4,10 @@ import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-// An `aria-*` prop on a COMPONENT that does not accept it is silently dropped.
-//
-// WHY (submit-ticket friction, proposal 19): TSX never type-checks a hyphenated attribute, so
-// `<ConsentRow aria-label="…">` compiled and did nothing — a screen reader got no name, and
-// only reading the component's props found it. This guard asks the type checker, for every
-// `aria-*` written on a capitalised component in the renderer, whether that component's props
-// have it (directly, through a spread of React's HTML attributes, or an index signature).
-// A prop that only reaches the element through an untyped `...rest` is flagged too: declare it
-// (OverlayPanel's `aria-live`, 2026-10-08), so the type says what the component passes on.
-// It cannot see a component that DECLARES the prop and then fails to pass it on — that stays
-// a review question.
-//
-// Why a test and not an ast-grep rule: whether a prop exists is a fact about a TYPE in another
-// file, which only the type checker knows.
+// TSX never type-checks a hyphenated attribute, so an `aria-*` on a component that does not accept it is
+// silently dropped. This asks the type checker, for each one in the renderer, whether the component's props
+// have it (directly, spread HTML attributes, or index signature); one reaching the element only through
+// untyped `...rest` is flagged too. A declared but unforwarded prop is not caught.
 const DESKTOP = join(__dirname, '..');
 const RENDERER = join(DESKTOP, 'src', 'renderer');
 // A component tag with an aria-* attribute somewhere in its opening tag — only these files are
@@ -66,9 +56,7 @@ function droppedAriaProps(program: ts.Program, files: string[]): string[] {
   return out;
 }
 
-// Building a type checker over the renderer's imports takes ~10 s of CPU alone (measured 2026-11-18).
-// WHY CPU, not wall time: it is pure CPU, and a 60 s wall budget failed at load 58-149 while the file passed
-// alone (tests/helpers/cpu-budget.ts). The wall limit is only a hang detector.
+// Building the type checker is ~10 s of pure CPU, so it is budgeted in CPU time (cpu-budget.ts).
 const CHECKER_CPU_BUDGET_MS = 60_000;
 
 describe('aria-* props on components', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {

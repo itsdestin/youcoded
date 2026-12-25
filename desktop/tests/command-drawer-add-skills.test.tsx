@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
-// Skills drawer browse mode — "Add skills" placement and the empty states
-// (UI review P-9 #3, 2026-08-27), plus the chip row's shape (P-9 #1).
-//
-// Before: <AddSkillsCard/> always lived in its OWN grid after the two sections,
-// so it started a new row even when the row above had a spare slot — and when
-// nothing was installed, that lone dashed card at the far left WAS the empty
-// state. Now it is the last card of the last section that is showing, and an
-// <EmptyState> with a "Browse the Marketplace" button covers the nothing case.
+// Skills drawer browse mode: "Add skills" is the last card of the last visible section, and an <EmptyState>
+// with "Make your own" and "Browse the Marketplace" buttons covers the nothing case. Also the chip row's shape.
+import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
-import React from 'react';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import type { SkillEntry, CommandEntry } from '../src/shared/types';
 
@@ -32,6 +26,7 @@ vi.mock('../src/renderer/state/marketplace-context', () => ({
 }));
 
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
+import { ChatStoreContext } from '../src/renderer/state/chat-context';
 
 // jsdom has no ResizeObserver; useScrollFade needs one to mount.
 beforeAll(() => {
@@ -115,6 +110,17 @@ describe('CommandDrawer — Add skills joins the grid', () => {
     expect(onOpenMarketplace).toHaveBeenCalledTimes(1);
   });
 
+  it('also offers "Make your own" when nothing is installed', () => {
+    ctx.drawerSkills = [];
+    ctx.favorites = [];
+    const asked = vi.fn();
+    window.addEventListener('youcoded:ask-in-new-session', (e) => asked((e as CustomEvent).detail), { once: true });
+    const { onClose } = renderDrawer();
+    fireEvent.click(screen.getByRole('button', { name: 'Make your own' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(asked.mock.calls[0][0]).toMatchObject({ title: 'Make your own' });
+  });
+
   it('says "No favorites yet." when favorites-only is on and nothing is starred', () => {
     ctx.drawerSkills = [skill('alpha')];
     ctx.favorites = [];
@@ -169,10 +175,12 @@ describe('CommandDrawer — chip row (P-9 #1)', () => {
 
 
 // What the drawer leaves out or greys for the kind of chat it is open in (waiting-notice T5).
+const filterWith = (text: string) => { const store = createDrawerFilterStore(); store.set(text); return store; };
+
 describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
   const cmd = (name: string, runsIn?: CommandEntry['runsIn']): CommandEntry => ({ name, description: `${name} does a thing`, source: 'youcoded', clickable: true, ...(runsIn ? { runsIn } : {}) });
   const slashSearch = (provider: string | undefined, onSelect = vi.fn(), onSelectCommand = vi.fn()) => render(
-    <CommandDrawer open searchMode externalFilter="" provider={provider} onSelect={onSelect} onSelectCommand={onSelectCommand}
+    <CommandDrawer open searchMode filterStore={filterWith('')} provider={provider} onSelect={onSelect} onSelectCommand={onSelectCommand}
       onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />,
   );
 
@@ -181,7 +189,7 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
     ctx.drawerSkills = [];
     // The drawer lists commands only for a typed search, so type "/does" (each description holds that word).
     const search = (provider: string) => render(
-      <CommandDrawer open searchMode externalFilter="does" provider={provider} onSelect={() => {}} onSelectCommand={() => {}}
+      <CommandDrawer open searchMode filterStore={filterWith('does')} provider={provider} onSelect={() => {}} onSelectCommand={() => {}}
         onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />,
     );
     const native = search('native');
@@ -204,7 +212,7 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
     // browse mode would show both; here the empty search lists everything
     const journal = screen.getByText('journal').closest('[role="button"]') as HTMLElement;
     expect(journal.getAttribute('aria-disabled')).toBe('true');
-    expect(journal.textContent).toContain('Not available in YouCoded-runtime sessions yet.');
+    expect(journal.textContent).toContain('Only works in Claude Code chats.');
     fireEvent.click(journal);
     expect(onSelect).not.toHaveBeenCalled();
     const civic = screen.getByText('civic').closest('[role="button"]') as HTMLElement;
@@ -232,5 +240,26 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
       expect(onSelect).not.toHaveBeenCalled();
       unmount();
     }
+  });
+});
+
+describe('CommandDrawer — this project\'s own skills', () => {
+  it('lists a skill from the chat\'s .claude/skills, marked "This project"', () => {
+    ctx.drawerCommands = [];
+    ctx.drawerSkills = [skill('alpha')];
+    const context = { skills: [{ id: 'rent-tracker', label: 'rent-tracker', description: 'Track the rent', scope: 'project' }, { id: 'alpha', label: 'alpha', scope: 'global' }] };
+    const session = { sessionContext: context };
+    const store = { subscribeSession: () => () => {}, getState: () => new Map([['s1', session]]) } as never;
+    const onSelect = vi.fn();
+    render(
+      <ChatStoreContext.Provider value={store}>
+        <CommandDrawer open searchMode filterStore={filterWith('rent')} sessionId="s1" onSelect={onSelect} onSelectCommand={() => {}}
+          onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />
+      </ChatStoreContext.Provider>,
+    );
+    const card = screen.getByText('Rent Tracker').closest('[role="button"]') as HTMLElement;
+    expect(card.textContent).toContain('This project');
+    fireEvent.click(card);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ prompt: '/rent-tracker' }));
   });
 });

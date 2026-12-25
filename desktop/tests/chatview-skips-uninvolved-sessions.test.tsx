@@ -1,19 +1,8 @@
 // @vitest-environment jsdom
-// Destin, 2026-09-18: "the switch still lags a second behind me clicking a
-// different session name. and clicking a bunch back-and-forth seems to freeze up
-// a smidge".
-//
-// App renders a ChatView for EVERY open session and re-renders on every session
-// switch. ChatView was unmemoised AND App handed it three inline arrows, so every
-// open conversation re-walked its whole timeline inside the click, ahead of the
-// switch's first frame — a cost that grew with the number of tabs and the length
-// of each. This pins the shape that fixes it: a switch re-renders the two
-// conversations involved and NOTHING else.
-//
-// Scaffolding mirrors chatview-archive-boundary-memo.test.tsx. The per-session
-// render count is read off the mocked useChatState, which ChatView calls exactly
-// once per render with its own sessionId.
-import React, { useCallback, useState } from 'react';
+// App renders a ChatView for every open session and re-renders on each switch: a switch must re-render
+// the two conversations involved and nothing else. The render count is read off the mocked useChatState,
+// called once per render with its own sessionId.
+import { useCallback, useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 
@@ -25,7 +14,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
     useArtifactSelector: (select: (s: any) => unknown) => select(state),

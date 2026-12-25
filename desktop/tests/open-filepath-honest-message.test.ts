@@ -1,16 +1,7 @@
 /**
- * A file link that could not be opened says why — never "the file wasn't found".
- *
- * Error inventory 2026-09-10, false message 8. openFilepath's `failed()` always said
- * "Couldn't open X — the file wasn't found in this project." It fired in four places,
- * and NONE of them checks whether the file exists:
- *   · the conversation's folder is unknown (nothing to search),
- *   · the path starts with ~ (buildArtifactifyArgs returns null for exactly that),
- *   · the file was recorded but the refreshed list did not show it,
- *   · a bridge call threw — no search result at all.
- * Each now gets the sentence that is true for it. open-filepath.test.ts pins the action
- * ORDER for the same branches; this pins the words.
- */
+* A file link that could not be opened says why, never "the file wasn't found": none of these paths
+* checks that the file exists. open-filepath.test.ts pins the action order; this pins the words.
+*/
 import { describe, it, expect, vi } from 'vitest';
 import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
 import type { ArtifactState } from '../src/renderer/state/artifact-tracker';

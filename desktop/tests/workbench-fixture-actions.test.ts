@@ -22,24 +22,15 @@ const KNOWN_KINDS = new Set([
   // 'stalled' (Task 6): parks the turn via TRANSCRIPT_THINKING_HEARTBEAT so the
   // stalled card can be looked at in the workbench — no backend involved.
   'stalled',
-  // 'session_error' (Sign in with ChatGPT, 2026-09-04): the provider failed the
-  // turn — NATIVE_SESSION_ERROR through the real reducer, so the error banner
-  // and its plan-limit variant are reviewable. Lines tagged optIn:"planLimit"
-  // are skipped unless includePlanLimit is set (same shape as 'stalled').
+  // 'session_error' replays NATIVE_SESSION_ERROR; optIn:"planLimit" lines need includePlanLimit.
   'session_error',
   // G-1 background Bash: the live run record a Bash card renders from
   // (fixture-loader.ts dispatches it as SHELL_RUN_CHANGED). Landed with the
   // card mockup in 69d066a3; this allowlist was missed, leaving the branch red.
   'shell_run',
-  // 'session_context' (Step 3, 2026-08-17, broadened): seeds the session's
-  // STARTING context (SESSION_CONTEXT → SessionContextBanner + SessionContextPopup).
-  // No backend yet — MOCK_ONLY — but the line kind IS handled by the loader.
+  // 'session_context' seeds the session's starting context (mock only).
   'session_context',
-  // 'password_ask' (admin-password design): lays a PasswordAsk directly onto
-  // a tool's final block (fixture-loader.ts) so the admin password card is
-  // reviewable in the gallery. Same miss as 'shell_run' above — the loader
-  // already handled it, but this allowlist wasn't updated, leaving the
-  // branch red.
+  // 'password_ask' puts a PasswordAsk on a tool's final block.
   'password_ask',
 ]);
 
@@ -184,12 +175,7 @@ describe('shipped fixtures replay', () => {
     },
   );
 
-  // Fix (M9, whole-branch review 2026-08-16): native.jsonl's `{"type":"stalled"}`
-  // line used to replay unconditionally, so the shared native session sat under
-  // the red "Provider may have stalled" card in every single workbench
-  // scenario. It is now opt-in (`?stalled=1`). Both halves are pinned: off by
-  // default, and still reachable when asked for — a fix that made the card
-  // permanently unreachable would be its own regression.
+  // The `stalled` line is opt-in (`?stalled=1`): off by default AND still reachable.
   const STALLED_FIXTURE = [
     '{"type":"user_message","text":"go"}',
     '{"type":"assistant_text","text":"Working on it."}',
@@ -209,9 +195,7 @@ describe('shipped fixtures replay', () => {
     ]);
   });
 
-  // `?providerError=<case>` (connection-trust review, 2026-09-18): the failure
-  // lines are alternatives, so none replays by default and exactly the named
-  // one replays when asked — two cards stacked would be a state no user sees.
+  // `?providerError=<case>` lines are alternatives: only the named one replays.
   const ERROR_FIXTURE = [
     '{"type":"user_message","text":"go"}',
     '{"type":"session_error","optIn":"providerError","case":"a","text":"A"}',
@@ -228,14 +212,8 @@ describe('shipped fixtures replay', () => {
   });
 });
 
-// The promo's reply fixtures (2026-09-03: briefing.jsonl, sheet.jsonl,
-// flappy-task.jsonl, and the other files under fixtures/replies/) were the
-// first fixtures nothing tested — the plan claimed the `all` list above
-// covered every .jsonl under fixtures/replies/, but it only ever globbed
-// 'tools' and 'conversations'. This block runs the same "parses" and "known
-// kinds" checks the shipped fixtures get, kept separate from `all` above
-// because replies files are turn-only scripts (no 1:1 dispatched-action
-// count is defined for them the way it is for `conversations`).
+// Reply fixtures get the same parse and known-kind checks, separately: turn-only scripts
+// have no 1:1 action count.
 describe('reply fixtures', () => {
   const replies = fixtureFiles('replies');
 
@@ -281,11 +259,8 @@ describe('chat hydrate payload', () => {
   it('round-trips through the app serializers into populated timelines', () => {
     const restored = deserializeChatState(buildHydratePayload());
 
-    // Every mapped conversation fixture must be present, keyed by the ids the
-    // session list uses — a mismatch shows an empty chat view. site-1 added
-    // when scenario=site's fixture (site.jsonl) was mapped in SESSION_FOR —
-    // buildHydratePayload merges every mapped fixture unconditionally, not
-    // just the active scenario's.
+    // Every mapped conversation fixture is present under the session list's ids;
+    // buildHydratePayload merges all of them, not just the active scenario's.
     expect([...restored.keys()].sort()).toEqual(['site-1', 'wb-1', 'wb-11', 'wb-2', 'wb-3']);
 
     for (const [sessionId, session] of restored) {

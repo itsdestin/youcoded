@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import com.youcoded.app.bridge.attachmentRoot
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.MainActivity
 import java.io.File
@@ -32,22 +33,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Runs the YouCoded backend — the desktop app's own backend, headless, in a Node process — and keeps it
- * alive while the app is in use.
- *
- * WHY (2026-10-14, Android clean rebuild): the phone no longer has its own copy of the app's features.
- * This service lays out the bundled programs (RuntimeInstaller), starts `node headless-main.js` with a
- * fresh sign-in token, waits for its ready line, and publishes [state] for the screen. A backend that
- * exits is restarted with a growing pause. As a foreground service it keeps Android from freezing the
- * backend while a reply streams with the screen off. It also answers the backend's few requests for
- * things only the phone can do (HostSocketServer) and keeps resolv.conf matched to the active network.
+ * Runs the desktop backend headless in Node: lays out programs, starts it with a fresh token, restarts
+ * it with backoff, and as a foreground service keeps it alive with the screen off.
  */
 class BackendService : Service() {
 
     sealed interface State {
         data class Starting(val message: String) : State
         data class Ready(val port: Int, val token: String) : State
-        data class Failed(val message: String) : State
+        data class Failed(val message: String, val outOfSpace: Boolean = false) : State
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,11 +66,8 @@ class BackendService : Service() {
         statusNotifier = StatusNotifier(applicationContext) { buildNotification(it) }
         watchForeground()
         val notification = buildNotification()
-        // WHY (2026-11-02 phone test, crash log): Android killed the app in the background and then restarted this
-        // service by itself (START_STICKY). Since Android 12 a service started from the background may not go to the
-        // foreground, so startForeground threw ForegroundServiceStartNotAllowedException, the app crashed, was
-        // restarted, crashed again, and showed the crash dialog. Refused, the service now stops quietly instead; the
-        // app starts it the normal way the next time it is opened (MainActivity → start()).
+        // Android may restart the service in the background, where going foreground is refused and would
+        // crash in a loop: stop quietly; the next app open starts it.
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -98,10 +89,8 @@ class BackendService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (refusedForeground) return START_NOT_STICKY // onCreate was refused the foreground and is stopping
         if (intent?.action == ACTION_RESTART || runJob?.isActive != true) {
-            // WHY a generation and an IO hop (independent review, 2026-10-15): a Retry used to cancel the loop while it
-            // was still blocked reading the old process's output; when that read ended, the old loop cleared the NEW
-            // process's handle, and stopping the old process waited up to 3 s on the main thread. Each loop now owns
-            // one generation and quits as soon as a newer one starts; stopping happens off the main thread.
+            // Each loop owns one generation, so a Retry's old loop cannot clear the new process. Stop off the
+            // main thread (it can take 3s).
             val gen = ++generation
             runJob?.cancel()
             runJob = scope.launch {
@@ -125,28 +114,33 @@ class BackendService : Service() {
         super.onDestroy()
     }
 
-    /** Start, wait, restart. A backend that ran and then stopped is restarted, with pauses growing 1 s → 30 s while
-     *  it keeps dying. One that never became ready stops here and shows Failed (with its own last words) until Retry —
-     *  WHY (independent review, 2026-10-15): looping set "Restarting…" straight over Failed, so the screen with Retry
-     *  never showed and the app sat on a spinner. */
+    /**
+     * Restart with backoff. A backend that never became ready stops at Failed until Retry, or the Retry
+     * screen would never show.
+     */
     private suspend fun runLoop(gen: Int) {
         var pauseMs = 1_000L
+        var words = "Starting the assistant…"
         while (gen == generation) {
             val becameReady: Boolean
             try {
                 if (!installer.isCurrent()) installer.install { _state.value = State.Starting(it) }
                 writeResolvConf()
                 val started = System.currentTimeMillis()
-                becameReady = runBackendOnce(gen)
+                becameReady = runBackendOnce(gen, words)
                 if (System.currentTimeMillis() - started > 60_000) pauseMs = 1_000L
             } catch (e: Exception) {
                 Log.e(TAG, "backend failed to start", e)
-                if (gen == generation) _state.value = State.Failed(e.message ?: "The assistant could not start.")
+                val full = RuntimeInstaller.isOutOfSpace(e, installer.files.usableSpace)
+                // A half-unpacked copy is no use and holds the room the next try needs.
+                if (full) installer.discardPartialInstall()
+                if (gen == generation) _state.value = State.Failed(e.message ?: "The assistant could not start.", full)
                 return
             }
             if (gen != generation) return
             if (!becameReady) return // Failed is on screen; Retry starts a new generation
-            _state.value = State.Starting("Restarting the assistant…")
+            words = "Restarting the assistant…"
+            _state.value = State.Starting(words)
             delay(pauseMs)
             pauseMs = (pauseMs * 2).coerceAtMost(30_000L)
         }
@@ -158,8 +152,8 @@ class BackendService : Service() {
             .getOrNull().orEmpty()
 
     /** One run of the backend. True when it became ready before it exited. */
-    private fun runBackendOnce(gen: Int): Boolean {
-        _state.value = State.Starting("Starting the assistant…")
+    private fun runBackendOnce(gen: Int, words: String): Boolean {
+        _state.value = State.Starting(words)
         // WHY: a new backend process assumes the app is off screen; forget what the old one was told so the first
         // status call resends "on screen" (otherwise finished sessions stay counted as done until the app is left and reopened).
         foregroundGate.reset()
@@ -174,13 +168,15 @@ class BackendService : Service() {
             "YOUCODED_SECRETS_ON_STDIN" to "1",
             "YOUCODED_HOST_SOCKET" to "@$hostName",
             "YOUCODED_APP_VERSION" to appVersion(),
-            // WHY: the backend's daily analytics check-in identifies a phone by this ID
-            // (hashed on the phone before sending), exactly as the 1.3.0 app did, so a
-            // reinstall is not counted as a new person. headless-boot.ts reads it once
-            // and removes it, so programs the backend starts never see it.
+            // The same phone ID as 1.3.0, so a reinstall is not counted twice. headless-boot.ts removes it from
+            // the environment after reading.
             "YOUCODED_ANDROID_ID" to androidId(),
+            // Where picked files are copied, so their cards can show the picture (attachment-read.ts).
+            "YOUCODED_ATTACHMENTS_DIR" to attachmentRoot(this).path,
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
+        // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
+        val key = SecretKeyStore.key(applicationContext) // null: left out of the line below
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -188,7 +184,7 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", SecretKeyStore.key(applicationContext))
+            val secrets = org.json.JSONObject().put("token", token).put("key", key)
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {
@@ -196,18 +192,13 @@ class BackendService : Service() {
             process = p
         }
         var ready = false
-        val log = File(installer.userData, "backend.log")
-        log.parentFile?.mkdirs()
+        val log = BackendLog.rotate(installer.userData)
         p.inputStream.bufferedReader().use { reader ->
-            log.bufferedWriter().use { out ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    out.write(line); out.newLine(); out.flush()
-                    if (line.startsWith("YOUCODED_HEADLESS_READY") && gen == generation) {
-                        ready = true
-                        Log.i(TAG, "backend ready in ${System.currentTimeMillis() - launchedAt} ms")
-                        _state.value = State.Ready(port, token)
-                    }
+            BackendLog.pump(reader, { log.bufferedWriter() }) { line ->
+                if (line.startsWith("YOUCODED_HEADLESS_READY") && gen == generation) {
+                    ready = true
+                    Log.i(TAG, "backend ready in ${System.currentTimeMillis() - launchedAt} ms")
+                    _state.value = State.Ready(port, token)
                 }
             }
         }
@@ -218,7 +209,7 @@ class BackendService : Service() {
         // If it died mid-reply nobody would release the lock (a restarted backend starts with nothing on), so the
         // phone stayed awake up to 4 hours with no work running. Releasing here is harmless if none was held.
         setKeepAwake(false)
-        if (gen == generation && !ready) _state.value = State.Failed(lastLines(log))
+        if (gen == generation && !ready) _state.value = State.Failed(lastLines(log), RuntimeInstaller.isOutOfSpace(null, installer.files.usableSpace))
         return ready
     }
 
@@ -242,6 +233,21 @@ class BackendService : Service() {
             if (MainActivity.visible && screen != null && SignInReturn.isSignInLink(url)) {
                 Handler(Looper.getMainLooper()).post { runCatching { SignInReturn.openInTab(screen, url) }.onFailure { startActivity(view) } }
             } else if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open link", url, view)
+            null
+        }
+        // Open a made file (the page sends only an id). A FOLDER is refused: Android's Files app cannot see
+        // private storage.
+        "openPath" -> {
+            val decision = MediaOpen.decide(params.optString("path"), installer.home, installer.userData)
+            // The reason travels back to the backend (media:open-file answers "could not open it"; any other caller gets this text).
+            if (decision !is MediaOpen.Decision.Allowed) throw IllegalArgumentException((decision as MediaOpen.Decision.Refused).message)
+            // The copy happens here, on the host-socket thread (never the main thread), so a big video does not stall the screen.
+            val copy = MediaOpen.copyForViewer(decision, cacheDir, java.util.UUID.randomUUID().toString().replace("-", ""))
+            val uri = androidx.core.content.FileProvider.getUriForFile(applicationContext, "$packageName.mediafiles", copy)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, decision.mime)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Same rule as links: an app that is off screen cannot start another app, so the file waits in a notification.
+            if (MainActivity.visible) startActivity(view) else Notifier.showFile(applicationContext, view)
             null
         }
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
@@ -305,9 +311,8 @@ class BackendService : Service() {
     }
 
     private fun watchForeground() {
-        // WHY explicit values: the start callback fires inside MainActivity's super.onStart(), before it sets `visible = true`.
-        // Kept so onDestroy can remove it (review, 2026-11-10): each restarted service used to leave its watcher
-        // behind, holding the dead service and doing this work again on every app open.
+        // Explicit values: the start callback fires before MainActivity sets `visible`. Kept so onDestroy can
+        // remove it, or each restart leaves a watcher holding the dead service.
         val watcher = object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: android.app.Activity) { if (a is MainActivity) { statusNotifier.cancelNeeds(); tellForeground(true) } }
             override fun onActivityStopped(a: android.app.Activity) { if (a is MainActivity) tellForeground(false) }
@@ -323,7 +328,7 @@ class BackendService : Service() {
     private var foregroundWatcher: android.app.Application.ActivityLifecycleCallbacks? = null
 
     private fun buildNotification(text: String = "Your assistant is running"): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Notifier.openApp(this), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("YouCoded")
             .setContentText(text)

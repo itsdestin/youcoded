@@ -68,7 +68,7 @@ describe('hook:replay-complete clears every card not in the pending list', () =>
 });
 
 
-// Review of T2 (2026-09-10): the note must never outlive the truth.
+// The note must never outlive the truth.
 describe('answered elsewhere, against the events that follow it', () => {
   // Master's wording (error inventory): the old text was transport jargon that also claimed
   // no answer had been sent. Pinned as copy by tests/permission-expired-wording.test.ts.
@@ -91,9 +91,8 @@ describe('answered elsewhere, against the events that follow it', () => {
   });
 
   it('a watching device keeps its note when the answering device\'s broadcast arrives after the resolution', () => {
-    // Every answering device broadcasts PERMISSION_RESPONDED, and the host's resolution
-    // always reaches a watcher first. The note is true for the watcher; the broadcast must
-    // not erase it (T2 re-review, 2).
+    // Every answering device broadcasts PERMISSION_RESPONDED after the host's resolution reaches a
+    // watcher; it must not erase the watcher's note.
     let s = withAsk('r1');
     s = chatReducer(s, { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId: 's1', requestId: 'r1' });
     s = chatReducer(s, { type: 'PERMISSION_RESPONDED', sessionId: 's1', requestId: 'r1' });
@@ -101,8 +100,7 @@ describe('answered elsewhere, against the events that follow it', () => {
   });
 
   it('a desktop window clears a resolved card without the note, and a later expiry still fails it', () => {
-    // A desktop window never says "Answered on the computer" (T2 re-review, 4), but must
-    // not keep live buttons for an answer a phone gave either.
+    // A desktop window never says "Answered on the computer", but drops its live buttons.
     let s = withAsk('r1');
     s = chatReducer(s, { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId: 's1', requestId: 'r1', silent: true } as any);
     expect(tool(s).status).toBe('running');
@@ -128,8 +126,8 @@ describe('answered elsewhere, against the events that follow it', () => {
   });
 
   it('the note and the resolved id survive the real tool-use reclaiming a synthetic card', () => {
-    // On a phone the ask usually arrives before the transcript, so it binds a synthetic
-    // card; the tool-use that replaces it must keep what the resolution recorded (T2 re-review, 6).
+    // On a phone the ask usually precedes the transcript and binds a synthetic card; the replacing
+    // tool-use must keep the recorded resolution.
     let s = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 's1' });
     s = chatReducer(s, { type: 'TRANSCRIPT_USER_MESSAGE', sessionId: 's1', uuid: 'm1', text: 'go', timestamp: 1 });
     s = chatReducer(s, { type: 'PERMISSION_REQUEST', sessionId: 's1', toolName: 'Bash', input: { command: 'ls' }, requestId: 'early' });

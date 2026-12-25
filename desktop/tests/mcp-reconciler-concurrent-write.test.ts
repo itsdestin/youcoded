@@ -3,8 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-// Regression: reconcileMcpNow used to read ~/.claude.json, wait on secret decryption, then write the
-// whole stale copy back, erasing anything Claude Code wrote during the wait.
+// reconcileMcpNow must not write back a stale ~/.claude.json over what Claude Code wrote while secrets decrypted.
 const claudeJsonPath = path.join(os.homedir(), '.claude.json');
 
 vi.mock('electron', () => ({ app: { getPath: () => os.tmpdir() } }));

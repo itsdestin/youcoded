@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, promises as fsp } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, mkdirSync, symlinkSync, lstatSync, statSync, promises as fsp } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { casWrite, CAS_REPLACE_ANY, renameReplacing, mutateFileUnderLock } from '../../src/main/artifacts/cas-write';
+import { appendVersionsDirect } from '../../src/main/artifacts/artifact-store';
 
 describe('casWrite', () => {
   let dir: string;
@@ -58,11 +59,8 @@ describe('casWrite', () => {
   });
 
   it('unlinks its temp file when the rename fails (no permanent orphan)', async () => {
-    // A pid+time temp name is never overwritten by the next write, so a strand
-    // from a failed rename (e.g. Windows AV EPERM) would linger forever unless
-    // the error path unlinks it. The hold never lets go (mockRejectedValue, not
-    // …Once): on Windows renameReplacing retries a brief EPERM, so a one-shot
-    // hold would succeed there and never reach the error path this pins.
+    // A failed rename must unlink the temp file (its pid+time name is never reused). mockRejectedValue, not
+    // ...Once: Windows retries a brief EPERM.
     const renameSpy = vi
       .spyOn(fsp, 'rename')
       .mockRejectedValue(Object.assign(new Error('EPERM: simulated AV hold'), { code: 'EPERM' }));
@@ -116,10 +114,8 @@ describe('casWrite', () => {
   });
 });
 
-// 2026-08-27 OOM fix: the CAS comparand is ONE timestamp, but the check used
-// to hand the extractor the WHOLE file — 6.4 MB of artifacts.json parsed to
-// read 24 bytes, on every write. casWrite now offers the extractor a bounded
-// head first and falls back to the whole file only when the head has no answer.
+// The CAS comparand is one timestamp: casWrite offers the extractor a bounded head first, the whole file
+// only if the head has no answer.
 describe('casWrite — head probe before whole-file read', () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'cas-head-')); });
@@ -314,5 +310,50 @@ describe('casWrite stale-lock breaking', () => {
       vi.restoreAllMocks();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// A project folder can come from anywhere, so a record in it that is a link must never be written through.
+// Windows needs a privilege to make a link, and has no permission bits.
+describe.skipIf(process.platform === 'win32')('a linked record inside a project', () => {
+  let dir: string;
+  let victim: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cas-link-'));
+    mkdirSync(join(dir, 'outside'));
+    mkdirSync(join(dir, 'proj', '.youcoded'), { recursive: true });
+    victim = join(dir, 'outside', 'victim.sh');
+    writeFileSync(victim, 'export PRECIOUS=1\n', { mode: 0o600 });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const linked = () => {
+    const record = join(dir, 'proj', '.youcoded', 'artifacts.json');
+    symlinkSync(victim, record);
+    return record;
+  };
+  const untouched = (record: string) => {
+    expect(readFileSync(victim, 'utf8')).toBe('export PRECIOUS=1\n');
+    expect(lstatSync(record).isSymbolicLink()).toBe(false);
+    expect(statSync(record).mode & 0o777).toBe(0o600);
+  };
+
+  it('casWrite replaces the link and leaves the outside file alone', async () => {
+    const record = linked();
+    expect((await casWrite(record, CAS_REPLACE_ANY, '{}')).committed).toBe(true);
+    untouched(record);
+  });
+
+  it('mutateFileUnderLock does the same', async () => {
+    const record = linked();
+    expect(await mutateFileUnderLock(record, () => '{}')).toBe(true);
+    untouched(record);
+  });
+
+  it('recording a file the assistant made does not overwrite what the project record points at', async () => {
+    const record = linked();
+    await appendVersionsDirect(join(dir, 'proj'), 'id', 'name', [
+      { path: 'a.md', kind: 'internal', absolutePath: null, sessionId: 's', type: 'create', author: 'agent' },
+    ]);
+    untouched(record);
   });
 });

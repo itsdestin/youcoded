@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Projects row 8): a failed read of a project's conversations or
-// context files used to be turned into an empty list, so the tabs said "No conversations in this
-// project yet." / "No context files found for this project." - false. They now say it could not load.
+// A failed read of a project's conversations or context files says it could not load, never "No … yet."
 import React, { useState } from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import { folderPageFromRecords } from '../src/shared/artifacts/folder-page';
 import { ProjectView } from '../src/renderer/components/project-view/ProjectView';
@@ -66,7 +64,7 @@ describe('Project View when a list will not load', () => {
     expect(listConversations).toHaveBeenCalledTimes(2);
   });
 
-  it('Instructions & memories: says it could not load instead of "No context files found"', async () => {
+  it('Instructions & memories: says it could not load instead of "No instructions or memories"', async () => {
     const listContext = vi.fn()
       .mockRejectedValueOnce(new Error('context read failed'))
       .mockResolvedValue({ ok: true, groups: [] });
@@ -74,13 +72,31 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(listContext).toHaveBeenCalled());
     fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
-    expect(await view.findByText(/Couldn.t load this project.s context files: context read failed/)).toBeTruthy();
-    expect(view.queryByText('No context files found for this project.')).toBeNull();
+    expect(await view.findByText(/Couldn.t load this project.s instructions and memories: context read failed/)).toBeTruthy();
+    expect(view.queryByText('No instructions or memories for this project yet.')).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.getByText('No context files found for this project.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('No instructions or memories for this project yet.')).toBeTruthy());
   });
 
-  // Card #134 round 4: the project list itself failing used to leave "Select a project to view its artifacts." with no hint.
+  // The lists are cached per project, so a file written from here has to be read again.
+  it('Instructions written with Add instructions are listed when the editor closes', async () => {
+    const none = [{ scope: 'global', files: [] }, { scope: 'project', files: [] }, { scope: 'memory', files: [] }];
+    const written = { id: 'project:/proj/CLAUDE.md', scope: 'project', kind: 'claude-md', label: 'CLAUDE.md', absolutePath: '/proj/CLAUDE.md', timing: 'always', editable: true, blastRadius: 'project' };
+    const listContext = vi.fn()
+      .mockResolvedValueOnce({ ok: true, groups: none })
+      .mockResolvedValue({ ok: true, groups: [none[0], { scope: 'project', files: [written] }, none[2]] });
+    setup(() => Promise.resolve({ ok: true, conversations: [] }), listContext);
+    (window as any).claude.project.readContextFile = () => Promise.resolve({ ok: true, content: '' });
+    const view = render(<Harness />);
+    await waitFor(() => expect(listContext).toHaveBeenCalled());
+    fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Add instructions' }));
+    fireEvent.click(await view.findByRole('button', { name: /^Close/ }));
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Add instructions' })).toBeNull());
+    expect(view.getByText('CLAUDE.md')).toBeTruthy();
+  });
+
+  // The project list itself failing must say so too.
   it('Project list: says it could not load with Try again, which re-reads and clears the notice', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     setup(() => Promise.resolve({ ok: true, conversations: [] }), () => Promise.resolve({ ok: true, groups: [] }));
@@ -101,5 +117,26 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(view.getAllByText('Proj').length).toBeGreaterThan(0));
     expect(view.queryByText("Couldn't load your projects.")).toBeNull();
+  });
+});
+
+// Card #134: a pressed button that fails must say so.
+describe('Project View "Sync now"', () => {
+  it('says it could not sync when the request fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setup(() => Promise.resolve({ ok: true, conversations: [] }), () => Promise.resolve({ ok: true, groups: [] }));
+    (window as any).claude.syncSpaces = {
+      status: () => Promise.resolve({ enabled: true, recentEvents: [], spaces: [{ id: 'project:p1', kind: 'project', root: '/proj' }] }),
+      onEvent: () => () => {},
+      syncNow: vi.fn().mockRejectedValue(new Error('engine not running')),
+    };
+    const notices: string[] = [];
+    const hear = (e: Event) => notices.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', hear);
+    const view = render(<Harness />);
+    fireEvent.click((await view.findAllByRole('button', { name: /^Sync status: Synced/ }))[0]);
+    await act(async () => { fireEvent.click(view.getByText('Sync now')); });
+    window.removeEventListener('youcoded:notice', hear);
+    expect(notices).toEqual(['Couldn\'t sync this project.']);
   });
 });

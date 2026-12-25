@@ -1,22 +1,11 @@
-// resolve-tracked-path — decide whether a transcript-recorded file path is an
-// INTERNAL artifact (inside the current project) or an EXTERNAL one, and produce
-// the path fields the artifact sidecar stores.
+// Decides whether a transcript-recorded file path is INTERNAL (inside the current project) or EXTERNAL, and produces
+// the sidecar's path fields.
 //
-// WHY this exists (cross-device sync, 2026-07-13 dogfood): Claude Code records
-// ABSOLUTE paths in the transcript (e.g. `C:\Users\desti\YouCoded\Projects\
-// cookinonlowheat\recipe.md`). When a conversation is RESUMED on another device,
-// the project folder is at a DIFFERENT absolute location (`/home/desti/YouCoded/
-// Projects/cookinonlowheat/recipe.md` on Linux, or a different Windows home).
-// A naive "does the recorded path start with the local project root" test fails,
-// so the file gets mis-filed as EXTERNAL pointing at the other machine's path —
-// and checkExistence then marks it "deleted" even though the synced file is
-// sitting right there under the local root. This helper remaps such paths back
-// to internal by locating the project folder name (identical across devices) as
-// a path segment and rebuilding the relative tail against THIS device's root.
+// A conversation resumed on another device carries that device's ABSOLUTE paths while the project folder sits elsewhere,
+// so a plain "under the local root" test would file it as external and then "deleted". The project folder name is the
+// same on every device, so it is used to remap such paths.
 //
-// Pure (no fs/path/os) so it's unit-testable and importable by the renderer
-// tracker. checkExistence remains the safety net: if a remap is wrong the file
-// simply still reads "deleted" (never worse than before).
+// Pure (no fs/path/os) so the renderer can import it. A wrong remap only reads "deleted".
 
 export interface TrackedPathResolution {
   kind: 'internal' | 'external';
@@ -39,30 +28,14 @@ export function resolveTrackedPath(recordedPath: string, projectRoot: string): T
     return { kind: 'internal', path: fwdPath.slice(fwdRoot.length + 1), absolutePath: null };
   }
 
-  // 2. Cross-device remap: the transcript recorded ANOTHER device's absolute
-  //    path. The project folder name is byte-identical across devices (it IS the
-  //    sync identity), so find it as a path segment and rebuild the relative
-  //    tail against this device's root.
-  //
-  //    GATED on a cross-OS signal (Windows drive path vs POSIX). WHY: a
-  //    same-OS external file whose path merely CONTAINS the project folder name
-  //    as a segment (e.g. project "docs", external `/home/x/other/docs/readme.md`)
-  //    must NOT be reclassified as internal — that turns a valid, openable
-  //    external file into a phantom "deleted" artifact, which is WORSE than
-  //    leaving it external. On-disk existence is the only fully-reliable
-  //    same-OS distinguisher, and this pure helper can't touch disk. The cross-OS
-  //    case (the real cross-device pair here: Windows GalaxyBook ↔ Linux) is
-  //    unambiguous and safe. Known limitation: two devices on the SAME OS with
-  //    different home dirs aren't remapped — those files read "deleted"
-  //    (unchanged from before this fix); covering that needs an on-disk check
-  //    (follow-up). Same-username same-OS devices have identical paths → step 1.
+  // 2. Cross-device remap: find the project folder name as a path segment and rebuild the tail against this device's root.
+  //    Only for a cross-OS pair (Windows drive path vs POSIX): a same-OS external file that merely has the folder name in
+  //    its path must not become a phantom "deleted" internal one, and this pure helper cannot check the disk.
+  //    So same-OS devices with different home folders are not remapped.
   const recordedIsWindows = /^[a-zA-Z]:[\\/]/.test(recordedPath);
   const rootIsWindows = /^[a-zA-Z]:[\\/]/.test(projectRoot);
-  // Fix: step 2 remaps ANOTHER DEVICE'S ABSOLUTE PATH. A relative path has no
-  // OS-ness of its own, so the `recordedIsWindows !== rootIsWindows` gate below
-  // fired on every relative path under a Windows root and, if the path happened
-  // to contain the project folder name as a segment, silently returned the WRONG
-  // file ('proj/notes.md' → 'notes.md', when the harness meant proj/proj/notes.md).
+  // A relative path has no OS of its own: without this it would be remapped under a Windows root and could name the WRONG
+  // file ('proj/notes.md' → 'notes.md', when proj/proj/notes.md was meant).
   const recordedIsAbsolute = recordedIsWindows || fwdPath.startsWith('/');
   if (recordedIsAbsolute && recordedIsWindows !== rootIsWindows) {
     const rootBase = fwdRoot.split('/').pop() || '';
@@ -76,27 +49,11 @@ export function resolveTrackedPath(recordedPath: string, projectRoot: string): T
     }
   }
 
-  // 3. Relative recorded path → internal. The native harness tools accept a
-  //    relative file_path and resolve it with path.resolve(ctx.cwd, p) themselves
-  //    (main/harness/tools/guards.ts), but the transcript event we consume
-  //    carries the RAW arg. The tracker passes session.cwd as projectRoot
-  //    (App.tsx:1507) — the SAME value the harness resolved against — so a
-  //    relative path here is in-project by identity, not by inference.
-  //
-  //    WHY internal rather than absolutising into an external: internal records
-  //    survive cross-device sync (that is the entire point of step 2). An
-  //    external carrying a machine-specific absolute path breaks again the next
-  //    time the conversation is resumed on another device.
-  //
-  //    MUST run AFTER step 2. 'C:/Users/...' is not absolute by POSIX rules, so
-  //    on Linux it reaches here; the drive-letter test below catches the case
-  //    where step 2 ran but found no project-root segment to remap. Without it
-  //    we would produce join(root, 'C:/Users/...') — worse than leaving the
-  //    record external.
+  // 3. Relative path → internal: the harness tools resolve it against session.cwd, the same value passed here as the root.
+  //    Internal, not an absolute external, so it survives a resume on another device.
+  //    Must run AFTER step 2: 'C:/Users/...' is not absolute by POSIX rules, and joining it under the root would be worse.
   if (!recordedIsAbsolute && fwdPath !== '') {
-    // A '..' segment escapes the root once joined, manufacturing a phantom
-    // internal artifact. Leave those external — authorizeArtifactRead's in-root
-    // check would reject them anyway, but as an unexplained "not found".
+    // A '..' segment would escape the root once joined, making a phantom internal file. Leave it external.
     if (!fwdPath.split('/').includes('..')) {
       return { kind: 'internal', path: fwdPath.replace(/^\.\//, ''), absolutePath: null };
     }

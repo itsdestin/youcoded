@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// Fix: Node.js 22+ ships a stub globalThis.localStorage that lacks real methods
-// and requires --localstorage-file. In the jsdom worker, `localStorage` in hook
-// code resolves to Node's stub (globalThis), not jsdom's window.localStorage.
-// vi.stubGlobal replaces the global for the lifetime of this test file so bare
-// `localStorage` calls in both the test and the hook reach a working
-// in-memory implementation.
+// Node 22+ has a stub globalThis.localStorage with no real methods, which shadows jsdom's, so stub the
+// global with an in-memory one.
 import React from 'react';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
@@ -44,13 +40,7 @@ interface SeedCall {
   isError?: boolean;
 }
 
-/**
- * Injects tool-use + tool-result actions into the chat store for SESSION_ID.
- * Matches the real transcript-watcher flow: SESSION_INIT first (the reducer
- * ignores TRANSCRIPT_TOOL_USE for sessions that don't exist yet), then
- * TRANSCRIPT_TOOL_USE creates the entry, then TRANSCRIPT_TOOL_RESULT populates
- * `response`.
- */
+// SESSION_INIT must come first: the reducer ignores TRANSCRIPT_TOOL_USE for unknown sessions.
 function useSeedTasks() {
   const dispatch = useChatDispatch();
   return (calls: SeedCall[]) => {
@@ -185,10 +175,8 @@ describe('useSessionTasks', () => {
     expect(stored[SESSION_ID] ?? []).not.toContain('1');
   });
 
-  // WHY (Open tasks investigation, 2026-10-13): a native-harness session plans with TodoWrite
-  // (its only task tool). The event reaches the renderer as an ordinary TRANSCRIPT_TOOL_USE
-  // (harness-session.ts emits 'tool-use' -> native-session-host -> ipc-handlers -> App.tsx),
-  // so this drives the same reducer path the app does, and the chip's counts must follow.
+  // A native session plans with TodoWrite, its only task tool; it arrives as an ordinary
+  // TRANSCRIPT_TOOL_USE and the chip's counts must follow.
   it('counts a native session\'s TodoWrite list, and the next write replaces it', () => {
     const { result } = renderHook(() => {
       const seed = useSeedTasks();
@@ -231,8 +219,7 @@ describe('useSessionTasks', () => {
   });
 });
 
-// Final review F6: /clear ends the context a to-do list belonged to. The chat keeps the earlier
-// cards (faded), but Open tasks must stop counting their items.
+// /clear ends the to-do list's context: earlier cards stay (faded) but Open tasks stops counting them.
 describe('useSessionTasks after /clear', () => {
   beforeEach(() => { localStorage.removeItem(INACTIVE_STORAGE_KEY); });
   const todos = (id: string, items: Array<[string, string]>) => ({
@@ -271,7 +258,7 @@ describe('useSessionTasks after /clear', () => {
   });
 });
 
-// Final review F37: a "marked inactive" flag on a to-do item that left the list is dropped.
+// A "marked inactive" flag on an item that left the list is dropped.
 describe('useSessionTasks inactive flags for to-do items', () => {
   beforeEach(() => { localStorage.removeItem(INACTIVE_STORAGE_KEY); });
   it('forgets the flag of an item a newer list no longer has, keeps the others', () => {
@@ -283,5 +270,24 @@ describe('useSessionTasks inactive flags for to-do items', () => {
     act(() => { result.current.seed([write('w2', ['New wording', 'Stays'])]); });
     const stored = JSON.parse(localStorage.getItem(INACTIVE_STORAGE_KEY) ?? '{}');
     expect(stored[SESSION_ID]).toEqual(['todo:Stays']);
+  });
+});
+
+describe('useSessionTasks and tool steps that are not tasks', () => {
+  it('does not redraw its reader for them, and does for a task call', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      const seed = useSeedTasks();
+      return { seed, ...useSessionTasks(SESSION_ID) };
+    }, { wrapper: Providers });
+    act(() => result.current.seed([{ toolUseId: 't1', toolName: 'TaskCreate', input: { subject: 'One' }, response: 'Task #1 created successfully: One' }]));
+    expect(result.current.tasks.map((t) => t.subject)).toEqual(['One']);
+    const before = renders;
+    act(() => result.current.seed([{ toolUseId: 'b1', toolName: 'Bash', input: { command: 'ls' }, response: 'a' }]));
+    act(() => result.current.seed([{ toolUseId: 'b2', toolName: 'Read', input: { file_path: 'a' }, response: 'a' }]));
+    expect(renders).toBe(before);
+    act(() => result.current.seed([{ toolUseId: 't2', toolName: 'TaskUpdate', input: { taskId: '1', status: 'completed' }, response: 'ok' }]));
+    expect(result.current.tasks.map((t) => t.status)).toEqual(['completed']);
   });
 });

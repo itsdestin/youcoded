@@ -7,7 +7,7 @@ import { ShieldIcon } from '../../marketplace/TrustBadges';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { PageGlyph } from '../page-icons';
 import type { PageIcon, PageConnection } from '../../../../shared/pages-types';
-import { describeConnection } from '../page-connections';
+import { describeConnection, doesOf } from '../page-connections';
 
 /** "Not reviewed" replaces "Not checked" (Destin's decision 2026-12-08). The shield is the marketplace's own. */
 export function NotReviewedChip() {
@@ -67,10 +67,15 @@ export function ConnectsContent({ lines }: { lines: PageConnection[] }) {
       {lines.map((c) => {
         const d = describeConnection(c);
         const who = signInName(c);
+        const does = doesOf(c);
         return (
           <React.Fragment key={c.id}>
             <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="network" /></span>
-              <span className="text-fg-2">{d.what}<span className="text-fg-dim"> · {d.limit}</span></span></div>
+              {/* A line that ends "only to:" needs its list; any other drops its full stop before the "·". */}
+              {does.length ? <div className="text-fg-2 min-w-0">{d.what}
+                <ul className="list-disc pl-5">{does.map((t) => <li key={t}>{t}</li>)}</ul>
+                <span className="text-fg-dim">{d.limit}</span></div>
+                : <span className="text-fg-2">{d.what.replace(/\.$/, '')}<span className="text-fg-dim"> · {d.limit}</span></span>}</div>
             {who && <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="secret" /></span>
               <span className="text-fg-2">Needs your own {who} sign-in<span className="text-fg-dim"> · you add it, it never travels</span></span></div>}
           </React.Fragment>

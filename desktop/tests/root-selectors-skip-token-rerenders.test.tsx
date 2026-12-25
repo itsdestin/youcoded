@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// The app root must not redraw on every streamed word.
-//
-// AppInner read the streaming session's WHOLE state three times — through
-// useSessionTasks (for the tasks chip), usePendingPromptActive (for the
-// startup cover) and a bare useChatState (for one "is it thinking" flag). Each of
-// those re-rendered the entire shell — header, session pills, status bar,
-// input bar, the parked settings drawer and every session's chat and terminal
-// — once per streamed word, about 60 times a second while a reply arrived.
-// The three hooks now return a primitive or a Map whose identity the reducer
-// preserves across text deltas, so useSyncExternalStore skips the render.
-//
-// Counting renders of a component that uses all three: 40 deltas → 0 renders.
-// A tool event still re-renders (the tasks map changed); a turn ending still
-// re-renders (isThinking flipped) — pinned so the selectors cannot go dead.
+// The app root must not redraw on every streamed word: the three hooks it uses on the streaming
+// session return values whose identity survives text deltas. 40 deltas → 0 renders, and tool steps that
+// are not tasks → 0, while a task call and a turn ending still re-render (so the selectors cannot go dead).
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
@@ -60,18 +49,25 @@ describe('the app root and a streaming reply', () => {
     expect(renders - before).toBe(0);
   });
 
-  it('a tool event still re-renders (the tasks map changed)', () => {
+  it('a task call re-renders (the tasks changed) and another tool call does not', () => {
     const store = mount();
     act(() => { store.dispatch(text(0)); });
-    const before = renders;
-    act(() => {
-      store.dispatch({ type: 'TRANSCRIPT_TOOL_USE', sessionId: SID, uuid: 'uuid-call-1', toolUseId: 'call-1', toolName: 'Bash', toolInput: { command: 'ls' }, timestamp: 5 } as ChatAction);
+    const call = (id: string, toolName: string) => act(() => {
+      store.dispatch({ type: 'TRANSCRIPT_TOOL_USE', sessionId: SID, uuid: `uuid-${id}`, toolUseId: id, toolName, toolInput: { command: 'ls', subject: 'One' }, timestamp: 5 } as ChatAction);
     });
+    // The first tool call of a turn also flips what the other two hooks read, so measure from the second.
+    call('call-0', 'Bash');
+    const before = renders;
+    call('call-1', 'Bash');
+    expect(renders - before).toBe(0);
+    call('call-2', 'TaskCreate');
     expect(renders - before).toBe(1);
   });
 
   it('the turn ending still re-renders (isThinking flipped)', () => {
     const store = mount();
+    // A sent message, so the chat really is thinking when the turn ends.
+    act(() => { store.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 0 } as ChatAction); });
     act(() => { store.dispatch(text(0)); });
     const before = renders;
     act(() => { store.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: SID } as ChatAction); });
@@ -79,10 +75,8 @@ describe('the app root and a streaming reply', () => {
   });
 });
 
-// The pending-prompt selector caches its timeline scan by the timeline array's
-// identity. Words stream (no flip, no rescan) → a trust prompt lands → the
-// gate flips on → the prompt is answered → it flips off. Pinned through the
-// real store so the cache is exercised across timeline changes.
+// The pending-prompt selector caches its timeline scan by array identity, so it is run through the real
+// store across timeline changes.
 describe('the pending-prompt flag and a streaming reply', () => {
   it('flips on when the prompt lands and off when it is answered, and ignores words in between', () => {
     let store!: ChatStore;
@@ -105,11 +99,8 @@ describe('the pending-prompt flag and a streaming reply', () => {
   });
 });
 
-// A6: an EXPANDED tool card's body subscribed to the whole session (for the
-// TaskUpdate view's task map), routing around ToolCard's memo comparator —
-// every open card re-rendered per streamed word. Nothing above the body
-// re-renders on a store dispatch here, so a Profiler commit count on the
-// body's subtree is the body's own render count.
+// An expanded tool card's body must not subscribe to the whole session. Nothing above it re-renders on
+// a dispatch here, so a Profiler commit count is the body's own.
 describe('an expanded tool card and a streaming reply', () => {
   const bash: ToolCallState = {
     id: 'x', toolUseId: 'toolu_1', toolName: 'Bash', status: 'complete',

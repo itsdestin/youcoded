@@ -1,20 +1,11 @@
 // @vitest-environment jsdom
-// Guards the remembered runtime default for the two new-session forms
-// (RuntimeBinding.defaultRuntime / persistRuntimeDefault).
-//
-// Why this matters: an install that was set up by signing in with ChatGPT has
-// no Claude login. If either new-session form opened on "Claude Code", the
-// user's next session would fail to start. Since 2026-09-07 the key is honoured
-// unconditionally — no provider is the app's fallback (deck step P-3). The first-run completion path
-// stores 'native' under `youcoded-runtime-default`; BOTH forms must read it for
-// their initial runtime AND for the reset they do after every create (review
-// R2-3: a reset to the literal 'claude' made the default last one session).
-//
-// WHY no source-scan cases here any more (Plan B, 2026-09-16): "one file owns the
-// key" and "both forms open on, and reset to, defaultRuntime()" are the ast-grep
-// rules runtime-default-key-single-owner (+ -tsx, -present) and
-// new-session-forms-use-default-runtime in the workspace's scripts/ast-grep/rules/.
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
+// The remembered runtime default for the new-session forms: an install set up with ChatGPT has no
+// Claude login, so a form opening on "Claude Code" fails. BOTH forms read it for their initial value
+// and for the reset after every create. new-chat-forms.test.tsx covers the forms' own use.
+import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
 import { defaultRuntime, persistRuntimeDefault } from '../src/renderer/components/RuntimeBinding';
 
 const KEY = 'youcoded-runtime-default';
@@ -62,13 +53,8 @@ describe('defaultRuntime()', () => {
   });
 
   it('(c) stored native + native unsupported → STILL native; nothing falls back to Claude Code', () => {
-    // This pinned the opposite until 2026-09-07. The old rule (R3-6) sent an
-    // install whose non-Claude side is switched off back to Claude Code so its
-    // forms stayed usable; Destin overruled it on deck step P-3 — "i never want
-    // to 'default' back to claude code when the chosen models are unavailable.
-    // all providers should be equal/neutral". The user instead meets the model
-    // menu's "You have not set up any model providers." and its Add provider
-    // button, which is a way out that does not choose an engine for them.
+    // Unavailable models never fall back to Claude Code (providers are equal): the model menu says none are
+    // set up and offers Add provider.
     stubNative(false);
     localStorage.setItem(KEY, 'native');
     expect(defaultRuntime()).toBe('native');
@@ -82,5 +68,33 @@ describe('defaultRuntime()', () => {
     expect(localStorage.getItem(KEY)).toBe('native');
     persistRuntimeDefault('claude');
     expect(localStorage.getItem(KEY)).toBe('claude');
+  });
+});
+
+describe('a new chat when Claude is not signed in', () => {
+  const LAST = { providerId: 'pv', modelId: 'gpt-5' };
+  let status: ReturnType<typeof vi.fn>;
+  const open = (state: string) => {
+    localStorage.clear();
+    localStorage.setItem('youcoded-last-binding', JSON.stringify(LAST));
+    stubNative(true);
+    (window as any).claude.capabilities = DESKTOP_WINDOW_CAPABILITIES;
+    status = vi.fn(async () => ({ state }));
+    (window as any).claude.claudeCode = { status };
+    (window as any).claude.providers = { list: async () => [{ id: 'pv', type: 'openrouter', label: 'O', ready: true }], catalog: async () => [{ id: 'gpt-5', providerId: 'pv', label: 'GPT-5' }] };
+    return renderHook(() => useNewSessionForm({ active: true }));
+  };
+  afterEach(() => { delete (window as any).claude; delete (window as any).__PLATFORM__; });
+
+  it('opens on the model last used instead of one that cannot start', async () => {
+    const { result } = open('signed-out');
+    await waitFor(() => expect(result.current.modelChoice).toMatchObject({ runtime: 'native', ...LAST }));
+  });
+
+  it('stays on Claude when signed in', async () => {
+    const { result } = open('signed-in');
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    await act(async () => { await status.mock.results[0].value; });
+    expect(result.current.runtime).toBe('claude');
   });
 });

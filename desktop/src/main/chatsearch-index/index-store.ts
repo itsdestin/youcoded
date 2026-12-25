@@ -1,22 +1,14 @@
 /**
- * chatsearch — the IO shell. Builds and refreshes the derived index files.
- *
- * CONCURRENCY: ~/.youcoded/ is shared by the live app AND every run-dev.sh
- * instance (run-dev isolates only userData and ports). Two builders appending to
- * the same turns file would double-index it, so every refresh cycle runs under a
- * mkdir-based build lock. JSON files (state, meta) land via temp-then-rename. The
- * turns file takes whichever fits: the common growth path APPENDS in place, since
- * JSONL is append-friendly and a rename-per-cycle would mean rewriting the whole
- * file; the shrink path, which must drop a conversation's old lines, rewrites the
- * whole file via temp-then-rename like the JSON files. A reader that catches a
- * torn trailing line (crash mid-append) drops it — the decoder returns null for
- * malformed lines rather than throwing.
+ * chatsearch IO shell. ~/.youcoded/ is shared by the live app and every dev instance, so a refresh runs under a
+ * mkdir build lock (two builders would double-index). State and meta are temp-then-rename; the turns file is
+ * appended to, and rewritten only when a transcript shrank. A torn trailing line decodes to null.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../atomic-write';
 import { transcriptSkipReason } from '../conversations/lane-guards';
-import { extractCcUserTurns, extractNativeUserTurns, type IndexTurn } from './index-core';
+import { extractCcReplies, extractCcUserTurns, extractNativeReplies, extractNativeUserTurns, type IndexTurn } from './index-core';
 import {
   CHATSEARCH_FORMAT_VERSION,
   encodeTurnLine,
@@ -33,26 +25,12 @@ export function chatsearchDir(homeRoot: string): string {
   return path.join(homeRoot, '.youcoded', 'chatsearch');
 }
 
-export const turnsPath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.jsonl`);
-export const statePath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.state.json`);
+/** `replies`: the assistant's side, in files of its own (same format). */
+export const turnsPath = (dir: string, provider: string, replies = false) => path.join(dir, `${provider}-${replies ? 'replies' : 'turns'}.jsonl`);
+export const statePath = (dir: string, provider: string, replies = false) => path.join(dir, `${provider}-${replies ? 'replies' : 'turns'}.state.json`);
 export const metaPath = (dir: string, provider: string) => path.join(dir, `${provider}-meta.json`);
 
-/**
- * Atomic write: temp + rename. A reader (the CLI, or another instance) must
- * never observe a half-written file.
- */
-export function atomicWriteFileSync(target: string, content: string): void {
-  const tmp = `${target}.tmp-${process.pid}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, target);
-}
-
-/**
- * One builder at a time, across processes. Returns a release fn, or null when
- * another instance holds it — in which case the caller SKIPS this cycle rather
- * than waiting, since the next tick will catch up anyway.
- */
+/** One builder across processes. Returns a release fn, or null: the caller skips this cycle. */
 export async function acquireBuildLock(dir: string): Promise<(() => void) | null> {
   const lock = path.join(dir, '.build-lock');
   fs.mkdirSync(dir, { recursive: true });
@@ -60,27 +38,13 @@ export async function acquireBuildLock(dir: string): Promise<(() => void) | null
     fs.mkdirSync(lock);
   } catch {
     try {
-      // lstatSync, never statSync: this stats the lock DIRECTORY itself rather
-      // than following it if something ever replaced it with a symlink. The
-      // staleness verdict below feeds fs.rmSync({recursive, force}) — statSync
-      // resolving through a symlink would judge staleness on, and then
-      // recursively force-delete, whatever the link points at.
+      // lstat, never stat: the verdict feeds a recursive force-delete, which must not follow a symlink.
       const st = fs.lstatSync(lock);
       if (Date.now() - st.mtimeMs <= BUILD_LOCK_STALE_MS) return null;
-      // Stale: a builder crashed without releasing. Take it over.
+      // Stale: take it over.
       //
-      // WHY rename instead of rmSync-then-mkdirSync: the live app and a
-      // run-dev.sh instance sharing ~/.youcoded/ is the NORMAL case, so two
-      // builders can both observe the same stale lock and both reach this
-      // branch. The old rmSync-then-mkdirSync sequence was not atomic across
-      // them — builder B's rmSync could delete the lock DIRECTORY builder A
-      // had just (re)created a moment earlier, and both would then believe
-      // they held it, defeating the whole point of the lock. A rename off
-      // the lock path IS atomic (fs.renameSync is a single filesystem
-      // syscall): only one of two concurrent renames of the same source can
-      // succeed — the loser's renameSync throws (ENOENT, source already
-      // moved) and is treated as "someone else is taking it over," same as
-      // any other failure to acquire.
+      // Rename, not rm-then-mkdir: two builders can see the same stale lock, and rm could delete the winner's
+      // new one. Only one rename of the source succeeds.
       const claim = `${lock}.stale-${process.pid}-${Date.now()}`;
       fs.renameSync(lock, claim);
       fs.rmSync(claim, { recursive: true, force: true });
@@ -92,10 +56,10 @@ export async function acquireBuildLock(dir: string): Promise<(() => void) | null
   return () => { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} };
 }
 
-export function readState(dir: string, provider: string): TurnsStateFile {
+export function readState(dir: string, provider: string, replies = false): TurnsStateFile {
   const empty: TurnsStateFile = { v: CHATSEARCH_FORMAT_VERSION, provider, conversations: {} };
   try {
-    const parsed = JSON.parse(fs.readFileSync(statePath(dir, provider), 'utf8')) as TurnsStateFile;
+    const parsed = JSON.parse(fs.readFileSync(statePath(dir, provider, replies), 'utf8')) as TurnsStateFile;
     if (!parsed || parsed.v !== CHATSEARCH_FORMAT_VERSION) return empty;
     return { ...empty, ...parsed, conversations: parsed.conversations || {} };
   } catch {
@@ -107,8 +71,10 @@ export interface RefreshTurnsOpts {
   dir: string;
   provider: string;
   /** Which extractor to use. Defaults to the CC one. */
-  lane?: 'claude' | 'native';
+  lane?: 'claude' | 'native' | 'antigravity';
   conversations: Array<{ id: string; transcriptPath: string }>;
+  /** Index what the assistant said instead of what the person said. */
+  replies?: boolean;
 }
 
 /** Read `[from, from+max)` bytes of a file as UTF-8. */
@@ -123,31 +89,37 @@ function readChunk(p: string, from: number, max: number): string {
   }
 }
 
+/** Byte position just past the first newline at or after `from`, or -1 if none before EOF. */
+function findNextNewlineEnd(p: string, from: number, size: number): number {
+  const fd = fs.openSync(p, 'r');
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    let pos = from;
+    while (pos < size) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, size - pos), pos);
+      if (n <= 0) break;
+      const i = buf.subarray(0, n).indexOf(0x0a);
+      if (i !== -1) return pos + i + 1;
+      pos += n;
+    }
+    return -1;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
- * Bring the turns index up to date and return per-conversation stats.
- *
- * Growth is appended from the recorded offset. A SHRUNK transcript (CC /clear
- * rewrite, compaction, retention deletion) is re-read from zero — resuming from
- * the old offset would splice unrelated bytes together. A transcript that has
- * VANISHED keeps its already-indexed turns: tombstones, never prune.
+ * Appends from the recorded offset. A SHRUNK transcript (rewrite, compaction) is re-read from zero. A VANISHED
+ * one keeps its indexed turns: tombstone, never prune.
  */
 export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, ConversationStats>> {
   const { dir, provider } = opts;
-  const state = readState(dir, provider);
+  const state = readState(dir, provider, opts.replies);
   const stats = new Map<string, ConversationStats>();
-  const file = turnsPath(dir, provider);
+  const file = turnsPath(dir, provider, opts.replies);
 
-  // WHY: refreshTurns writes the turns file, THEN the state file (see the
-  // comment on the write order below). If the process dies in between, the
-  // turns are on disk but the offset that would prevent re-reading them was
-  // never committed — the next cycle would re-append the same turns forever.
-  // Repair it here: if the turns file is larger than what the last successful
-  // state write recorded, a previous write was interrupted. Truncate the
-  // orphaned tail (whose offsets were never committed) so the normal
-  // offset-based logic below re-appends it correctly instead of duplicating
-  // it. `turnsBytes` absent/0 means "unknown" (no state yet, or an index built
-  // before this field existed) — never truncate on unknown, or a valid
-  // pre-existing index would be destroyed down to zero.
+  // Turns are written before state: a crash between would re-append forever, so truncate the tail past the last
+  // committed size. Absent/0 turnsBytes is unknown: truncating would destroy a valid index.
   if (typeof state.turnsBytes === 'number' && state.turnsBytes > 0) {
     let turnsSize: number | undefined;
     try { turnsSize = fs.statSync(file).size; } catch { turnsSize = undefined; }
@@ -156,9 +128,11 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     }
   }
 
-  // Conversations needing a full re-read have their existing lines dropped.
+  // Re-read conversations have their old lines dropped.
   const rewrite = new Set<string>();
   const appended: IndexTurn[] = [];
+  // A skipped oversized line yields no turns, but its offset must still be saved.
+  let skippedOversized = false;
 
   for (const conv of opts.conversations) {
     const prev = state.conversations[conv.id];
@@ -167,7 +141,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     try {
       st = fs.lstatSync(conv.transcriptPath);
     } catch {
-      // Gone. Keep whatever we already indexed — that is the tombstone case.
+      // Gone: keep what was indexed.
       if (prev) stats.set(conv.id, statsOf(prev));
       continue;
     }
@@ -195,9 +169,18 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     const chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
     const isStartOfFile = from === 0;
     const { turns, consumedBytes } =
-      opts.lane === 'native'
-        ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile)
-        : extractCcUserTurns(chunk, conv.id, startTurn);
+      // AgyStore writes native-format lines.
+      opts.lane === 'native' || opts.lane === 'antigravity'
+        ? (opts.replies ? extractNativeReplies : extractNativeUserTurns)(chunk, conv.id, startTurn, isStartOfFile)
+        : (opts.replies ? extractCcReplies : extractCcUserTurns)(chunk, conv.id, startTurn);
+
+    // A line bigger than a chunk has no newline, so the offset would never move and later messages would never be
+    // indexed: skip past it.
+    let advance = consumedBytes;
+    if (consumedBytes === 0 && chunk.length > 0 && !chunk.includes('\n') && st.size - from > MAX_CHUNK_BYTES) {
+      const end = findNextNewlineEnd(conv.transcriptPath, from + MAX_CHUNK_BYTES, st.size);
+      if (end !== -1) { advance = end - from; skippedOversized = true; }
+    }
 
     appended.push(...turns);
     for (const t of turns) {
@@ -206,7 +189,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     }
 
     const next = {
-      offset: from + consumedBytes,
+      offset: from + advance,
       size: st.size,
       turnCount: startTurn - 1 + turns.length,
       firstTurnTs,
@@ -216,11 +199,9 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     stats.set(conv.id, statsOf(next));
   }
 
-  if (appended.length === 0 && rewrite.size === 0) return stats;
+  if (appended.length === 0 && rewrite.size === 0 && !skippedOversized) return stats;
 
-  // Rewrite the whole turns file when any conversation was re-read from zero;
-  // otherwise append. Appending is the common path — a full rewrite only happens
-  // when a transcript was truncated under us.
+  // Rewrite only when a transcript was re-read from zero; otherwise append.
   const newLines = appended.map(encodeTurnLine);
 
   if (rewrite.size > 0) {
@@ -232,19 +213,16 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
         return !(m && rewrite.has(m[1]));
       });
     } catch { kept = []; }
-    atomicWriteFileSync(file, [...kept, ...newLines].join('\n') + '\n');
+    await atomicWrite(file, [...kept, ...newLines].join('\n') + '\n');
   } else {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, newLines.join('\n') + '\n', 'utf8');
+    // An empty append still creates the file for the stat below.
+    fs.appendFileSync(file, newLines.length > 0 ? newLines.join('\n') + '\n' : '', 'utf8');
   }
 
-  // Record the turns file's post-write size so the next cycle can detect and
-  // repair an interruption between this write and the one above (see the WHY
-  // comment at the top of this function). Written LAST and from a fresh stat —
-  // never derived from the in-memory string — so it always reflects what
-  // actually landed on disk, not what we intended to write.
+  // Written LAST, from a fresh stat: what actually landed on disk.
   state.turnsBytes = fs.statSync(file).size;
-  atomicWriteFileSync(statePath(dir, provider), JSON.stringify(state, null, 2));
+  await atomicWrite(statePath(dir, provider, opts.replies), JSON.stringify(state, null, 2));
   return stats;
 }
 
@@ -252,17 +230,7 @@ function statsOf(s: {
   offset: number; size: number; turnCount: number; firstTurnTs: string; lastTurnTs: string;
 }): ConversationStats {
   return {
-    // WHY offset, not size: `size` is the transcript's FULL size on disk, used
-    // internally for shrink detection — it's the truth the next cycle's stat
-    // gets compared against. `offset` is how many of those bytes have actually
-    // been READ AND INDEXED so far. They're equal in the overwhelming common
-    // case (a transcript fully caught up in one cycle), but for a transcript
-    // bigger than MAX_CHUNK_BYTES, `size` already reflects the whole file
-    // while indexing is still catching up over several cycles — reporting it
-    // as sizeBytes would claim more of the conversation is searchable than
-    // actually is. Full multi-chunk continuation within one cycle is out of
-    // scope (the next trigger picks up where this one left off); this only
-    // fixes the number so it stops overclaiming in the meantime.
+    // offset (bytes indexed so far), not size: a large transcript catches up over several cycles.
     sizeBytes: s.offset,
     turnCount: s.turnCount,
     firstTurnTs: s.firstTurnTs,

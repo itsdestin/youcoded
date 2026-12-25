@@ -109,12 +109,21 @@ describe('update on an untouched copy', () => {
     expect(await listedLine('extra')).toMatchObject({ approved: false }); // brand new
   });
 
-  it('a page-only update leaves the person\'s program approval standing', async () => {
+  // The page is what talks to its program, and someone else wrote the new one: it asks again.
+  it('a page-only update from someone else asks for the program again', async () => {
     await install();
     expect((await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
     serve = V2SAME;
     expect((await run('update')).ok).toBe(true);
-    expect(await listedLine('work')).toMatchObject({ approved: true });
+    expect(await listedLine('work')).toMatchObject({ approved: false });
+  });
+
+  // The page chat then asks "The notes for the assistant changed", not as if the page were new.
+  it('remembers which notes were last answered when an update brings different ones', async () => {
+    await install(V2SAME, { ...rec1, contentId: V2SAME.contentId, notes: 'allowed', notesHash: 'sha256:the-ones-read' });
+    serve = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 3, pageHtml: '<h1>three</h1>', pageMd: 'new notes', pageJson: { name: 'Money' }, programs: {} });
+    await run('update');
+    expect(await readRecord(dir)).toMatchObject({ notes: 'withheld', notesHash: 'sha256:the-ones-read' });
   });
 
   it('a page.md that arrives with an update stays withheld from the assistant until allowed', async () => {

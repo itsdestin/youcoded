@@ -1,4 +1,4 @@
-// Q-2 / Q-3 (review deck 2026-11-01): edits get "for this conversation" and "files in this folder".
+// Edits get "for this conversation" and "files in this folder".
 import { describe, it, expect } from 'vitest';
 import { editGrantChoices, folderRulesFor, projectRelativeFolder, projectRelativePath } from '../src/shared/edit-grants';
 import { ruleMatches } from '../src/shared/subject-glob';

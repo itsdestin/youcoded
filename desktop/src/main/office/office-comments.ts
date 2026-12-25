@@ -1,19 +1,10 @@
-// Comments on a document open in Office go through its editor — finish plan Task 6.
-//
-// WHY: the editor saves what it holds. A comment the assistant (or the reading view) writes into
-// the FILE while Office has it open is erased by the editor's next autosave. So while a document
-// is open, doc-comments' requests are sent to the editor that holds it (live-comments.ts says
-// what to send; this module gets it there and back):
-//   main → its window   office:comments-request {token, id, op}   (the window that opened it)
-//   window → main       office:comments-answer  id, result, token (that window, for that document)
-//   window → main       office:comments-changed token             (a comment changed in the editor)
-// The window relays to its editor frame (EditorFrame → the add-on's yc-comments.js).
-//
-// When the editor cannot answer — still opening, a cell being typed in, no answer in 3 s — the
-// change is kept, per file and in order, and tried again every 1.5 s; if the editor closes first,
-// it is written to the file as before. A read is never kept: it reads the file instead.
-// Desktop only, like the quit prompt (main/unsaved-quit.ts): the phone and the remote client
-// have no Office editors, so they carry none of these channels.
+// The editor saves what it holds, so a comment written into an open file is erased by its next autosave.
+// Requests go to the editor instead:
+//   main → window   office:comments-request {token, id, op}
+//   window → main   office:comments-answer id, result, token
+//   window → main   office:comments-changed token
+// If it cannot answer, a change is kept in order and retried (written to the file if the editor closes);
+// a read falls back to the file. Desktop only.
 import { randomBytes } from 'node:crypto';
 import { webContents } from 'electron';
 import { log } from '../logger';
@@ -25,13 +16,9 @@ export const OFFICE_COMMENTS_REQUEST = 'office:comments-request';
 export const OFFICE_COMMENTS_ANSWER = 'office:comments-answer';
 export const OFFICE_COMMENTS_CHANGED = 'office:comments-changed';
 
-/** WHY 3 s: an editor answers in milliseconds (measured); one that has not answered in 3 s is
- *  busy or gone, and the assistant's own wait for the whole request is 8 s. */
+/** The assistant waits 8 s for the whole request. */
 const ANSWER_CAP_MS = 3_000;
 const RETRY_MS = 1_500;
-/** A kept change older than this is dropped (logged): the editor never became ready. */
-const KEEP_MS = 10 * 60_000;
-const KEEP_MAX = 50; // per file
 
 interface Session { token: string; path: string; senderId: number }
 interface Registry { latestByPath(p: string): Session | undefined; inUse(p: string): boolean; get(token: string): Session | undefined }
@@ -43,17 +30,16 @@ export interface OfficeCommentsDeps {
   sessions(): Registry | null;
   windowFor(senderId: number): Target | null;
   ipc: Ipc;
-  /** A comment changed in the editor of this (real) path: tell the reading views. */
   onChanged(realPath: string): void;
   capMs?: number;
   retryMs?: number;
 }
 
-interface Kept { work: (ask: Ask) => Promise<unknown>; fallback: () => Promise<unknown>; key: string; at: number }
+interface Kept { work: (ask: Ask) => Promise<unknown>; fallback: () => Promise<unknown>; key: string }
 
 let seq = 0;
 
-export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRouter & { pending(path: string): number } {
+export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRouter & { pending(path: string): number; flush(): Promise<void> } {
   const capMs = deps.capMs ?? ANSWER_CAP_MS;
   const retryMs = deps.retryMs ?? RETRY_MS;
   const waiting = new Map<string, { senderId: number; token: string; done: (r: unknown) => void }>();
@@ -63,8 +49,7 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
 
   deps.ipc.on(OFFICE_COMMENTS_ANSWER, (e, id, result, token) => {
     const w = typeof id === 'string' ? waiting.get(id) : undefined;
-    // Only the window that was asked answers, and only for the document it was asked about: a
-    // window can hold several documents, and a request id alone is no proof of which one answered.
+    // A window holds several documents: match the window and the document.
     if (!w || (e as { sender?: { id?: unknown } } | null)?.sender?.id !== w.senderId || token !== w.token) return;
     waiting.delete(id as string);
     w.done(result);
@@ -75,11 +60,11 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     deps.onChanged(s.path);
   });
 
-  /** One op to the editor of `s`. Throws EditorNotReady when it cannot answer now. */
+  /** Throws EditorNotReady. */
   function ask(s: Session, op: LiveOp & { key: string }): Promise<LiveAnswer> {
     const win = deps.windowFor(s.senderId);
     if (!win || win.isDestroyed()) return Promise.reject(new EditorNotReady());
-    // Unguessable, so no editor can answer for another request it was never sent.
+    // Unguessable, so no editor can answer another's request.
     const id = randomBytes(12).toString('hex');
     return new Promise<LiveAnswer>((resolve, reject) => {
       const t = setTimeout(() => { waiting.delete(id); reject(new EditorNotReady()); }, capMs);
@@ -98,16 +83,15 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     });
   }
 
-  /** Runs `work` against the editor; each op it sends carries `<key>:<n>`, the same on a retry,
-   *  so an op the editor did but whose answer was late is not done twice (yc-comments.js). */
+  /** Ops carry <key>:<n>, stable on retry, so a late-answered op is not done twice (yc-comments.js). */
   function attempt<T>(s: Session, work: (a: Ask) => Promise<T>, key: string): Promise<T> {
     let n = 0;
     return work((op) => ask(s, { ...op, key: `${key}:${n++}` }));
   }
 
   function keep(path: string, item: Kept): void {
+    // No size or age limit: the assistant was told each of these will be made.
     const list = kept.get(path) ?? [];
-    if (list.length >= KEEP_MAX) { log('WARN', 'OfficeComments', 'too many comment changes waiting for one document; the oldest was dropped', { count: list.length }); list.shift(); }
     list.push(item);
     kept.set(path, list);
     arm();
@@ -127,11 +111,6 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
       const list = kept.get(path) ?? [];
       while (list.length > 0) {
         const item = list[0];
-        if (Date.now() - item.at > KEEP_MS) {
-          list.shift();
-          log('WARN', 'OfficeComments', 'a comment change waited too long for its document\'s editor and was dropped', {});
-          continue;
-        }
         const reg = deps.sessions();
         const s = reg?.latestByPath(path);
         if (s) {
@@ -140,8 +119,8 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
             log('WARN', 'OfficeComments', 'a kept comment change failed in the editor', { kind: e instanceof Error ? e.name : typeof e });
           }
         } else if (!reg || !reg.inUse(path)) {
-          // Closed (or Office stopped): the file is the editor's no more — write it as before.
-          await item.fallback().catch((e: unknown) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind: e instanceof Error ? e.name : typeof e }));
+          // The file is free again: write it.
+          await toFile(item);
         } else {
           break; // opening or closing: wait for it to settle
         }
@@ -153,13 +132,30 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     }
   }
 
+  function toFile(item: Kept): Promise<unknown> {
+    const failed = (kind: string) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind });
+    // The writer also refuses by answering ok:false (a reply to an id only the editor knew).
+    return item.fallback().then(
+      (r) => { if ((r as { ok?: unknown } | null | undefined)?.ok === false) failed('refused'); },
+      (e: unknown) => failed(e instanceof Error ? e.name : typeof e),
+    );
+  }
+
   return {
+    async flush() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      for (const [path, list] of kept) {
+        // A round already under way finishes its first one.
+        for (const item of list.splice(draining.has(path) ? 1 : 0)) await toFile(item);
+        kept.delete(path);
+      }
+    },
     async run<T>(realPath: string, work: (ask: Ask) => Promise<T>, fallback: () => Promise<unknown>, opts: { queueable: boolean }) {
       const reg = deps.sessions();
       if (!reg) return null;
       const key = `k${++seq}-${Date.now().toString(36)}`;
-      const item: Kept = { work: work as (a: Ask) => Promise<unknown>, fallback, key, at: Date.now() };
-      // Changes already waiting for this file go first: a new one waits behind them, in order.
+      const item: Kept = { work: work as (a: Ask) => Promise<unknown>, fallback, key };
+      // Order: queue behind waiting changes.
       if (kept.has(realPath)) {
         if (!opts.queueable) return null;
         keep(realPath, item);
@@ -167,8 +163,7 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
       }
       const s = reg.latestByPath(realPath);
       if (!s) {
-        // Not open: the file as before. Opening or closing: a write now could be lost (the
-        // opening editor may have read the file already; a closing one's last save may follow).
+        // Not open: use the file. Opening or closing: a write now could be lost.
         if (!reg.inUse(realPath) || !opts.queueable) return null;
         keep(realPath, item);
         return { how: 'queued' as const };
@@ -186,12 +181,22 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   };
 }
 
-/** Desktop startup (main.ts), after registerOfficeIpc. */
+let router: ReturnType<typeof createOfficeComments> | null = null;
+
+/** Quit, after the editors' saves: a comment still waiting would be lost with the app. Capped. */
+export async function flushOfficeComments(capMs = 3_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([router?.flush(), new Promise<void>((r) => (timer = setTimeout(r, capMs)))]);
+  clearTimeout(timer);
+}
+
+/** Desktop startup, after registerOfficeIpc. */
 export function registerOfficeComments(ipc: Ipc): void {
-  setLiveCommentsRouter(createOfficeComments({
+  router = createOfficeComments({
     sessions: () => getOfficeSessions(),
     windowFor: (id) => webContents.fromId(id) ?? null,
     ipc,
     onChanged: (realPath) => nudgeDocumentComments(realPath),
-  }));
+  });
+  setLiveCommentsRouter(router);
 }

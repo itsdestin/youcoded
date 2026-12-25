@@ -22,12 +22,8 @@ describe('useSessionPreviewListener', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  // Pins the actual bug: App.tsx mounts one ChatView (and therefore one copy
-  // of this hook) per OPEN SESSION TAB, background tabs included, and the
-  // window event carries no session id. Mount two — one active, one not —
-  // and fire a single event. Only the active session's dispatch is the
-  // control that proves the fix does something; the background session
-  // dispatching nothing is the actual regression check.
+  // App mounts one ChatView per open tab and the window event has no session id: only the active session may
+  // dispatch.
   it('only the active session responds when two sessions are mounted at once', () => {
     const dispatchActive = vi.fn();
     const dispatchBackground = vi.fn();
@@ -43,13 +39,8 @@ describe('useSessionPreviewListener', () => {
     expect(dispatchBackground).not.toHaveBeenCalled();
   });
 
-  // Pins the hardening: the gate is `sessionActive` (App.tsx: s.id === sessionId),
-  // NOT `visible` (App.tsx: s.id === sessionId && viewMode === 'chat'). A session
-  // can be the active one while its tab is on Terminal — e.g. TerminalRightSlot
-  // renders SessionDrawer alongside the terminal, where a Preview click would
-  // reach this hook with sessionActive=true but would have had visible=false
-  // under the old gate. That session must still respond; a truly different
-  // (non-active) background session must still not.
+  // The gate is `sessionActive`, not `visible`: an active session on the Terminal tab can still show the
+  // drawer beside the terminal and must respond.
   it('the active session responds even on the terminal tab; a non-active session does not', () => {
     const dispatchActiveOnTerminal = vi.fn();
     const dispatchBackground = vi.fn();

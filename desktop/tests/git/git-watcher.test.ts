@@ -6,13 +6,12 @@ import path from 'path';
 import {
   initGitWatchers, watchGit, unwatchGit, dropGitSubscriber, closeAllGitWatchers,
 } from '../../src/main/git/git-watcher';
+import { gitFileStatus, gitFileReview } from '../../src/main/git/git-service';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Proving an event does NOT arrive needs a bounded wait; there is no signal for
-// "nothing happened". 800ms is the 300ms debounce plus generous margin for a
-// loaded CI box. Everything that waits for an event that SHOULD arrive uses
-// vi.waitFor instead, so it finishes as soon as the event lands.
+// Proving an event does NOT arrive needs a bounded wait (the 300ms debounce plus margin); expected events use
+// vi.waitFor.
 const SETTLE_MS = 800;
 
 function hasGit(): boolean {
@@ -67,17 +66,26 @@ describe('git-watcher', () => {
     expect(events.length).toBe(1);
   });
 
-  // The test above can no longer distinguish a working watcher from a dead one:
-  // watchGit emits once on subscribe by design (see git-watcher.ts), so it would
-  // pass with fs.watch delivering nothing at all. This is the test that fails if
-  // the watcher itself breaks — the change is made AFTER the subscribe emit has
-  // been drained, so only a live watch can report it.
+  // watchGit emits once on subscribe, so the test above passes with a dead watcher. This changes files AFTER
+  // that emit, so only a live watch can report it.
   it('reports a change made after the subscribe reconcile has landed', async () => {
     expect(watchGit(root, 1).ok).toBe(true);
     await vi.waitFor(() => expect(events.length).toBe(1));
     events.length = 0;
     await fs.promises.writeFile(path.join(root, '.git', 'index'), 'later');
     await vi.waitFor(() => expect(events).toEqual([{ repoRoot: root }]));
+  });
+
+  // What Windows does when git merely reads a file: an event with nothing written.
+  it('says nothing for a watch event that changed no file', async () => {
+    const watchSpy = vi.spyOn(fs, 'watch');
+    expect(watchGit(root, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(events.length).toBe(1));
+    (watchSpy.mock.calls[0][1] as () => void)();
+    // settle (negative assertion): the debounce must pass with no second event.
+    await wait(SETTLE_MS);
+    expect(events.length).toBe(1);
+    watchSpy.mockRestore();
   });
 
   it('stops emitting after the last subscriber unwatches', async () => {
@@ -99,17 +107,8 @@ describe('git-watcher', () => {
   });
 
   it('survives the watched root being deleted without unwatching first', async () => {
-    // NOTE: on Linux, deleting a watched directory does not reliably make
-    // fs.watch emit 'error' — inotify just stops delivering useful events
-    // (verified empirically: rm -rf on a watched dir produced only 'rename'
-    // change events, never 'error' or 'close'). The platforms/conditions the
-    // review finding is guarding against (Windows, network filesystems,
-    // inotify queue overflow) DO emit 'error' on the FSWatcher. To exercise
-    // our handler deterministically regardless of platform, we spy on
-    // fs.watch to capture the real FSWatcher instances it creates, then
-    // manually fire 'error' on one of them after the real deletion — this
-    // simulates exactly what those platforms do without depending on OS-
-    // specific watch semantics.
+    // Linux fs.watch does not emit 'error' when a watched directory is deleted, while other platforms do, so
+    // capture the real FSWatcher and fire 'error' by hand.
     const watchSpy = vi.spyOn(fs, 'watch');
     expect(watchGit(root, 1).ok).toBe(true);
     const watchers = watchSpy.mock.results.map((r) => r.value as fs.FSWatcher);
@@ -120,12 +119,9 @@ describe('git-watcher', () => {
     // call first.
     await fs.promises.rm(root, { recursive: true, force: true });
 
-    // This used to throw an uncaught exception (no 'error' listener on an
-    // EventEmitter) and crash the Electron main process.
+    // An unhandled 'error' event would crash the Electron main process.
     expect(() => watchers[0].emit('error', new Error('simulated ENOENT'))).not.toThrow();
-    // WHY no wait here (final review F55): the watcher's error handler tears the entry down
-    // synchronously inside emit(), so the 200 ms sleep that stood here guarded nothing — and a
-    // fixed sleep before a positive check is the shape that goes red under load.
+    // No wait: the error handler tears the entry down synchronously inside emit().
 
     // Confirm the entry actually self-healed: a fresh subscribe on the now-
     // missing root goes back through the existsSync check and reports
@@ -205,5 +201,38 @@ describe.skipIf(!hasGit())('git-watcher (linked worktree, real git)', () => {
     sh(linkedRoot, ['commit', '-m', 'change from linked worktree']);
     await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(1));
     expect(events[0]).toEqual({ repoRoot: linkedRoot });
+  });
+});
+
+// The app answers git:changed by asking git again. If asking writes anything under .git (git status takes
+// index.lock to refresh the index), that is another change, and the two feed each other for as long as a file is open.
+describe.skipIf(!hasGit())('git-watcher (reading status is not a change, real git)', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-watch-loop-')));
+    sh(root, ['init', '-b', 'main']);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'initial']);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\ntwo\n');
+  });
+  afterEach(async () => {
+    closeAllGitWatchers();
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+  });
+
+  it('reading the status and review on every event sees only the subscribe event', async () => {
+    let events = 0;
+    const reads: Promise<unknown>[] = [];
+    initGitWatchers(() => {
+      events++;
+      if (events < 5) reads.push(gitFileStatus(root, 'a.txt').then(() => gitFileReview(root, 'a.txt')));
+    });
+    expect(watchGit(root, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(events).toBe(1));
+    // settle (negative assertion): no second event may follow our own reads.
+    await wait(SETTLE_MS * 2);
+    await Promise.all(reads);
+    expect(events).toBe(1);
   });
 });

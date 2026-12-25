@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
-// account-section.test.tsx
-// Render tests for the Settings → Account section (AccountSection.tsx).
-// Follows the same provider/mock conventions as account-context.test.tsx:
-// AccountSection reads state via useAccount(), so we wrap it in a real
-// AccountProvider and drive state through a mocked window.claude.account.
-//
-// The signed-in popup is a view/edit split (2026-07-08 UX rework): read-only
-// summary by default, "Edit account" toggles the editors + danger zone in.
+// Settings → Account inside a real AccountProvider with window.claude.account mocked. The signed-in popup is
+// read-only until "Edit account" opens the editors and danger zone.
 
-import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import { AccountProvider } from "../src/renderer/state/account-context";
+import { AccountProvider, useAccount } from "../src/renderer/state/account-context";
+import { setConnectionMode } from "../src/renderer/platform";
 import AccountSection from "../src/renderer/components/AccountSection";
+import HandlePrompt from "../src/renderer/components/HandlePrompt";
 
 // ApiResult helpers matching the { ok, value } / { ok, status, message } union.
 const ok = <T,>(value: T) => ({ ok: true as const, value });
@@ -44,10 +39,8 @@ function signedOutMock() {
   };
 }
 
-// Signed-in account mock. handle is parameterized so tests can cover both the
-// "has a handle already" (change → confirm) and "first handle" (no confirm) paths.
-// `over` lets a test replace the account.exportData or social.* stubs used by the
-// blocked-users + data-export surfaces (Task 9).
+// `handle` covers both changing one (confirm) and setting the first (no confirm); `over` replaces
+// account.exportData or social.* stubs.
 function signedInMock(
   handle: string | null = "octo",
   over: { account?: Record<string, any>; social?: Record<string, any> } = {},
@@ -125,10 +118,22 @@ describe("AccountSection", () => {
     // Open the Account popup from the settings row.
     fireEvent.click(utils.getByRole("button", { name: /Account/i }));
 
-    // Signed-out popup surfaces the GitHub sign-in button.
-    // "Sign in to YouCoded", never "with GitHub" — the mechanism small print
-    // owns the GitHub mention (2026-07-22 two-GitHubs fix). PINNED copy.
+    // "Sign in to YouCoded", never "with GitHub"; the small print names GitHub. Pinned copy.
     expect(utils.getByText("Sign in to YouCoded")).toBeTruthy();
+  });
+
+  it("signed out: a sign-in that fails says so under the button", async () => {
+    const claude = signedOutMock();
+    claude.account.start.mockResolvedValue({ ok: false, status: 0, message: "offline" });
+    (globalThis as any).window.claude = claude;
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+
+    fireEvent.click(utils.getByRole("button", { name: "Sign in to YouCoded" }));
+    await flush();
+
+    expect(utils.getByRole("alert").textContent).toMatch(/Sign-in failed: .*offline\. Try again\./);
   });
 
   it("signed in: view mode is read-only — avatar, name, handle, provider row, sign out, Edit account", async () => {
@@ -157,16 +162,12 @@ describe("AccountSection", () => {
     expect(utils.queryByLabelText("Display name")).toBeNull();
     expect(utils.queryByLabelText("Handle")).toBeNull();
     expect(utils.queryByRole("button", { name: "Delete account" })).toBeNull();
-    // Sign out everywhere is a destructive action, so it lives one level down with Delete account
-    // (Destin, 2026-11-02), not on this page.
+    // Sign out everywhere is destructive, so it lives a level down with Delete account.
     expect(utils.queryByRole("button", { name: "Sign out everywhere" })).toBeNull();
     expect(utils.queryByText("Lost a device?")).toBeNull();
   });
 
-  // The Account row must NEVER paint the browser's broken-image glyph. Before the
-  // fix the <img> had no onError, so an unreachable avatar CDN left a broken-image
-  // placeholder sitting in Settings. Both slots (the row icon and the popup's
-  // identity summary) must swap to our own person glyph instead.
+  // An avatar that fails to load is replaced by the person glyph, never the broken-image placeholder.
   it("avatar that fails to load is replaced by the person glyph, in the row and the popup", async () => {
     (globalThis as any).window.claude = signedInMock();
     const utils = renderSection();
@@ -191,10 +192,7 @@ describe("AccountSection", () => {
     expect(document.body.querySelector('img[src="http://avatar"]')).toBeNull();
   });
 
-  // The row's <img> is created at app start and a browser never re-requests a src
-  // it already failed on, so a launch-time network race would strand the glyph for
-  // the whole session with no user action to trigger a retry. Two timed retries
-  // cover that; the third failure stops, so an offline machine isn't looping.
+  // A browser never re-requests a failed src, so a launch-time network race is retried twice, then stops.
   it("a failed avatar retries on a timer twice, then stops", async () => {
     vi.useFakeTimers();
     try {
@@ -410,8 +408,7 @@ describe("AccountSection", () => {
     expect(utils.getByRole("button", { name: "Unblock" })).toBeTruthy();
   });
 
-  // WHY (error inventory 2026-09-10, Settings row 86): a failed read used to hide the section, so
-  // someone who HAD blocked people saw nothing - the same as having blocked no one.
+  // A failed read must not hide the section, which would look like having blocked no one.
   it("blocked users: a failed read says so, with the reason and Try again, and Try again re-asks", async () => {
     const listBlocks = vi
       .fn()
@@ -527,5 +524,58 @@ describe("AccountSection", () => {
     expect(utils.queryByText(/Saved to/)).toBeNull();
     // No red error line either.
     expect(utils.container.querySelector(".text-red-500")).toBeNull();
+  });
+});
+
+// A browser or paired phone may only SEE who is signed in; every change is refused there.
+describe("AccountSection from a browser or paired phone", () => {
+  beforeEach(() => setConnectionMode("remote"));
+  afterEach(() => { setConnectionMode("local"); cleanup(); vi.restoreAllMocks(); });
+
+  const refused = (ch: string) => vi.fn().mockRejectedValue(new Error(`remote-unsupported: ${ch}`));
+
+  it("shows who is signed in, read-only, and says where to change it", async () => {
+    const claude: any = signedInMock("octo", { account: { refresh: refused("account:refresh") } });
+    (window as any).claude = claude;
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+    await flush();
+    expect(utils.getByText("Octo Cat")).toBeTruthy();
+    expect(utils.getByText("Change your account on the computer itself.")).toBeTruthy();
+    for (const name of ["Edit account", "Sign out", "Download my data"]) {
+      expect(utils.queryByRole("button", { name })).toBeNull();
+    }
+    expect(claude.social.listBlocks).not.toHaveBeenCalled();
+    // A focus refresh there would only raise a "not available" notice.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(claude.account.refresh).not.toHaveBeenCalled();
+  });
+
+  it("signed out: offers no sign-in button", async () => {
+    (window as any).claude = signedOutMock();
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+    expect(utils.getByText("Change your account on the computer itself.")).toBeTruthy();
+    expect(utils.queryByRole("button", { name: "Sign in to YouCoded" })).toBeNull();
+  });
+
+  it("does not ask for a handle it could not save", async () => {
+    (window as any).claude = signedInMock(null);
+    const utils = render(<AccountProvider pollIntervalMs={10}><HandlePrompt /></AccountProvider>);
+    await flush();
+    expect(utils.queryByText("Pick a handle")).toBeNull();
+  });
+
+  it("a refused sign-in from another screen reads as a sentence, not an internal code", async () => {
+    const claude = signedOutMock();
+    claude.account.start = refused("account:start");
+    (window as any).claude = claude;
+    let ctx!: ReturnType<typeof useAccount>;
+    function Probe() { ctx = useAccount(); return null; }
+    render(<AccountProvider pollIntervalMs={10}><Probe /></AccountProvider>);
+    await act(async () => { await ctx.startSignIn(); });
+    expect(ctx.signInError).toBe("To sign in, open YouCoded on your computer.");
   });
 });

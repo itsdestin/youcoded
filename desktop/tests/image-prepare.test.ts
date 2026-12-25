@@ -270,3 +270,14 @@ describe('ImagePreparer', () => {
     });
   });
 });
+
+describe('derivativeName stays legal on disk for very long original names', () => {
+  it('keeps name and its temp file under 255 bytes, ASCII and CJK, and stays recognisable as a cache copy', () => {
+    for (const base of ['a'.repeat(250), '图'.repeat(80)]) {
+      const n = derivativeName(`/x/${base}.png`, 1, 1, { width: 10, height: 10 }, 'png');
+      expect(Buffer.byteLength(`${n}.${2 ** 22}.tmp`)).toBeLessThanOrEqual(255);
+      expect(isImageCacheCopy(`/x/${IMAGE_CACHE_DIR_NAME}/${n}`)).toBe(true);
+      expect(n).not.toContain('\uFFFD');
+    }
+  });
+});

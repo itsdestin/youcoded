@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
-// EngineCard — the engine update route, the hardware fact line, a rejected switch.
-// Pins the ONLY route an already-installed engine has to a newer pinned build.
-//
-// WHY this test exists: bumping ENGINE_VERSION upgrades nobody on
-// its own. EngineAcquisition.installed() falls back to any complete install it
-// finds, so an existing b-number keeps serving forever, and the "Install" button
-// is hidden the moment ANY engine is present. A user whose model needs a newer
-// llama.cpp (qwen4exp did) had no way to get one from the UI. If this test goes
-// red, a pin bump has silently become a no-op again.
-import React from 'react';
+// EngineCard: the engine update route, the hardware fact line, a rejected switch.
+// The only way an installed engine gets a newer pinned build: bumping ENGINE_VERSION upgrades nobody,
+// since installed() accepts any complete install and "Install" is hidden once any engine exists.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';
@@ -140,11 +133,8 @@ describe('EngineCard — the live hardware fact line', () => {
   });
 });
 
-// The refusal sentences main writes for a rejected engine switch are the whole
-// point of the device check (design §A4) — and Electron wraps every rejected
-// invoke as `Error invoking remote method '<channel>': Error: <the real
-// message>`. A non-developer cannot read past that prefix, so it must never
-// reach the card.
+// Electron wraps a rejected invoke as `Error invoking remote method '<channel>': Error: …`; that prefix
+// must never reach the card.
 describe('EngineCard — what a rejected switch actually reads like', () => {
   beforeEach(() => { vi.restoreAllMocks(); });
   afterEach(() => { cleanup(); });
@@ -173,8 +163,7 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     };
     const { getByText, queryByText } = render(<EngineCard showDetails />);
     await flush();
-    // ROCm is an OPTIONAL build as of 2026-09-06 and sits inside Advanced, which
-    // is shut by default — so the row has to be opened before it can be clicked.
+    // ROCm is an optional build inside Advanced, which is shut by default.
     await waitFor(() => expect(getByText('Advanced')).toBeTruthy());
     await act(async () => { fireEvent.click(getByText('Advanced')); });
     await waitFor(() => expect(getByText('Switch')).toBeTruthy());
@@ -183,5 +172,73 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     // Asserted as an absence too: a substring match on the sentence would pass
     // with the whole wrapper still glued to the front of it.
     expect(queryByText(/invoking remote method/)).toBeNull();
+  });
+});
+
+describe('EngineCard — first status check fails', () => {
+  afterEach(() => { cleanup(); });
+  it('shows an error with Try again instead of nothing, and Try again re-runs the check', async () => {
+    mountClaude(installed('b1', 'b1'));
+    const status = vi.fn()
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValue(installed('b1', 'b1'));
+    (globalThis as any).window.claude.engine.status = status;
+    const { getByText, queryByText } = render(<EngineCard />);
+    await waitFor(() => expect(getByText("Couldn't load the engine status.")).toBeTruthy());
+    fireEvent.click(getByText('Try again'));
+    await waitFor(() => expect(queryByText("Couldn't load the engine status.")).toBeNull());
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('EngineCard — an install it did not start', () => {
+  afterEach(() => { cleanup(); });
+  const running = {
+    ...installed('b1', 'b1'), installed: false, installedVersion: null, state: 'not-installed' as const,
+    installing: true, installProgress: { kind: 'download', receivedBytes: 20_000_000, totalBytes: 40_000_000 },
+  };
+
+  it('shows its progress instead of offering Install again', async () => {
+    mountClaude(running);
+    const { getByText, queryByText } = render(<EngineCard />);
+    await flush();
+    await waitFor(() => expect(getByText('Installing…')).toBeTruthy());
+    expect(getByText(/Downloading… 20 MB of 40 MB/)).toBeTruthy();
+    expect(queryByText('Install')).toBeNull();
+  });
+
+  it('its failure is shown, with Try again', async () => {
+    const install = mountClaude(running);
+    let push: (p: unknown) => void = () => {};
+    (window as any).claude.engine.onInstallProgress = vi.fn((cb) => { push = cb; return () => {}; });
+    const { getByText } = render(<EngineCard />);
+    await flush();
+    act(() => push({ kind: 'error', message: 'The engine download kept failing.' }));
+    expect(getByText('The engine download kept failing.')).toBeTruthy();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EngineCard — AMD software check', () => {
+  afterEach(() => { cleanup(); });
+
+  it('a failed check says so in the box with Try again; Check again answers "Still not found"', async () => {
+    mountClaude({ ...installed('b1', 'b1'), backendOptions: [{ backend: 'rocm', state: 'needs-prereqs' }] });
+    const prereqs = vi.fn()
+      .mockRejectedValueOnce(new Error('the check did not run'))
+      .mockResolvedValue({ satisfied: false, command: 'sudo pacman -S rocm' });
+    (window as any).claude.engine.prereqs = prereqs;
+    const { getByText, queryByText } = render(<EngineCard showDetails />);
+    await flush();
+    fireEvent.click(getByText('Advanced'));
+    await act(async () => { fireEvent.click(getByText('Set up')); });
+    expect(getByText('the check did not run')).toBeTruthy();
+    expect(queryByText('Checking this computer…')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(queryByText('the check did not run')).toBeNull();
+    expect(queryByText('Still not found.')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Check again')); });
+    expect(getByText('Still not found.')).toBeTruthy();
   });
 });

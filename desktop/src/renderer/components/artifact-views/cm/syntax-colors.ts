@@ -10,6 +10,8 @@
 // afterthought, and tests/syntax-colors.test.ts sweeps every built-in theme.
 // Pure module: hex in, hex out. No DOM.
 
+import { contrastOfLuminance, expandHex, mixRgb, parseHex, rgbLuminance, toHex } from '../../../themes/colour-math';
+
 export interface SyntaxPalette {
   keyword: string;
   string: string;
@@ -30,44 +32,14 @@ export interface SyntaxInputs {
   code: string;
 }
 
-function parseHex(hex: string): [number, number, number] {
-  const h = hex.replace('#', '');
-  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6);
-  return [
-    parseInt(full.slice(0, 2), 16) || 0,
-    parseInt(full.slice(2, 4), 16) || 0,
-    parseInt(full.slice(4, 6), 16) || 0,
-  ];
-}
-
-function toHex(rgb: [number, number, number]): string {
-  return '#' + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
-}
-
-function relLum(hex: string): number {
-  const [r, g, b] = parseHex(hex).map((v) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
+const rgbOf = (hex: string) => parseHex(expandHex(hex));
+const lum = (hex: string) => rgbLuminance(...rgbOf(hex));
 
 export function contrastRatio(a: string, b: string): number {
-  const la = relLum(a);
-  const lb = relLum(b);
-  const [hi, lo] = la > lb ? [la, lb] : [lb, la];
-  return (hi + 0.05) / (lo + 0.05);
+  return contrastOfLuminance(lum(a), lum(b));
 }
 
-function mix(a: string, b: string, bAmount: number): string {
-  const ca = parseHex(a);
-  const cb = parseHex(b);
-  return toHex([
-    ca[0] + (cb[0] - ca[0]) * bAmount,
-    ca[1] + (cb[1] - ca[1]) * bAmount,
-    ca[2] + (cb[2] - ca[2]) * bAmount,
-  ] as [number, number, number]);
-}
+const mix = (a: string, b: string, bAmount: number) => toHex(mixRgb(rgbOf(a), rgbOf(b), bAmount));
 
 /** Code is body text — WCAG AA body threshold, matching the app's audits. */
 export const SYNTAX_MIN_CONTRAST = 4.5;

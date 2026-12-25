@@ -29,6 +29,10 @@ export function foreignPageNeedsWall(foreign: boolean | undefined): boolean {
 
 export const WALL_FAILED_MESSAGE = "This page can't be opened safely on this device right now.";
 
+/** The sharing design's words for a phone without the wall: the Android app never has it yet, so there is nothing to
+ *  try again. */
+export const OPENS_ON_COMPUTER_MESSAGE = 'This page came from someone else. For now it can only be opened on your computer.';
+
 async function open(kind: WallKind, document: string): Promise<WallOpenAnswer> {
   try { return await window.claude.wall!.open(kind, document); }
   // WHY a fixed sentence: the transport's own error says nothing a person can act on, and an invented cause would be wrong.
@@ -67,7 +71,8 @@ export function useWallFrame(kind: WallKind, doc: string | null): WallFrame {
     });
     // WHY close on every change: the frame this address was for is gone (closed, another page, rebuilt after an edit), so the
     // document must not outlive it.
-    return () => { cancelled = true; if (token) close(token); };
+    // Forgotten too: the same document coming back before the next answer must not be framed at the closed address.
+    return () => { cancelled = true; if (token) { close(token); setSettled(null); } };
   }, [wall, kind, doc, attempt]);
 
   const retry = useCallback(() => { setSettled(null); setAttempt((n) => n + 1); }, []);

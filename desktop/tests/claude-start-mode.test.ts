@@ -1,5 +1,5 @@
-// Pins which mode a new Claude Code session is started in and what its badge shows at once
-// (2026-11-09 final review, Q-8 / F-7: "always start in auto ... unless i toggle bypass permissions").
+// Pins which mode a new Claude Code session starts in and what its badge shows at once: always auto unless
+// bypass permissions is toggled on.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +67,18 @@ describe('auto refused by Claude Code', () => {
   it('ignores ordinary talk about auto mode, and is never a mode reading by itself', () => {
     expect(detectAutoRefused('You can switch to auto mode with shift+tab.')).toBe(false);
     expect(detectPermissionMode('auto mode unavailable for this model')).toBeNull();
+  });
+});
+
+// Claude Code 2.1.357 names its ask-first mode in the footer instead of drawing no mode at all.
+describe('the ask-first footer', () => {
+  it('reads "manual mode on" as normal', () => {
+    expect(detectPermissionMode('  \u23f8 manual mode on \u00b7 ? for shortcuts')).toBe('normal');
+    expect(detectPermissionMode('\u23f8\x1b[5Gmanual\x1b[12Gmode\x1b[17Gon (shift+tab to cycle)')).toBe('normal');
+  });
+
+  it('ignores the words in a reply', () => {
+    expect(detectPermissionMode('Turn manual mode on to be asked first.')).toBeNull();
   });
 });
 

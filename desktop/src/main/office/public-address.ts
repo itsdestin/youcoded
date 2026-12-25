@@ -1,12 +1,7 @@
-// Which network addresses a picture download may reach.
-// WHY: a web address in a document (typed into "Image from URL", or in pasted web content) makes
-// MAIN fetch it. Main can reach this machine and the local network — a router page, a printer, a
-// dev server, a cloud metadata endpoint — so only public internet addresses are allowed. The
-// check runs on the RESOLVED addresses, so a name like "localhost", or any name that resolves
-// into these ranges, is refused as well.
+// Which addresses a picture download may reach. MAIN fetches, and it can reach this machine and the LAN, so only
+// public addresses are allowed, checked on the RESOLVED addresses.
 import { BlockList, isIP } from 'node:net';
 
-// [first address, prefix length, family, the reason logged when refused]
 const RANGES: [string, number, 'ipv4' | 'ipv6', string][] = [
   ['0.0.0.0', 8, 'ipv4', 'unspecified'],
   ['127.0.0.0', 8, 'ipv4', 'loopback'],
@@ -26,23 +21,17 @@ const RANGES: [string, number, 'ipv4' | 'ipv6', string][] = [
   ['fec0::', 10, 'ipv6', 'site-local'],
   ['ff00::', 8, 'ipv6', 'multicast'],
   ['64:ff9b:1::', 48, 'ipv6', 'local NAT64'],
-  // WHY refused whole (card #35): a Teredo address (2001:0::/32) is a tunnel that hides an IPv4
-  // address in scrambled form, so 2001:0:…:80ff:fffe is really 127.0.0.1 and used to pass as
-  // public. Teredo is retired and no real website is served from it, so the whole range is
-  // refused rather than unscrambled — nothing a person would legitimately fetch is lost.
+  // Teredo hides an IPv4 address scrambled (could be 127.0.0.1); it is retired, so refuse the range.
   ['2001::', 32, 'ipv6', 'Teredo tunnel'],
 ];
 
-// One list per reason, so the log can say which class was refused. WHY node's BlockList: it
-// also matches an IPv4-mapped IPv6 address (::ffff:127.0.0.1, ::ffff:7f00:1) against the IPv4
-// ranges, which a hand-written prefix match easily misses.
+// BlockList also matches IPv4-mapped IPv6 against the IPv4 ranges.
 const LISTS = RANGES.map(([addr, prefix, family, why]) => {
   const list = new BlockList();
   list.addSubnet(addr, prefix, family);
   return { list, why };
 });
 
-/** The eight 16-bit groups of an IPv6 address (a trailing dotted IPv4 part included). */
 function hextets(v6: string): number[] {
   let s = v6;
   const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
@@ -58,10 +47,7 @@ function hextets(v6: string): number[] {
 
 const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 
-/** The IPv4 address an IPv6 address carries, when it is one of the forms that route to it:
- *  NAT64 (64:ff9b::/96, last 32 bits), 6to4 (2002::/16, bits 16-47) and the old IPv4-compatible
- *  form (::/96). WHY: each reaches that IPv4 address, so it must be judged by it —
- *  64:ff9b::7f00:1 or 2002:7f00:1:: is this machine as much as 127.0.0.1 is. */
+/** IPv4 carried by NAT64, 6to4 and IPv4-compatible forms, which must be judged by it. */
 function embeddedV4(v6: string): string | null {
   const g = hextets(v6);
   if (g.length !== 8) return null;
@@ -71,8 +57,7 @@ function embeddedV4(v6: string): string | null {
   return null;
 }
 
-/** null when `ip` is a public address; otherwise the class it belongs to (for the log). A
- *  string that is not an IP address at all is refused too. */
+/** null when public; else the class (for the log). A non-IP is refused. */
 export function nonPublicReason(ip: string): string | null {
   const bare = ip.replace(/^\[|\]$/g, '').replace(/%.*$/, ''); // [v6] literal, zone id
   const v = isIP(bare);

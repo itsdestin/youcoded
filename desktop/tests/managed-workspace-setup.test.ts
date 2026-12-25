@@ -1,13 +1,5 @@
-// The managed development workspace, in the main process.
-//
-// WHY this file exists: the grader found that `setupManagedWorkspace` and
-// `freeWorkspacePath` had NO test at all, so contract rows R9 ("setup leaves an
-// existing development folder untouched") and R10 ("you can start working even when
-// its backup has not connected") rested entirely on reading the code. R9 is a
-// promise about the user's own disk — the most expensive kind to get wrong.
-//
-// These run against a real temporary HOME so the filesystem behaviour is the thing
-// under test, not a mock of it. `git` and `bash` are stubbed at the module boundary.
+// The managed development workspace in main. "Setup leaves an existing folder untouched" is a promise about the user's
+// disk, so these run against a real temp HOME; `git` and `bash` are stubbed.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
@@ -45,6 +37,15 @@ vi.mock('child_process', async (importOriginal) => {
   };
 });
 
+// The tools a Windows computer may lack: each test says what is there.
+const tools = { git: true, gitInstall: { success: true } as { success: boolean; error?: string }, installs: 0, node: null as string | null, shell: { cmd: '/bin/bash', args: ['-c'], label: 'bash' } };
+vi.mock('../src/main/prerequisite-installer', () => ({
+  detectGit: async () => ({ installed: tools.git }),
+  installGit: async () => { tools.installs++; return tools.gitInstall; },
+  nodeRefusal: async () => tools.node,
+}));
+vi.mock('../src/main/harness/tools/bash', () => ({ detectShell: () => tools.shell, getShell: () => tools.shell }));
+
 let home: string;
 let realHome: string | undefined;
 let realUserProfile: string | undefined;
@@ -55,6 +56,7 @@ let clearWorkspaceSetupStatus: typeof import('../src/main/dev-tools')['clearWork
 beforeEach(async () => {
   runs.length = 0;
   failOn = null;
+  Object.assign(tools, { git: true, gitInstall: { success: true }, installs: 0, node: null, shell: { cmd: '/bin/bash', args: ['-c'], label: 'bash' } });
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-managed-'));
   // WHY $HOME and not a spy on os.homedir: the module namespace is not configurable
   // under ESM, so vi.spyOn(os, 'homedir') throws. On POSIX os.homedir() reads $HOME,
@@ -62,9 +64,7 @@ beforeEach(async () => {
   realHome = process.env.HOME;
   realUserProfile = process.env.USERPROFILE;
   process.env.HOME = home;
-  // WHY USERPROFILE too: on Windows os.homedir() reads USERPROFILE, not HOME, so the
-  // product resolved the suite-wide sandbox while the test compared against `home` —
-  // the one Windows CI failure left after the 2026-09-16 sweep.
+  // USERPROFILE too: Windows os.homedir() ignores HOME.
   process.env.USERPROFILE = home;
   vi.resetModules();
   const mod = await import('../src/main/dev-tools');
@@ -120,8 +120,7 @@ describe('setting up a managed development workspace', () => {
   });
 
   it('leaves nothing behind when it fails, so trying again starts cleanly', async () => {
-    // The screen says exactly that. A half-finished clone used to stay on disk and
-    // the next attempt walked past it to a new name.
+    // A half-finished clone must not stay for the next attempt to walk past.
     failOn = 'setup.sh';
     const r = await setupManagedWorkspace(() => {});
     expect(r.ok).toBe(false);
@@ -146,6 +145,50 @@ describe('setting up a managed development workspace', () => {
   });
 });
 
+describe('a computer missing a tool setup needs', () => {
+  const cloned = () => runs.filter(r => r[1] === 'clone').length;
+
+  it('installs Git first when there is none', async () => {
+    tools.git = false;
+    expect((await setupManagedWorkspace(() => {})).ok).toBe(true);
+    expect(tools.installs).toBe(1);
+    expect(cloned()).toBe(1);
+  });
+
+  it.each([
+    ['Git cannot be installed', () => { tools.git = false; tools.gitInstall = { success: false, error: 'no network' }; }],
+    ['Node cannot be installed', () => { tools.node = 'Node.js is needed to set up YouCoded and couldn\'t be installed: no network'; }],
+    ['there is no bash', () => { tools.shell = { cmd: 'powershell.exe', args: ['-Command'], label: 'PowerShell' }; }],
+  ])('stops before the 1 GB download when %s', async (_name, arrange) => {
+    arrange();
+    const r = await setupManagedWorkspace(() => {});
+    expect(r).toMatchObject({ ok: false, step: 'tools' });
+    expect(cloned()).toBe(0);
+    expect(await workspaceSetupStatus()).toMatchObject({ state: 'failed', step: 'tools' });
+  });
+
+  // Windows: the Git that is there has its bash beside it, not on PATH.
+  it('runs setup with the shell the app found, not a bare "bash"', async () => {
+    tools.shell = { cmd: '/opt/Git/bin/bash.exe', args: ['-c'], label: 'bash (Git Bash)' };
+    await setupManagedWorkspace(() => {});
+    expect(runs.find(r => r[1] === 'setup.sh')?.[0]).toBe('/opt/Git/bin/bash.exe');
+  });
+
+  // Windows line endings in setup.sh would stop bash.
+  it('downloads the code with its line endings left alone', async () => {
+    await setupManagedWorkspace(() => {});
+    expect(runs.find(r => r[1] === 'clone')?.slice(2, 4)).toEqual(['-c', 'core.autocrlf=false']);
+  });
+
+  it('says whether the download or the setup after it failed', async () => {
+    failOn = 'clone';
+    expect(await setupManagedWorkspace(() => {})).toMatchObject({ ok: false, step: 'download' });
+    clearWorkspaceSetupStatus();
+    failOn = 'setup.sh';
+    expect(await setupManagedWorkspace(() => {})).toMatchObject({ ok: false, step: 'setup' });
+  });
+});
+
 describe('reusing the copy already on this computer', () => {
   // WHY (submit-ticket-3#ST3-Q1): the "ready" answer lived only in memory, so after every
   // restart the next setup downloaded YouCoded's code again into a NEW folder (-2, -3 …),
@@ -166,9 +209,7 @@ describe('reusing the copy already on this computer', () => {
     return dir;
   };
 
-  // Final review F36: setup.sh clones the app's repository first, so a copy killed partway
-  // through setup.sh passed the old check and a session worked inside a workspace with
-  // repositories missing.
+  // setup.sh clones the app repo first, so a copy killed partway must not pass as complete.
   it('skips a copy whose setup stopped before every repository was cloned', async () => {
     const partial = finished('youcoded-workspace', ['wecoded-marketplace']);
     const good = finished('youcoded-workspace-2');

@@ -46,6 +46,8 @@ describe('beta build workflow identities', () => {
     expect(stamp.run).toContain('NAME="$BETA_VERSION"');
     expect(stamp.run).toContain('NAME="${GITHUB_REF#refs/tags/v}"');
     expect(stamp.run).toContain('CODE=$((100 + ${{ github.run_number }}))');
+    expect(stamp.run).toContain('desktop/package.json');
+    expect(stamp.run).not.toContain('versionName');
 
     const test = workflow('android-test-build');
     expect(test.permissions.actions).toBe('read');
@@ -54,6 +56,9 @@ describe('beta build workflow identities', () => {
     expect(dogfood.env.NAME).toBe('${{ steps.beta.outputs.version }}');
     expect(dogfood.run).not.toContain('github.run_number');
     expect(dogfood.run).not.toContain('versionCode =');
+    // The version is stamped into desktop/package.json (the one place it lives), never into build.gradle.kts.
+    expect(dogfood.run).toContain('desktop/package.json');
+    expect(dogfood.run).not.toContain('versionName');
   });
 
   it('exposes the resolver output and runs its behavioral tests in CI', () => {

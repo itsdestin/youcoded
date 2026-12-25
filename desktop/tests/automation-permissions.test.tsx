@@ -3,7 +3,7 @@
 // the Add menu lists kinds only; a kind with a detail opens ONE control (the folder chooser, or a field with its
 // action inside); "Describe it…" shows what was written
 // before it is added; a new permission starts as Asks first.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -18,10 +18,10 @@ function Host({ start = null, initial = [] as AutomationTool[], seen }: { start?
 }
 
 describe('adding a permission by hand', () => {
-  it('lists kinds only: no Gmail and no notifications (step 5 and the notifications work bring those)', () => {
+  it('lists kinds only: no Gmail, no notifications, and no "Describe it…" (nothing can write one yet; it answered with a sample)', () => {
     render(<Host seen={{ tools: [] }} />);
     const items = screen.getAllByRole('menuitem').map((m) => m.textContent);
-    expect(items).toEqual(['Read its information', 'Change its information', 'See the files in a folder…', 'Change the files in a folder…', 'Run a command…', 'Visit a website…', 'Describe it…']);
+    expect(items).toEqual(['Read its information', 'Change its information', 'See the files in a folder…', 'Change the files in a folder…', 'Run a command…', 'Visit a website…']);
   });
 
   it('a folder is chosen in the computer\'s own folder window and added at once, set to Asks first', async () => {
@@ -61,5 +61,15 @@ describe('adding a permission by hand', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(seen.tools).toEqual([]);
     expect(screen.getByRole('button', { name: 'Add a permission' })).toBeInTheDocument();
+  });
+});
+
+describe('what an automation cannot do is said before it is created', () => {
+  it('warns while nothing is allowed, and always says connected services are not available', () => {
+    const { rerender } = render(<Host start="site" seen={{ tools: [] }} />);
+    expect(screen.getByText(/Nothing is allowed yet/)).toBeInTheDocument();
+    expect(screen.getByText('Automations can’t search the web, or use connected services such as calendar or email, yet. They open only websites you allow.')).toBeInTheDocument();
+    rerender(<PermissionsField chooseFolder={async () => null} tools={[{ id: 't1', kind: 'command', label: 'Run a command', exact: 'ls', mode: 'ask' } as AutomationTool]} unlisted={{ sites: 'never', commands: 'never' }} onChange={() => {}} onUnlisted={() => {}} menuOpen={false} onMenu={() => {}} />);
+    expect(screen.queryByText(/Nothing is allowed yet/)).toBeNull();
   });
 });

@@ -1,8 +1,5 @@
-// Pins session-lifecycle.ts (extracted out of ipc-handlers.ts to keep that
-// file under its own line budget): the pending-mutation queue start/stop
-// wiring, and the T9c/T20 adversarial review's finding #3 — a session's own
-// doc-comments MCP deploy directory (config + token) is deleted once that
-// session exits.
+// session-lifecycle.ts: the pending-mutation queue start/stop wiring, and deleting a session's doc-comments
+// MCP deploy directory (config + token) when it exits.
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import fs from 'fs';
@@ -45,10 +42,7 @@ describe('doc-comments MCP deploy directory cleanup on session-exit (finding #3)
   it('the queue start/stop wiring still fires alongside the deploy-dir cleanup', () => {
     const manager = fakeSessionManager();
     wireDocCommentsSessionLifecycle(manager as any);
-    // No assertion on the queue's own internal state here (pending-mutation-
-    // queue.test.ts owns that) — this just proves BOTH listeners this file
-    // wires (queue lifecycle + deploy-dir cleanup) run off the SAME two
-    // events without one throwing and skipping the other.
+    // Both listeners run off the same two events; neither may throw and skip the other.
     const deployDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-doc-comments-deploy-cleanup-both-'));
     expect(() => {
       manager.emit('doc-comments-mcp-attached', 'sess-both', os.tmpdir(), 'tok-both', 'youcoded-doc-comments-deadbeef', deployDir);

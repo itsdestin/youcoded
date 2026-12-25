@@ -1,11 +1,11 @@
-// specialists.ts — the specialists roster, the two model tiers and the card's Steer / Stop, one table
-// entry each, served to the computer's windows and to a phone.
+// specialists.ts — the specialists roster, the two model tiers, the card's Steer / Stop and the editor, one
+// table entry each. All but the editor's three serve a phone too.
 //
-// WHY (2026-09-30 one-core R3-5): written twice before. Not gated on native.supported: a phone must still
-// be able to see the roster and answer a hire's ask. With no runtime a phone gets the same plain
-// "isn't connected" answers it always did (error-message-standards.md: general, no guessed cause).
-// specialists:event is a push, driven by the delegation ledger; it is not an entry.
+// Not gated on native.supported: a phone must still see the roster and answer a hire's ask.
+// specialists:event is a push, not an entry.
+import { shell } from 'electron';
 import { IPC } from '../../shared/backend-contract';
+import { deleteSpecialist, readSpecialistDraft, saveSpecialist } from '../harness/specialists/personal-editor';
 import { toListResult } from '../harness/specialists/catalog';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -29,4 +29,7 @@ export const specialistsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SPECIALISTS_DELEGATED_SET, kind: 'handle', handler: ({ tier, binding }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.setDelegatedModel(tier, binding) : NOT_CONNECTED }),
   defineChannel({ name: IPC.SPECIALISTS_STEER, kind: 'handle', handler: ({ sessionId, childId, text }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.steerFromUser(sessionId, childId, text) : NOT_CONNECTED }),
   defineChannel({ name: IPC.SPECIALISTS_INTERRUPT, kind: 'handle', handler: ({ sessionId, childId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.interruptFromUser(sessionId, childId) : NOT_CONNECTED }),
+  defineChannel({ name: IPC.SPECIALISTS_READ, kind: 'handle', desktopOnly: true, handler: ({ id, cwd }, ctx) => ctx.runtime ? readSpecialistDraft(ctx.runtime.specialistCatalog, id, cwd) : NOT_CONNECTED }),
+  defineChannel({ name: IPC.SPECIALISTS_SAVE, kind: 'handle', desktopOnly: true, handler: (request, ctx) => ctx.runtime ? saveSpecialist(ctx.runtime.specialistCatalog, request) : NOT_CONNECTED }),
+  defineChannel({ name: IPC.SPECIALISTS_DELETE, kind: 'handle', desktopOnly: true, handler: ({ id, cwd }, ctx) => ctx.runtime ? deleteSpecialist(ctx.runtime.specialistCatalog, id, cwd, (file) => shell.trashItem(file)) : NOT_CONNECTED }),
 ];

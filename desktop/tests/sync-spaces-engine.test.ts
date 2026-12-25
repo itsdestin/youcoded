@@ -10,10 +10,8 @@ import type { PullResult, PushResult, SpaceVersion, SyncSpace, SyncTransport, Sp
 import { REPO_REPAIR_FAILED_ERROR_CODE } from '../src/main/sync-error-classifier';
 import type { FSWatcher } from 'chokidar';
 
-// Record every real chokidar watcher the engine creates, so a test can ask
-// exactly which paths are watched. A "wrote there, nothing synced after N ms"
-// check cannot prove a path is unwatched: awaitWriteFinish alone holds a file
-// event 500 ms, so a short settle passes whether or not the path is watched.
+// Record real chokidar watchers: "nothing synced after N ms" cannot prove a path is
+// unwatched, because awaitWriteFinish holds events 500 ms.
 const created = vi.hoisted(() => [] as FSWatcher[]);
 vi.mock('chokidar', async (importOriginal) => {
   const mod: any = await importOriginal();
@@ -33,12 +31,8 @@ function watchedUnder(root: string): Set<string> {
   return out;
 }
 
-/** Resolve once `watcher` actually reports a write under `root`.
- *  WHY: on macOS chokidar's 'ready' (which addSpace awaits) can fire before the
- *  OS-level watch is armed (engine.ts's own NOTE), so a flood written straight
- *  after addSpace() can be partly dropped and never push the count over the
- *  budget — the macOS leg failed "goes back to live watching" that way. The
- *  probe is rewritten until one lands (awaitWriteFinish holds each 500 ms). */
+/** Resolves once `watcher` reports a write under `root`: on macOS chokidar's 'ready' can fire
+ *  before the OS watch is armed and drop early writes, so the probe is rewritten. */
 async function untilWatcherLive(watcher: FSWatcher, root: string): Promise<void> {
   const probe = path.join(root, '.yc-watch-probe');
   let landed = false;
@@ -78,28 +72,11 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-// These are fs.watch INTEGRATION tests — they wait on real filesystem events,
-// so their wall-clock scales with machine load and vitest's parallel pool
-// guarantees load. The 5000ms literal these replaced took the macOS leg of beta
-// run 29701441150 red TWICE on 2026-07-19, with a DIFFERENT victim test each
-// run ('debounces file changes…' then 'emits error events…') — the signature of
-// a too-tight budget, not a broken assertion. Windows and Linux passed both times.
-//
-// Note for whoever touches this next: PR #163 swapped this family's fixed
-// sleep()s for vi.waitFor bounded-retry polling, which was right — but
-// vi.waitFor carries its OWN fixed ceiling, so the budget moved rather than
-// disappeared. One named knob per file; do NOT reintroduce inline literals (an
-// inline third arg on it() silently overrides vi.setConfig — the #163 trap).
+// Real filesystem events: wall-clock scales with load. One ceiling per file; an inline third
+// argument on it() silently overrides vi.setConfig.
 const WAIT_MS = 60_000;
 
-// The knob above bounds the vi.waitFor POLLING. It does NOT bound the test, and
-// without this line the file inherits vitest's default 5000ms testTimeout — so
-// every 60s wait above was in fact capped at 5s and PR #180's ceiling was
-// unreachable. That is the "Test timed out in 5000ms" macOS flake on PR #181
-// (ROADMAP :252): #180 replaced the six inline `{ timeout: 5000 }` literals here
-// but never added the setConfig its two sibling files got in #163
-// (sync-spaces-project-discovery.test.ts:23, sync-spaces-git-transport.test.ts
-// :18). Both knobs are required — one bounds the poll, one bounds the test.
+// Also required: without it the default 5 s testTimeout caps every vi.waitFor above.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 describe('SpaceSyncEngine', () => {
@@ -118,11 +95,7 @@ describe('SpaceSyncEngine', () => {
   });
 
 
-  // The debounce test above can no longer tell a live watcher from a dead one:
-  // addSpace() syncs once by design, so it would pass with chokidar delivering
-  // nothing. This is the test that fails if watching itself breaks — the write
-  // happens after the startup sync has landed, so only a real event can cause
-  // the second one.
+  // addSpace() syncs once by design, so only a write after that sync proves watching works.
   it('syncs a change made after the startup sync has landed', async () => {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
@@ -133,12 +106,8 @@ describe('SpaceSyncEngine', () => {
     await engine.stop();
   });
 
-// addSpace() deliberately schedules ONE sync (engine.ts — it closes the macOS
-// window where fs.watch has returned but the OS watch is not armed yet, during
-// which changes are dropped entirely). Tests that assert "this change caused NO
-// sync" must let that one land first, or they are really asserting the
-// reconcile away. Draining it keeps them testing the ignore filter, which is
-// what they are for.
+// Let addSpace()'s scheduled startup sync land first, or "this change caused NO sync" is
+// really asserting the reconcile away.
 async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
   await vi.waitFor(() => expect(t.pushes.length).toBe(1), { timeout: WAIT_MS });
   t.pushes.length = 0;
@@ -148,6 +117,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    // A macOS write made before the watch is armed is never reported, and these wait on a report.
+    await untilWatcherLive(created[created.length - 1], tmp);
     fs.mkdirSync(path.join(tmp, '.youcoded'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.youcoded', 'sync.log'), 'x');
     fs.mkdirSync(path.join(tmp, 'node_modules'), { recursive: true });
@@ -166,10 +137,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'personal', kind: 'personal', root: tmp });
     await drainStartupSync(t);
-    // cas-write.ts takes a mkdir-based lock (`<file>.json.lock`) around every
-    // conversation/registry write and removes it milliseconds later. Chokidar
-    // racing that rmdir on Windows throws EPERM, which surfaced to the user as
-    // a red "Couldn't sync" on a sync that was working fine.
+    // cas-write.ts's mkdir lock (`<file>.json.lock`) is removed within ms; chokidar racing the
+    // rmdir on Windows throws EPERM and showed "Couldn't sync".
     fs.mkdirSync(path.join(tmp, 'e4b946bb-f310-4499-b677-e6c890453ca5.json.lock'), { recursive: true });
     await new Promise(r => setTimeout(r, 500));
     expect(t.pushes.length).toBe(0);
@@ -207,6 +176,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    // A macOS write made before the watch is armed is never reported, and these wait on a report.
+    await untilWatcherLive(created[created.length - 1], tmp);
     fs.mkdirSync(path.join(tmp, '.venv', 'lib'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.venv', 'lib', 'site.py'), 'x');
     fs.mkdirSync(path.join(tmp, 'control'));
@@ -215,26 +186,69 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  it('re-asks the transport after a new folder appears and stops watching it once it is ignored', async () => {
+  // A rebuild re-reads the whole project (about a second of CPU on a large one), so it must not happen
+  // just because a new ignored folder turned up.
+  it('stops watching a folder that turns out to be ignored, without re-reading the project', async () => {
     const t: any = fakeTransport();
     let ignored: string[] = [];
     t.ignoredDirs = vi.fn(async () => ignored);
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
     await drainStartupSync(t);
-    // A custom-named venv: no default rule knows it, only the project's
-    // .gitignore does — which the transport reports on its next refresh.
-    ignored = ['.venv-rocm'];
     const before = created.length;
+    const watcher = created[before - 1];
+    await untilWatcherLive(watcher, tmp);
+    // A custom-named venv: no default rule knows it, only the project's .gitignore does. Learned only after
+    // the watcher has taken it, as happens with a build that writes before the next sync.
+    fs.mkdirSync(path.join(tmp, '.venv-rocm', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'lib', 'torch.so'), 'x');
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('.venv-rocm/lib/torch.so')).toBe(true), { timeout: WAIT_MS });
+    ignored = ['.venv-rocm'];
+    fs.mkdirSync(path.join(tmp, 'trigger'));
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('.venv-rocm/lib/torch.so')).toBe(false), { timeout: WAIT_MS });
+    expect(watchedUnder(tmp).has('.venv-rocm')).toBe(false);
+    const held = [...(watcher as unknown as { _closers: Map<string, unknown> })._closers.keys()];
+    expect(held.filter(p => p.includes('.venv-rocm'))).toEqual([]);   // no OS watch left inside it
+    // Nothing in it is reported any more; a normal file still is.
+    const seen: string[] = [];
+    watcher.on('all', (_e: string, p: string) => seen.push(path.relative(tmp, p)));
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'lib', 'torch.so'), 'xx');
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'new.so'), 'x');
+    fs.writeFileSync(path.join(tmp, 'trigger', 'a.md'), 'x');
+    await vi.waitFor(() => expect(seen).toContain(path.join('trigger', 'a.md')), { timeout: WAIT_MS });
+    expect(seen.filter(p => p.startsWith('.venv-rocm'))).toEqual([]);
+    expect(created.length).toBe(before);
+    expect(watcher.closed).toBe(false);
+
+    // The folder is deleted (so git stops listing it): still no rebuild, and a new one of that name is watched.
+    ignored = [];
+    fs.rmSync(path.join(tmp, '.venv-rocm'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'trigger2'));
+    // WHY the engine's own list, not the mock's call count: it applies the answer after a disk check, and a folder
+    // recreated during that check counts as one that stopped being ignored (a rebuild, not what is tested here).
+    await vi.waitFor(() => expect((engine as any).states.get('project:x').ignoredDirs.size).toBe(0), { timeout: WAIT_MS });
     fs.mkdirSync(path.join(tmp, '.venv-rocm'));
-    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'torch.so'), 'x');
-    // The sync that folder triggered re-asks the transport and rebuilds the
-    // watcher without it.
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'now-synced.md'), 'x');
+    await vi.waitFor(() => expect(seen).toContain(path.join('.venv-rocm', 'now-synced.md')), { timeout: WAIT_MS });
+    expect(created.length).toBe(before);
+    await engine.stop();
+  });
+
+  it('re-reads the project when a folder that is still there stops being ignored', async () => {
+    const t: any = fakeTransport();
+    let ignored = ['data'];
+    t.ignoredDirs = vi.fn(async () => ignored);
+    fs.mkdirSync(path.join(tmp, 'data'));
+    fs.writeFileSync(path.join(tmp, 'data', 'old.md'), 'x');
+    const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
+    await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    await drainStartupSync(t);
+    const before = created.length;
+    await untilWatcherLive(created[before - 1], tmp);
+    ignored = [];
+    fs.mkdirSync(path.join(tmp, 'trigger'));
     await vi.waitFor(() => expect(created.length).toBe(before + 1), { timeout: WAIT_MS });
-    await vi.waitFor(() => expect(t.pushes.length).toBeGreaterThanOrEqual(2), { timeout: WAIT_MS }); // rebuild's catch-up sync
-    const watched = watchedUnder(tmp);
-    expect(watched.has('.venv-rocm')).toBe(false);
-    expect(watched.has('.venv-rocm/torch.so')).toBe(false);
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('data/old.md')).toBe(true), { timeout: WAIT_MS });
     expect(created[before - 1].closed).toBe(true);     // the old watcher's handles are released
     await engine.stop();
   });
@@ -274,10 +288,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     let ignored: string[] = [];
     t.ignoredDirs = vi.fn(async () => ignored);
     const events: SpaceSyncEvent[] = [];
-    // Debounce longer than awaitWriteFinish (500 ms): the file events must
-    // push the count over budget BEFORE the sync (and its refresh) runs, as a
-    // real flood does — otherwise the refresh rebuilds a live watcher and the
-    // poll-only re-arm path is never exercised.
+    // Debounce longer than awaitWriteFinish (500 ms), so events exceed the budget BEFORE the
+    // sync; otherwise the refresh rebuilds a live watcher.
     const engine = new SpaceSyncEngine(t, { debounceMs: 2_000, pollMs: 0, watchBudget: 5, onEvent: e => events.push(e) });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
     const first = created[created.length - 1];
@@ -295,6 +307,31 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
       expect(latest.closed).toBe(false);                                                 // …then re-armed
     }, { timeout: WAIT_MS });
     expect(watchedUnder(tmp).has('.venv-rocm')).toBe(false);
+    await engine.stop();
+  });
+
+  // All spaces at once is ~17 git starts each in one instant, each holding the main thread.
+  it('a poll starts the spaces one after another across the period, not all at once', async () => {
+    const t = fakeTransport();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    const engine = new SpaceSyncEngine(t, { debounceMs: 600_000, pollMs: 120_000, onEvent: () => {} });
+    const tick = timers.mock.calls.find(c => c[1] === 120_000)![0] as () => void;
+    timers.mockRestore();
+    const ids = ['project:a', 'project:b', 'project:c', 'project:d'];
+    for (const id of ids) {
+      const root = path.join(tmp, id.slice(-1)); fs.mkdirSync(root);
+      await engine.addSpace({ id, kind: 'project', root });
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.pulls).toEqual(['project:a']);
+      for (let n = 2; n <= ids.length; n++) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(t.pulls).toEqual(ids.slice(0, n));
+      }
+    } finally { vi.useRealTimers(); }
     await engine.stop();
   });
 
@@ -337,8 +374,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  // "Try again" awaits this promise to show "Syncing…". Resolving before the
-  // follow-up ran made the button look dead (2026-09-16).
+  // "Try again" shows "Syncing…" until this resolves, so it must cover the queued follow-up.
   it('a request made mid-sync resolves only after the follow-up sync it queued has finished', async () => {
     const t = fakeTransport();
     // Every pull waits for its own release, so each run can be held open.
@@ -418,10 +454,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
 
   it('folds a push-retry recovery pull into the synced event (updated) and emits its conflicts', async () => {
     const t = fakeTransport();
-    // The caller-visible pull sees nothing new; the peer's changes arrive via
-    // the PUSH's internal recovery pull (concurrent-push race). The engine must
-    // OR the flags and emit the recovery conflicts — otherwise the materialize
-    // sweep / discovery / conflict notice never fire for changes that ARE on disk.
+    // The peer's changes arrive via the push's internal recovery pull; the engine must merge
+    // those flags and emit its conflicts.
     (t.push as any).mockImplementation(async (s: SyncSpace) => {
       t.pushes.push(s.id);
       return { pushed: true, oversize: [], updated: true, conflictCopies: ['doc (from Other, 2026-07-15).md'] };
@@ -434,8 +468,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const synced = events.find(e => e.type === 'synced') as Extract<SpaceSyncEvent, { type: 'synced' }>;
     expect(synced).toBeDefined();
     expect(synced.updated).toBe(true);
-    // A transport that never says whether it reached the remote is read as
-    // contact — the pre-2026-09-16 behaviour, kept for fakes and future transports.
+    // A transport that does not report contact is read as contact.
     expect(synced.contacted).toBe(true);
     const conflict = events.find(e => e.type === 'conflict') as Extract<SpaceSyncEvent, { type: 'conflict' }>;
     expect(conflict).toBeDefined();
@@ -443,10 +476,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/sync.md, "Last synced just now while offline for
-  // days"): an offline cycle still completes and emits 'synced' — the panel's
-  // state machine needs the cycle end — but carries contacted:false, which is
-  // what service.broadcast() reads before stamping recency.
+  // An offline cycle still emits 'synced', with contacted:false so recency is not stamped.
   it("an offline cycle emits 'synced' with contacted:false; any contact makes it true", async () => {
     const t = fakeTransport();
     (t.pull as any).mockImplementation(async () => ({ updated: false, conflictCopies: [], contacted: false }));
@@ -468,11 +498,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  // ---- Honest-state-machine pins (2026-07-22) ----------------------------
-  // A space with no remote must NEVER emit 'synced': pull/push silently no-op
-  // without one, and that phantom success superseded the real provisioning
-  // error under latestUnresolvedError — a fresh device showed green
-  // "All synced" while it had never contacted GitHub (beta.8 macOS VM bug).
+  // A space with no remote must NEVER emit 'synced': pull/push no-op without one and the
+  // phantom success hides the provisioning error.
 
   it('never emits synced for a remote-less space (no provisioner: errors instead)', async () => {
     const t = fakeTransport();
@@ -570,9 +597,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
   });
 });
 
-// Phase 2 (2026-07-22): the typed marker on thrown errors must reach the event
-// stream — it is what lets the panel show "Connect GitHub…" for auth failures
-// without string-matching prose.
+// The thrown error's code lets the panel offer "Connect GitHub…" without matching prose.
 describe('SpaceSyncEngine errorCode passthrough', () => {
   it("copies a thrown error's syncErrorCode onto the 'error' event; uncoded errors omit it", async () => {
     const t = fakeTransport();
@@ -651,12 +676,7 @@ describe('corruption self-heal', () => {
     await engine.syncSpace(space);
     await vi.waitFor(() => expect(events.some(e => e.type === 'error' && e.errorCode === REPO_REPAIR_FAILED_ERROR_CODE)).toBe(true), { timeout: WAIT_MS });
     expect(events.some(e => e.type === 'synced')).toBe(false);
-    // A FAILED repair still consumes the launch's one heal attempt — the guard
-    // is "one attempt per launch," not "one attempt until it succeeds." Drive a
-    // second cycle against the still-corrupt repo and confirm repair is NOT
-    // retried: call count stays at 1, and the corruption forwards as a plain
-    // repo-corrupt error (not another repo-repair-failed) — proof the engine
-    // took the "already healed this launch" branch instead of re-attempting.
+    // A FAILED repair still uses up the launch's one attempt.
     events.length = 0;
     await engine.syncSpace(space);
     expect((t as any).repair).toHaveBeenCalledTimes(1);
@@ -667,14 +687,8 @@ describe('corruption self-heal', () => {
   });
 
   it('repair succeeds but the healed re-run still fails: no phantom synced, plain error surfaces', async () => {
-    // The existing "repairs once" test's push always throws, so its own
-    // `expect(events.some(synced)).toBe(false)` assertion never actually
-    // exercises the repair-succeeded-but-still-broken shape (synced is
-    // unreachable there for an unrelated reason). Realistic case this test
-    // pins: repair() itself resolves cleanly, but the healed rerun's push
-    // hits a DIFFERENT, uncoded failure (e.g. disk full) — the engine must
-    // still forward it as a plain error, never mistake the repair's own
-    // success for a synced space.
+    // repair() succeeds but the rerun's push fails differently: forward it as a plain error,
+    // never as synced.
     const t = fakeTransport();
     (t as any).repair = vi.fn(async () => {}); // Tier 1/2 succeeds
     t.push = vi.fn(async () => { throw new Error('no space left on device'); }) as any; // uncoded, unrelated to corruption
@@ -804,9 +818,11 @@ describe('two devices sharing one bare remote (real git)', () => {
     await dEngine.addSpace(dSpace); await dT.setRemote(dSpace, bare);
 
     fs.writeFileSync(path.join(lSpace.root, 'CLAUDE.md'), '# project instructions\n');
-    // Laptop watcher debounces → pushes; desktop poll loop pulls.
-    await waitFor(() => fs.existsSync(path.join(dSpace.root, 'CLAUDE.md')), 20_000);
-    expect(fs.readFileSync(path.join(dSpace.root, 'CLAUDE.md'), 'utf8')).toBe('# project instructions\n');
+    // Wait for the contents, not the file: git's checkout creates it before writing it.
+    const dFile = path.join(dSpace.root, 'CLAUDE.md');
+    const held = () => (fs.existsSync(dFile) ? fs.readFileSync(dFile, 'utf8') : '<no file>');
+    await waitFor(() => held() === '# project instructions\n', 20_000).catch(() => { throw new Error(`desktop copy never matched; it held ${JSON.stringify(held())}`); });
+    expect(held()).toBe('# project instructions\n');
 
     await lEngine.stop(); await dEngine.stop();
   }, 30_000);

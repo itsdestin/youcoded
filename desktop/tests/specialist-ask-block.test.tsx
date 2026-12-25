@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-/**
- * Pins the nested SpecialistAskBlock's copy: the external-ask explainer, and
- * (since 2026-09-16, when a helper's ask stopped timing out) the absence of
- * any "waited 5 minutes, then carried on" line.
- */
+/** The nested SpecialistAskBlock's copy: the external-ask explainer, and no "waited, then carried on" line. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
-import React from 'react';
+import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { SubagentSegment } from '../src/shared/types';
@@ -50,12 +45,23 @@ describe('SpecialistAskBlock — copy', () => {
     expect(screen.queryByTestId('nested-ask-held')).toBeNull();
   });
 
+  it('says when a command runs outside the sandbox or in the background', () => {
+    renderBlock({ input: { command: 'npm test', run_in_background: true, dangerouslyDisableSandbox: true } });
+    expect(screen.getByText('It keeps running in the background. It runs outside the sandbox.')).toBeTruthy();
+  });
+
+  it.each(['doom_loop', 'max_steps'])('%s: No answers at once, because nothing would read a note', (toolName) => {
+    renderBlock({ toolName, input: {} });
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect((window as any).claude.session.respondToPermission).toHaveBeenCalledWith('native-req-1', { decision: { behavior: 'deny' } });
+  });
+
   it('names the specialist and why Full Auto stopped a risky command in the nested card', () => {
     renderBlock({ input: { command: 'git push origin main' }, denyListed: true, permissionMode: 'full-auto' });
     expect(screen.getByText('Stopped before pushing code')).toBeTruthy();
-    expect(screen.getByText(/specialist Wren requested this command/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Allow outside edits for this session' })).toBeNull();
+    expect(screen.getByText('Wren requested this.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
   });
 
   it('caps the compact permission panel at the popup card width', () => {
@@ -66,19 +72,16 @@ describe('SpecialistAskBlock — copy', () => {
           sessionId="s1"
           specialistName="Wren"
           compact
-          leading={<span>Wren wants to: Running a command</span>}
+          leading={<span>Wren wants to run a command</span>}
         />
       </ChatProvider>,
     );
     // jsdom has no layout; pin the width constraint on the real flex item.
     // Browser screenshots verify the resulting wrapping with the real stylesheet.
-    const panel = screen.getByRole('button', { name: 'Run it' }).closest('.shrink-0');
+    const panel = screen.getByRole('button', { name: 'Yes' }).closest('.shrink-0');
     expect(panel).not.toBeNull();
     expect(panel!.classList.contains('max-w-full')).toBe(true);
-    const innerCard = screen.getByText('Stopped before an admin command').parentElement!.parentElement!;
-    expect(innerCard.classList.contains('rounded-lg')).toBe(true);
-    expect(innerCard.classList.contains('border')).toBe(true);
-    expect(innerCard.classList.contains('border-t')).toBe(false);
+    expect(panel!.textContent).toContain('This runs with full control of your computer.');
   });
 
   it('external (outside-the-folder) ask says the helper has to ask every time — and offers no Always allow', () => {
@@ -86,9 +89,7 @@ describe('SpecialistAskBlock — copy', () => {
     expect(screen.getByText(/outside the project folder/i).textContent).toBe(
       'This is outside the project folder, so Wren has to ask every time.',
     );
-    // Destin's 2026-08-26/27 copy review dropped the "no “Always allow”" clause
-    // from the sentence, so this assertion is now the only thing pinning the
-    // fact it described: the button is absent, not merely unmentioned.
+    // The copy does not mention "Always allow", so this is what pins that the button is absent.
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
   });
 });

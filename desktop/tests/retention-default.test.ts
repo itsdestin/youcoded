@@ -22,11 +22,15 @@ afterEach(() => {
 const settingsPath = () => path.join(tmpHome, '.claude', 'settings.json');
 
 async function seed() {
-  const mod = await import('../src/main/retention-default');
-  return mod.seedCleanupPeriodDefault();
+  const { seedCleanupPeriodInto } = await import('../src/main/retention-default');
+  const { mutateSettings } = await import('../src/main/claude-settings');
+  // One locked read/write of settings.json, as the launch chores run it.
+  let result!: ReturnType<typeof seedCleanupPeriodInto>;
+  await mutateSettings((settings) => { result = seedCleanupPeriodInto(settings); });
+  return result;
 }
 
-describe('seedCleanupPeriodDefault', () => {
+describe('seedCleanupPeriodInto', () => {
   it('writes the default when settings.json does not exist', async () => {
     const r = await seed();
     expect(r.changed).toBe(true);
@@ -54,8 +58,7 @@ describe('seedCleanupPeriodDefault', () => {
     expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).cleanupPeriodDays).toBe(7);
   });
 
-  // This file's old refusal became, on 2026-09-17, the shared rule in
-  // claude-settings.ts: back the corrupt file up beside itself, then write.
+  // A corrupt settings.json is backed up beside itself, then written (claude-settings.ts).
   it('backs up a corrupt settings.json beside itself and seeds a fresh one', async () => {
     fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
     fs.writeFileSync(settingsPath(), '{ not json');

@@ -2,10 +2,11 @@
 // G-1: the five card states from the workbench fixtures, plus the Stop wiring.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import React from 'react';
-import ToolCard, { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import ToolCard from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState, ShellRunView } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 afterEach(cleanup);
 const base = (run?: ShellRunView, extra: Partial<ToolCallState> = {}): ToolCallState => ({
@@ -17,6 +18,7 @@ const now = Date.now();
 const running: ShellRunView = { toolUseId: 'toolu_1', shellId: 'sh-4f2a', status: 'running', startedAt: now - 134_000, tail: 'VITE ready', logPath: '/tmp/l.txt' };
 
 function expand(t: ToolCallState) {
+  __resetRememberedOpenForTests(); // a different card under the same id starts closed
   const killShell = vi.fn(async () => ({ ok: true }));
   (window as any).claude = { native: { killShell }, on: {} };
   const { container } = render(<ChatProvider><ToolCard tool={t} sessionId="s1" /></ChatProvider>);
@@ -28,7 +30,8 @@ describe('ShellView states', () => {
   it('running: strip with ticking elapsed, Stop, live output, log path; header suffix', () => {
     const { container, killShell } = expand(base(running));
     expect(container.textContent).toMatch(/Running in the background · 2m 1\ds/);
-    expect(container.textContent).toContain('Live output');
+    expect(container.textContent).toContain('1 line of output so far');
+    expect(screen.getByTestId('command-output').textContent).toContain('VITE ready');
     expect(container.textContent).toContain('Full log: /tmp/l.txt');
     expect(friendlyToolDisplay(base(running)).label).toContain('in the background');
     fireEvent.click(screen.getByText('Stop'));

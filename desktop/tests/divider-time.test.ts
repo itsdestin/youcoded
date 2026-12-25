@@ -1,4 +1,4 @@
-// A replayed divider shows when it HAPPENED, not when the screen was filled (one-core sync-fix3 review).
+// A replayed divider shows when it HAPPENED, not when the screen was filled.
 import { describe, it, expect } from 'vitest';
 import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 import { SessionRecords } from '../src/main/session-record';

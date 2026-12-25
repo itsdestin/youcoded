@@ -1,5 +1,5 @@
 // The page's assistant, floating over an open page (pages-finish step 3: decisions 2026-11-02, layout rounds 1-5,
-// Undo round step3f; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md §E). One view for
+// Undo round step3f). One view for
 // asking, changing and redesigning; it replaces Edit in chat. Which chat it holds is use-page-assistant.ts's job.
 //
 // WHY the main window's own ChatView and InputBar, compact: the buddy's small window already proved
@@ -11,10 +11,15 @@ import InputBar from '../InputBar';
 import { Button, ErrorState, LoadingState, SectionLabel, Tooltip } from '../ui';
 import { PermissionChip } from '../StatusBar';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import type { PageAssistantChat, PageSummary, PagesBridge, PageVersion } from '../../../shared/pages-types';
+import type { PageAssistantChat, PageSummary, PageVersion } from '../../../shared/pages-types';
 import { workbenchPageVersionsOpen } from '../../workbench-mode';
 import { useEscClose } from '../../hooks/use-esc-close';
+import { useSideChat } from '../../hooks/use-side-chat';
+import { showRoutineToast } from '../../state/floating-notices';
+import { openTerminalView } from '../../utils/open-terminal-view';
+import type { SessionInfo } from '../../../shared/types';
 import type { PageAssistantStatus } from './use-page-assistant';
+import { pagesBridge } from './pages-bridge';
 
 // WHY 'slim' (Destin, 2026-11-05: "i don't like '1 Step/2 Steps' for the tool cards"): each step as its own one-line
 // card that says what it did ("Read a file and edited a file"), not the buddy's single counted line.
@@ -27,6 +32,8 @@ interface PageChatPaneProps {
   page: PageSummary;
   /** The chat shown; null while it is starting or could not start. */
   sessionId: string | null;
+  /** What that chat runs on and where. Absent = not known yet, and nothing is sent until it is. */
+  chat?: Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>;
   /** The conversation's own name, as the session list shows it (Destin, layout deck: "a real session name"). */
   sessionName: string;
   status: PageAssistantStatus;
@@ -39,22 +46,30 @@ interface PageChatPaneProps {
   /** Hides the pane; the chat keeps its place and carries on (Destin: an X "reads as end chat permanently"). */
   onHide: () => void;
   /** Put back as one step (PageHost): the open page's waiting save is written and its saves stop before the
-   *  version's files are written; afterwards the page is loaded afresh when something was put back. */
-  beforePutBack?: () => Promise<void>;
+   *  version's files are written; afterwards the page is loaded afresh when something was put back. Answers
+   *  false when changes are still unsaved, and then nothing is put back. */
+  beforePutBack?: () => Promise<boolean | void>;
   afterPutBack?: (changed: boolean) => void;
   /** This chat's permission mode and the press that moves to the next one: the status bar's own chip, for this
    *  chat (Destin, 2026-11-10 review deck). Absent while there is no chat, or where the app cannot tell. */
   permission?: { mode: React.ComponentProps<typeof PermissionChip>['mode']; cycle: () => void } | null;
   /** Cards held above the message box (sharing design B, workbench only). */
   tray?: React.ReactNode;
+  /** A standing notice just above the message box. Part of the bottom strip, so messages end above it. */
+  notice?: React.ReactNode;
   className?: string;
+  /** A button asked for this chat: put the cursor in its message box once there is one. */
+  wantFocus?: boolean;
+  onFocused?: () => void;
+  /** The person opened a file here. This small chat has no room for the viewer. */
+  onOpenFile?: () => void;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
 }
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, wantFocus, onFocused, onOpenFile, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -77,14 +92,30 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
     return () => observer.disconnect();
   }, [sessionId]);
 
+  const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(sessionId, chat?.provider, openTerminalView);
+
+  // WHY a short wait: a popup the button was in is still closing. A phone is left alone by focusAfterSwitch.
+  const onFocusedRef = useRef(onFocused);
+  onFocusedRef.current = onFocused;
+  useEffect(() => {
+    if (!wantFocus || !sessionId || status !== 'ready') return;
+    const t = setTimeout(() => { inputBarRef.current?.focusAfterSwitch(true); onFocusedRef.current?.(); }, 250);
+    return () => clearTimeout(t);
+  }, [wantFocus, sessionId, status, inputBarRef]);
+  // Held in a ref: the host passes a new function on every redraw, and every message and card reads `surface`.
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const canOpenFile = !!onOpenFile;
+  const surface = React.useMemo(() => ({ ...COMPACT, onOpenFile: canOpenFile ? () => openFileRef.current?.() : undefined }), [canOpenFile]);
+
   const starting = status === 'starting' || (status === 'idle' && !sessionId);
 
   return (
-    <CompactSurfaceContext.Provider value={COMPACT}>
+    <CompactSurfaceContext.Provider value={surface}>
       {/* WHY no position class here: the host's layout gives one (relative beside the page, absolute over it);
           two would fight, and `relative` won — the floating card and the phone sheet landed top-left. */}
       <div ref={paneRef} className={`page-chat-pane overflow-hidden select-none ${className}`}
-        style={{ ...style, '--top-chrome-height': `${HEADER_PX}px` } as React.CSSProperties} data-page-chat>
+        style={{ ...style, '--top-chrome-height': `${HEADER_PX}px` } as React.CSSProperties} data-page-chat data-chat-drop>
         {/* WHY the page list's own header, not the buddy's (round 4, Destin: "that's almost worse somehow. we need a
             conversation/chat window that feels native to these screens"): the label is the page list's group label
             (SectionLabel, as "Built in"), naming the conversation, and the buttons are the page list's quiet icon
@@ -124,9 +155,12 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
         )}
         {sessionId && status === 'ready' ? (
           <>
-            <ChatView sessionId={sessionId} visible sessionActive compact />
+            <ChatView sessionId={sessionId} visible sessionActive compact cwd={chat?.cwd} provider={chat?.provider} model={chat?.model}
+              providerType={chat?.providerType} onCancelQueued={queueActions.cancel} onEditQueued={queueActions.edit} onSendQueuedNow={queueActions.sendNow} />
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
-              <InputBar sessionId={sessionId} compact />
+              <div className="flex flex-col gap-1.5 pb-1.5 empty:hidden">{notice}</div>
+              <InputBar ref={inputBarRef} sessionId={sessionId} compact folder={chat?.cwd} provider={chat?.provider} sendBlocked={!chat}
+                onToast={showRoutineToast} getSessionState={getSessionState} onSendBlocked={onSendBlocked} />
             </div>
             {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}
             {tray && <div className="absolute inset-x-2 z-30 flex flex-col justify-end empty:hidden" style={{ bottom: 'calc(var(--bottom-chrome-height, 80px) + 8px)', top: HEADER_PX + 8 }}>{tray}</div>}
@@ -172,16 +206,12 @@ const CHANGE_WORDS: Record<NonNullable<PageVersion['change']>, string> = {
   both: 'The page and its information changed',
 };
 
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
-
 /** The page as it was before each request, each with Put back. WHY under the header and the chat's own width: it is
  *  about this page, like the chat; a menu off the button would cover the button row. WHY any version and nothing lost
  *  (Destin, Undo round K-which: "it should just work like any other typical version history menu and let me resume
  *  from any of the checkpoints"): putting one back first saves what is there, so the page you had stays in the list.
  *  Versions that equal the page as it is now are left out: putting one back would change nothing. */
-function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page: PageSummary; onClose: () => void; beforePutBack?: () => Promise<void>; afterPutBack?: (changed: boolean) => void }) {
+function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page: PageSummary; onClose: () => void; beforePutBack?: () => Promise<boolean | void>; afterPutBack?: (changed: boolean) => void }) {
   // WHY on the app's Escape stack: it sits over the chat, so one Esc closes the list and leaves the chat open
   // (shoot's Escape check caught the list and the whole page closing together).
   useEscClose(true, onClose);
@@ -196,7 +226,13 @@ function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page
   useEffect(() => { void load(); }, [load]);
   const putBack = async (at: number) => {
     setBusy(at);
-    await beforePutBack?.();
+    // WHY stop: an unsaved change is in no version, and its retry would later overwrite what was just put back.
+    if (await beforePutBack?.() === false) {
+      afterPutBack?.(false);
+      setBusy(null);
+      setState({ kind: 'failed', message: 'Your latest changes are not saved yet, so nothing was put back.' });
+      return;
+    }
     const r = await pagesBridge()?.restoreVersion?.(page.id, at).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
     // WHY always called, even on failure: it lets the page save again.
     afterPutBack?.(!!r?.ok);

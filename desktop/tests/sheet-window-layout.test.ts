@@ -1,6 +1,5 @@
-// Review fix 1 (2026-10-04): the windowed grid must never put a value under the wrong column letter.
-// These tests lay the planned pieces out the way an HTML table does (cells go in the first free slot; a tall or
-// wide cell reserves its slots) and check every drawn cell lands in its own column, with no overlap.
+// The windowed grid must never put a value under the wrong column letter: planned pieces are laid out the
+// way an HTML table does (first free slot, spans reserve slots) and each drawn cell lands in its column.
 import { describe, it, expect } from 'vitest';
 import {
   ROW_H, expandForMerges, indexMerges, planGrid, prefixSums, type GridPiece, type MergeBox,

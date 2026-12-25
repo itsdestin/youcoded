@@ -1,8 +1,5 @@
-// Asking a spreadsheet viewer to show one of its sheet tabs. A cell comment on
-// a tab that isn't showing has no cell on screen to highlight, so clicking
-// its card (CommentsMargin) or its Ask-about chip (use-ref-source-highlight)
-// first asks XlsxView to switch tabs, then finds the cell. Polish pass,
-// 2026-09-26 (Destin: spreadsheet comments should name their sheet).
+// Asks a spreadsheet viewer to show a sheet tab: a cell comment on a hidden tab has no cell
+// to highlight until XlsxView switches (used by CommentsMargin and use-ref-source-highlight).
 const EVENT = 'youcoded:sheet-reveal';
 
 export function revealSheet(path: string, sheet: string): void {

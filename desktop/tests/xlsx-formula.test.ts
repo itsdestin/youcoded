@@ -47,10 +47,7 @@ describe('evalFormula', () => {
     expect(() => evalFormula('=VLOOKUP(A1,B:C,2)', resolve)).toThrow();
   });
   it('IF short-circuits — unsupported function in the UNTAKEN branch is fine', () => {
-    // Real Excel only evaluates the taken branch. B4=5 so cond is true and the
-    // VLOOKUP in the else-branch must never run (previously it threw and the
-    // whole cell went blank). (Args must still TOKENIZE — column ranges like
-    // B:C fail at the lexer, before short-circuiting can help.)
+    // Only the taken branch is evaluated. Arguments must still tokenize (B:C fails at the lexer).
     expect(evalFormula('=IF(B4>3,SUM(B2:B6),VLOOKUP(A1,B2,2))', resolve)).toBe(59);
     expect(evalFormula('=IF(B4>99,VLOOKUP(A1,B2,2),SUM(B2:B6))', resolve)).toBe(59);
   });
@@ -74,5 +71,21 @@ describe('evalFormula huge ranges', () => {
     expect(evalFormula('=SUM(A1:XFD1048576)', r, { rows: 10, cols: 3 })).toBe(5);
     expect(calls).toBeLessThanOrEqual(30);
     expect(evalFormula('=COUNTA(A1:Z1048576)', r, { rows: 10, cols: 3 })).toBe(1);
+  });
+});
+
+describe('ROUND matches Excel', () => {
+  const none = () => null as any;
+  it('rounds halves away from zero', () => {
+    expect(evalFormula('=ROUND(-2.5,0)', none)).toBe(-3);
+    expect(evalFormula('=ROUND(2.5,0)', none)).toBe(3);
+  });
+  it('does not lose 1.005 to float error', () => {
+    expect(evalFormula('=ROUND(1.005,2)', none)).toBe(1.01);
+    expect(evalFormula('=ROUND(-1.005,2)', none)).toBe(-1.01);
+  });
+  it('handles negative digits and tiny values', () => {
+    expect(evalFormula('=ROUND(1250,-2)', none)).toBe(1300);
+    expect(evalFormula('=ROUND(0.0000001,2)', none)).toBe(0);
   });
 });

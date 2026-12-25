@@ -34,6 +34,7 @@ function setup(over: Partial<RecorderDeps> = {}) {
     env: { YOUCODED_HITCH_LOOP_MS: '20' },
     writer: { append: (r: any) => lines.push(r), flush: async () => {} },
     histogram: () => hist, minuteHistogram: () => createHistogram(),
+    readSystem: async () => null, // never read the real /proc in tests
     ...over,
   });
   const send = (batch: unknown, id = 1) => ipc.emit(HITCH_CHANNEL, { sender: { id } }, batch);
@@ -266,6 +267,47 @@ describe('startup line', () => {
   });
 });
 
+describe('stall profiler start', () => {
+  const fakeProfiler = () => ({ start: vi.fn(() => true), onStall: vi.fn(async () => {}), stop: async () => {} });
+
+  // Profiler.start freezes the main process for up to half a second: a launch with no stall must never call it.
+  it('never starts in a launch that does not stall', () => {
+    const p = fakeProfiler();
+    const { rec, advance, hist } = setup({ stallProfiler: p });
+    rec.noteMainWindowLoaded();
+    for (let i = 0; i < 700; i++) { hist.set(30); advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+  });
+
+  it('starts once, at the first stall after the window has settled; launch stalls do not count', () => {
+    const p = fakeProfiler();
+    const { rec, advance, lines, hist } = setup({ stallProfiler: p });
+    rec.noteMainWindowLoaded();
+    for (let i = 0; i < 4; i++) { hist.set(400); advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+    advance(1000); rec.onSecond();
+    expect(p.start).not.toHaveBeenCalled();
+    hist.set(300); advance(1000); rec.onSecond();
+    expect(p.start).toHaveBeenCalledTimes(1);
+    const before = lines.filter((l) => l.kind === 'main-stall').length;
+    // The next second holds the profiler's own blocking start: not logged as the app stalling.
+    hist.set(150); advance(1000); rec.onSecond();
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(before);
+    hist.set(150); advance(1000); rec.onSecond();
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(before + 1);
+    expect(p.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('still starts on a stall when no window ever loads', () => {
+    const p = fakeProfiler();
+    const { rec, advance, hist } = setup({ stallProfiler: p });
+    for (let i = 0; i < 70; i++) { advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+    hist.set(300); advance(1000); rec.onSecond();
+    expect(p.start).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('off switch and timers', () => {
   it('YOUCODED_HITCH_LOG=0 starts nothing', () => {
     expect(hitchLogDisabled({ YOUCODED_HITCH_LOG: '0' })).toBe(true);
@@ -379,6 +421,57 @@ describe('suspend / resume', () => {
   });
 });
 
+describe('sleep, startup copy, whole-computer reading and panes', () => {
+  it('drops a window freeze that spans a suspend/resume, and counts it', () => {
+    const { lines, send, rec, setClock } = setup();
+    // The owner's case: a 27 s long frame ending 5 s after the lid opened (resume).
+    setClock(NOW + 22_000); rec.noteSleep();
+    setClock(NOW + 32_000);
+    send(batch([{ ...frame(27_060), t: NOW }]));
+    expect(lines.filter((l) => l.kind === 'frame')).toEqual([]);
+    rec.onMinute();
+    expect(lines.find((l) => l.kind === 'minute').rend.slept).toBe(1);
+  });
+
+  it('keeps a freeze well away from any power event', () => {
+    const { lines, send, rec, setClock } = setup();
+    setClock(NOW - 60_000); rec.noteSleep();
+    setClock(NOW + 5_000);
+    send(batch([frame(400)]));
+    expect(lines.filter((l) => l.kind === 'frame')).toHaveLength(1);
+  });
+
+  it('offers the startup line as the header of a rotated file, marked as a copy', () => {
+    const { send, rec } = setup({ isPackaged: true });
+    expect(rec.rotationHeader()).toBeNull(); // nothing to copy before the startup line exists
+    rec.noteMainWindowLoaded();
+    send(batch([], { startup: { marks: {}, fcp: 1 } }));
+    expect(rec.rotationHeader()).toMatchObject({ kind: 'startup', packaged: true, copy: true, launch: rec.launch, v: '9.9.9' });
+  });
+
+  it('attaches the latest whole-computer reading to severe hitches and the minute line, not to small ones', async () => {
+    const sys = { load: 9.5, cores: 16, memFreeMB: 1200, swapMB: 300, psi: { cpu: 40, mem: 2, io: 1 } };
+    const { lines, send, rec, hist } = setup({ readSystem: async () => sys });
+    rec.onSecond(); await new Promise((r) => setTimeout(r, 0)); // tick 0 refreshes the reading
+    send(batch([frame(300), frame(1500)]));
+    const frames = lines.filter((l) => l.kind === 'frame');
+    expect(frames[0].sys).toBeUndefined();
+    expect(frames[1].sys).toEqual(sys);
+    hist.set(1600); rec.onSecond();
+    expect(lines.find((l) => l.kind === 'main-stall').sys).toEqual(sys);
+    rec.onMinute();
+    expect(lines.find((l) => l.kind === 'minute').sys).toEqual(sys);
+  });
+
+  it('keeps a known pane name in the context and drops anything else', () => {
+    const { lines, send } = setup();
+    send(batch([{ ...frame(), ctx: { vm: 'chat', pane: 'files' } }, { ...frame(), ctx: { vm: 'chat', pane: '/home/x/secret' } }]));
+    const f = lines.filter((l) => l.kind === 'frame');
+    expect(f[0].ctx.pane).toBe('files');
+    expect(f[1].ctx.pane).toBeUndefined();
+  });
+});
+
 describe('window bookkeeping', () => {
   it('prunes a window when its webContents is destroyed, so ids never run out; overflow is counted', () => {
     const { lines, rec, ipc } = setup();
@@ -419,7 +512,7 @@ describe('traceIpc with once/off', () => {
   });
 });
 
-// ── Switch marks (2026-10-05) ─────────────────────────────────────────────────────────────────────────────────────────
+// ── Switch marks ──────────────────────────────────────────────────────────────────────────────────────────────────────
 const swLine = (over: Record<string, unknown> = {}) => ({ t: NOW, cause: 'pill', vm: 'chat', dk: 'claude', str: false, cold: false, open: 4, ff: 30, st: 150, end: 'settled', e1: 9, e2: 9, mut: 0, ls: 0, lsv: 0, loaf: 0, loafMs: 0, ind: null, gap: null, drain: null, ...over });
 describe('switch lines', () => {
   it('writes one kind:"switch" line each, with the window id, an interrupted flag derived from the ending, and no id of any session', () => {

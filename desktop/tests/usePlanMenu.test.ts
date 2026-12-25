@@ -1,10 +1,5 @@
-// nextTerminalUpdate is the plan driver's "wait for the screen to change".
-// Regression pin: terminal-registry's onBufferReady fires a catch-up call for
-// every registered terminal right after subscribing. If that counted as an
-// update, every wait returned at once, the driver's poll loop spun on
-// microtasks, and the terminal's own writes (which need the event loop) never
-// landed — so "the menu left the screen" was never seen (found by
-// PlanApprovalCard.test.tsx before this pin existed).
+// nextTerminalUpdate waits for the screen to CHANGE: onBufferReady's catch-up call on
+// subscribe must not count, or the poll loop spins on microtasks and writes never land.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { nextTerminalUpdate } from '../src/renderer/hooks/usePlanMenu';
 import { registerTerminal, unregisterTerminal } from '../src/renderer/hooks/terminal-registry';

@@ -1,8 +1,5 @@
-// Prompt STEERING OVERLAYS by capability profile. Appended AFTER the
-// preset body + tool guidance; they steer HOW a model tier calls tools, orthogonal
-// to the preset's personality. Only local-small carries content in v1 (decision
-// 10) — cloud frontier models need no extra steering; the four-way type is kept as
-// a hook so per-family steering can be added later. POLICY: original prose.
+// Prompt steering overlays by capability profile, appended after the preset body and
+// tool guidance. Only local-small has content. POLICY: original prose.
 import type { PromptVariant } from '../capability-profile';
 
 const LOCAL_SMALL = `You are running on a smaller local model. Work in small, deliberate steps:

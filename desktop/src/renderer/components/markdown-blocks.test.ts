@@ -7,6 +7,7 @@ import {
   splitOpenList, scanOpenList, openListStart, OPEN_LIST_CHUNK_ITEMS, type ListScan,
   type MarkdownBlocks, type StreamView,
 } from './markdown-blocks';
+import { scanOpenTable, tableSplitOf, type TableScan } from './markdown-open-table';
 import { MARKDOWN_STREAM_CORPUS, tokenDeltas, prefixesOf } from '../../../tests/helpers/markdown-stream-corpus';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
 
@@ -142,16 +143,13 @@ describe('splitMarkdownBlocks while a reply streams', { timeout: CPU_BOUND_WALL_
     expect(b.frozen[0].text).toBe('ONE\n\n');
   });
 
-  // Seeded random documents built from the constructs that interact across lines
-  // (setext underlines, empty list items, indented code, tables, fences, HTML,
-  // CRLF). This is what found the per-block cut wrong, then CRLF read as a blank
-  // line, then indented code's context: 8,000+ documents passed at every
-  // character when this landed; 150 here keep it quick.
-  it('parses random documents exactly as the whole message, at every character', () => {
+  // Seeded random documents built from the constructs that interact across lines (setext underlines,
+  // empty list items, indented code, tables, fences, HTML, CRLF). Three tests so each has its own CPU budget.
+  it.each([20260923, 7, 991])('parses random documents exactly as the whole message, at every character (seed %i)', (firstSeed) => {
     const FRAGS = ['para text', 'more *words*', '# h', '#', '##x', '===', '---', '-', '- item', '  - nested', '1. one', '3) three', '> quote', '>', 'lazy', '```', '```js', '~~~', '    indented', '\t tab', '| a | b |', '| - | - |', '|---|', '<details>', '<summary>s</summary>', '</details>', '<div>', '</div>', '<!--', '-->', '***', '* star', '+ plus', '[x]: http://a', '[x]', '[^1]', 'http://example.com', '/tmp/a.txt', '  ', '', '', '', 'a  ', 'b\\', '<pre>', '</pre>', '* * *', '1.', '10. ten', '- [ ] task', 'Setext', '===', '  ```', '```  ', '> ```', '> - x', '   - three', '    - four', '<b>x</b>', '', '', '', '', '    code', '> ', '1) x', '- ', '* ', '```py', 'x | y', '--- | ---', '<details><summary>t</summary>', '[a][x]', '![i](p.png)', '  1. y', '    ', '\t- tabbed', '> > deep', '#     spaced', 'Title\n---'];
-    let seed = 20260923;
+    let seed = firstSeed;
     const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-    for (let d = 0; d < 150; d++) {
+    for (let d = 0; d < 50; d++) {
       const lines = Array.from({ length: 3 + Math.floor(rnd() * 14) }, () => FRAGS[Math.floor(rnd() * FRAGS.length)]);
       const md = lines.join(rnd() < 0.1 ? '\r\n' : '\n');
       let whole: unknown[];
@@ -166,7 +164,8 @@ describe('splitMarkdownBlocks while a reply streams', { timeout: CPU_BOUND_WALL_
   });
 });
 
-describe('advanceStream: the groups a growing message is drawn as', () => {
+describe('advanceStream: the groups a growing message is drawn as', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   const run = (prefixes: string[], first = prefixes[0]) => {
     let view: StreamView = startStream(first);
     const views: StreamView[] = [];
@@ -261,14 +260,13 @@ describe('advanceStream: the groups a growing message is drawn as', () => {
   });
 });
 
-// An open code fence must be recognised however the streamed words happen to line up.
-// WHY (2026-10-04, perf fix 5): the splitter records where an open fence's code starts, but only once the
-// opening line has its line ending. When that line ending arrived in an update that was then ADDED to the
-// previous piece without parsing, the record stayed "unknown" for the rest of the fence, so the fence was
-// never drawn in chunks and every word re-read and re-coloured all of it (the app sat at 85-100% busy
-// writing a 500-line file). This path has now been alignment-dependent three times, so the test is a matrix:
-// what comes before the fence x how many characters arrive per update x the fence's shape.
-describe('an open code fence is found however the words arrive', () => {
+// An open fence must be found however streamed words line up: its code start is recorded only once the
+// opening line has its ending, and missing it means every word re-colours the whole fence. A matrix of
+// preface x characters per update x fence shape.
+// CPU-budgeted like the first group: each case is ~0.25 s of CPU, but took 8 s of wall time at load 64
+// and passed 30 s on a busier machine.
+describe('an open code fence is found however the words arrive', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   const body = (n: number) => Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "row-${i}");`).join('\n');
   const prefaces: Record<string, string> = {
     'after a blank line': 'Here is the whole file:\n\n',
@@ -347,8 +345,8 @@ describe('an open code fence is found however the words arrive', () => {
   });
 });
 
-// A long tight list that is still being typed is cut into finished chunks and a small tail
-// (perf-lab pathlist-stream, 2026-10-22). The chunks and tail must give back exactly the text.
+// A long tight list still being typed is cut into finished chunks plus a tail; together they give back
+// exactly the text.
 describe('splitOpenList', () => {
   const item = (i: number) => `- item ${i} /home/u/p${i}.ts`;
   const list = (n: number) => Array.from({ length: n }, (_, i) => item(i)).join('\n') + '\n';
@@ -415,8 +413,8 @@ describe('splitOpenList', () => {
     expect(openListStart(l)).toBe(0);
     expect(openListStart(`Intro:\n\nMore.\n\n${l}`)).toBe('Intro:\n\nMore.\n\n'.length);
     expect(openListStart(`Intro:\n${l}`)).toBe(-1); // no blank line: the list starts inside the paragraph's block
-    expect(openListStart(`- first\n\n${l}`)).toBe(-1); // one loose list, not two
-    expect(openListStart(`1. a\n   more\n\n${l}`)).toBe(-1);
+    expect(splitOpenList(`- first\n\n${l}`)).toBeNull(); // one spaced-out list up top, tight below: not chunked
+    expect(splitOpenList(`1. a\n   more\n\n${l}`)).toBeNull(); // two different lists
     expect(openListStart('```\ncode\n\n' + l)).toBe(-1); // inside an open fence
     // text that starts with blank lines must not hang the backwards walk
     expect(openListStart('\n\n')).toBe(-1);
@@ -439,5 +437,105 @@ describe('splitOpenList', () => {
     const first = scanOpenList(list(60), null)!;
     expect(first.bad).toBe(false);
     expect(scanOpenList(list(60) + '- a\r\n- b\r\n', first)!.bad).toBe(true);
+  });
+});
+
+describe('splitOpenList on spaced-out lists', () => {
+  const step = (i: number) => `${i + 1}. step ${i} ${'word '.repeat(20)}\n\n${' '.repeat(String(i + 1).length + 2)}\`\`\`\n${' '.repeat(String(i + 1).length + 2)}a\n\n${' '.repeat(String(i + 1).length + 2)}- not an item\n${' '.repeat(String(i + 1).length + 2)}\`\`\`\n\n`;
+  const steps = Array.from({ length: 40 }, (_, i) => step(i)).join('');
+
+  it('chunks by size, with at least two items in every chunk and in the tail', () => {
+    const s = splitOpenList(`Intro:\n\n${steps}`)!;
+    expect(s.prefix + s.chunks.join('') + s.tail).toBe(`Intro:\n\n${steps}`);
+    for (const c of [...s.chunks, s.tail]) expect(c.match(/^\d+\. /gm)!.length).toBeGreaterThanOrEqual(2);
+    expect(s.tail.length).toBeLessThan(3500);
+    expect(openListStart(`Intro:\n\n${steps}`)).toBe('Intro:\n\n'.length); // found from a fresh mount too
+  });
+
+  it('gives up when the spacing is not all alike, and keeps its chunks when text follows', () => {
+    const tight = Array.from({ length: 50 }, (_, i) => `- a ${i}\n`).join('');
+    expect(splitOpenList(steps + '41. tight\n42. tight\n')).toBeNull();
+    expect(splitOpenList(`${tight}\n- b\n`)).toBeNull();
+    expect(splitOpenList(`${tight}\n-`)).toBeNull(); // could be the next item, which would space the list out
+    for (const list of [steps, `${tight}\n`]) {
+      const s = splitOpenList(`${list}## A heading\n\nMore.\n`)!;
+      expect(s.chunks).toEqual(splitOpenList(list)!.chunks);
+      expect(s.tail.endsWith('## A heading\n\nMore.\n')).toBe(true);
+    }
+  });
+});
+
+describe('a tight list followed by a blank line', () => {
+  const tight = Array.from({ length: 50 }, (_, i) => `- a ${i}\n`).join('');
+
+  it('is drawn whole when what follows may be one more item, which would space the list out', () => {
+    for (const next of ['-\n', '-\titem\n', '- ', '-', '  more']) expect(splitOpenList(`${tight}\n${next}`), JSON.stringify(next)).toBeNull();
+  });
+
+  // Drawing it whole for one update replaces every item on the page.
+  it('keeps its chunks while a bold or numbered paragraph starts under it', () => {
+    for (const next of ['*', '**Note', '2', '2024 was', '+']) expect(splitOpenList(`${tight}\n${next}`), JSON.stringify(next)).not.toBeNull();
+  });
+});
+
+describe('scanOpenTable', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => `| ${i} | ${'cell '.repeat(10)} |\n`).join('');
+  const head = '| a | b |\n|:--|--:|\n';
+
+  it('chunks the rows under the header, keeping a live tail', () => {
+    for (const before of ['', 'Intro:\n\n', 'Intro:\n']) {
+      const s = tableSplitOf(before + head + rows(100), scanOpenTable(before + head + rows(100)))!;
+      expect(s.prefix).toBe(before);
+      expect(s.head).toBe(head);
+      expect(s.chunks.join('') + s.tail).toBe(rows(100));
+      expect(s.tail.split('\n').length).toBeLessThan(45);
+    }
+  });
+
+  it('reads only new rows per update and agrees with a fresh scan', () => {
+    let scan: TableScan | null = null;
+    let md = head;
+    for (let n = 0; n < 200; n++) {
+      md += rows(1);
+      const before = scan?.scanned ?? head.length;
+      scan = scanOpenTable(md, scan)!;
+      expect(scan.scanned - before).toBeLessThanOrEqual(rows(1).length);
+      expect(scan.chunks).toEqual(scanOpenTable(md)!.chunks);
+    }
+  });
+
+  it('gives up on anything that is not a row, and on definitions or an open fence above', () => {
+    const ended = scanOpenTable(`${head}${rows(50)}\n| new |\nText\n`, scanOpenTable(head + rows(50)))!;
+    expect([ended.bad, ended.itemCount]).toEqual([false, 50]); // a blank line ends it; nothing is thrown away
+    expect(scanOpenTable(head + rows(50) + 'loose text\n')!.bad).toBe(true);
+    expect(scanOpenTable('[x]: /u\n\n' + head + rows(50))).toBeNull();
+    expect(scanOpenTable('```\n' + head + rows(50))).toBeNull();
+    expect(scanOpenTable('| a |\n| not a delimiter |\n')).toBeNull();
+  });
+});
+
+// A spaced-out list holds blank lines, which used to mean one parse of the whole list per update.
+describe('a spaced-out list while it streams', () => {
+  const steps = Array.from({ length: 4 }, (_, i) => `${i + 9}. **Step** number ${i} with words\n\n   \`\`\`ts\n   const a = ${i};\n\n   b();\n   \`\`\`\n\n`).join('');
+  const bullets = Array.from({ length: 4 }, (_, i) => `- point ${i} goes here\n\n  and more of it\n  - child\n\n`).join('');
+  const leaves = ['1. one\n\n2. two\n\n10. ten\n\n   ten more\n\n  not deep enough\n\nend\n', '- a b\n\n- c d\n\n* e f\n\nx\n', '- a b\n\n  [x]: /u\n\n- - -\n\n- y\n'];
+
+  it.each([steps, bullets, ...leaves])('splits exactly as a whole parse would, at every character', (md) => {
+    let state: MarkdownBlocks | null = null;
+    for (let n = 1; n <= md.length; n++) {
+      state = splitMarkdownBlocks(md.slice(0, n), state);
+      expect(pieceForest(state), `prefix ${JSON.stringify(md.slice(0, n))}`).toEqual(forest(md.slice(0, n)));
+    }
+  });
+
+  it.each([steps, bullets])('is not re-parsed for words and lines that stay inside it', (md) => {
+    let state: MarkdownBlocks | null = null;
+    parsed.chars = 0;
+    let whole = 0;
+    for (const prefix of prefixesOf(tokenDeltas(md.repeat(6)))) {
+      whole += prefix.length;
+      state = splitMarkdownBlocks(prefix, state);
+    }
+    expect(parsed.chars).toBeLessThan(whole / 4);
   });
 });

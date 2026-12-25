@@ -3,7 +3,7 @@
 // WHY it follows AutomationsView: Destin asked for a built-in page (manager-chat D-2), and Automations is
 // the built-in page that already lists what waits for him: same heading row, raised cards and status pills.
 // `?inbox=list|cards|split|stopped|notes` picks the drawing; ColdCards.tsx has the later ones.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Button, Chip, Pill, TextInput } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';

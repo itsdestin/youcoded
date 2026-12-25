@@ -1,10 +1,5 @@
-// A frame's worth of transcript actions must notify subscribers once.
-//
-// The transcript batcher coalesces renders to one per animation frame, but it
-// used to hand the store its actions one at a time, and every dispatch ran
-// every subscriber — twelve app-wide subscribeAll readers plus the
-// per-session ones. Ten streamed words in a frame ran all of them ten times.
-// dispatchMany applies the actions in order and notifies once at the end.
+// A frame's worth of transcript actions must notify subscribers once (dispatchMany): there are many
+// app-wide and per-session subscribers.
 import { describe, it, expect, vi } from 'vitest';
 import { createChatStore } from '../src/renderer/state/chat-context';
 import type { ChatAction } from '../src/renderer/state/chat-types';

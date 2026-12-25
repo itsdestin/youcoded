@@ -8,12 +8,8 @@ import { BashTool } from '../src/main/harness/tools/bash';
 import { ShellRegistry, MAX_EXPLICIT_RUNNING } from '../src/main/harness/shell-registry';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Per-process. Background shell logs land in
-// `os.tmpdir()/youcoded-harness-bash-output/<sessionId>/bash-<ms>-<shellId>.txt`
-// — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
-// every process, so two concurrent runs could mint the SAME filename within one
-// millisecond and write over each other. Same class as the shared spill dir
-// fixed in harness-tools-core.test.ts (2026-08-28).
+// Per-process: shell logs go to a fixed path outside the sandbox and shellId restarts at 1, so concurrent
+// runs could collide.
 const TEST_SESSION_ID = `bg-test-${process.pid}`;
 
 
@@ -34,49 +30,6 @@ function ctx(over: Partial<ToolContext> = {}): ToolContext {
 }
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bash-bg-')); reg = new ShellRegistry(TEST_SESSION_ID); });
 afterEach(async () => { await reg.killAll('app-quit', { graceMs: 0 }); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
-
-describe.skipIf(!posix)('Luna shell routing', () => {
-  it('refuses an opt-in shell when the wrapper or root is missing', async () => {
-    const old = process.env.YOUCODED_LUNA_EXPERIMENT;
-    const script = process.env.LUNA_SHELL_JAIL_SCRIPT;
-    process.env.YOUCODED_LUNA_EXPERIMENT = '1';
-    delete process.env.LUNA_SHELL_JAIL_SCRIPT;
-    try {
-      const result = await BashTool.execute({ command: 'echo UNSAFE' }, ctx());
-      expect(result.isError).toBe(true);
-      expect(result.text).not.toContain('UNSAFE');
-    } finally {
-      if (old === undefined) delete process.env.YOUCODED_LUNA_EXPERIMENT; else process.env.YOUCODED_LUNA_EXPERIMENT = old;
-      if (script === undefined) delete process.env.LUNA_SHELL_JAIL_SCRIPT; else process.env.LUNA_SHELL_JAIL_SCRIPT = script;
-    }
-  });
-
-  // WHY skipIf: the experiment wrapper launches through /usr/bin/node (Destin's machine);
-  // CI's Node lives elsewhere, and this route only ever runs in the local Luna rig.
-  it.skipIf(!fs.existsSync('/usr/bin/node'))('routes foreground and background through a private wrapper without changing tool metadata', async () => {
-    const wrapper = path.join(dir, 'synthetic-wrapper.cjs');
-    fs.writeFileSync(wrapper, `process.stdout.write('JAILED_ROUTE\\n')`);
-    const before = { name: BashTool.name, description: BashTool.description };
-    const previous = { opt: process.env.YOUCODED_LUNA_EXPERIMENT, script: process.env.LUNA_SHELL_JAIL_SCRIPT, root: process.env.LUNA_FIXTURE_ROOT };
-    process.env.YOUCODED_LUNA_EXPERIMENT = '1';
-    process.env.LUNA_SHELL_JAIL_SCRIPT = wrapper;
-    process.env.LUNA_FIXTURE_ROOT = dir;
-    try {
-      const foreground = await BashTool.execute({ command: 'echo MUST_NOT_RUN' }, ctx());
-      expect(foreground.text).toContain('JAILED_ROUTE');
-      expect(foreground.text).not.toContain('MUST_NOT_RUN');
-      const background = await BashTool.execute({ command: 'echo MUST_NOT_RUN', run_in_background: true }, ctx());
-      expect(background.isError).toBeFalsy();
-      await reg.list()[0].exited;
-      expect(reg.list()[0].tail.join('')).toContain('JAILED_ROUTE');
-      expect({ name: BashTool.name, description: BashTool.description }).toEqual(before);
-    } finally {
-      for (const [key, value] of Object.entries({ YOUCODED_LUNA_EXPERIMENT: previous.opt, LUNA_SHELL_JAIL_SCRIPT: previous.script, LUNA_FIXTURE_ROOT: previous.root })) {
-        if (value === undefined) delete process.env[key]; else process.env[key] = value;
-      }
-    }
-  });
-});
 
 describe.skipIf(!posix)('foreground interrupt kills the grandchild and still resolves immediately', () => {
   it('sleep 30 & wait — abort resolves at once, the grandchild is gone within the grace period', async () => {
@@ -250,10 +203,7 @@ describe.skipIf(!posix)('hand-off at the time limit', () => {
     expect(r.text).toMatch(/handed off to the background/);
     const run = reg.list()[0];
     await run.exited;
-    // `exited` means the PROCESS ended; onExit assigns run.logDone and resolves
-    // `exited` without waiting for it, so a RAW file read races the final
-    // flush. reg.read() awaits that internally — a direct readFileSync does
-    // not. Linux always won this race; macOS CI did not (2026-08-28).
+    // `exited` does not wait for the log flush; reg.read() does, a raw read would race it.
     await run.logDone;
     expect(run.exitCode).toBe(0);
     expect(tracked).toBeUndefined();
@@ -278,5 +228,96 @@ describe.skipIf(!posix)('hand-off at the time limit', () => {
     const r: any = await BashTool.execute({ command: 'node -e "setTimeout(()=>{}, 4000)"', timeout: 200 }, ctx({ shells: undefined }));
     expect(r.isError).toBe(true);
     expect(r.text).toContain('· exit 124]');
+  });
+});
+
+describe.skipIf(!posix)('a foreground command never waits on input', () => {
+  // With the default piped input, `rg word` (no folder) sat for the whole time limit and then found "nothing".
+  it('a command that reads its input gets end-of-file at once', async () => {
+    const r = await BashTool.execute({ command: 'cat; echo done', timeout: 3_000 }, ctx());
+    expect(r.text).toMatch(/done[\s\S]*· exit 0\]/);
+    expect(reg.list()).toHaveLength(0);
+  }, 10_000);
+});
+
+// Card #220: `server &` looked stuck until the time limit, then was marked finished while it kept running.
+describe.skipIf(!posix)('something a foreground command leaves running', () => {
+  const pidOf = (f: string) => Number(fs.readFileSync(f, 'utf8').trim());
+
+  it('returns at once, shows as running, and Stop ends it', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const t0 = Date.now();
+    const r = await BashTool.execute({ command: `sleep 30 & echo $! > "${pidFile}"; echo started`, timeout: 8_000 }, ctx());
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('started');
+    expect(r.text).toMatch(/still running.*\(shell id sh-[0-9a-f]{4}\)/);
+    expect(r.text).toContain('· exit 0]');
+    const run = reg.list()[0];
+    expect(run.status).toBe('running');
+    // settle: it must not be marked finished just because the shell itself has exited
+    await new Promise((res) => setTimeout(res, 400));
+    expect(run.status).toBe('running');
+    await reg.kill(run.shellId, 'user');
+    expect(run.status).toBe('stopped');
+    expect(alive(pidOf(pidFile))).toBe(false);
+  }, 20_000);
+
+  it('Stop ends one that ignores the polite signal', async () => {
+    const pidFile = path.join(dir, 'pid');
+    await BashTool.execute({ command: `(trap '' TERM; exec sleep 30) & echo $! > "${pidFile}"`, timeout: 8_000 }, ctx());
+    await new Promise((res) => setTimeout(res, 200));
+    await reg.kill(reg.list()[0].shellId, 'user', { graceMs: 100 });
+    await waitFor(() => !alive(pidOf(pidFile)), 3_000);
+  }, 20_000);
+
+  // It may be an app with unsaved work (`kate notes.txt &`): only an explicit Stop ends it.
+  it('closing the chat or quitting the app leaves it running', async () => {
+    const pidFile = path.join(dir, 'pid');
+    await BashTool.execute({ command: `sleep 30 & echo $! > "${pidFile}"`, timeout: 8_000 }, ctx());
+    await reg.killAll('conversation-closed', { graceMs: 100 });
+    await reg.killAll('app-quit', { graceMs: 0 });
+    expect(alive(pidOf(pidFile))).toBe(true);
+    process.kill(pidOf(pidFile));
+  }, 20_000);
+
+  // The command is over once its shell exits: a held administrator password must not wait for the leftover.
+  it('ends the call\'s administrator access when the shell exits', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const wipeUpfront = vi.fn();
+    const unregister = vi.fn();
+    await BashTool.execute(
+      { command: `sleep 30 & echo $! > "${pidFile}"`, timeout: 8_000 },
+      ctx({ adminPasswordService: { wipeUpfront }, runningCalls: { registerPid: vi.fn(async () => {}), unregister, release: () => false } as any }),
+    );
+    expect(reg.list()[0].status).toBe('running');
+    expect(unregister).toHaveBeenCalled();
+    expect(wipeUpfront).toHaveBeenCalled();
+    process.kill(pidOf(pidFile));
+  }, 20_000);
+
+  // Something that left the command's process group but kept its output cannot be followed: say so.
+  it.skipIf(process.platform !== 'linux')('says so when it may have left something running that it cannot follow', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const r = await BashTool.execute({ command: `setsid sleep 4 & echo $! > "${pidFile}"; echo ok`, timeout: 8_000 }, ctx());
+    expect(r.text).toContain('may still be running');
+    expect(reg.list()).toHaveLength(0);
+  }, 20_000);
+
+  it('is reported finished when it ends by itself, with later output kept', async () => {
+    await BashTool.execute({ command: `(sleep 2; echo later) & echo now`, timeout: 8_000 }, ctx());
+    const run = reg.list()[0];
+    await run.exited;
+    expect(run.status).toBe('exited');
+    expect(run.exitCode).toBe(0);
+    expect((await reg.read(run.shellId))!.text).toContain('later');
+  }, 20_000);
+
+  it('a daemon that closed its output is left alone', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const r = await BashTool.execute({ command: `sleep 5 >/dev/null 2>&1 & echo $! > "${pidFile}"` }, ctx());
+    expect(r.text).not.toContain('shell id');
+    expect(reg.list()).toHaveLength(0);
+    process.kill(pidOf(pidFile));
   });
 });

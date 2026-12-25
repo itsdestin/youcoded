@@ -17,7 +17,7 @@ Android app (one APK)
 │   runtime/HostSocketServer the backend's calls to the phone (open a link, keep awake, notify, status: live counts + "needs you" alerts from desktop/src/main/background-status.ts)
 ├─ WebView: the shared React page, remote-shim in "android-local" mode → ws://localhost:<port>, token sign-in
 └─ node desktop/dist/main/headless/headless-main.js  (the desktop backend, Electron replaced by a stand-in)
-    └─ node-pty → Claude Code 2.1.x (official musl build), bash, git, rg — all bundled
+    └─ node-pty → Claude Code 2.1.x (official musl build), bash, git, rg, jq, sqlite3, nano — all bundled
 ```
 
 - **The backend** is `desktop/src/main/headless/`: `headless-main.ts` points `require('electron')` at
@@ -30,11 +30,17 @@ Android app (one APK)
   refuse it). Capability gating of desktop-only features on the phone is P4 of the plan.
 - **Phone-only calls** never go over the socket: `invokeAndroidHost` (`desktop/src/renderer/android-local-bridge.ts`)
   ↔ `HostJsBridge.kt`. The two lists are pinned equal by `desktop/tests/android-host-channels.test.ts`.
+- **Share out** (`runtime/ShareOut.kt`, page call `android:share-file`): the phone's own files leave the app only when
+  the person taps Share — an ordinary file in the Projects folder (no hidden or key files), as a one-off copy.
+- **Share → YouCoded** (`ShareActivity.kt`): copies what another app shares into `files/tmp/attachments` (content links
+  only, never YouCoded's own providers; limits in `ShareIntake.kt`), holds it in memory until the page asks
+  (`android:take-shared`), and the page puts it in a message box, never sending it. A page connected to a computer
+  reads the bytes from `/shared/<id>` and uploads them like Attach.
 
 ## Bundled programs (`app/runtime/`)
 
 `build-runtime.sh <applicationId> <out>` (Gradle `buildRuntime<Variant>`) assembles them from the
-Alpine branch and upstream versions in `pins.env`: Alpine Linux **musl** packages (Node, bash, git, ripgrep), musl built from source with
+Alpine branch and upstream versions in `pins.env`: Alpine Linux **musl** packages (Node, bash, git, ripgrep, jq, sqlite, nano), musl built from source with
 Alpine's own patches applied first (vendored in `app/runtime/alpine-musl-patches/` with their sha512s from Alpine's APKBUILD; `alpine-musl-patches.py apply`
 verifies and applies them, `alpine-musl-patches.py refresh` updates the set from aports by git, and the daily security watch says when a refresh is
 due — so the phone's libc carries the same security fixes as Alpine's `musl` package; before 2026-11-10 it silently lacked them) and then
@@ -113,3 +119,33 @@ The runtime build currently requires a **Linux x64 host**: `build-runtime.sh` do
 - The page can be driven from a laptop browser: `adb forward tcp:9951 tcp:9951`, read the token from the
   node process's environment (`run-as … /proc/<pid>/environ`), open `app/src/main/assets/web/index.html?bridgeToken=…&bridgePort=9951`
   from file://.
+
+## Device voice host contract (Read aloud, "This device" tier)
+
+Read aloud has three voices the person picks per device (Settings -> Assistant -> Read-aloud voice): **This device** (the device's own speech engine,
+whatever its quality), **YouCoded basic** (KittenTTS, on a computer only; Kokoro was dropped 2026-12-21) and **Cloud** (paid). The first one is spoken by the *app that hosts the page*, so
+the phone apps answer three host calls. The page side is `desktop/src/renderer/components/read-aloud/device-voice.ts`; the Android side is
+`PhoneVoice.kt` (TextToSpeech). **The iOS app answers the same calls with `AVSpeechSynthesizer`** (`ios/YouCoded/PhoneVoice.swift`; no type string or payload below is Android-specific),
+through the same `window.YouCodedHost.invoke(id, type, payloadJson, token)` / `window.__youcodedHost.reply|event` pair. Where there is no host (the computer,
+a browser, iPhone Safari) the page uses `window.speechSynthesis` itself and these calls are never made.
+
+Host calls (the page's `invokeAndroidHost(type, payload)`; each answers with `reply(id, json)` or `reply(id, null, errorText)`):
+
+| Type | Payload | Answer |
+|---|---|---|
+| `speech:status` | none | `{ available: boolean, reason?: string, voices: [{ id: string, name: string, lang: string }] }`. `available:false` carries a plain sentence in `reason` ("This phone has no text-to-speech engine installed."). `voices` may be empty (engine default only), at most 100; `id` is any string the host will accept back in `speech:speak` (Android: `Voice.name`; iOS: `AVSpeechSynthesisVoice.identifier`); `name` is what the person sees; `lang` a BCP-47 tag. |
+| `speech:speak` | `{ readId: string, sentences: string[], from: number, voice: string \| null, rate: number }` | `{ ok: true }` once queued, or an error text. Speak `sentences[from...]` one utterance per sentence (split an over-long sentence if the engine requires; Android uses `getMaxSpeechInputLength`). A new `speech:speak` REPLACES any reading in progress. `voice` null, or an id the device no longer has, means the engine's default. `rate` is the talking speed, 1.0 = the engine's normal pace, bounded 0.5-3.0 by the page; set it on EVERY reading (the engine keeps the last one given; Android: `setSpeechRate`). A host that predates `rate` simply ignores it. |
+| `speech:stop` | `{ readId: string }` | `{ ok: true }`. Stops speaking at once; sends NO event (the page already knows). A stop for a reading that is not current is harmless. |
+
+Events (the host pushes with `window.__youcodedHost.event("speech:event", jsonString)`; the page ignores any whose `readId` is not the current reading):
+
+| `type` | Fields | When |
+|---|---|---|
+| `device-sentence` | `readId`, `sentence: number` (index into the ORIGINAL `sentences` array) | a sentence STARTS being spoken (once per sentence, not per part) |
+| `device-done` | `readId` | the LAST utterance of the reading finished |
+| `device-error` | `readId`, `message: string` (plain words) | the engine failed; the reading is over |
+
+Rules the shell must keep: report nothing for a reading that was stopped or replaced (late "done" reports from an engine are common: key them by reading and
+generation as `PhoneVoiceIds` does); never auto-resume; Pause in the page is `speech:stop` then a new `speech:speak` from the last reported sentence, so no
+engine-level pause is needed. Contract is pinned on the page side by `desktop/tests/device-voice.test.ts` and on the Android side by `android-host-channels.test.ts`
+(the type list) and `PhoneVoiceTest.kt` (voice list shape, event words).

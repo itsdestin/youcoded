@@ -3,19 +3,10 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative, sep } from 'path';
 
-// Guard: the retired `youcoded-core` plugin name must not creep back into app code.
-//
-// WHY. youcoded-core was archived 2026-09-20 and the app's last live uses were
-// retired in session/retire-youcoded-core. What remains falls in two groups,
-// each pinned below with a hit COUNT per file (so a new use in an allowed file
-// still fails):
-//   - KEEPERS: code that cleans up after the old plugin on users who still have
-//     it (legacy-cleanup, the hook pruner) and history comments that explain it.
-//   - THEME VOCABULARY: `source: 'youcoded-core'` means "built-in theme". The
-//     live theme registries stamp that value and already-installed apps filter
-//     on it, so it can never be renamed from the app side.
-// Raw text is scanned on purpose (comments included): a stale comment naming
-// the plugin is also drift. To add a row you must give a reason.
+// The archived `youcoded-core` plugin name must not creep back into app code. Allowed, with a hit
+// count per file: cleanup of the old plugin on users' machines, and `source: 'youcoded-core'`, which
+// means "built-in theme" in the live registries and installed apps, so it cannot be renamed. Comments
+// are scanned too. A new row needs a reason.
 
 const DESKTOP = join(__dirname, '..');
 const ROOTS = [
@@ -30,15 +21,11 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git']);
 // path (relative to desktop/) -> [expected hit count, reason]
 const ALLOWED: Record<string, [number, string]> = {
   // KEEPERS: cleanup of the old plugin on devices that still have it
-  'src/main/legacy-cleanup.ts': [4, 'deletes the old ~/.claude/plugins/youcoded-core clone at launch'],
-  'src/main/main.ts': [4, 'calls legacy-cleanup and logs its result'],
-  'src/main/launch-settings-chores.ts': [1, 'comment on the cleanup-before-hook-reconcile order'],
+  'src/main/legacy-cleanup.ts': [2, 'deletes the old ~/.claude/plugins/youcoded-core clone at launch'],
+  'src/main/main.ts': [3, 'calls legacy-cleanup and logs its result'],
   'src/main/hook-reconciler.ts': [5, 'ownedLegacyRoots prunes stale hook entries left by the deleted clone'],
-  'scripts/install-hooks.js': [2, 'statusline detect: user settings.json may still point into the old clone'],
+  'scripts/install-hooks.js': [1, 'statusline detect: user settings.json may still point into the old clone'],
   // History comments explaining keeper code
-  'hook-scripts/statusline.sh': [1, 'comment: only the archived plugin wrote the file read here'],
-  'src/main/claude-code-registry.ts': [1, 'comment: the old clone used to live in the scanned directory'],
-  'src/main/skill-provider.ts': [2, 'comments: legacy install path, and the removed output-style helper'],
   'scripts/hygiene-check.mjs': [2, 'workspace sibling-repo names (the repo still exists, archived)'],
   // THEME VOCABULARY: source "youcoded-core" = built-in theme (registry-stamped, never rename)
   'src/shared/theme-marketplace-types.ts': [3, 'theme source vocabulary'],

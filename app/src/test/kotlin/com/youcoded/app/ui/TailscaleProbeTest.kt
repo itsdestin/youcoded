@@ -5,11 +5,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins what counts as "Tailscale is on" for the Connect to Desktop screen (Destin, 2026-11-10). */
+/** What counts as "Tailscale is on". */
 class TailscaleProbeTest {
     @Test fun `a VPN connection with a Tailscale address is on`() {
-        // Destin's Flip with Tailscale on, as the phone reported it.
-        assertTrue(TailscaleProbe.looksOn(listOf(Held("wlan0", "192.168.4.22"), Held("tun0", "100.94.136.23"))))
+        // A real phone with Tailscale on, as it reported.
+        assertTrue(TailscaleProbe.looksOn(listOf(Held("wlan0", "192.168.0.64"), Held("tun0", "100.64.0.72"))))
         assertTrue(TailscaleProbe.looksOn(listOf(Held("tun1", "100.64.0.1"))))
     }
 
@@ -20,11 +20,11 @@ class TailscaleProbeTest {
 
     @Test fun `no VPN is off`() {
         assertFalse(TailscaleProbe.looksOn(emptyList()))
-        assertFalse(TailscaleProbe.looksOn(listOf(Held("wlan0", "192.168.4.22"), Held("lo", "127.0.0.1"), Held("wlan0", "fe80::1%wlan0"))))
+        assertFalse(TailscaleProbe.looksOn(listOf(Held("wlan0", "192.168.0.64"), Held("lo", "127.0.0.1"), Held("wlan0", "fe80::1%wlan0"))))
     }
 
     @Test fun `a mobile carrier using the same range is not mistaken for Tailscale`() {
-        assertFalse(TailscaleProbe.looksOn(listOf(Held("rmnet_data2", "100.72.14.9"))))
+        assertFalse(TailscaleProbe.looksOn(listOf(Held("rmnet_data2", "100.64.0.73"))))
     }
 
     @Test fun `another VPN is not Tailscale`() {

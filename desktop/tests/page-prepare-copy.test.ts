@@ -50,8 +50,9 @@ describe('prepare copy: the allow-list', () => {
     await put('data.json', JSON.stringify({ savedAt: 1, data: { bills: [1, 2, 3], accounts: { a: 1, b: 2 }, note: 'text' } }));
     const r = await prep();
     expect(await listStaging(r.stagingDir)).not.toContain('data.json');
-    expect(r.entries).toEqual([{ key: 'bills', count: 3 }, { key: 'accounts', count: 2 }]);
-    expect(r.changes).toContain('Left out your entries');
+    // Single values travel with the rest when the switch is on, so they are named too.
+    expect(r.entries).toEqual([{ key: 'bills', count: 3 }, { key: 'accounts', count: 2 }, { key: 'note', count: 1, single: true }]);
+    expect(r.changes).toContain('Left out your saved entries');
   });
 
   it('refuses a page file that is a link (it could point at a secret elsewhere)', async () => {

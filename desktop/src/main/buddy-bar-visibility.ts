@@ -1,20 +1,6 @@
 /**
- * Decides whether the buddy action bar should be visible: it is shown IFF the
- * chat is open.
- *
- * The bar used to also reveal on hover, but its four actions are
- * only useful alongside an open chat, so a hover-reveal fired constantly for
- * nothing — the cursor merely passing over the buddy summoned it. Clicking the
- * mascot toggles the chat and the bar now rides along with it (Destin
- * 2026-07-16), which also makes the reveal a deliberate moment worth animating
- * (styles/buddy.css → buddy-btn-pop).
- *
- * That leaves this class trivial, and deliberately so: it exists to hold the
- * only-fire-on-change rule, which the callers would otherwise each reinvent.
- * It once tracked hover too, to suppress the docked→peek idle timer; both the
- * timer and the hover plumbing are gone (see buddy-dock.ts).
- *
- * Pure logic — unit-tested without Electron.
+ * The buddy action bar is visible IFF the chat is open: its actions are useless without
+ * one, so hover does not reveal it. Holds the fire-only-on-change rule.
  */
 export class BarVisibilityTracker {
   private chatOpen = false;

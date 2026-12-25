@@ -1,5 +1,4 @@
-// Card #134 round 4: an uninstall only FAILS when a delete was attempted and the folder is still there afterwards.
-// A refused id, or a folder that is already gone, clears the entry as before (no false "could not be removed").
+// An uninstall only FAILS when a delete was attempted and the folder is still there.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -12,12 +11,15 @@ vi.mock('../src/main/claude-code-registry', async (orig) => {
   reg.root = root;
   return {
     ...real,
-    YOUCODED_PLUGINS_DIR: (await import('path')).join(root, 'plugins'),
     pluginInstallDir: (id: string) => (reg.root ? (require('path') as typeof path).join(reg.root, 'plugins', id) : id),
     unregisterPluginInstall: reg.unregister,
   };
 });
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
+vi.mock('../src/main/plugin-home', async (orig) => ({
+  ...(await orig<typeof import('../src/main/plugin-home')>()),
+  pluginsRoot: () => (require('path') as typeof path).join(reg.root, 'plugins'),
+}));
 
 import { uninstallPlugin } from '../src/main/plugin-installer';
 

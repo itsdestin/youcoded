@@ -1,27 +1,13 @@
 // @vitest-environment jsdom
-// Voice prompting — the small card above the mic (T9).
-//
-// Nothing rendered this component before this file, and the card is where every
-// word the user reads about voice lives. What these pin, in plain terms:
-//
-//  - The first-tap card says what it was signed off saying: what dictation
-//    does, that the voice never leaves this computer, WHICH LANGUAGES it
-//    understands, and that the download is "about 500 MB" — the sentence, not a
-//    number computed from the archive, which drifts every time the engine pin
-//    moves.
-//  - While the download is being expanded the card keeps talking ("Almost
-//    ready…") with a bar that moves without claiming to measure anything. Before
-//    this branch existed the card vanished for that whole minute and the app
-//    looked either finished or stuck.
-//  - A failed download keeps the offer card, shows the computer's own reason,
-//    and offers Retry — not the "Voice stopped" card, which is about a
-//    microphone that was working and died.
-//  - No microphone, and a refused microphone, each say exactly what happened and
-//    give one Check again.
+// Voice prompting: the card above the mic. These pin:
+//  - The first-tap card's wording: the voice never leaves this computer, the languages, and "about 500 MB"
+//    (a fixed sentence; a number computed from the archive drifts when the engine pin moves).
+//  - While the download unpacks, the card stays ("Almost ready…") with a bar that claims no measure.
+//  - A failed download keeps the offer card with the computer's reason and Retry, not "Voice stopped".
+//  - No microphone and refused microphone each say what happened and offer Check again.
 import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { VoiceButton } from './VoiceButton';
@@ -41,6 +27,7 @@ function renderCard(opts: {
     onStart: vi.fn(),
     onStop: vi.fn(),
     onDownload: vi.fn(),
+    onCancelDownload: vi.fn(),
     onRecheck: vi.fn(),
     onClearError: vi.fn(),
   };
@@ -112,6 +99,15 @@ describe('VoiceButton card — first run (R8, R22)', () => {
   });
 });
 
+describe('VoiceButton card — downloading', () => {
+  it('can be cancelled', () => {
+    const h = renderCard({ readiness: { state: 'downloading', engine: 'Parakeet', sizeMb: 639, percent: 3 } });
+    tapMic();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(h.onCancelDownload).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('VoiceButton card — unpacking (R23)', () => {
   it('reads "Almost ready…" with a bar that measures nothing', () => {
     renderCard({ readiness: { state: 'unpacking', engine: 'Parakeet' } });
@@ -146,10 +142,8 @@ describe('VoiceButton card — the microphone will not open (R11, R12, R20, R21)
     expect(h.onRecheck).toHaveBeenCalledTimes(1);
   });
 
-  // WHY: the error card's only button is Dismiss. When the microphone is unavailable AND
-  // something also errored, showing that card took away the Check again — the one
-  // affordance that lets the user come back after plugging a microphone in. The more
-  // useful of the two truths wins. Found reviewing T9, 2026-09-05.
+  // The error card only offers Dismiss: an unavailable microphone must win over it, or the way back after
+  // plugging one in is lost.
   it('an unavailable microphone keeps its Try again even when an error is also set', () => {
     const h = renderCard({
       readiness: { state: 'unavailable', reason: NO_DEVICE },
@@ -194,6 +188,14 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
+  it('says a full disk in the card itself, not only under Details', () => {
+    const full = 'There is not enough free space on this computer for the voice. About 1.2 GB is needed.';
+    renderCard({ readiness: NEEDS, error: full });
+    expect(screen.getByText(full)).toBeInTheDocument();
+    expect(screen.queryByText("The voice download didn't finish.")).toBeNull();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
   it('is NOT the "Voice stopped" card — that one is for a mic that was open and died', () => {
     renderCard({ readiness: NEEDS, error: REASON });
     expect(screen.queryByText('Voice stopped')).not.toBeInTheDocument();
@@ -220,11 +222,41 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
   });
 });
 
+describe('a dictation that failed', () => {
+  const READY: VoiceReadiness = { state: 'ready', engine: 'Parakeet' };
+  const BUSY = 'Voice typing is already listening in another YouCoded window. Stop it there first.';
+
+  it('says the app\u2019s own reason, not the general sentence', () => {
+    renderCard({ readiness: READY, error: BUSY });
+    expect(screen.getByText(BUSY)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
+  it('keeps a phone\u2019s bracketed error name under Details', () => {
+    const raw = "Your phone's speech recognition could not reach the network. (ERROR_NETWORK)";
+    renderCard({ readiness: READY, error: raw });
+    expect(screen.getByText("Your phone's speech recognition could not reach the network.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.getByText(raw)).toBeInTheDocument();
+  });
+
+  it('offers Try again on the card', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(h.onClearError).toHaveBeenCalled();
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('the mic itself tries again', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Voice stopped — tap to try again' }));
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the ring size the deck approved (R14)', () => {
-  // Guard for whole-branch review F11. "Ring 2 to 9 px" is a number Destin chose
-  // on a review deck — round 2 showed 2 to 12 and he asked for the biggest a tad
-  // smaller — and nothing checked it. A source pin, because the ring is an inline
-  // style computed per level event and jsdom paints nothing.
+  // The ring size (2 to 9 px) is a chosen number. A source pin, because it is an inline style computed per
+  // level event and jsdom paints nothing.
   const source = readFileSync(
     join(__dirname, 'VoiceButton.tsx'), 'utf8',
   );

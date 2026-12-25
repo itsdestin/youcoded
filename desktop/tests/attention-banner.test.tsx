@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
-// attention-banner.test.tsx
-// Covers the provider-config "Open settings" affordance: the error bubble shows
-// a jump-to-Model-Providers button ONLY when the provider error is a
-// configuration problem (message contains "Settings → Providers", the phrase
-// emitted by main/providers/provider-registry.ts) AND a handler is wired.
+// "Open settings" shows only for a provider configuration error (message contains "Settings → Providers",
+// from provider-registry.ts) with a handler wired.
 
-import React from 'react';
+import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
+import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
 import { beforeEach, describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, fireEvent } from '@testing-library/react';
+import { render, cleanup, fireEvent, act } from '@testing-library/react';
 
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { CHATGPT_APP_LIMIT_MESSAGE } from '../src/shared/chatgpt-types';
@@ -36,6 +34,37 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['Test Cloud is disabled in Assistant settings → Local models.', 'local'],
+    ['Test Cloud is disabled in Assistant settings → Cloud providers.', undefined],
+  ])('opens the settings tab the card names (%s)', (message, page) => {
+    const onOpenProviderSettings = vi.fn();
+    const { container } = render(
+      <AttentionBanner state="error" errorMessage={message} errorCode="not-set-up" errorKind="account" providerType="openai-compatible" onOpenProviderSettings={onOpenProviderSettings} />
+    );
+    fireEvent.click(openSettingsButton(container)!);
+    expect(onOpenProviderSettings.mock.calls[0]?.[0]).toBe(page);
+  });
+
+  // A phone has no Local models page, so the card names the computer and offers no button to it.
+  it.each([
+    ['not-set-up', 'account', 'Test is disabled in Assistant settings → Local models.', 'Test is disabled in Local models on your computer.'],
+    ['engine-outdated', 'model-load', 'x', 'The local engine is out of date. Update it in Local models on your computer.'],
+    ['out-of-memory', 'model-load', 'x', "There isn't enough memory to load this model. A shorter context length in its settings (Local models on your computer) often helps."],
+  ])('on a phone, sends %s to the computer', (errorCode, errorKind, message, line) => {
+    (window as any).__PLATFORM__ = 'android';
+    try {
+      const { container } = render(
+        <AttentionBanner state="error" errorMessage={message} errorCode={errorCode} errorKind={errorKind} onOpenProviderSettings={vi.fn()} />
+      );
+      expect(container.textContent).toContain(line);
+      expect(container.textContent).not.toContain('Assistant settings');
+      expect(openSettingsButton(container)).toBeNull();
+    } finally {
+      delete (window as any).__PLATFORM__;
+    }
+  });
+
   it('does NOT show the button for a generic runtime error', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onOpenProviderSettings={vi.fn()} />
@@ -43,7 +72,7 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(openSettingsButton(container)).toBeNull();
   });
 
-  it('does NOT show the button when no handler is wired (e.g. remote client)', () => {
+  it('does NOT show the button when account links are off (the buddy)', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={CONFIG_ERROR} />
     );
@@ -55,7 +84,9 @@ describe('AttentionBanner — the plan-limit card', () => {
   // The exact sentence chatGptLimitMessage() emits (shared/chatgpt-types.ts);
   // the card keys on it via isChatGptLimitMessage().
   const LIMIT_MSG = "You have reached ChatGPT's 5-hour session limit (Resets @ 6:43pm).";
-  afterEach(() => cleanup());
+  const openExternal = vi.fn();
+  beforeEach(() => { openExternal.mockClear(); (window as any).claude = { shell: { openExternal } }; });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
 
   function planButtons(container: HTMLElement): { switchBtn: HTMLButtonElement | null; upgradeBtn: HTMLButtonElement | null } {
     return {
@@ -64,21 +95,19 @@ describe('AttentionBanner — the plan-limit card', () => {
     };
   }
 
-  it('shows Upgrade plan only for a plan-limit error when a handler is wired', () => {
-    const onUpgrade = vi.fn();
-    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} onUpgradePlan={onUpgrade} />);
+  it('shows Upgrade plan only for a plan-limit error where account links are on', () => {
+    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} accountLinks />);
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(upgradeBtn).not.toBeNull();
     expect(switchBtn).toBeNull(); // no onSwitchProviders wired
     fireEvent.click(upgradeBtn!);
-    expect(onUpgrade).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_UPGRADE_URL);
   });
 
   it('offers BOTH Switch providers and Upgrade plan side by side', () => {
     const onSwitch = vi.fn();
-    const onUpgrade = vi.fn();
     const { container } = render(
-      <AttentionBanner state="error" errorMessage={LIMIT_MSG} onSwitchProviders={onSwitch} onUpgradePlan={onUpgrade} />
+      <AttentionBanner state="error" errorMessage={LIMIT_MSG} onSwitchProviders={onSwitch} accountLinks />
     );
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(switchBtn).not.toBeNull();
@@ -86,37 +115,36 @@ describe('AttentionBanner — the plan-limit card', () => {
     fireEvent.click(switchBtn!);
     fireEvent.click(upgradeBtn!);
     expect(onSwitch).toHaveBeenCalledTimes(1);
-    expect(onUpgrade).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_UPGRADE_URL);
   });
 
   it('does NOT show Upgrade plan for a generic runtime error', () => {
     const { container } = render(
-      <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onUpgradePlan={vi.fn()} />
+      <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} accountLinks />
     );
     expect(planButtons(container).upgradeBtn).toBeNull();
   });
 
-  it('does NOT show Upgrade plan when no handler is wired (e.g. remote client)', () => {
+  it('does NOT show Upgrade plan when account links are off (the buddy)', () => {
     const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} />);
     expect(planButtons(container).upgradeBtn).toBeNull();
   });
 
   it('the official route\'s limit offers Manage usage and Switch Providers — no Upgrade plan, no Try again', () => {
-    const onManage = vi.fn();
     const { container } = render(
       <AttentionBanner state="error" errorMessage={CHATGPT_APP_LIMIT_MESSAGE} onRetry={vi.fn()}
-        onSwitchProviders={vi.fn()} onUpgradePlan={vi.fn()} onManageUsage={onManage} />
+        onSwitchProviders={vi.fn()} accountLinks />
     );
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(switchBtn).not.toBeNull();
     expect(upgradeBtn).toBeNull();
     expect(buttonByText(container, 'Try again')).toBeNull();
     fireEvent.click(buttonByText(container, 'Manage usage')!);
-    expect(onManage).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_MANAGE_USAGE_LINK);
   });
 
   it('the Codex route\'s limit never offers Manage usage', () => {
-    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} onManageUsage={vi.fn()} />);
+    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} accountLinks />);
     expect(buttonByText(container, 'Manage usage')).toBeNull();
   });
 });
@@ -148,9 +176,7 @@ describe('AttentionBanner — the stuck line', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  // The component tests above prove nothing if ChatView never hands the
-  // session's provider to the banner. Moved to ast-grep (Plan B, 2026-09-16):
-  // rule chatview-passes-provider-to-attentionbanner.
+  // ChatView passing the provider to the banner is pinned by ast-grep chatview-passes-provider-to-attentionbanner.
 });
 
 describe('AttentionBanner — the stalled card', () => {
@@ -158,7 +184,7 @@ describe('AttentionBanner — the stalled card', () => {
 
   it('says the provider MAY have stalled and never names a cause', () => {
     const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
-    expect(container.textContent).toMatch(/may have stalled/i);
+    expect(container.textContent).toMatch(/may have stopped responding/i);
     expect(container.textContent).not.toMatch(/openrouter/i);
     expect(container.textContent).not.toMatch(/network|internet|connection/i);
   });
@@ -190,16 +216,14 @@ describe('AttentionBanner — the stalled card', () => {
   });
 });
 
-// Connection trust (2026-09-18): a session-error can carry an errorCode, and
-// the code — not the sentence — picks the card's button.
+// A session-error's errorCode, not its sentence, picks the card's button.
 describe('AttentionBanner — errorCode picks the action', () => {
   afterEach(() => cleanup());
   const button = (c: HTMLElement, label: string) =>
     Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.trim() === label) ?? null;
 
-  // Card #236 (round 2 Q-chat-button "match Claude"): the fix itself is on the card now,
-  // where "Open settings" used to send people to find it.
-  // A computer (it can open the browser); a phone visiting it is asked to sign in there instead.
+  // The sign-in fix is on the card itself. A computer can open the browser; a phone visiting is told to sign
+  // in there.
   beforeEach(() => { (window as any).claude = { ...(window as any).claude, capabilities: { openExternal: true } }; });
   afterEach(() => { if ((window as any).claude) delete (window as any).claude.capabilities; });
   it.each(['chatgpt-signin-expired', 'chatgpt-signin-required'])(
@@ -240,20 +264,22 @@ describe('AttentionBanner — errorCode picks the action', () => {
     });
 
   it('not enough credit offers Add credit, and not Settings', () => {
-    const onAddCredit = vi.fn();
+    const openExternal = vi.fn();
+    (window as any).claude = { shell: { openExternal } };
     const { container } = render(
       <AttentionBanner state="error" errorMessage="x" errorCode="openrouter-credit-short"
-        onOpenProviderSettings={vi.fn()} onAddCredit={onAddCredit} />,
+        onOpenProviderSettings={vi.fn()} accountLinks />,
     );
     expect(openSettingsButton(container)).toBeNull();
     fireEvent.click(button(container, 'Add credit')!);
-    expect(onAddCredit).toHaveBeenCalledOnce();
+    expect(openExternal).toHaveBeenCalledWith(OPENROUTER_CREDITS_URL);
+    delete (window as any).claude;
   });
 
   it('a refused request never offers Settings, even if its text names the screen', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage="flagged — see Assistant settings → Cloud providers"
-        errorCode="openrouter-request-refused" onOpenProviderSettings={vi.fn()} onAddCredit={vi.fn()} />,
+        errorCode="openrouter-request-refused" onOpenProviderSettings={vi.fn()} accountLinks />,
     );
     expect(openSettingsButton(container)).toBeNull();
     expect(button(container, 'Add credit')).toBeNull();
@@ -283,6 +309,29 @@ describe('AttentionBanner — the sorted error card (error-card.questions)', () 
     expect(buttons(container)).toEqual(expect.arrayContaining(['Details', 'Switch model', 'Try again']));
     fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Try again')!);
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  // While a summary runs the computer refuses these, and Try again is fire-and-forget: it looked broken.
+  // The engine takes up to half a minute to boot, and presses meanwhile are ignored: the card has to show it.
+  it('"Restart engine" says it is restarting, and is held until it is done', async () => {
+    let ready!: () => void;
+    const onRestartEngine = vi.fn(() => new Promise<void>((res) => { ready = res; }));
+    const { getByRole } = render(
+      <AttentionBanner state="error" errorCode="engine-stopped" errorKind="unknown" errorMessage="it stopped" onRestartEngine={onRestartEngine} />);
+    fireEvent.click(getByRole('button', { name: 'Restart engine' }));
+    expect((getByRole('button', { name: 'Restarting…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { ready(); });
+    expect((getByRole('button', { name: 'Restart engine' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('while a summary runs, the card drops the buttons that would do nothing', () => {
+    const all = { onRetry: vi.fn(), onSummarise: vi.fn(), onRestartEngine: vi.fn(), onSwitchProviders: vi.fn() };
+    const { container } = render(<AttentionBanner state="error" errorKind="temporary" errorCode="overloaded" errorMessage="x" {...all} summarising />);
+    expect(buttons(container)).toContain('Switch model');
+    expect(buttons(container)).not.toContain('Try again');
+    cleanup();
+    const tooLong = render(<AttentionBanner state="error" errorKind="too-long" errorCode="context-too-long" errorMessage="x" {...all} summarising />);
+    expect(buttons(tooLong.container)).not.toContain('Summarise and continue');
   });
 
   it('an account failure offers no Try again', () => {

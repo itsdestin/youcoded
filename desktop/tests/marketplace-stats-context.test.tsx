@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// marketplace-stats-context.test.tsx
-// Tests for MarketplaceStatsProvider — live /stats fetcher that replaces static stats.json.
-// Uses vi.fn() to mock globalThis.fetch directly (no window.claude involvement — the api
-// client calls fetch directly from the renderer, same as a browser would).
+// MarketplaceStatsProvider's live /stats fetch; globalThis.fetch is mocked, as the api client calls it directly.
 
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -167,5 +164,19 @@ describe("MarketplaceStatsProvider", () => {
 
     // Should have logged a warning, not thrown
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("ignores a 200 reply with an unparseable body: no crash, not cached", async () => {
+    // WHY: captive portal HTML makes the client return {}; plugins/themes must stay objects.
+    __resetStatsCacheForTests();
+    (globalThis as any).fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: vi.fn().mockRejectedValue(new SyntaxError("bad json")),
+    });
+    const { getByTestId } = render(<MarketplaceStatsProvider><Probe /></MarketplaceStatsProvider>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(getByTestId("pluginCount").textContent).toBe("0");
+    expect(getByTestId("themeCount").textContent).toBe("0");
   });
 });

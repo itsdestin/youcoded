@@ -1,19 +1,9 @@
 // menu-answer-lock.ts — one device at a time may answer a session's Claude Code
 // menu by verified navigation (state/ink-menu-driver.ts).
 //
-// WHY on the HOST (review F4, 2026-09-24): an unnumbered startup dialog is
-// answered with several separate keystrokes (arrows, then Enter). If the
-// desktop window and a phone both clicked within ~100 ms, the desktop's arrows
-// and the phone's Enter could combine into an answer neither person chose —
-// e.g. trusting a folder. A per-device "sending" flag cannot see the other
-// device; this lock lives in the main process, which every device's keystrokes
-// pass through (desktop IPC and the remote WebSocket host share this one
-// instance). The second device is refused and its card says "Another device
-// is answering this".
-//
-// A lease, not a plain flag: a device that dies mid-answer must not lock the
-// session forever. The driver's own worst case (every arrow waiting its full
-// react time, then the leave wait) stays well under LEASE_MS.
+// On the HOST because an answer is several keystrokes (arrows, then Enter): two devices
+// could combine into an answer neither chose. A lease, so a device dying mid-answer cannot
+// lock the session; the driver's worst case stays well under it.
 
 export const MENU_ANSWER_LEASE_MS = 20_000;
 

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// What a phone's browser shows before the app: the password screen only when a password is
-// actually needed (Destin, 2026-09-11: "password screen occasionally flickering before
-// loading back into the thing without actually needing a password").
-import React from 'react';
+// What a phone's browser shows before the app: the password screen only when a password is needed, with
+// no flicker.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteGate, type RemoteGateShim } from '../src/renderer/remote-gate';
@@ -42,6 +40,16 @@ async function mount(f: ReturnType<typeof fakeShim>) {
 const passwordBox = () => screen.queryByLabelText('Password');
 
 describe('RemoteGate', () => {
+  it('a page that fails to start says so, with Try again, instead of "Loading YouCoded" forever', async () => {
+    (globalThis as any).fetch = vi.fn(async () => { throw new Error('no endpoint'); });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<RemoteGate isAndroid={false} loadShim={async () => { throw new Error('chunk failed'); }} renderApp={() => <div>THE APP</div>} />);
+    await act(async () => {});
+    expect(screen.getByText('YouCoded didn’t finish loading')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    err.mockRestore();
+  });
+
   beforeEach(() => {
     // LoginScreen asks /remote-state first; an older host has none.
     (globalThis as any).fetch = vi.fn(async () => { throw new Error('no endpoint'); });
@@ -52,8 +60,7 @@ describe('RemoteGate', () => {
     try {
       const f = fakeShim({ savedKey: true });
       await mount(f);
-      // Destin, 2026-09-11: "still flashes the password screen at me on refresh". The first moments
-      // look exactly like the page's own boot spinner: no title, no words, no box.
+      // The first moments look exactly like the page's own boot spinner: no title, words or box.
       expect(screen.getByRole('status', { name: 'Connecting to your computer' })).toBeTruthy();
       expect(screen.queryByText('YouCoded Remote')).toBeNull();
       expect(passwordBox()).toBeNull();
@@ -73,8 +80,7 @@ describe('RemoteGate', () => {
     // settle (negative assertion): past the grace timer the password box must still not appear.
     await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
     expect(passwordBox()).toBeNull();
-    // WHY waited for (final review F55): the "Connecting…" line comes from a 1.5 s timer, so
-    // seeing it after a 1.6 s sleep was a guess a busy machine could outrun.
+    // The "Connecting…" line comes from a timer, so wait for it rather than sleep.
     await waitFor(() => expect(screen.getByText('Connecting to your computer…')).toBeTruthy());
     f.setState('connecting');
     f.setState('authenticating');
@@ -115,7 +121,7 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'hunter2' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.queryByText('Invalid password')).toBeNull();
+    expect(screen.queryByText('Wrong password.')).toBeNull();
     expect(screen.getByText("Can't reach your computer.")).toBeTruthy();
   });
 
@@ -125,7 +131,7 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'nope' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.getByText('Invalid password')).toBeTruthy();
+    expect(screen.getByText('Wrong password.')).toBeTruthy();
   });
 
   it('a computer that stops accepting this device after it connected: back to the password box, saying why', async () => {
@@ -148,7 +154,7 @@ describe('RemoteGate', () => {
     try {
       f.refuseCredential('unsupported-version');
       expect(screen.getByText('This page needs a refresh')).toBeTruthy();
-      // No password box: a password cannot fix an old page (review P-5).
+      // No password box: a password cannot fix an old page.
       expect(passwordBox()).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Reload this tab' }));
       expect(reload).toHaveBeenCalledTimes(1);
@@ -181,7 +187,7 @@ describe('RemoteGate', () => {
     expect(screen.getByText('Your computer refused this sign-in.')).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
     expect(screen.getByText("Couldn't sign in.")).toBeTruthy();
-    expect(screen.queryByText('Invalid password')).toBeNull();
+    expect(screen.queryByText('Wrong password.')).toBeNull();
   });
 
   describe('the Android app going back to the computer it was last using', () => {
@@ -211,6 +217,20 @@ describe('RemoteGate', () => {
       expect(f.shim.connectToHost).toHaveBeenCalledWith('100.64.1.2', 9900, 'pw');
       await act(async () => { finish(); });
       expect(screen.getByText('THE APP')).toBeTruthy();
+    });
+
+    // The computer pauses password checks after wrong tries or when busy: that passes, so the phone keeps trying.
+    it('a computer pausing sign-ins: keeps trying instead of giving up on it', async () => {
+      const { rememberLastComputer } = await import('../src/renderer/last-computer');
+      rememberLastComputer('100.64.1.2', 9900);
+      const f = fakeShim({ savedKey: false });
+      (f.shim.connectToHost as any).mockRejectedValue(Object.assign(new Error('too-many-attempts'), { signInFailure: { kind: 'refused', reason: 'too-many-attempts' } }));
+      await mountAndroid(f);
+      await waitFor(() => expect(screen.getByText('Home PC isn’t taking sign-ins right now')).toBeTruthy());
+      expect(screen.queryByText('THE APP')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Use this phone only' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(f.shim.connectToHost).toHaveBeenCalledTimes(2);
     });
 
     it('an asleep computer: says so, keeps trying, and the phone alone is one tap away', async () => {
@@ -246,9 +266,10 @@ describe('RemoteGate', () => {
 
 describe('the notice when a saved computer refuses the Android app', () => {
   it('blames the password only when the computer refused the password', async () => {
-    const { savedPasswordRefusedNotice } = await import('../src/renderer/remote-gate');
+    const { savedPasswordRefusedNotice } = await import('../src/renderer/saved-computer-notices');
     expect(savedPasswordRefusedNotice('Home PC', 'invalid-credentials')).toMatch(/didn't accept the saved password/);
     expect(savedPasswordRefusedNotice('Home PC', 'no-password-configured')).toBe('Home PC has no remote access password set yet. Set one on that computer, in Settings → Remote access.');
     expect(savedPasswordRefusedNotice('Home PC', 'rate-limited')).toBe('Home PC refused this sign-in.');
+    expect(savedPasswordRefusedNotice('Home PC', 'revoked')).toMatch(/removed or signed out this phone/);
   });
 });

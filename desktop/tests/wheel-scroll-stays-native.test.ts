@@ -4,40 +4,24 @@ import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
 
 /**
- * Wheel and trackpad scrolling belong to the browser engine, everywhere.
- *
- * The chat once carried a homemade scroll engine: a wheel listener that could
- * cancel the browser's own scroll (`passive: false` + preventDefault), then
- * re-applied each delta times a "burst" multiplier and ran its own friction
- * glide. On the engine YouCoded ships (measured 2026-09-29, Electron 41 on a
- * Wayland trackpad) that fought the engine's built-in behaviour, which already
- * coasts after a flick, stops when fingers rest on the pad, and boosts repeated
- * flicks. The result was scrolling that ran up to 4× ahead of the fingers,
- * kept going after the user stopped, and stuttered while a reply streamed.
- *
- * So: a wheel listener in the renderer must be passive (read-only), except the
- * ones listed here, each with its reason. A new entry needs the same kind of
- * reason — and must leave plain (non-Ctrl) wheel scrolling to the browser.
- *
- * Fix 3 (2026-10-04) widened this from "cannot cancel the scroll" to "cannot make the scroll wait": a
- * NON-passive wheel/touch listener makes the browser ask the page's main thread before it scrolls, so with the
- * page busy (a reply streaming, a terminal flood) every scroll sat ~400 ms behind a 400 ms block — measured with
- * scripts/perf-lab/scroll-deferral.mjs. So touchstart / touchmove / mousewheel are covered too, and a
- * registration must say `passive: true` in the call itself. The only call that may omit it is one on
- * `window` or `document` itself, where Chromium already forces wheel/touchstart/touchmove passive.
+ * Wheel and trackpad scrolling belong to the browser: a homemade scroll engine fought its
+ * coasting and boosting. A wheel/touch listener must say `passive: true` in the call (a
+ * non-passive one makes every scroll wait for a busy main thread), unless listed here with a
+ * reason, and a listed one leaves plain (non-Ctrl) wheel scrolling alone. Calls on `window`
+ * or `document` may omit it: Chromium forces them passive.
  */
 /** A site that may stay blocking: the file, a snippet that must appear in the offending call, and why. */
 const MAY_CANCEL: Array<{ file: string; site: string; why: string }> = [
-  // Ctrl+wheel / trackpad pinch → app zoom. Passive on the desktop app (the browser has nothing to cancel there:
-  // its pinch zoom is switched off in main.ts), cancelable only on remote browsers / Android WebView, where the
-  // browser's own page zoom must be stopped. Bails out before preventDefault unless ctrlKey is set, so plain
-  // scrolling is never touched on either.
+  // Ctrl+wheel / pinch → app zoom. Cancelable only on remote browsers / Android WebView; bails
+  // before preventDefault unless ctrlKey is set.
   { file: 'src/renderer/hooks/useZoomControls.ts', site: 'SCROLL_NEVER_WAITS', why: 'pinch-to-zoom the app (passive on desktop; cancelable off-desktop only)' },
   // Finger-drag scrolling of the xterm terminal on a touch device: preventDefault stops xterm's own text
   // selection. Registered on the terminal's own container, and only when the device has touch.
   { file: 'src/renderer/components/TerminalView.tsx', site: 'onTouchMove', why: 'touch-drag scrolling of the terminal (touch devices only)' },
   // A fixed list of mouse/pointer hover events for the hint tooltip; the name is a variable the scan cannot resolve.
   { file: 'src/renderer/components/TimelineEntryHint.tsx', site: 'el.addEventListener(type, fn)', why: 'EVENTS holds hover events, none of them wheel/touch' },
+  // The sound box's audio element: a fixed list of media events (timeupdate, play, pause, ended, loadedmetadata, error); the name is a loop variable the scan cannot resolve.
+  { file: 'src/renderer/components/media/MediaSound.tsx', site: 'a.addEventListener(t, f)', why: 'a fixed list of audio-element events, none of them wheel/touch' },
 ];
 
 const ROOT = join(__dirname, '..');
@@ -65,10 +49,8 @@ export function stringConstants(text: string): Map<string, string> {
 }
 
 /**
- * The value of the string constant `name` as seen in `file`: its own `const NAME = '...'`, or one it imports by
- * name from a relative module (followed through that module's own imports). Per file — a constant in one file
- * never stands for a same-named one in another. WHY one name at a time: resolving every imported constant of a
- * file walked its imports and theirs, ~470 files for one scan, which pushed the scan past its timeout under load.
+ * The string constant `name` as seen in `file` (own or relatively imported). One name at a
+ * time: resolving every import of every file timed the scan out.
  */
 type FileFacts = { consts: Map<string, string>; imports: Array<{ local: string; imported: string; target: string }> };
 export function lookupConstant(file: string, name: string, facts = new Map<string, FileFacts>(), seen = new Set<string>()): string | undefined {
@@ -104,18 +86,10 @@ const WATCHED = new Set(['wheel', 'mousewheel', 'touchstart', 'touchmove']);
 const HANDLER_PROPS = new Set(['onwheel', 'onmousewheel', 'ontouchstart', 'ontouchmove']);
 
 /**
- * Every wheel/touch registration in `text` that could make a scroll wait for the page, found with the TypeScript
- * parser. WHY not a regex: the first version stopped at the first `;`, missed `el?.addEventListener` and a bare
- * `addEventListener(...)`, ignored event names held in a variable, and read `passive: true && x` as passive.
- * Rules, per call to anything named addEventListener (also `x['addEventListener'](…)` and `….call/apply(target, …)`):
- *  - the event name is a literal (or a string constant resolved from the file's own or imported constants) in the
- *    watched set, OR is not resolvable at all (a variable / loop / template — it could be a wheel event);
- *  - it is fine only if the options argument is an object literal whose `passive` is exactly the literal `true`;
- *  - the one exception: an options-free (or passive-free) call on `window` / `document` with a literal watched
- *    name, where Chromium already forces wheel/touchstart/touchmove passive.
- * Also flagged: assigning `el.onwheel = …` / `onmousewheel` / `ontouchstart` / `ontouchmove` (a handler property
- * cannot be passive), and any OTHER call that is handed a watched event name as a string argument (a wrapper such
- * as `on(window, 'wheel', …)` that registers for you) unless it is a remove/query call.
+ * Every wheel/touch registration in `text` that could make a scroll wait, found with the
+ * TypeScript parser (a regex missed too many forms). Flags addEventListener with a watched or
+ * unresolvable event name unless options is a literal `passive: true` (options-free calls on
+ * window/document excepted), handler-property assignments, and wrappers passed a watched name.
  */
 export function blockingRegistrations(text: string, consts: ReadonlyMap<string, string> = new Map()): string[] {
   const sf = parse(text);
@@ -177,13 +151,8 @@ export function blockingRegistrations(text: string, consts: ReadonlyMap<string, 
 describe('wheel scrolling stays native', () => {
   const files = walk(join(ROOT, 'src/renderer'));
   const facts = new Map<string, FileFacts>();
-  // WHY cheap first (it timed out at 120 s in a loaded full-suite run): the scan used to parse all ~750 renderer
-  // files with the TypeScript compiler AND resolve every file's imported constants (re-parsing its imports, and
-  // theirs) before asking a single question. Both shortcuts below are exact, not heuristics:
-  //  - a file can only be flagged through a call named addEventListener, a handler property containing
-  //    wheel/touch, or a watched string literal — none possible without one of these words in its text;
-  //  - resolving constants only ever CLEARS a flag (an unknown event name is already flagged), so constants
-  //    are looked up only for a file that is flagged without them, and only for a name the scan meets.
+  // Cheap text filter first (parsing everything timed out). Both shortcuts are exact: no flag
+  // is possible without one of these words, and resolving constants only ever CLEARS a flag.
   const MAY_REGISTER = /addEventListener|wheel|touchstart|touchmove/i;
   const sitesIn = (file: string) => {
     const text = readFileSync(file, 'utf8');

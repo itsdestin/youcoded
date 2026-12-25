@@ -1,17 +1,7 @@
 // desktop/src/main/sync-spaces/repo-trust.ts
-// Decide whether an EXISTING <root>/.youcoded/sync.git is one this app made.
-//
-// WHY (security hardening, 2026-10-30): the hidden sync repo lives INSIDE the
-// project folder. A project someone else made (downloaded, cloned, imported)
-// can ship its own .youcoded/sync.git, and git runs hooks, "fsmonitor" and
-// other helper programs named in that repo's config as the user — and would
-// send the GitHub token wherever its remote points. The old init() trusted any
-// folder that merely had a HEAD file.
-//
-// We cannot prove who created a folder, but we CAN check what is in it: a repo
-// this app created only ever holds a handful of plain settings. Anything else
-// (a helper command, a rewritten address, an include, an alternate object
-// store) means "not ours" and sync refuses to touch it.
+// Is an EXISTING <root>/.youcoded/sync.git one this app made? It lives INSIDE the project
+// folder, so a downloaded project can ship its own, with config that makes git run programs
+// or send the token elsewhere. Anything beyond the few settings this app writes means refuse.
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
@@ -21,13 +11,11 @@ const execFileAsync = promisify(execFile);
 
 const SYNC_REPO_UNTRUSTED_ERROR_CODE = 'sync-repo-untrusted';
 
-/** Every config key a repo made by this app (or by `git init` for it) can hold.
- *  Keys are compared lower-cased; the subsection of remote/branch keys is
- *  matched exactly (origin / main) because that is all the app ever creates. */
+/** Every config key a repo made by this app can hold. Lower-cased; remote/branch
+ *  subsections match exactly (origin / main). */
 const ALLOWED_KEYS = new Set([
   'core.repositoryformatversion', 'core.filemode', 'core.bare', 'core.logallrefupdates',
-  // core.worktree: `git init` writes it because we run with GIT_WORK_TREE. Harmless to accept
-  // (any value, even stale after a folder move): the GIT_WORK_TREE env var always overrides it.
+  // `git init` writes core.worktree under GIT_WORK_TREE; the env var always overrides it.
   'core.worktree',
   'core.symlinks', 'core.ignorecase', 'core.precomposeunicode', 'core.autocrlf', 'core.longpaths',
   'user.name', 'user.email',
@@ -38,10 +26,8 @@ const ALLOWED_KEYS = new Set([
 /** Files that redirect git to somewhere else or add object sources. */
 const FORBIDDEN_FILES = ['commondir', 'gitdir', 'config.worktree', path.join('objects', 'info', 'alternates'), path.join('objects', 'info', 'http-alternates')];
 
-/** Pure: is this remote address one the app could have set? GitHub over https,
- *  or (tests, dev setups) an absolute LOCAL path/file URL outside the project
- *  folder. Helper-program forms (`ext::`), ssh/git/http schemes, userinfo tricks
- *  and anything relative to the project folder are refused. */
+/** Could the app have set this remote? GitHub over https, or an absolute LOCAL path outside
+ *  the project (tests, dev). Everything else is refused. */
 export function isTrustedRemoteUrl(url: string, root: string): boolean {
   if (/^https:\/\/github\.com\/[^\s/@]+\/[^\s]+$/.test(url)) return true;
   let local = url;
@@ -52,8 +38,7 @@ export function isTrustedRemoteUrl(url: string, root: string): boolean {
   return rel.startsWith('..') || path.isAbsolute(rel);
 }
 
-/** Pure: judge parsed `key -> values` config entries. Returns the offending key
- *  (for the log; never shown to the user) or null when everything is expected. */
+/** Returns the offending key (log only) or null. */
 export function findUntrustedConfigEntry(entries: Array<[string, string]>, root: string): string | null {
   for (const [rawKey, value] of entries) {
     // git lower-cases section and variable names but keeps the subsection
@@ -72,8 +57,7 @@ export function findUntrustedConfigEntry(entries: Array<[string, string]>, root:
   return null;
 }
 
-/** Inspect an existing sync repo folder. Returns null when it is trusted (or
- *  does not exist yet), otherwise a short internal reason for the log. */
+/** null when trusted or absent, else a short reason for the log. */
 export async function inspectSyncRepo(gd: string, root: string): Promise<string | null> {
   // Async on purpose: this runs on the app's main thread (tests/main-blocking-calls).
   const exists = (p: string) => fs.promises.lstat(p).then(() => true, () => false);

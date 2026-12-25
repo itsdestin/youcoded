@@ -12,8 +12,8 @@ function references(event: TextEvent): Reference[] {
   if (!Array.isArray(refs)) return [];
   let end = 0;
   const seen = new Set<string>();
-  // WHY: disk witnesses are untrusted. Only a complete, contiguous UUID/offset
-  // proof can reconcile coalesced text with live deltas; partId alone repeats.
+  // Disk witnesses are untrusted: only a complete, contiguous uuid/offset proof reconciles
+  // coalesced text with live deltas (partId alone repeats).
   for (const ref of refs) {
     if (!ref || typeof ref.eventUuid !== 'string' || !ref.eventUuid || seen.has(ref.eventUuid) || ref.start !== end
       || !Number.isSafeInteger(ref.end) || ref.end < end || ref.end > event.data.text.length) return [];
@@ -23,12 +23,27 @@ function references(event: TextEvent): Reference[] {
   return refs[0]?.eventUuid === event.uuid && end === event.data.text.length ? refs : [];
 }
 
-/** Page-only work: recover exact source parts without copying growing per-word maps. */
+/** What the replay could not see: the piece ids folded into a part that was kept whole. */
+export type FoldedSources = { lastOf: Map<string, string>; ids: string[] };
+
+/** Stamps a replayed page (a private scratch session, so in place) with the ids of the pieces it folded. */
+export function sealFoldedSources(replayed: SessionChatState, folded: FoldedSources): void {
+  for (const turn of replayed.assistantTurns.values()) {
+    for (const segment of turn.segments) {
+      if ((segment.type !== 'text' && segment.type !== 'reasoning') || !segment.lastSourceUuid) continue;
+      segment.lastSourceUuid = folded.lastOf.get(segment.lastSourceUuid) ?? segment.lastSourceUuid;
+    }
+  }
+  for (const id of folded.ids) replayed.seenUuids.add(id);
+}
+
+/** Recovers exact source parts from a page. */
 export function reconcilePageSources(session: SessionChatState, events: TranscriptEvent[]): {
-  session: SessionChatState; events: TranscriptEvent[];
+  session: SessionChatState; events: TranscriptEvent[]; folded: FoldedSources;
 } {
   const texts = events.filter(isSourceText);
   const witnesses = texts.map(references);
+  const witnessOf = new Map<TranscriptEvent, Reference[]>(texts.map((event, i) => [event, witnesses[i]]));
   const endpoints = new Map<string, { index: number; ref: Reference }>();
   witnesses.forEach((refs, index) => refs.forEach(ref => endpoints.set(ref.eventUuid, { index, ref })));
   let turns = session.assistantTurns;
@@ -40,12 +55,11 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       const last = endpoints.get(segment.lastSourceUuid);
       if (!first || !last || first.index > last.index) return [segment];
       const sources = texts.slice(first.index, last.index + 1);
-      // WHY: reasoning and answer parts can reuse IDs, but are not one stream.
+      // Reasoning and answer parts can share ids but are separate streams.
       if (sources.some(source => source.type !== (segment.type === 'text' ? 'assistant-text' : 'assistant-thinking'))) return [segment];
       if (sources.length === 1 && first.ref.start === 0 && sources[0].data.text === segment.content) {
-        // WHY: the host's fill tail coalesces words under the FIRST UUID too.
-        // Exact whole-part content plus its persisted witness proves the other
-        // delta UUIDs are already displayed, even if the tail never sent them.
+        // The host also coalesces under the first uuid: exact content plus witness proves the other
+        // delta uuids are already shown.
         const refs = witnesses[first.index];
         refs.forEach(ref => session.seenUuids.add(ref.eventUuid));
         const lastUuid = refs.at(-1)!.eventUuid;
@@ -74,13 +88,27 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       turns.set(id, { ...turn, segments });
     }
   }
-  // Page-first replay records every witnessed delta UUID too, so later live
-  // fragments do not append a second copy of an already persisted whole part.
+  // Cut a part back into its streamed pieces only where the screen already shows one of them: replaying every
+  // piece of an old chat (tens of thousands a page) froze the screen. A part kept whole still records every piece
+  // id afterwards (`folded`), so later live fragments do not append a second copy.
+  const folded: FoldedSources = { lastOf: new Map(), ids: [] };
   const expanded = events.flatMap<TranscriptEvent>((event): TranscriptEvent[] => {
     if (!isSourceText(event)) return [event];
-    const refs = references(event);
-    return refs.length ? refs.map(ref => ({ ...event, uuid: ref.eventUuid,
-      data: { ...event.data, text: event.data.text.slice(ref.start, ref.end), deltaReferences: undefined } })) : [event];
+    const refs = witnessOf.get(event)!;
+    if (!refs.length) return [event];
+    const cut = (uuid: string, start: number, end: number): TranscriptEvent => ({ ...event, uuid,
+      data: { ...event.data, text: event.data.text.slice(start, end), deltaReferences: undefined } });
+    // Blank opening pieces are replayed one by one: the reducer drops one that has no paragraph to join.
+    const from = refs.some(ref => session.seenUuids.has(ref.eventUuid)) ? -1
+      : refs.findIndex(ref => event.data.text.slice(ref.start, ref.end).trim() !== '');
+    if (from < 0) return refs.map(ref => cut(ref.eventUuid, ref.start, ref.end));
+    const head = refs[from];
+    // An empty thinking piece is a heartbeat to the reducer, never part of a paragraph, so it is not recorded.
+    const rest = refs.slice(from + 1).filter(ref => ref.end > ref.start || event.type === 'assistant-text');
+    if (rest.length) folded.lastOf.set(head.eventUuid, rest.at(-1)!.eventUuid);
+    for (const ref of rest) folded.ids.push(ref.eventUuid);
+    return [...refs.slice(0, from).map(ref => cut(ref.eventUuid, ref.start, ref.end)),
+      cut(head.eventUuid, head.start, event.data.text.length)];
   });
-  return { session: turns === session.assistantTurns ? session : { ...session, assistantTurns: turns }, events: expanded };
+  return { session: turns === session.assistantTurns ? session : { ...session, assistantTurns: turns }, events: expanded, folded };
 }

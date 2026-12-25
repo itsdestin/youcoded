@@ -9,8 +9,7 @@ const under = (name: string) => path.join(HOME, '.claude', name);
 
 describe('remote file paths', () => {
   it('scopes both files by profile, so a dev instance cannot write the built app store', () => {
-    // WHY this is the point of the module: remote-server.ts used to hardcode the token path
-    // with no profile while remote-config.ts scoped its own, so dev runs shared real pairings.
+    // The token path and config must be profile-scoped alike, or dev runs share real pairings.
     expect(remoteConfigPath('', HOME)).toBe(under('youcoded-remote.json'));
     expect(remoteDeviceStorePath('', HOME)).toBe(under('.remote-devices.json'));
     expect(remoteConfigPath('dev', HOME)).toBe(under('youcoded-remote.dev.json'));

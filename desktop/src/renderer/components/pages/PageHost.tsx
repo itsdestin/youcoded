@@ -1,62 +1,29 @@
-// PageHost — a page open inside the app (Phase 1 shell).
-//
-// The page runs in a sandboxed iframe — `allow-scripts allow-forms`, never
-// `allow-same-origin` — so it is an opaque origin that cannot script the app
-// (scope §4). No `allow-popups` since finishing Pages step 1: a page's links and
-// window.open come to the host as `youcoded:open`, which opens a site the person
-// already allowed or asks "Open this website?" first. Phase 1 adds no bridge into the frame; the only message that
-// crosses is the theme.
-//
-// Theme: page-theme.ts bakes the current tokens and the style kit into the
-// document before it is framed, then posts fresh tokens whenever the host's
-// theme changes. The frame's srcDoc never changes after load, so a theme
-// switch keeps whatever the page was doing (scope §2).
-//
-// THE PAGE VIEW (shell decks rounds 3–8, then Destin's redirection on
-// 2026-09-17): "when i click the pages icon, i want it to open straight into
-// the view with the left sidebar and the frame page window. the framed window
-// will just say No Page Selected until user picks a page. a new filled Create
-// a page button above manage pages with a plus sign. pin the drawer to the
-// open state and remove the panel/drawer icon from the top left. re-insert the
-// settings, project view, and pages icon at the top left (but NOT chat/terminal
-// toggle, file browser, or games panel). the old page icon page will now only
-// be accessible via manage pages."
-//
-//   ┌ [⚙][▤][▢]              ◷ Page name                    [Esc · Back to chat] [– □ ×] ┐
-//   │╭─────────────────────╮ ╭──────────────────────────────────────────────────╮│
-//   ││ every page, grouped, │ │  the page — or "No page selected"                ││
-//   ││ pin beside each      │ │                                                  ││
-//   ││ [ + Create a page  ] │ │                                                  ││
-//   ││ [   Manage pages   ] │ ╰──────────────────────────────────────────────────╯│
-//
-// Opened by PAGE_VIEW_OPENED (the Pages button) or PAGE_OPENED (a card, a
-// pinned button, a panel row). Renders nothing while closed. The library
-// (Manage pages) opens OVER it and closes back onto it.
-//
-// FOCUS (Destin, 2026-09-17): a pinned button opens its page "full screen
-// framed with no side bar" — PAGE_OPENED with focus. The band is the same
-// (ScreenBand, shared with Project View), the pinned button lights instead of
-// the Pages icon, and the panel is simply not rendered; the Pages icon brings
-// it back with the page still open.
-// First-run refinement (2026-09-23): keep the quoted decision above for pages
-// that exist; with none, the frame carries the former Manage pages welcome card.
+// PageHost: the page view (list beside the framed page). The frame is sandboxed (`allow-scripts
+// allow-forms`, never `allow-same-origin`), so a page cannot script the app. No `allow-popups`:
+// a page's links and window.open come to the host, which opens an allowed site or asks first. Its
+// document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
+// pinned button opens a page "focused": same band, no list.
+import type { SessionInfo } from '../../../shared/types';
+import { openTab } from '../../utils/open-tab';
+import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useDismissTop, useEscClose } from '../../hooks/use-esc-close';
-import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { useNarrowViewport, useShortViewport } from '../../hooks/use-narrow-viewport';
 import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
 import { PageChatPane } from './PageChatPane';
+import { blockedWords, pageErrorDraft, PageBlockedNotice, PageKeyNotice, useNoticeHeight } from './page-blocked';
+import { copyText } from '../context-menu/clipboard';
 import type { PermissionMode } from '../../../shared/types';
 import type { NativePermissionMode } from '../../../shared/permission-types';
-import { createPageSaveQueue, type PageSaveQueue } from './page-save-queue';
 import { usePageAssistant } from './use-page-assistant';
-import { Button, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
+import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
 /** The photo-only states of the automation popup (`?autoView=`, screens/pages.ts). */
@@ -72,13 +39,21 @@ import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { pageChangeNotices } from './page-change-notices';
+import { copyUnsavedPageData, discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { useComputerLink } from './use-computer-link';
+import { CANT_REACH_COMPUTER } from '../ConnectionStrip';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
-import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE } from '../wall/use-wall-frame';
+import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
-import { PageApproval, needsApproval } from './page-connections';
+import { PageApproval, needsApproval, setUpHere } from './page-connections';
+import { ConnectionStrip, type ConnectionStripProps } from '../ConnectionStrip';
+import { announceFailed } from '../../utils/announce';
+import { OPEN_REMOTE_ACCESS_EVENT } from '../open-remote-access';
 import { answerPageChats } from './page-chats';
+import { usePhonePlaces } from '../header/phone-place-nav';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
@@ -86,7 +61,8 @@ import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
-import { writeComposerDraft } from '../composer-draft-recovery';
+import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
+import { addToStoredDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
@@ -97,17 +73,12 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_COPY_KEY, PAGE_REFRESH_MESSAGE, PAGE_LISTENS_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { pagesBridge } from './pages-bridge';
 
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
-
-/** A page's own script wrote these, so nothing is assumed about them: only a
- *  flat object of strings is forwarded as request headers (main allows three
- *  of them through anyway — design §4 step 4). */
+/** A page's script wrote these: forward only a flat object of strings. */
 function isSocketPlan(v: unknown): v is NonNullable<PageFetchRequest['socket']> {
   const o = v as { send?: unknown; until?: unknown; timeoutMs?: unknown } | null;
   return !!o && typeof o === 'object' && Array.isArray(o.send) && o.send.every((m) => typeof m === 'string')
@@ -118,18 +89,15 @@ function isStringMap(v: unknown): v is Record<string, string> {
   return !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
 }
 
-/** Where a page's conversation starts (spec 2026-10-14, §2, Q-8). A project
- *  page starts in its own project whatever it suggests. A personal page starts
- *  on the saved default, unless it suggests one of the person's OWN project
- *  folders. WHY that check: a page's script wrote the suggestion, and a folder
- *  the person never added (`/etc`, a dotfile folder) must not be preselected
- *  where a quick Start would miss it. The picker can still change any of it. */
+/**
+ * Where a page's conversation starts. A personal page may only suggest one of the person's
+ * OWN project folders: a script wrote the suggestion, and an unknown folder (`/etc`, a
+ * dotfile folder) must never be preselected.
+ */
 async function startFolderFor(home: PageHome, project: unknown): Promise<string | undefined> {
   if (home.kind === 'project') return home.path;
   if (typeof project !== 'string' || !project.trim()) return undefined;
-  // WHY loose (review F6): Windows writes C:\Users\… and a page may write
-  // c:/users/…. Matching loosely is safe — the answer is always the person's
-  // OWN saved entry, exactly as they saved it, never the page's spelling.
+  // Loose match for Windows paths; the answer is always the person's saved spelling.
   const trimSlash = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   try {
     const list = await (window as unknown as { claude?: { folders?: { list?: () => Promise<unknown> } } }).claude?.folders?.list?.();
@@ -145,23 +113,25 @@ async function startFolderFor(home: PageHome, project: unknown): Promise<string 
 
 
 interface PageHostProps {
-  /** The same three icons the app's band shows, wired to the same places. */
   settingsOpen: boolean;
   onToggleSettings: () => void;
   settingsBadge?: boolean;
   settingsDangerBadge?: boolean;
-  /** Starts the creator in a new conversation. Owned by App. */
   onCreatePage: () => void;
-  /** The focused conversation's folder, for Office's "In <project>" list and new files. */
+  /** Current project folder, for Office's "In <project>" list and new files. */
   projectRoot?: string | null;
-  /** A page's `youcoded.startSession` (spec 2026-10-14): App opens the
-   *  new-session window with the message waiting, and returns false when that
-   *  window is already open (review F2). Absent = refused. */
+  /** The chat behind has a message box, so Office can offer "Ask about this". */
+  canAskAboutFiles?: boolean;
+  /** App opens the new-session window; false = already open. Absent = refused. */
   onStartSession?: (req: PageStartSessionRequest) => boolean;
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
+  /** Leave the page for this chat, on screen: a file opened from the chat beside a page shows there. */
+  onShowChat?: (sessionId: string) => void;
+  /** A phone's (or the phone app's own) connection, as the message box gets it: a lost one is said on the page. */
+  connection?: Pick<ConnectionStripProps, 'conversationStatus' | 'ownBackend' | 'onUsePhoneOnly'>;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
-  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  sessions?: ReadonlyArray<Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
   chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
@@ -173,7 +143,7 @@ const WORKBENCH_PAGE_CHAT = 'wb-1';
 type Load =
   | { state: 'idle' }
   | { state: 'loading' }
-  | { state: 'ready'; page: PageDocument; doc: string }
+  | { state: 'ready'; page: PageDocument; doc: string; tick: number }
   | { state: 'failed'; failure: PageLoadFailure };
 
 /** The page's assistant, floating over a page's bottom right (step 3 design, round 3: Destin picked
@@ -184,66 +154,53 @@ const PAGE_CHAT_FLOAT_WIDTH = 340;
 /** How long a page's further "Open this website?" asks are ignored after a Cancel. */
 const OPEN_QUIET_MS = 30_000;
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission }: PageHostProps) {
-  // Narrow selectors (perf, 2026-09-23): only the page flags this host shows.
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false, onShowChat, connection }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
   const pagesViewOpen = useArtifactSelector((s) => s.pagesViewOpen);
   const pageFocus = useArtifactSelector((s) => s.pageFocus);
   const narrow = useNarrowViewport();
-  // WHY: beside a 240px rail, phone pages were crushed into an unusable strip.
-  // Reuse pinned-page focus on selection; the band's Pages button restores the
-  // list without leaving the page, while Back to chat keeps its separate job.
-  // WHY phoneLayout (2026-11-01 phone test, #15): a foldable's inner screen is wider than 640px, so width alone left the
-  // squeezed two-pane layout on a phone. The Android app always gets the phone layout.
-  const phoneLayout = onePaneLayout(narrow);   // device.ts
-  // Phone: the list and the open page are two full-width screens that slide between each other (owner's decision).
-  // Picking a page from the list no longer jumps to the full-screen "focus" view; it slides the list away instead.
+  const shortRail = useShortViewport();
+  // WHY onePaneLayout, not width alone: a foldable's inner screen is wide but still a phone.
+  const phoneLayout = onePaneLayout(narrow);
+  const phonePlaces = usePhonePlaces();
+  // Phone: the list and the page are two full-width screens that slide between each other.
   const [phoneListOpen, setPhoneListOpen] = useState(true);
   const openPageId = pageId;
-  // WHY: a page opened any other way (a card, a pinned button) must show the page, not leave the list on top; no page = the list.
+  // A page opened any other way (card, pinned button) must show over the list.
   useEffect(() => { setPhoneListOpen(openPageId === null); }, [openPageId]);
   const openFromRail = (id: string) => { dispatch({ type: 'PAGE_OPENED', pageId: id }); setPhoneListOpen(false); };
-  // Back to chat leaves pages altogether (the library over this view goes too).
+  // Also closes the library over this view.
   const backToChat = () => dispatch({ type: 'PAGE_VIEW_CLOSED' });
   const managePages = () => dispatch({ type: 'PAGES_VIEW_OPENED' });
-  useEscClose(open && !pagesViewOpen && !settingsOpen, backToChat);
-  // Esc pressed INSIDE the page (the frame swallows the key) is forwarded by
-  // the page's bootstrap; it dismisses whatever is on top exactly as the key
-  // would — Settings or the library over the view, else the view itself.
-  // (Before: ignored while Settings was open, so Settings could not be
-  // closed by Esc with the page focused — Destin, 2026-09-17.)
+  useEscClose(open && !pagesViewOpen && !settingsOpen, backToChat, { screen: true });
+  // Esc pressed inside the frame is forwarded and dismisses whatever is on top, as the key would.
   const dismissTop = useDismissTop();
   const { pages, loaded, failed, pinnedTotal } = usePages();
-  // Practice app only (workbench / landing demo, never the real app): `?openPage=<id>` opens that
-  // page at start. WHY: a review deck's live pane must land straight on a page's design option
-  // (`pagesHome=v-…`) for Destin to operate, not on the chat two clicks away.
+  // Practice app only: `?openPage=<id>` opens that page at start.
   useEffect(() => {
     if (!isWorkbenchDocument()) return;
     const id = new URLSearchParams(location.search).get('openPage');
-    // Keep direct demo links consistent with a phone selection from the list.
     if (id) dispatch({ type: 'PAGE_OPENED', pageId: id, focus: narrow });
   }, [dispatch, narrow]);
-  // Photo-only build: `shoot` opens a page by id, in the panel or focused (the pinned-button view).
+  // Photo-only: `shoot` opens a page by id, in the panel or focused.
   const pageIds = pages.map((p) => p.id);
   useScreenOpen('pages/page', (id) => { if (id) dispatch({ type: 'PAGE_OPENED', pageId: id }); }, pageIds);
   useScreenOpen('pages/focus', (id) => { if (id) dispatch({ type: 'PAGE_OPENED', pageId: id, focus: true }); }, pageIds);
-  // Office (built in): home beside the panel; documents as a pinned button opens them.
   useScreenOpen('office/home', () => dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID }));
   useScreenOpen('office/first-run', () => dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID }));
-  // Home with its first file's Rename popup open (the URL's officeHome=rename does the opening).
   useScreenOpen('office/rename', () => dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID }));
   useScreenOpen('office/document', () => { void previewOfficeTabs(0); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   useScreenOpen('office/spreadsheet', () => { void previewOfficeTabs(1); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
-  // WHY: the third editor (slides) needs its own picture too — the look is per editor.
   useScreenOpen('office/presentation', () => { void previewOfficeTabs(2); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
-  // Office's own comments panel, restyled to match the app's comment cards (finish plan Task 6).
   useScreenOpen('office/document-comments', () => { previewOfficeComments('document'); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   useScreenOpen('office/spreadsheet-comments', () => { previewOfficeComments('spreadsheet'); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   // Page settings from the band, and the "Open this website?" ask (pages-finish
   // step 1). Both are about the page on screen.
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
+  // It belongs to the page it was opened on: left set after a delete, it opened by itself on the next page.
+  useEffect(() => { setPageSettingsOpen(false); }, [pageId]);
   const [openAsk, setOpenAskState] = useState<string | null>(null);
   // WHY a ref too (design review 1, finding 13): "one ask at a time" must hold
   // between two messages in the same tick, before React has drawn the first.
@@ -255,6 +212,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The ask in the photo-only build: the analytics practice page (allowed to reach
   // YouCoded's service, not GitHub) wanting to open a GitHub address whose end
   // carries more than a plain link would.
+  // The question belongs to the page that asked: "Open" would otherwise be recorded for the next one.
+  // Only when leaving a page: the photo-only build sets the page and its question in one step.
+  const askPageRef = useRef(pageId);
+  useEffect(() => { if (askPageRef.current !== null && askPageRef.current !== pageId) setOpenAsk(null); askPageRef.current = pageId; }, [pageId]);
   // YouCoded's own file chooser (pages-finish step 2), shown to a page used from a
   // phone's browser; in the photo-only build, on the Budget practice page.
   const [chooser, setChooser] = useState<FileChooserMode | null>(null);
@@ -287,8 +248,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   });
   useScreenOpen('office/versions', () => { void previewOfficeTabs(0, true); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   const summary = pages.find((p) => p.id === pageId) ?? null;
-  // Office is built in (office-questions#Q-entry): it lists, pins and opens like
-  // a page, but its body is OfficeView, never a framed page document.
+  // Office lists and pins like a page, but its body is OfficeView, not a framed document.
   const isOffice = pageId === OFFICE_PAGE_ID;
   // Automations is built in the same way (pages-finish step 4, Q-home): its body is AutomationsView.
   const isAutomations = pageId === AUTOMATIONS_PAGE_ID;
@@ -296,9 +256,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const isBuiltinBody = isOffice || isAutomations || isInbox;
   const officeKept = useOfficeTabs().docs.length > 0;
   const ownPages = pages.filter((p) => p.home.kind !== 'builtin');
-  const pinnedCount = pinnedTotal ?? pages.filter((p) => p.pinned).length; // hidden Office pins count too (use-pages)
-  // The frame reloads when page.html was rewritten (the stamp moves) and not
-  // when the page saved its own data (it does not) — review F7.
+  const pinnedCount = pinnedTotal ?? pages.filter((p) => p.pinned).length; // hidden Office pins count too
+  // Reload the frame when page.html was rewritten, not when the page saved its own data.
   const htmlStamp = summary?.htmlStamp ?? 0;
 
   // A page asked to open an address (its link, window.open or youcoded.open).
@@ -326,90 +285,88 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // main only records "Don't ask again".
   const confirmOpen = async (url: string, remember: boolean): Promise<string | null> => {
     const here = getCapabilities().openExternal;
-    if (!here) window.open(url, '_blank', 'noopener,noreferrer');
+    if (!here) openTab(url);
     const r = await pagesBridge()?.openWebsite?.(pageId ?? '', url, remember, here);
     if (!r) return here ? 'Opening addresses is not available here.' : null;
     publishPages(r.pages);
     return r.ok ? null : r.message;
   };
 
-  // What the LIST says about this page's approvals. It is not what the gate
-  // reads (finding 17 — that is the loaded document, below), but a change to it
-  // means the answer on disk moved, so the document is read again: approving a
-  // line is what turns the approval screen back into the page.
+  // A change in the list's approvals means disk moved, so re-read the document. The gate
+  // itself reads the loaded document, not this.
   const connSig = useMemo(
-    // A device's address is in it too: allowing a different address must
-    // rebuild the document, so `youcoded.devices` names the one now allowed.
+    // Addresses are included: allowing a new one must rebuild the document.
     () => (summary?.connections ?? []).map((c) => `${c.id}:${c.approved ? 1 : 0}${c.kind === 'device' ? `@${c.address}` : ''}`).join('|'),
     [summary],
   );
 
-  // WHY: a page deleted while it is open (through chat) used to stay in the
-  // frame until another page was picked — nothing told the view its id was
-  // gone. Every way of opening a page picks it FROM this list, so once a
-  // loaded, healthy list lacks the open id, the page no longer exists: fall
-  // back to "No page selected". A list that has not loaded or failed to proves
-  // nothing, so it is left alone.
+  // A page deleted while open: once a loaded, healthy list lacks the id, drop it. An unloaded
+  // or failed list proves nothing.
   const openPageMissing = open && pageId !== null && loaded && !failed && !summary;
   useEffect(() => {
     if (openPageMissing) dispatch({ type: 'PAGE_CLOSED' });
   }, [openPageMissing, dispatch]);
 
   const [load, setLoad] = useState<Load>({ state: 'loading' });
-  // WHY (Destin, 2026-10-20 draft): the page list can fold down to a slim rail of glyphs so a
-  // page gets the width. Session-local for the draft; persistence waits on his sign-off.
+  /** The words for a pop-up, print or download the open page just had dropped, or for its script error (`error` = what
+   *  Fix in chat carries). */
+  const [blocked, setBlocked] = useState<{ words: string; error?: string } | null>(null);
+  /** The page whose approval the person said "Not now" to: it stays on screen, closed, with a way back. */
+  const [notNowFor, setNotNowFor] = useState<string | null>(null);
+  useEffect(() => { setNotNowFor(null); }, [open, pageId]);
+  // Session-local; not persisted.
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
   // workbench can open it on load for a picture (workbenchPageChat).
-  const [chatOpen, setChatOpen] = useState(() => workbenchPageChat().openOnLoad);
-  // Only the confirmed first-run state replaces the rail, not loading, errors, or an open page.
-  // The first-run card is about the person's OWN pages — Office alone does not count.
+  // WHY per page: a chat opened on one page must not open, and start a conversation, on the next one gone to.
+  const [chatOpenBy, setChatOpenBy] = useState<Record<string, boolean>>({});
+  const chatOpen = chatOpenBy[pageId ?? ''] ?? workbenchPageChat().openOnLoad;
+  const chatPageRef = useRef(pageId);
+  chatPageRef.current = pageId;
+  const setChatOpen = useCallback((next: boolean) => {
+    const page = chatPageRef.current ?? '';
+    setChatOpenBy((by) => ({ ...by, [page]: next }));
+  }, []);
+  // Only a confirmed first run (not loading or error) replaces the list. Office does not count.
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
-  // The list is the screen on top while a phone has no page open (or after it was asked for); the first-run card wins over it.
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
-  // Both panes are full width side by side; sliding both left by one pane + the gap shows the page (WHY not absolute: the
-  // screen body's padding/gap would be ignored and the pane would touch the screen edge).
-  const listOnTop = phoneLayout && asideShown && !emptyPages && (pageId === null || phoneListOpen);
+  // Both panes are full width and slide together; absolute positioning would ignore the padding.
+  // WHY automations count: a phone shows either the list or the welcome card, and the list is the only way to
+  // Automations, so someone with automations but no pages of their own gets the list.
+  const automationJobs = useAutomations().jobs;
+  // With nothing of their own the welcome card comes first; the list (Office, Automations) is behind the band's button.
+  const welcomeFirst = emptyPages && automationJobs.length === 0;
+  const [listAsked, setListAsked] = useState(false);
+  useEffect(() => { setListAsked(false); }, [open, pageId]);
+  const listOnTop = phoneLayout && asideShown && (welcomeFirst ? listAsked : pageId === null || phoneListOpen);
   const phoneSlide = listOnTop || !asideShown ? 'translateX(0)' : 'translateX(calc(-100% - var(--frame-edge, 10px)))';
   const frameRef = useRef<HTMLIFrameElement>(null);
-  // The data the page in the frame is known to hold, so an outside change can
-  // be told apart from the echo of the page's own save (see the onData effect).
+  // The frame that said it listens for the refresh button.
+  const refreshListenerRef = useRef<MessageEventSource | null>(null);
+  // What the frame holds, to tell an outside change from the echo of its own save.
   const frameDataRef = useRef<string>('null');
   // WHY a ref beside the value: the message handler below must read the newest list without being rebuilt
-  // (rebuilding it restarts the page's save queue).
-  const automationJobs = useAutomations().jobs;
+  // (rebuilding it flushes the page's waiting save).
   const automationJobsRef = useRef(automationJobs);
   automationJobsRef.current = automationJobs;
-  // True while the page's own save is waiting to be written (the 500 ms
-  // debounce, then the write itself). WHY: any pages broadcast in that window
-  // — a page's request updating its "Updated now" stamp is enough — re-read
-  // the file from disk, found the OLD data, saw it differ from the frame's,
-  // and posted it in: the Home page's remote flickered closed and open again
-  // (round 4 testing). Disk is stale until the save lands, so nothing is
-  // posted in until then.
-  const savingRef = useRef(false);
-  // Put back, as one step (2026-11-10 review, finding 5; Destin approved "it will happen as one step"):
+  // Put back, as one step:
   //   before — what the page still has waiting to save is written, so the version kept as "what you had" is whole,
   //            and from then on the old page's saves are refused;
   //   after  — the page is loaded afresh from what was put back, whichever of its files changed.
   // Without this the page's half-second-late save landed on top of the version just put back.
-  const saveQueueRef = useRef<PageSaveQueue | null>(null);
-  const putBackRunningRef = useRef(false);
+  const putBackPageRef = useRef<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const beforePutBack = useCallback(async () => {
-    putBackRunningRef.current = true;
-    const q = saveQueueRef.current;
-    q?.hold();
-    await q?.flushNow().catch(() => { /* benign: a failed save must not block Put back */ });
-  }, []);
+    putBackPageRef.current = pageId;
+    if (pageId === null) return true;
+    await savePageNow(pageId);
+    return !unsavedPageData(pageId);
+  }, [pageId]);
   const afterPutBack = useCallback((changed: boolean) => {
-    putBackRunningRef.current = false;
-    saveQueueRef.current?.release();
+    putBackPageRef.current = null;
     if (changed) setReloadTick((n) => n + 1);
   }, []);
-  // Read by the frame's message handler without re-registering it (which would
-  // flush a pending save): the page document the gate also reads, and App's
-  // latest start-session callback.
+  // Refs so the message handler need not re-register (which would flush a pending save).
   const loadedPageRef = useRef<PageDocument | null>(null);
   loadedPageRef.current = load.state === 'ready' ? load.page : null;
   // The camera profile of one of the loaded page's device lines (step 1b), read from the
@@ -420,89 +377,105 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   }).current;
   const onStartSessionRef = useRef(onStartSession);
   onStartSessionRef.current = onStartSession;
-  // See-through: the pane is glass (a wallpaper theme in a floating style AND the global
-  // Appearance switch "Show theme background behind pages" on, default on). The document build reads
-  // paneIsGlass() at that moment instead of depending on this value — a dependency would reload
-  // the frame and lose the page's working state on every theme change.
+  // See-through pane. The document build reads paneIsGlass() at that moment: a dependency
+  // would reload the frame on a theme change.
   const glass = usePaneGlass(open);
-  // Office wears the same frost (owner: "make office use this new frosted styling"), so no !isOffice.
+  // Office gets the same frost, so no !isOffice.
   const seeThrough = glass;
 
-  // Fetch the working version when the open page changes or its document was
-  // rewritten. The document is prepared ONCE here, with the theme and the
-  // saved data of that moment; later theme changes go through postMessage
-  // below rather than a new srcDoc (which would reload the page and lose its
-  // state).
+  const supersededSaves = usePageSaveSuperseded();
+  const link = useComputerLink();
+  // The read the loaded document came from, so the effect below does not read the same page again at once.
+  const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
+  // The document is built once per open or rewrite; later theme changes go by postMessage.
   useEffect(() => {
     if (!open) return;
     void refreshPages();
     if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID || pageId === INBOX_PAGE_ID) { setLoad({ state: 'idle' }); return; }
     let cancelled = false;
+    setBlocked(null);
     setLoad({ state: 'loading' });
     const bridge = pagesBridge();
     if (!bridge) {
       setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'Pages are not available in this window.' } });
       return;
     }
+    const notices = pageChangeNotices();
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
-        try { frameDataRef.current = JSON.stringify(r.page.data ?? null); } catch { frameDataRef.current = 'null'; }
-        // Read at this moment (not a dependency): the page is born see-through or not.
+        freshReadRef.current = { page: r.page, notices, superseded: supersededSaves };
+        const unsaved = unsavedPageData(pageId);
+        const data = unsaved ? unsaved.data : r.page.data;
+        try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
         const seeNow = paneIsGlass();
-        // The policy the document carries is built from THIS page's connections
-        // (design §6), so a page that reaches nothing gets the tightest one.
-        setLoad({ state: 'ready', page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, r.page.data, r.page.connections ?? [], seeNow) });
+        // The document's policy is built from THIS page's connections.
+        setLoad({ state: 'ready', tick: reloadTick, page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
       } else setLoad({ state: 'failed', failure: r.failure });
     }, () => {
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
     });
     return () => { cancelled = true; };
-  }, [open, pageId, htmlStamp, connSig, reloadTick]);
+  }, [open, pageId, htmlStamp, connSig, reloadTick, summary?.broken]);
 
-  // Everything the page says to the host. Only THIS frame is heard: every
-  // sandboxed frame in the app has origin 'null' (HtmlView's artifact previews
-  // use the same sandbox), so a type-only filter would let a previewed file
-  // write page data — the check is e.source (review F4), and an answer goes
-  // back to that same window and nowhere else.
-  //   · save  — debounced so a page that saves on every keystroke writes once
-  //             per pause; last write wins.
-  //   · fetch — forwarded to pages.fetch, which is where the approvals are
-  //             checked. The renderer never holds the credential (design §4),
-  //             and only the four known fields are passed on.
+  // WHY: with the computer still away the same notice would stay put, and Try again would look dead.
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (!retrying) return;
+    const t = setTimeout(() => setRetrying(false), 1200);
+    return () => clearTimeout(t);
+  }, [retrying]);
+
+  // A page that failed while the computer was away opens by itself once it is back.
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (wasDown.current && !link.down && load.state === 'failed') setReloadTick((n) => n + 1);
+    wasDown.current = link.down;
+  }, [link.down, load.state]);
+
+  // Messages from the page. Only THIS frame is heard (every sandboxed frame has origin
+  // 'null', so check e.source). Saves are queued in page-saves. Fetches go to pages.fetch,
+  // which checks approvals; the renderer never holds the credential, and only known fields pass.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
-    // The grouping of saves, and Put back's hold on them: page-save-queue.ts.
-    const saves = createPageSaveQueue({
-      write: (data) => pagesBridge()?.setData(pageId, data),
-      setSaving: (saving) => { savingRef.current = saving; },
-    });
-    // WHY carried over: a Put back that is still running when this handler is rebuilt must keep refusing saves.
-    if (putBackRunningRef.current) saves.hold();
-    saveQueueRef.current = saves;
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frameRef.current?.contentWindow) return;
       if (e.data && handlePageAutomationMessage(e.data as { type?: unknown }, e.source as Window, pageId, automationJobsRef.current)) return;
       const d = e.data as { type?: unknown; data?: unknown; id?: unknown; url?: unknown; method?: unknown; headers?: unknown; body?: unknown; as?: unknown; socket?: unknown; request?: unknown; top?: unknown; bottom?: unknown } | null;
       if (!d) return;
-      // WHY the frame carries the page document's scroll fade (pages-kit-questions #7: every scrolling
-      // area in a Page uses the app's one fade, the page itself included): the page's kit reports which
-      // edges hide more, and the frame fades there (scroll-mask.css .scroll-mask-frame). Written straight
-      // onto the element — a flag flip per edge reached, never a React render.
+      // The page reports which edges hide more; the fade is written straight to the element.
       if (d.type === PAGE_EDGES_MESSAGE) {
         const f = frameRef.current;
         if (f) { f.dataset.fadeTop = String(d.top === true); f.dataset.fadeBottom = String(d.bottom === true); }
         return;
       }
-      // Esc inside the page = Esc on the view: leave, unless Settings or the
-      // library is open over it (their own Esc handling owns the key then).
       if (d.type === PAGE_ESC_MESSAGE) { dismissTop(); return; }
+      if (d.type === PAGE_LISTENS_REFRESH_MESSAGE) { refreshListenerRef.current = e.source; return; }
       if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
+      if (d.type === PAGE_BLOCKED_MESSAGE) {
+        const { kind, text } = d as { kind?: unknown; text?: unknown };
+        const words = blockedWords(kind, text);
+        // A script error stays up over later notices: it is the reason the others are happening.
+        if (words) setBlocked((now) => (now?.error !== undefined ? now : { words, ...(kind === 'error' ? { error: String(text) } : {}) }));
+        return;
+      }
+      if (d.type === PAGE_COPY_MESSAGE) {
+        if (typeof d.id !== 'string') return;
+        const id = d.id;
+        const source = e.source as Window;
+        const answer = (ok: boolean) => {
+          try { source.postMessage({ type: PAGE_COPY_RESULT_MESSAGE, id, result: { ok } }, '*'); } catch { /* benign: the frame went away */ }
+        };
+        const { text, key } = d as { text?: unknown; key?: unknown };
+        // Only from the bootstrap (which saw a press in the page), from THIS page, with it still in front.
+        const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+        if (key !== PAGE_COPY_KEY || typeof text !== 'string' || text.length > MAX_PAGE_COPY || !ua?.isActive || document.activeElement !== frameRef.current) { answer(false); return; }
+        void copyText(text).then(answer, () => answer(false));
+        return;
+      }
       if (d.type === PAGE_SESSION_START_MESSAGE) {
-        // Page start session (spec 2026-10-14, §4). Checked HERE, not trusted
-        // from the bootstrap: page code can post this itself. Needs an approved
-        // `session` line on the loaded page (the one the gate read) and a sane
-        // message; then App opens the window and the page hears only "opened".
+        // Checked HERE, not trusted from the bootstrap (page code can post this itself): needs an
+        // approved `session` line and a sane message.
         if (typeof d.id !== 'string') return;
         const id = d.id;
         const source = e.source as Window;
@@ -514,37 +487,26 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         const start = onStartSessionRef.current;
         const prompt = (d as { prompt?: unknown }).prompt;
         if (!page || !start || !approvedOn(page)) { answer(false, PAGE_SESSION_REFUSED.notAllowed); return; }
-        // WHY a fresh click inside THIS page (review F2; Destin chose no rate
-        // limits): page code can post this itself, past the bootstrap's own
-        // check. The frame's origin is opaque, so its activation cannot be read
-        // here — but a click in a frame also activates this window, and leaves
-        // the frame focused. Both together mean "the person just pressed
-        // something in the page": a timer has no activation, and a reopen right
-        // after Cancel has the activation of the Cancel click but the focus is
-        // no longer in the page (the dialog does not hand it back). Checked now,
-        // before the folder read, because activation lasts only seconds.
+        // WHY a fresh click inside THIS page: the frame's activation cannot be read, but a click in
+        // it activates this window AND leaves the frame focused. A timer has no activation; a reopen
+        // after Cancel has no focus. Checked before the await: activation lasts seconds.
         const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
         if (!ua?.isActive || document.activeElement !== frameRef.current) { answer(false, PAGE_SESSION_REFUSED.noClick); return; }
         if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_PAGE_SESSION_PROMPT) { answer(false, PAGE_SESSION_REFUSED.badMessage); return; }
-        // Review F1: hidden characters would reach the model unseen.
+        // Hidden characters would reach the model unseen.
         if (PAGE_SESSION_HIDDEN_CHARS.test(prompt)) { answer(false, PAGE_SESSION_REFUSED.hidden); return; }
         void startFolderFor(page.home, (d as { project?: unknown }).project).then((cwd) => {
-          // The page may have been closed or swapped while the folder list was
-          // read, or its session line removed then (review F3) — ask again.
+          // The page or its session line may have gone during the await: ask again.
           const now = loadedPageRef.current;
           if (now?.id !== page.id || !approvedOn(now)) { answer(false, PAGE_SESSION_REFUSED.closed); return; }
-          // App turns it down while the window is already open (review F2).
           const opened = onStartSessionRef.current?.({ prompt, cwd, pageName: page.name }) === true;
           answer(opened, opened ? undefined : PAGE_SESSION_REFUSED.alreadyOpen);
         });
         return;
       }
       if (d.type === PAGE_CHATS_MESSAGE) {
-        // Page chats (spec 2026-10-16). Checked HERE, not trusted from the bootstrap: page code can post this
-        // itself. page-chats.ts reads the approval from the LOADED document, filters to the chats the line
-        // names, refuses changes unless the line says "full", and turns Resume down unless the person just
-        // clicked in THIS page — the same two-part test as startSession (window activation AND the frame
-        // holding focus), so neither a timer nor a reopen right after a dialog gets through.
+        // Checked here, not trusted from the bootstrap. page-chats.ts reads the approval from the
+        // LOADED document and applies the same click test to Resume.
         if (typeof d.id !== 'string') return;
         const id = d.id;
         const source = e.source as Window;
@@ -561,8 +523,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         return;
       }
       if (d.type === PAGE_PROGRAM_MESSAGE) {
-        // Page programs (spec 2026-10-16). Needs an approved `program` line for THIS file on the loaded page;
-        // main then checks the approval on disk AND that the file is still the one that was approved.
+        // Needs an approved `program` line; main re-checks the approval and the file on disk.
         if (typeof d.id !== 'string') return;
         const id = d.id;
         const source = e.source as Window;
@@ -574,12 +535,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         const approvedFor = (p: PageDocument | null) => !!p?.connections?.some((c) => c.kind === 'program' && c.approved && c.file === file);
         const page = loadedPageRef.current;
         if (typeof file !== 'string' || !page || !approvedFor(page)) { answer({ ok: false, reason: PAGE_PROGRAM_REFUSED.notAllowed }); return; }
-        // Character count is a cheap first cut; main measures the bytes.
+        // Cheap first cut; main measures bytes.
         if (typeof input !== 'string' || input.length > MAX_PAGE_PROGRAM_INPUT) { answer({ ok: false, reason: PAGE_PROGRAM_REFUSED.badRequest }); return; }
         const bridge = pagesBridge();
         if (!bridge?.runProgram) { answer({ ok: false, reason: PAGE_PROGRAM_REFUSED.unsupported }); return; }
         bridge.runProgram(pageId, file, input).then((r) => {
-          // The page may have been closed or changed while it ran (stopPrograms ends the program itself).
           answer(loadedPageRef.current?.id === page.id && approvedFor(loadedPageRef.current) ? r : { ok: false, reason: PAGE_PROGRAM_REFUSED.closed });
         }, () => answer({ ok: false, reason: 'The program could not be run.' }));
         return;
@@ -631,8 +591,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         return;
       }
       if (d.type === PAGE_PLAID_MESSAGE) {
-        // Plaid on the page's behalf: the request is passed through as-is and
-        // main keeps only the shapes it knows (plaid.ts cleanPlaidRequest).
+        // Passed through as-is; main keeps only the shapes it knows (plaid.ts).
         if (typeof d.id !== 'string') return;
         const id = d.id;
         const source = e.source as Window;
@@ -656,8 +615,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         };
         const bridge = pagesBridge();
         if (!bridge?.fetch) {
-          // Not a guess about the network: this window simply has no such
-          // channel (an older host, or a platform that answers unsupported).
+          // This window has no such channel (older host, or unsupported platform).
           answer({ ok: false, reason: 'unsupported', message: 'This window cannot make requests for pages.' });
           return;
         }
@@ -666,10 +624,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           ...(typeof d.method === 'string' ? { method: d.method } : {}),
           ...(isStringMap(d.headers) ? { headers: d.headers } : {}),
           ...(typeof d.body === 'string' ? { body: d.body } : {}),
-          // A camera snapshot comes back as a data: link (home-device deck).
           ...(d.as === 'picture' ? { as: 'picture' as const } : d.as === 'video' ? { as: 'video' as const } : {}),
-          // A one-shot socket exchange with a home device (renames, room
-          // moves). Shape-checked here; main checks everything that matters.
+          // Shape-checked here; main checks everything that matters.
           ...(isSocketPlan(d.socket) ? { socket: d.socket } : {}),
         };
         bridge.fetch(pageId, req).then(answer, () => {
@@ -680,31 +636,34 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (d.type !== PAGE_DATA_SET_MESSAGE) return;
       let json = '';
       try { json = JSON.stringify(d.data ?? null); } catch { return; }
-      if (json.length > MAX_PAGE_DATA_BYTES) return; // main refuses it too; no point posting
-      // Put back is running: this save comes from the page being replaced, and is dropped (the queue refuses it too).
-      if (putBackRunningRef.current) return;
+      // Put back is running: this save comes from the page being replaced, and is dropped.
+      if (putBackPageRef.current === pageId) return;
       frameDataRef.current = json;
-      saves.push(d.data ?? null);
+      queuePageSave(pageId, loadedPageRef.current?.name ?? pageId, d.data ?? null, json);
     };
     window.addEventListener('message', onMessage);
-    return () => { window.removeEventListener('message', onMessage); saves.dispose(); if (saveQueueRef.current === saves) saveQueueRef.current = null; };
+    return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
-  // A page's data can change under it — the same page open in another window,
-  // or a sync arrival — and `youcoded.onData` is the page's way of hearing
-  // about it. Any pages:changed broadcast means a file under Pages/ moved, so
-  // the data is read again and posted in ONLY when it differs from what the
-  // frame already holds; the echo of the page's own save therefore posts
-  // nothing and cannot loop.
+  // The data can change under the page (another window, sync). Post it in ONLY when it differs
+  // from what the frame holds, so the page's own save never loops.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
-    // The page's own save has not landed: disk is older than the frame.
-    if (savingRef.current) return;
+    // The first run after a load would re-read what was just read. It still does if a change was announced (or a save
+    // was replaced) since that read was asked for.
+    const fresh = freshReadRef.current;
+    if (fresh?.page === load.page) {
+      freshReadRef.current = null;
+      if (fresh.notices === pageChangeNotices() && fresh.superseded === supersededSaves) return;
+    }
+    // An unsaved edit means disk is older than the frame: posting it would undo the screen.
+    if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
-      if (cancelled || !r.ok || savingRef.current) return;
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
+      if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
       if (json === frameDataRef.current) return;
@@ -712,7 +671,16 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       frameRef.current?.contentWindow?.postMessage({ type: PAGE_DATA_MESSAGE, data: r.page.data ?? null }, '*');
     }, () => { /* the next broadcast tries again */ });
     return () => { cancelled = true; };
-  }, [pages, load.state, pageId]);
+  }, [pages, load.state, pageId, supersededSaves]);
+
+  // The page chat may have repaired damaged entries: a change to the list is the cue to look again.
+  useEffect(() => {
+    if (load.state !== 'failed' || load.failure.kind !== 'damaged-data' || pageId === null) return;
+    let cancelled = false;
+    // benign: still unreadable or unreachable, and the screen already says so
+    void pagesBridge()?.get(pageId, { dataOnly: true }).then((r) => { if (!cancelled && r.ok) setReloadTick((n) => n + 1); }, () => {});
+    return () => { cancelled = true; };
+  }, [pages, load, pageId]);
 
   // The page's own automation buttons (page-automations-host.ts): the page is told the state of the
   // automations linked to it whenever one starts, waits or ends, so its button can show it.
@@ -730,23 +698,30 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   }, [load.state]);
 
   const title = useMemo(() => summary?.name ?? (load.state === 'ready' ? load.page.name : ''), [summary, load]);
-  // The gate reads the LOADED document, never the list summary (design review
-  // 1, finding 17): the list is a broadcast that can be a moment stale, and the
-  // page that would run is this one. The list is the fallback only before the
-  // document has been read, when nothing is running yet either way.
-  // Named loadedPage, not loaded: `loaded` is the list store's "has the list
-  // arrived" flag (first-run landing, merged from master 2026-09-23).
+  // The gate reads the LOADED document, never the list summary, which can be a moment stale.
+  // (`loaded` elsewhere means "the list has arrived".)
   const loadedPage = load.state === 'ready' ? load.page : null;
+  const saveProblems = usePageSaveProblems();
+  const saveProblem = saveProblems.find((p) => p.pageId === pageId) ?? saveProblems[0];
+  // The notice takes its own room above the page: laid over it, the page's title and buttons drew through the words.
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  // The open page still shows what was discarded, so it is read and drawn again.
+  const discardSave = (id: string) => { void discardPageSave(id).then(() => { if (id === pageId) setReloadTick((n) => n + 1); }); };
   const awaitingApproval = needsApproval(loadedPage ?? summary);
 
   // The page's assistant (pages-finish step 3): its own chat, started or reopened when its button is pressed.
   const assistantPage = open && summary && summary.home.kind !== 'builtin' ? summary : null;
   const assistant = usePageAssistant(assistantPage);
   const chatSessionId = isWorkbenchMode() ? WORKBENCH_PAGE_CHAT : assistant.sessionId;
-  const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
+  const chatSession = sessions?.find((s) => s.id === chatSessionId);
+  const chatSessionName = chatSession?.name ?? 'New chat';
+  // A chat another window holds is not in this window's list; the page's own list of chats still knows its engine.
+  const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
-  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
+  // The page whose chat was just asked for by a button: its message box takes the cursor once it is there.
+  const [focusFor, setFocusFor] = useState<string | null>(null);
+  useEffect(() => { if (pageChatAsk > 0) { setChatOpen(true); setFocusFor(chatPageRef.current); } }, [pageChatAsk, setChatOpen]);
   const { forget: forgetAssistant } = assistant;
   // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
   // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
@@ -755,17 +730,44 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
   const drawnTray = useDrawnTray();
-  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
+  const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
+  const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  /** Open this page's chat with a message waiting in its box. Never sent for the person. */
+  const askInChat = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setFocusFor(summary.id); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
+  const onKeepChanges = (text: string) => { if (!summary) return; askInChat(text); setKeepPending(true); setKeepBump((n) => n + 1); };
   useEffect(() => {
-    if (!keepMessage || !chatSessionId) return;
-    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    // Only into that page's own chat: the update can finish after another page is shown.
+    if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
+    addToStoredDraft(chatSessionId, { text: keepMessage.text, attachments: [] });
     setKeepMessage(null); setDraftTick((n) => n + 1);
-  }, [keepMessage, chatSessionId]);
+  }, [keepMessage, chatSessionId, pageId]);
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
+  // A save that failed outranks a dropped pop-up; either one takes room above the page instead of covering it.
+  const blockedShown = !saveProblem && load.state === 'ready' ? blocked : null;
+  // A key the service turned away: said on the page, with the way to replace it.
+  const refusedKey = load.state === 'ready' && !saveProblem && !blockedShown && !awaitingApproval
+    ? summary?.connections?.find((c) => c.approved && c.keyRefused && (c.kind === 'key' || c.kind === 'device')) : undefined;
+  // Removing the permission makes the page ask again, and that card asks for a new key.
+  // It would also forget where the person said their device is, so that is kept for the card.
+  const [keptAddresses, setKeptAddresses] = useState<Record<string, Record<string, string>>>({});
+  // Once allowed again it is dropped: a later ask must not offer an address older than the allowed one.
+  useEffect(() => {
+    const kept = pageId === null ? undefined : keptAddresses[pageId];
+    if (!kept || !summary?.connections?.some((c) => c.id in kept && c.approved && !c.keyRefused)) return;
+    setKeptAddresses(({ [pageId as string]: _done, ...rest }) => rest);
+  }, [keptAddresses, pageId, summary]);
+  const askForNewKey = () => {
+    if (pageId === null || !refusedKey) return;
+    if (refusedKey.kind === 'device') setKeptAddresses((all) => ({ ...all, [pageId]: { ...all[pageId], [refusedKey.id]: refusedKey.address } }));
+    void pagesBridge()?.removeConnection?.(pageId, refusedKey.id).then(publishPages).catch((e: unknown) => announceFailed('ask for a new key', e));
+  };
+  const frameInset = bannerInset + (blockedShown || refusedKey ? noticeHeight : 0);
+  // The "not saved" box comes and goes by itself, so it takes its room from the bottom: the page never moves under a finger.
+  const unsavedInset = saveProblem ? noticeHeight : 0;
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -774,16 +776,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => { if (chatOpen && assistantPageId && !isWorkbenchMode()) void openAssistantRef.current(); }, [chatOpen, assistantPageId]);
   // The chat was closed in the main window (its tab) or ended: let it go, so the next open finds the page's
   // chats again. WHY "seen, then gone": a new chat reaches this list a moment after it starts.
-  const seenChat = useRef<string | null>(null);
+  // Every chat seen, not only the last: one page's chat can be closed while another page is on screen.
+  const seenChats = useRef(new Set<string>());
   useEffect(() => {
     const id = assistant.sessionId;
     if (!id || !sessions) return;
-    if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
-    if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
-  }, [sessions, assistant.sessionId, forgetAssistant]);
-  // "Closing the page stops it running" (the approved program card): a page with an approved program line
-  // asks the app to stop what it started whenever its frame goes away — closed, switched to another page, or
-  // rebuilt after an edit. Nothing is registered for a page without one, so ordinary pages cost nothing here.
+    if (sessions.some((s) => s.id === id)) { seenChats.current.add(id); return; }
+    if (seenChats.current.delete(id)) { forgetAssistant(id); setChatOpen(false); }
+  }, [sessions, assistant.sessionId, forgetAssistant, setChatOpen]);
+  // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);
   const programFrame = load.state === 'ready' ? load.doc : null;
   useEffect(() => {
@@ -819,21 +820,19 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   /** The band's refresh button is how a person asks the page for fresh
    *  information; the page hears it through `youcoded.onRefresh` (§5). */
   const askPageToRefresh = () => {
-    frameRef.current?.contentWindow?.postMessage({ type: PAGE_REFRESH_MESSAGE }, '*');
+    const frame = frameRef.current?.contentWindow;
+    // A page that only reads its folder when it opens is opened again; otherwise its button would do nothing.
+    if (frame !== refreshListenerRef.current && loadedPageRef.current?.connections?.some((c) => c.kind === 'files' && c.approved)) { setReloadTick((n) => n + 1); return; }
+    frame?.postMessage({ type: PAGE_REFRESH_MESSAGE }, '*');
   };
-  // WHY stay mounted, hidden, while Office has documents open (C2, Task 6 fix round 1): closing
-  // the page view (or showing another page) used to unmount every Office editor, and an editor
-  // unmounted inside autosave's 3 s window lost its last changes. Kept mounted, the editors
-  // also come back instantly. Everything else in the view still goes when it closes.
-  // Review (the unsaved prompt, a failed hidden close): the Office page, in front, on that tab.
-  // A document edited in place is brought forward where it is (fix round 3), never as a tab.
+  // Stay mounted, hidden, while Office has documents open: unmounting an editor inside its
+  // autosave window loses the last changes.
   const reviewOffice = (path: string) => {
     if (!officeDocFor(path) && revealInline(path)) return;
-    // A document with no tab any more (its closed tab's last save failed later, fix round 5)
-    // opens Office on Home, where Recent has it — never on a tab that does not exist.
+    // A closed tab whose save failed opens Office on Home, where Recent has it.
     selectTab(officeDocFor(path) ? path : HOME_TAB); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true });
   };
-  // The alerts stay mounted either way: a close or quit can ask while no page is open.
+  // Alerts stay mounted: a close or quit can ask while no page is open.
   if (!open && !officeKept) return <OfficeAlerts onReview={reviewOffice} />;
 
   const builtin = pages.filter((p) => p.home.kind === 'builtin');
@@ -846,28 +845,46 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     byProject.set(p.home.name, list);
   }
 
-  // The assistant shows over a page that is open and approved. On a phone it is a sheet over the page
-  // (no room beside it); on a computer, wherever the layout round puts it.
-  // WHY the Inbox too: its chat is the manager (manager-chat design round).
-  const chatAvailable = open && !!summary && (isInbox || (summary.home.kind !== 'builtin' && load.state === 'ready' && !awaitingApproval));
+  // The assistant shows over a page that is open and approved, and over one that could not be opened (it is who can
+  // fix it). On a phone it is a sheet over the page (no room beside it); on a computer it floats.
+  const failedKind = load.state === 'failed' ? load.failure.kind : null;
+  const chatAvailable = open && !!summary && (isInbox || (summary.home.kind !== 'builtin'
+    && ((load.state === 'ready' && !awaitingApproval) || failedKind === 'broken' || failedKind === 'damaged-data')));
+  const reload = () => setReloadTick((n) => n + 1);
+  const tryAgain = () => { setRetrying(true); reload(); };
+  const waiting = load.state === 'loading' || load.state === 'failed';
+  // "Start empty" writes a fresh, empty record; the host keeps a copy of the unreadable file first.
+  const startEmpty = () => {
+    if (pageId === null) return;
+    void pagesBridge()?.setData(pageId, null).then((r) => {
+      if (r.ok) reload();
+      else setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: r.message } });
+    }, () => setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: 'The page data could not be written.' } }));
+  };
   const showChat = chatAvailable && chatOpen;
 
+  // On a short window (large text) these scroll with the list; pinned, they pushed the person's own pages out of view.
+  const railButtons = (
+    <div className={`flex flex-col gap-2 ${shortRail ? 'px-1 py-2' : 'p-3'}`}>
+      {/* The welcome card owns the primary action when the library is empty (G-4). */}
+      {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
+      {(ownPages.length > 0 || listOnTop) && <AddPageButton onCreate={onCreatePage}
+        render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
+      <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
+        <PagesIcon className="w-3.5 h-3.5" />
+        Manage pages
+      </Button>
+    </div>
+  );
+
   return (
-    // z-40, the same layer as Project View (they replace each other, never
-    // coexist) and BELOW the Settings drawer's click-outside backdrop, so the
-    // gear opens the drawer and a click beside it closes it (found 2026-09-17:
-    // at z-45 the backdrop sat under the view and Settings could not be
-    // closed). The library (z-[60]) opens over this from Manage pages.
-    // .screen-view / .screen-pane: floating-chrome themes restyle them (see
-    // globals.css → "Screens in floating chrome"); data-screen-frame is the
-    // workbench's variant switch for that design round, 'cards' in the app.
-    // Closed but kept for Office: invisible, not display:none — an editor laid out at zero size
-    // (opened, or shown again, while hidden) came back blank or mis-scrolled (dev window, fix
-    // round 1). visibility:hidden keeps its size, takes no clicks and is not painted.
-    // inert (fix round 2): kept but closed, nothing inside may take focus or the keyboard.
+    // z-40: below the Settings drawer's click-outside backdrop, so Settings can be closed.
+    // Kept-for-Office is invisible, NOT display:none (an editor laid out at zero size comes back
+    // blank), and inert.
     <>
     <OfficeAlerts onReview={reviewOffice} />
-    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col ${open ? '' : 'invisible pointer-events-none'}`} aria-hidden={open ? undefined : true} inert={!open} data-screen-frame={workbenchScreenFrame()}>
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phoneLayout ? ' phone-page' : ''} ${open ? '' : 'invisible pointer-events-none'}`} aria-hidden={open ? undefined : true} inert={!open} data-screen-frame={workbenchScreenFrame()}>
+      {open && phoneLayout && <WallpaperBackdrop />}
       {open && <ScreenBand
         settingsOpen={settingsOpen}
         onToggleSettings={onToggleSettings}
@@ -875,35 +892,33 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         settingsDangerBadge={settingsDangerBadge}
         active={pageFocus ? null : 'pages'}
         onBack={backToChat}
-        // WHY in the band (2026-11-01 phone test): the list ↔ page switch floated over the page's
-        // top-left corner and covered its content (a page's approval card had the button on its
-        // corner). The band has room on a phone, so the one switch lives there for both directions.
-        // WHY the inset tray + accent-when-open (Destin, 2026-11-01: "should gain the style of the games/file panel button in
-        // chat mode, since it's on the right side"): the same look as HeaderBar's Session files button; lit while the list shows.
-        extra={phoneLayout && asideShown && pageId !== null ? (
+        // The phone's list ↔ page switch lives in the band so it never covers page content.
+        extra={phoneLayout && asideShown && (pageId !== null || welcomeFirst) ? (
           <div className="bg-inset rounded-md p-0.5">
             <Tooltip text={listOnTop ? 'Show the page' : 'Show the page list'} placement="bottom">
               <button type="button" aria-label={listOnTop ? 'Show the page' : 'Show the page list'} aria-pressed={listOnTop}
-                onClick={() => setPhoneListOpen(!listOnTop)}
+                onClick={() => { setPhoneListOpen(!listOnTop); setListAsked(!listOnTop); }}
                 className={`px-2 py-1 rounded-[var(--radius-toggle)] transition-colors flex items-center ${listOnTop ? 'bg-accent text-on-accent' : ON_INSET_CONTROL}`}>
                 <RailToggleGlyph collapsed={!listOnTop} />
               </button>
             </Tooltip>
           </div>
         ) : undefined}
-        // WHY icon for Pages home too (decisions "Full-screen titles", H-1: every full
-        // screen's title carries its icon): an open page shows its own glyph; the
-        // page list showed none.
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        title={<>
-          <span className="truncate">{title || 'Pages'}</span>
-          {/* Freshness belongs to the app, not the page (deck Q-last-updated):
-              same place on every connected page, and true because the app made
-              the request. Hidden until the page is approved. */}
-          {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
-          {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+        // Its own gap: a phone's header puts this inside a heading, where the name and its buttons would
+        // otherwise sit inline, touching. A phone wraps the buttons under a long name instead of crushing
+        // the name to "Tr…"; the computer's one-line band never wraps.
+        title={<span className={`flex items-center gap-x-2 gap-y-1 min-w-0 ${phoneLayout ? 'flex-wrap' : ''}`}>
+          {/* WHY a second group: on a computer the name is cut short first, then the notes, so the two buttons
+              after them are never pushed under the window's own. A phone lays every part out in the one row. */}
+          <span data-page-band-notes={phonePlaces ? undefined : true} className={phonePlaces ? 'contents' : 'flex min-w-0 items-center gap-2 overflow-hidden py-1'}>
+            <span className={phonePlaces ? 'truncate max-w-full' : 'truncate min-w-16 max-w-max flex-1'}>{title || 'Pages'}</span>
+            {/* Freshness is the app's, not the page's: the app made the request. */}
+            {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
+            {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          </span>
           {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
-          {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
+          {summary && !awaitingApproval && !summary.broken && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
               "opened from its card and its top band"). Not on a built-in page. */}
           {summary && summary.home.kind !== 'builtin' && (
@@ -914,31 +929,24 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </Button>
             </Tooltip>
           )}
-        </>}
+        </span>}
       />}
 
-      {/* Below the band: the panel in its own rounded container and the page
-          pane, both inset by the frame edge, like the chat pane and the
-          files/games pane are in a chat session. */}
-      {/* WHY 1px top padding on a phone (Destin, 2026-11-01: "the top of the page border is cut off"): overflow-hidden (needed
-          for the slide) clipped the panes' 1px outer outline along the top edge, where .screen-body has no padding. Inline,
-          because globals.css's unlayered `.screen-body { padding }` beats a Tailwind `pt-px` (seen on the phone: computed 0px). */}
+      {open && connection && <ConnectionStrip sessionId="" noDraft ownBackend={connection.ownBackend} onUsePhoneOnly={connection.onUsePhoneOnly}
+        conversationStatus={connection.conversationStatus === 'reconnecting' ? 'reconnecting' : undefined} />}
+
+      {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
+          the unlayered `.screen-body { padding }` beats a Tailwind `pt-px`. */}
       <div data-tab-push className={`screen-body flex-1 min-h-0 flex${phoneLayout ? ' relative overflow-hidden' : ''}`}
         style={phoneLayout ? { paddingTop: 1 } : undefined}>
-        {/* With Office built in the panel always has something to list, so it
-            stays beside the first-run card instead of hiding. WHY panel-glass while see-through (ux review 2, U5): the list sat over
-            the wallpaper unframed and names ran into tree edges; it gets the same one theme-engine glass as the page pane, and Reduced
-            effects removes it the same way. */}
+        {/* With Office built in there is always something to list, so it stays beside the first-run card. */}
         {open && !pageFocus && (!emptyPages || builtin.length > 0) && (
         <aside inert={phoneLayout && !listOnTop} aria-hidden={phoneLayout && !listOnTop ? true : undefined}
           className={`screen-pane screen-pane--panel ${phoneLayout ? 'w-full shrink-0 transition-transform duration-300 motion-reduce:transition-none' : railCollapsed ? 'w-12 shrink-0' : 'w-60 shrink-0'} ${phoneLayout ? '' : 'relative'} flex flex-col select-none rounded-xl bg-canvas overflow-hidden${seeThrough ? ' panel-glass' : ''}`}
           style={phoneLayout ? { transform: phoneSlide } : undefined}>
-          {/* Photo-only: on a phone the list is the screen, so the view's mark lives on it (the frame is slid away). */}
+          {/* Photo-only: on a phone the list is the screen, so the view's mark lives on it. */}
           {listOnTop && load.state === 'idle' && loaded && !failed && <ScreenMark name="pages" />}
-          {/* WHY the phone classes: the list is a full-width screen that slides left when a page is shown (owner, 2026-11-01). `inert` while slid away so Tab/screen readers skip it. */}
-          {/* WHY absolute when unfolded (Destin, 2026-10-20: "eliminate this empty space above Built in"):
-              the toggle sits in the first group label's row instead of costing the list a row of its own. */}
-          {/* Desktop: folds the list to a rail. (Phone: the list ↔ page switch is in the band — see ScreenBand extra.) */}
+          {/* Phone: a full-width screen that slides away, `inert` once gone. Desktop: folds to a rail. */}
           {!phoneLayout && (
           <div className={!phoneLayout && railCollapsed ? 'flex items-center justify-center px-2 pt-2' : 'absolute top-3 right-3 z-10'}>
             <Tooltip text={railCollapsed ? 'Show the page list' : 'Hide the page list'} placement="bottom">
@@ -962,7 +970,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               ))}
             </div>
           ) : (<>
-          <div className="scroll-mask flex-1 overflow-y-auto p-2">
+          {/* Short window: the outer box scrolls list and buttons together. Only classes change, so an open
+              "Add a page" popup survives a resize or a text-size change. */}
+          <div className={shortRail ? 'scroll-mask flex-1 overflow-y-auto' : 'flex-1 min-h-0 flex flex-col'}>
+          <div className={shortRail ? 'p-2' : 'scroll-mask flex-1 overflow-y-auto p-2'}>
             {builtin.length > 0 && (
               <RailGroup label="Built in">
                 {builtin.map((p) => (
@@ -988,30 +999,19 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </RailGroup>
             ))}
           </div>
-          <div className="p-3 flex flex-col gap-2">
-            {/* The welcome card owns the primary action when the library is empty (G-4). */}
-            {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
-            {ownPages.length > 0 && <AddPageButton onCreate={onCreatePage}
-              render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
-            <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
-              <PagesIcon className="w-3.5 h-3.5" />
-              Manage pages
-            </Button>
+          {railButtons}
           </div>
           </>)}
         </aside>
         )}
-        {/* WHY panel-glass while see-through (owner, 2026-10-05: "a glass effect kinda like marketplace or terminal"): it is the
-            app's own opt-in for theme-engine's ONE glass rule (blur at the theme's --panels-blur, written only while a wallpaper is
-            on and Reduced effects is off), so the page pane frosts exactly like Marketplace's surfaces and "Reduced effects" removes
-            it the same way. One element — never a blur per card inside the page. In 'float' chrome the pane already has its own
-            heavier frost (!important), which simply wins. Solid pages (plain theme, framed chrome, or the Appearance switch off) do not get the class: unchanged. Office's frame is this same pane, so it frosts too. */}
+        {/* panel-glass is the app's one theme-engine glass rule, so Reduced effects removes it too.
+            One element, never a blur per card. */}
         <div inert={phoneLayout && listOnTop} className={`screen-pane screen-pane--frame ${phoneLayout ? 'w-full shrink-0 transition-transform duration-300 motion-reduce:transition-none' : 'relative flex-1 min-w-0'} rounded-xl overflow-hidden bg-canvas${seeThrough ? ' panel-glass' : ''}`}
           style={phoneLayout ? { transform: phoneSlide } : undefined}>
-          {/* First, so its place in the tree never changes whatever else shows (see officeKept). */}
+          {/* First, so its place in the tree never changes (see officeKept). */}
           {(isOffice || officeKept) && (
             <div className={`absolute inset-0 ${open && isOffice ? '' : 'invisible pointer-events-none'}`} aria-hidden={open && isOffice ? undefined : true} inert={!(open && isOffice)}>
-              <OfficeView projectRoot={projectRoot} visible={open && isOffice} />
+              <OfficeView projectRoot={projectRoot} visible={open && isOffice} onAsked={canAskAboutFiles ? backToChat : undefined} />
             </div>
           )}
           {open && isAutomations && (
@@ -1019,10 +1019,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {open && isInbox && <div className="absolute inset-0"><InboxView chatRoom={showChat && !narrow ? PAGE_CHAT_FLOAT_WIDTH + 24 : 0} /></div>}
           {open && <>
-          {/* Photo-only marks: the view once its list has loaded, or the page once it is ready. */}
+          {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.unreachable} onDiscard={discardSave} onHeight={setNoticeHeight} />}
+          {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
+            onFix={blockedShown.error !== undefined && chatAvailable ? () => askInChat(pageErrorDraft(blockedShown.error!)) : undefined} />}
+          {refusedKey && (refusedKey.kind === 'key' || refusedKey.kind === 'device') && <PageKeyNotice service={refusedKey.service} top={bannerInset} onHeight={setNoticeHeight}
+            onPaste={setUpHere() ? askForNewKey : undefined} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
-          {/* WHY: first-run belongs where the Pages button lands, not a second click into Manage pages. */}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
           {load.state === 'idle' && loaded && failed && <ErrorState message="The list of pages could not be read." onRetry={() => void refreshPages()} />}
           {emptyPages && (
@@ -1033,21 +1036,37 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
-              <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
+              <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
-          {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
-          {load.state === 'failed' && (
+          {link.unreachable && waiting && !retrying && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={load.failure.message} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+              <ErrorState message={CANT_REACH_COMPUTER} onRetry={tryAgain} />
             </div>
           )}
-          {/* A page with a line waiting for a yes stays closed: the approval
-              shows IN PLACE OF it, so nothing in the page runs first (decks
-              Q-own-pages, S-change). "Not now" leaves the page unselected — or, from
-              a pinned button (no panel to fall back to), goes back to chat. */}
-          {load.state === 'ready' && awaitingApproval && (
-            <PageApproval page={load.page} onNotNow={() => dispatch({ type: pageFocus ? 'PAGE_VIEW_CLOSED' : 'PAGE_CLOSED' })} />
+          {(link.unreachable ? retrying && waiting : load.state === 'loading') && <LoadingState what={title} verb="Opening" />}
+          {!link.unreachable && load.state === 'failed' && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={failedKind === 'damaged-data' && chatAvailable ? `${load.failure.message} Start empty keeps a copy of the old file first.` : load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
+                { label: 'Fix in chat', onClick: () => askInChat(failedKind === 'damaged-data'
+                  ? 'This page’s saved entries (data.json) can’t be read. Please repair the file without losing any entries.'
+                  : 'This page’s page.json file can’t be read. Please fix it.') },
+                // Last: it is the one that gives the entries up.
+                ...(failedKind === 'damaged-data' ? [{ label: 'Start empty', onClick: startEmpty }] : []),
+              ] : undefined} />
+            </div>
+          )}
+          {/* A page awaiting approval stays closed: the approval shows in place of it, so nothing runs. */}
+          {load.state === 'ready' && awaitingApproval && notNowFor !== load.page.id && (
+            // A page opened on its own (a pinned button) goes back where the person was; one picked from the list stays.
+            <PageApproval page={load.page} startAddresses={keptAddresses[load.page.id]} onNotNow={() => { if (pageFocus) dispatch({ type: 'PAGE_VIEW_CLOSED' }); else setNotNowFor(load.page.id); }} />
+          )}
+          {load.state === 'ready' && awaitingApproval && notNowFor === load.page.id && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-6 text-center select-none">
+              <div className="text-sm font-medium text-fg-2">Not allowed yet</div>
+              <div className="text-xs text-fg-muted">This page stays closed until you allow what it asks for.</div>
+              <Button size="sm" className="mt-2" onClick={() => setNotNowFor(null)}>Review and allow</Button>
+            </div>
           )}
           {/* Asking main for the page's own address: the same "Opening" line the page shows while it is read. */}
           {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'opening' && <LoadingState what={title} verb="Opening" />}
@@ -1056,14 +1075,18 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
             </div>
           )}
-          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall; the standard notice says so, with Try again (capabilities can arrive after the first draw). */}
+          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall. The Android app says where it opens instead; elsewhere the standard notice has Try again (capabilities can arrive after the first draw). */}
           {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'srcdoc' && foreignPageNeedsWall(summary?.foreign) && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+              {isAndroid() ? <Callout tone="info">{OPENS_ON_COMPUTER_MESSAGE}</Callout>
+                : <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />}
             </div>
           )}
           {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
             <iframe
+              // WHY: a reload asked for on purpose (Discard, Put back) must be a new frame even when the document reads
+              // the same, or the page keeps what it was showing.
+              key={load.tick}
               ref={frameRef}
               // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page
               // frame it has always been. Never both, and never a silent fall back from one to the other.
@@ -1072,7 +1095,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
-              style={bannerInset ? { top: bannerInset, height: `calc(100% - ${bannerInset}px)` } : undefined}
+              style={frameInset || unsavedInset ? { top: frameInset || undefined, height: `calc(100% - ${frameInset + unsavedInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -1085,21 +1108,29 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
-              onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              onHide={() => { setFocusFor(null); setChatOpen(false); }}
+              // Not before the waiting draft is in the box: the pane is drawn again then.
+              wantFocus={focusFor === summary.id && !keepMessage} onFocused={() => setFocusFor(null)}
+              // Another window's chat is not in `sessions`; App brings that window forward.
+              onOpenFile={chatSessionId && onShowChat ? () => onShowChat(chatSessionId) : undefined}
+              notice={<>
+                <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
+                {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
+              </>}
+              tray={keepPending ? undefined : drawnTray ?? undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
-              style={narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }} />
+              style={{ ...(narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }), ...(unsavedInset ? { bottom: unsavedInset, maxHeight: `calc(100% - ${unsavedInset + 12}px)` } : {}) }} />
           )}
           {chatAvailable && !chatOpen && summary && (
             // WHY the place on a wrapper: the button's own classes are its primitive's (icon-lg); where it sits and
             // its lift over the page (page-chat.css) are the wrapper's.
-            <div className="page-chat-fab absolute right-4 bottom-4 z-10 rounded-full">
+            <div className="page-chat-fab absolute right-4 bottom-4 z-10 rounded-full" style={unsavedInset ? { bottom: unsavedInset + 16 } : undefined}>
               <Tooltip text="Chat about this page" placement="top">
                 <Button variant="primary" size="icon-lg" aria-label={`Chat about ${summary.name}`} onClick={() => setChatOpen(true)}>
                   <ChatIcon className="w-5 h-5" />
@@ -1113,7 +1144,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     </div>
     <PageSettingsDialog page={pageSettingsOpen ? summary : null} onClose={() => setPageSettingsOpen(false)} // Connect closes settings; a different page id (Open in Automations) also opens that page.
       onConnect={(id) => { setPageSettingsOpen(false); if (id !== pageId) dispatch({ type: 'PAGE_OPENED', pageId: id }); }}
-      onEdit={onEditPage ? (p) => { setPageSettingsOpen(false); onEditPage(p); } : undefined} />
+      onEdit={onEditPage ? (p) => { setPageSettingsOpen(false); onEditPage(p); } : undefined}
+      onOpenOnPhone={setUpHere() ? () => { setPageSettingsOpen(false); window.dispatchEvent(new CustomEvent(OPEN_REMOTE_ACCESS_EVENT)); } : undefined} />
     <PageFileChooser page={chooser ? summary : null} mode={chooser}
       onChoose={(c) => {
         const call = chooserCallRef.current;
@@ -1140,12 +1172,32 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   );
 }
 
-// SectionLabel: the design guide's section heading.
+/** Unsaved data: retrying, or (final) held until copied or discarded. */
+function PageSaveNotice({ problem, cantReach, onDiscard, onHeight }: { problem: SaveProblem; cantReach: boolean; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
+  const text = `Latest changes to “${problem.name}” are not saved. ${cantReach && !problem.final ? CANT_REACH_COMPUTER : problem.message}`;
+  const copy = { label: 'Copy unsaved data', onClick: () => copyUnsavedPageData(problem.pageId) };
+  const boxRef = useNoticeHeight(onHeight);
+  return (
+    <div ref={boxRef} data-page-unsaved="" className="absolute inset-x-0 z-10 p-3" style={{ bottom: 0 }}>
+      {/* Solid behind the see-through tint: it can still lie over a built-in screen. */}
+      <div className="rounded-lg bg-panel">
+        {problem.final ? (
+          <Callout tone="danger" role="alert" actions={<>
+            <Button variant="secondary" size="sm" onClick={() => onDiscard(problem.pageId)}>Discard</Button>
+            <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
+          </>}>{text}</Callout>
+        ) : (
+          <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function RailGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="pb-2">
-      {/* Padding on a wrapper — SectionLabel owns only margin/layout
-          (design lint no-restyle). */}
+      {/* Padding on a wrapper: SectionLabel takes only margin/layout (design lint no-restyle). */}
       <div className="px-2 pt-2 pb-1">
         <SectionLabel>{label}</SectionLabel>
       </div>
@@ -1154,10 +1206,6 @@ function RailGroup({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-/** One page in the panel: glyph, name, and its pin at the right. The row opens
- *  the page; the pin is its own control and stops the row's click. Rows are
- *  rounded pills inside the panel, so the current one reads as selected
- *  without a hard-edged band. */
 function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; current: boolean; pinFull: boolean; onOpen: () => void }) {
   const cannotPin = !page.pinned && pinFull;
   // Pages-finish step 4 (Q-blocked note: "a visual indication that something behind that button
@@ -1171,13 +1219,13 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
       data-rail-page={page.id}
       aria-current={current ? 'page' : undefined}
       onClick={onOpen}
-      // WHY the target check (U19): Enter/Space on the pin button inside this row bubbled up and also opened the page.
+      // The target check stops Enter/Space on the pin button also opening the page.
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } }}
       className={`group flex items-center gap-2.5 h-8 pl-2 pr-1 rounded-md text-sm text-left cursor-pointer transition-colors ${current ? 'bg-inset text-fg' : 'text-fg-2 hover:text-fg hover:bg-inset/60'}`}
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
@@ -1190,8 +1238,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
           onClick={(e) => { e.stopPropagation(); void setPagePinned(page.id, !page.pinned); }}
           className="w-6 h-6"
         >
-          {/* The colour rides on the glyph, not the Button (the primitive owns
-              its own text colour): quiet until the row is hovered, solid when pinned. */}
+          {/* Colour goes on the glyph: Button owns its own text colour. */}
           <span className={page.pinned ? 'text-fg' : 'text-fg-faint group-hover:text-fg-muted'}><PinGlyph filled={page.pinned} /></span>
         </Button>
       </Tooltip>
@@ -1200,8 +1247,6 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
 }
 
 
-/** Sidebar glyph for the page-list fold: a panel outline with its left column, plus a chevron
- *  pointing the way the list will move. */
 function RailToggleGlyph({ collapsed }: { collapsed: boolean }) {
   return (
     <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

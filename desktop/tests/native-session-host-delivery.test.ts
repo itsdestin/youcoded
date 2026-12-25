@@ -12,10 +12,8 @@ import { stream, textChunks, finishChunk, toolCallChunk } from './helpers/script
 import { isAppGenerated } from '../src/main/harness/compaction';
 import { createContinuationCollector } from './helpers/continuation-collector.mjs';
 
-// WHY: isolate investigation interleavings from the already-modified host suite.
-// These are controlled scheduler/fault probes, NOT evidence of a live incident's cause.
-// Historical characterization is preserved in the workspace baseline report/logs.
-// Always-on assertions below pin the approved delivery guarantees.
+// Controlled scheduler and fault probes (not evidence of a live incident's cause), kept apart from the main host suite.
+// The always-on assertions pin the delivery guarantees.
 function gate() {
   let resolve!: () => void;
   const promise = new Promise<void>(r => { resolve = r; });
@@ -81,13 +79,13 @@ describe('native host delivery boundaries (offline investigation)', () => {
         order.push(kind); receipts.push({ kind, at: performance.now() });
       }
     });
-    const originalQueue = h.queueDelivery.bind(host);
-    vi.spyOn(h, 'queueDelivery').mockImplementation((id: any) => {
+    const originalQueue = h.deliveries.queueDelivery.bind(h.deliveries);
+    vi.spyOn(h.deliveries, 'queueDelivery').mockImplementation((id: any) => {
       order.push('queue'); queuedAt = performance.now(); receipts.push({ kind: 'queue', at: queuedAt });
       originalQueue(id); queued.resolve(); for (const resolve of queueWaiters.splice(0)) resolve();
     });
-    const originalDeliver = h.deliverNotice.bind(host);
-    vi.spyOn(h, 'deliverNotice').mockImplementation((entry: any, mode: any, text: any, meta: any) => {
+    const originalDeliver = h.deliveries.deliverNotice.bind(h.deliveries);
+    vi.spyOn(h.deliveries, 'deliverNotice').mockImplementation((entry: any, mode: any, text: any, meta: any) => {
       collector.deliveryAttempt(meta, mode); return originalDeliver(entry, mode, text, meta);
     });
     await host.create({ sessionId: 'parent', cwd: root, binding: { providerId: 'openrouter', modelId: 'offline-mock' } });
@@ -135,7 +133,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
         else expect(snapshot.episode.evidence.verifiedFollowupAt).not.toBeNull();
         console.log('DELIVERY-EVIDENCE', JSON.stringify({ label, order, receipts, requests: parentRequests.length,
           injections: events.filter(e => e.data?.injected).map(e => e.data.injected),
-          pendingSpecialist: h.pendingDeliveryParents.has('parent'), pendingShell: h.pendingHostNotices.has('parent'),
+          pendingSpecialist: h.deliveries.pendingDeliveryParents.has('parent'), pendingShell: h.deliveries.pendingHostNotices.has('parent'),
           episode: snapshot.episode, score, limitations: [snapshot.coverageGaps[0], 'Completion is callback-observed; queue timestamp is the actual queueDelivery seam, not wall-clock ledger endedAt.', usefulWork ? 'Filesystem-verified followup; deadline verdict is measured, not asserted as a timing test.' : 'No useful-work verifier; scorer must remain unknown.'] }));
       },
     };
@@ -190,7 +188,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
     b.entry.session.opts.decide = async () => ({ action: 'allow' });
     b.send('Use the report and write continued.txt'); await entered.promise;
     await b.spawn(); b.childRelease.resolve(); await b.queued.promise;
-    b.h.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
+    b.h.deliveries.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
     expect(b.injections()).toHaveLength(0);
     release.resolve(); await b.entry.running;
     expect(fs.readFileSync(path.join(root, 'continued.txt'), 'utf8')).toBe('FOLLOWUP-OK\n');
@@ -243,7 +241,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
     b.handleParent(async () => { entered.resolve(); await release.promise; return reply('response done'); });
     b.send('opening'); await entered.promise;
     await b.spawn(); b.childRelease.resolve(); await b.queued.promise;
-    b.h.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
+    b.h.deliveries.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
     b.send('queued-human');
     // Host readiness is a setImmediate fence; cross that exact fence, not a delay.
     await new Promise<void>(resolve => setImmediate(resolve));
@@ -291,18 +289,18 @@ describe('native host delivery boundaries (offline investigation)', () => {
     const rec = { childId: 'fallback', parentToolCallId: 'run-a', agentType: 'explorer', title: 'Synthetic',
       workDir: root, description: 'offline', background: true, status: 'completed', startedAt: 0,
       endedAt: 1, rawReport: 'SYNTHETIC-REPORT-TOKEN', delivered: false, missedSteers: [] };
-    b.h.inMemoryFallback.set(rec.childId, { parentId: 'parent', rec });
+    b.h.deliveries.inMemoryFallback.set(rec.childId, { parentId: 'parent', rec });
     vi.spyOn(b.h.ledger, 'claimUndelivered').mockImplementationOnce(async () => {
       claimed.resolve(); await release.promise;
       if (throws) throw new Error('Synthetic claim failure');
       return null;
     });
-    b.h.queueDelivery('parent'); await claimed.promise;
+    b.h.deliveries.queueDelivery('parent'); await claimed.promise;
     const quiescing = action === 'quiesce' ? host.quiesce('parent') : undefined;
     if (action === 'stop') host.interrupt('parent');
     release.resolve(); await b.entry.running; await quiescing;
     expect(b.injections()).toHaveLength(0); expect(b.parentRequests).toHaveLength(0);
-    expect(b.h.inMemoryFallback.get(rec.childId)?.rec.parentToolCallId).toBe('run-a');
+    expect(b.h.deliveries.inMemoryFallback.get(rec.childId)?.rec.parentToolCallId).toBe('run-a');
     if (action === 'quiesce') host.endQuiesce('parent');
     b.send('explicit-resume'); await b.entry.running;
     expect(b.injections()).toHaveLength(1); expect(b.parentRequests).toHaveLength(1);
@@ -349,7 +347,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
     await b.h.ledger.recordStart(root, 'parent', { childId: 'seed', parentToolCallId: 'task-synthetic', agentType: 'explorer',
       title: 'Synthetic', workDir: root, description: 'offline', background: true, status: 'completed',
       startedAt: 0, endedAt: 1, rawReport: 'SYNTHETIC-REPORT-TOKEN', delivered: false, missedSteers: [] });
-    b.h.queueDelivery('parent');
+    b.h.deliveries.queueDelivery('parent');
     expect(b.entry.quiescing).toBe(true); expect(b.entry.inFlight).toBe(false);
     expect(b.injections()).toHaveLength(0); expect(b.parentRequests).toHaveLength(0);
     expect(b.send('refused').status).toBe('failed');
@@ -358,10 +356,10 @@ describe('native host delivery boundaries (offline investigation)', () => {
 
   it('delivers a report queued after the final drain without another user boundary', async () => {
     const b = await boot(), atBoundary = gate(), releaseBoundary = gate(); releases.push(releaseBoundary.resolve);
-    const originalDrain = b.h.drainDeliveries.bind(host);
+    const originalDrain = b.h.deliveries.drainDeliveries.bind(b.h.deliveries);
     let once = true;
     // Controlled widening of the final drain-return boundary; no production change.
-    vi.spyOn(b.h, 'drainDeliveries').mockImplementation(async (...args: any[]) => {
+    vi.spyOn(b.h.deliveries, 'drainDeliveries').mockImplementation(async (...args: any[]) => {
       await originalDrain(...args);
       if (once) { once = false; atBoundary.resolve(); await releaseBoundary.promise; }
     });
@@ -371,7 +369,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
     releaseBoundary.resolve(); await b.entry.running;
     expect(host.isIdle('parent')).toBe(true);
     expect(b.record(child).delivered).toBe(true);
-    expect(b.h.pendingDeliveryParents.has('parent')).toBe(false);
+    expect(b.h.deliveries.pendingDeliveryParents.has('parent')).toBe(false);
     expect(b.injections()).toHaveLength(1);
     await b.evidence('controlled-final-drain-delivered-without-extra-root-input');
     b.send('later-boundary'); await b.entry.running;
@@ -388,12 +386,12 @@ describe('native host delivery boundaries (offline investigation)', () => {
       if (once && !rec) { once = false; emptyClaim.resolve(); await releaseClaim.promise; }
       return rec;
     });
-    b.h.queueDelivery('parent'); await emptyClaim.promise;
+    b.h.deliveries.queueDelivery('parent'); await emptyClaim.promise;
     const nextQueue = b.nextQueue();
     const child = await b.spawn(); b.childRelease.resolve(); await nextQueue;
     releaseClaim.resolve(); await b.entry.running;
     expect(host.isIdle('parent')).toBe(true); expect(b.record(child).delivered).toBe(true);
-    expect(b.h.pendingDeliveryParents.has('parent')).toBe(false);
+    expect(b.h.deliveries.pendingDeliveryParents.has('parent')).toBe(false);
     expect(b.injections()).toHaveLength(1);
     // A later human turn must not duplicate the recovered report.
     b.send('later-boundary'); await b.entry.running;
@@ -483,7 +481,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
 
   it('retries a provably pre-injection formatting failure without losing or duplicating the report', async () => {
     const b = await boot(), child = await b.spawn();
-    const format = vi.spyOn(b.h, 'formatDelivery').mockImplementationOnce(() => { throw new Error('LAB injected formatting failure'); });
+    const format = vi.spyOn(b.h.deliveries, 'formatDelivery').mockImplementationOnce(() => { throw new Error('LAB injected formatting failure'); });
     b.childRelease.resolve(); await b.queued.promise; await b.entry.running;
     expect(b.record(child).injectionAttempted).not.toBe(true); expect(b.record(child).delivered).toBe(false);
     expect(b.injections()).toHaveLength(0); expect(b.parentRequests).toHaveLength(0);
@@ -511,7 +509,7 @@ describe('native host delivery boundaries (offline investigation)', () => {
     let calls = 0;
     b.handleParent(async () => { if (calls++ === 0) { entered.resolve(); await release.promise; } return reply('response'); });
     await b.spawn(); b.childRelease.resolve(); await b.queued.promise; await entered.promise;
-    b.h.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
+    b.h.deliveries.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
     b.send('human-correction');
     await new Promise<void>(resolve => setImmediate(resolve));
     release.resolve(); await b.entry.running;
@@ -526,9 +524,9 @@ describe('native host delivery boundaries (offline investigation)', () => {
     b.handleParent(async () => { entered.resolve(); await release.promise; return reply('specialist response'); });
     await b.spawn(); b.childRelease.resolve(); await b.queued.promise; await entered.promise;
     // Synthetic completion notice at the real queue seam; no shell process is launched.
-    b.h.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
+    b.h.deliveries.queueHostNotice('parent', 'SYNTHETIC-SHELL-COMPLETE', { kind: 'shell', runs: [] });
     release.resolve(); await b.entry.running;
-    expect(host.isIdle('parent')).toBe(true); expect(b.h.pendingHostNotices.has('parent')).toBe(false);
+    expect(host.isIdle('parent')).toBe(true); expect(b.h.deliveries.pendingHostNotices.has('parent')).toBe(false);
     const shell = () => b.events.filter(e => e.data?.injected === 'shell-complete');
     expect(shell()).toHaveLength(1);
     await b.evidence('synthetic-shell-notice-during-real-specialist-drain');

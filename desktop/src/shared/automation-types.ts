@@ -5,8 +5,7 @@
 // job store, schedules, hidden runs, spend) is built only after Destin approves the screens. Until
 // then only the workbench fake answers `window.claude.automations` (dev/workbench/mock-only.ts).
 //
-// Every per-job setting below is Destin's: the step 4 questions deck
-// (docs/active/design/2026-10-24-pages-finish/pages-finish-step4.questions.answers.json) answered
+// Every per-job setting below is Destin's: the questions deck answered
 // almost every behaviour with "set per job", each with a sensible default.
 
 import type { PageIcon } from './pages-types';
@@ -115,6 +114,8 @@ export interface AutomationSummary {
   lastRun?: AutomationRun;
   /** Set while a run is waiting for the person. */
   waiting?: AutomationWaiting;
+  /** A run of it is going right now (waiting counts). */
+  going?: boolean;
   /** When it runs next, already worded ("Tomorrow at 7:00"); absent for a button. */
   next?: string;
 }
@@ -135,6 +136,11 @@ export interface AutomationRun {
   seconds: number;
 }
 
+/** One page of a run's saved conversation (the same shape a past chat is read in), or why there is none. */
+export type AutomationTranscript =
+  | ({ ok: true } & import('./types').TranscriptPageResult)
+  | { ok: false; error: string };
+
 interface AutomationWaiting {
   runId: string;
   /** What it wants to do, in words: "Send a reply to Sam Lee". */
@@ -152,10 +158,14 @@ interface AutomationWaiting {
 /** `window.claude.automations` — answered only by the workbench fake until the runner exists. */
 export interface AutomationsBridge {
   list(): Promise<AutomationSummary[]>;
+  /** A run's conversation, read-only, newest page first; `before` = the previous page's cursor offset. */
+  transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript>;
   runs(id: string): Promise<AutomationRun[]>;
   save(job: AutomationSummary): Promise<AutomationSummary[]>;
   setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]>;
   runNow(id: string): Promise<AutomationSummary[]>;
+  /** Stop the run going now; the automation itself is left as it was. */
+  stop(id: string): Promise<AutomationSummary[]>;
   /** Plan deck S-answer: an answer may carry a note for the assistant; Don't allow needs one, so
    *  the run knows what to do instead rather than trying again. */
   answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]>;
@@ -173,3 +183,6 @@ export interface AutomationsBridge {
 /** The built-in Automations page (Q-home note: "the main area could probably be a built-in
  *  page") — listed, pinned and opened like Office. */
 export const AUTOMATIONS_PAGE_ID = 'builtin:automations';
+
+/** A run's line when this Claude Code is too old for it; the run list matches it to offer the update. */
+export const CLAUDE_CODE_OUTDATED = 'Claude Code needs updating before it can run automations.';

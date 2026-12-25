@@ -2,8 +2,12 @@ package com.youcoded.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -30,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.youcoded.app.ui.theme.CascadiaMono
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -37,13 +43,8 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
 /**
- * Everything the scanner holds open, released together when the overlay leaves the screen.
- *
- * WHY: the camera is bound to the ACTIVITY's lifecycle, not the overlay's, so removing the
- * overlay from the screen did not stop it. The camera (green dot, battery), the analysis
- * thread and the ML Kit client all kept running until the app was backgrounded (review
- * 2026-11-18 B-5). Kept as a plain class so a unit test can pin the behaviour without a device.
- * Each step is isolated so one failing release cannot skip the others.
+ * The camera is bound to the Activity, so removing the overlay does not stop it: release everything
+ * here, each step isolated.
  */
 internal class QrScannerSession(
     private val unbindCamera: () -> Unit,
@@ -62,10 +63,7 @@ internal class QrScannerSession(
     }
 }
 
-/**
- * Full-screen QR scanner overlay using CameraX + ML Kit.
- * Returns scanned URL via [onScanned] or null via [onDismiss].
- */
+/** Full-screen CameraX + ML Kit scanner: onScanned(url) or onDismiss. */
 @SuppressLint("UnsafeOptInUsageError")
 @Composable
 fun QrScannerOverlay(
@@ -80,6 +78,8 @@ fun QrScannerOverlay(
         )
     }
 
+    var cameraFailed by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasCameraPermission = granted }
@@ -90,12 +90,26 @@ fun QrScannerOverlay(
         }
     }
 
+    // Back closes the scanner, not what is behind it: registered after the activity's own callback, so it wins.
+    BackHandler { onDismiss() }
+
+    // Permission may be granted in the phone's settings while this is open.
+    DisposableEffect(lifecycleOwner) {
+        val watcher = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(watcher)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(watcher) }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        if (hasCameraPermission) {
+        if (hasCameraPermission && !cameraFailed) {
             var scanned by remember { mutableStateOf(false) }
 
             // WHY: created once per open and closed in onDispose below. Before, every open made a
@@ -181,6 +195,7 @@ fun QrScannerOverlay(
                             )
                         } catch (e: Exception) {
                             android.util.Log.e("QrScanner", "Camera binding failed", e)
+                            cameraFailed = true
                         }
                     }, ContextCompat.getMainExecutor(ctx))
 
@@ -212,7 +227,7 @@ fun QrScannerOverlay(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Scan Desktop QR Code",
+                        "Scan your computer’s QR code",
                         fontSize = 16.sp,
                         fontFamily = CascadiaMono,
                         color = Color.White,
@@ -229,7 +244,7 @@ fun QrScannerOverlay(
 
                 // Footer hint
                 Text(
-                    "Point camera at the QR code in Desktop Settings",
+                    "Point the camera at the QR code in YouCoded’s settings on your computer",
                     fontSize = 12.sp,
                     fontFamily = CascadiaMono,
                     color = Color.White.copy(alpha = 0.7f),
@@ -237,7 +252,7 @@ fun QrScannerOverlay(
                 )
             }
         } else {
-            // No camera permission
+            // No camera permission, or the camera did not start
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -246,12 +261,46 @@ fun QrScannerOverlay(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    "Camera permission required",
+                    if (cameraFailed) "The camera didn’t start. Use Enter manually." else "Camera permission required",
                     fontSize = 14.sp,
                     fontFamily = CascadiaMono,
                     color = Color(0xFF999999),
                 )
-                Spacer(Modifier.height(16.dp))
+                if (!cameraFailed) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        // Once refused twice Android never asks again, so say both ways on.
+                        "Or close this and use Enter manually.",
+                        fontSize = 12.sp,
+                        fontFamily = CascadiaMono,
+                        color = Color(0xFF999999),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF333333))
+                            .clickable {
+                                // A phone without that screen: the button does nothing, the line above names the other way.
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Open phone settings",
+                            fontSize = 13.sp,
+                            fontFamily = CascadiaMono,
+                            color = Color(0xFFE0E0E0),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))

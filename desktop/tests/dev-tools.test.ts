@@ -1,28 +1,17 @@
-// dev-tools — the pure pieces of the bug-report / feature-request flow: the
-// diagnostics block, workspace classification, issue body and log truncation, log
-// redaction and the prefilled GitHub URL. These run against the real fs, os and
-// child_process; the handler logic that needs those faked lives in
-// dev-tools-handlers.test.ts (a vi.mock is file-wide).
+// The pure pieces of bug report / feature request (diagnostics block, issue body, log redaction, prefilled
+// URL) against real fs/os/child_process. Handler logic that fakes those is in dev-tools-handlers.test.ts
+// (vi.mock is file-wide).
 import { describe, it, expect } from 'vitest';
 import {
   buildIssueBody,
   buildPrefillUrl,
-  classifyExistingWorkspace,
   formatDiagnosticsBlock,
   gatherDiagnostics,
   redactLog,
-  smartTruncateLog,
 } from '../src/main/dev-tools';
 
-// Covers the bug-report environment-snapshot block:
-//   - format is human-readable (probe ok ✓ / fail ✗ shape)
-//   - presence of all key probes the friend-debugging flow depends on
-//   - secret/home-dir redaction is applied to the final text
-//
-// gatherDiagnostics() itself shells out (git --version, claude --version,
-// HEAD requests to GitHub) so we don't run the whole thing in-process —
-// it is exercised end-to-end via the bug-report integration. The pure
-// formatter is the contract this test pins.
+// The bug-report diagnostics block: readable format, all key probes, secrets and home dir redacted.
+// gatherDiagnostics() shells out, so only the pure formatter is tested.
 describe('formatDiagnosticsBlock', () => {
   it('emits the canonical header, version, platform, and bracketed end', () => {
     const text = formatDiagnosticsBlock({
@@ -94,42 +83,11 @@ describe('gatherDiagnostics integration', () => {
     ];
     for (const probe of expected) expect(text).toContain(probe);
 
-    // Redaction must have run — same patterns redactLog covers.
-    // Inject a clearly fake-token-shaped string via env to prove the path is wired
-    // would require monkey-patching probe internals; instead we rely on the
-    // dedicated redactLog tests in this file to cover that contract,
-    // and assert here that redaction is at least present in the chain by
-    // re-running redactLog as a sanity check on the produced output.
+    // Redaction is covered by the redactLog tests; this only checks it is in the chain (redacting again
+    // changes nothing).
     const homeDir = require('os').homedir();
     expect(redactLog(text, homeDir)).toBe(text);
   }, 30_000); // 30s budget — 9 probes × 5s timeout each, mostly parallel
-});
-
-describe('classifyExistingWorkspace', () => {
-  it('treats https:// remote as the workspace', () => {
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev'))
-      .toBe('workspace');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev.git'))
-      .toBe('workspace');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev/'))
-      .toBe('workspace');
-  });
-
-  it('treats git@ remote as the workspace', () => {
-    expect(classifyExistingWorkspace('git@github.com:itsdestin/youcoded-dev.git'))
-      .toBe('workspace');
-  });
-
-  it('treats unrelated remote as wrong-remote', () => {
-    expect(classifyExistingWorkspace('https://github.com/someone-else/youcoded-dev'))
-      .toBe('wrong-remote');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/some-other-repo'))
-      .toBe('wrong-remote');
-  });
-
-  it('treats empty string (no remote) as not-git', () => {
-    expect(classifyExistingWorkspace('')).toBe('not-git');
-  });
 });
 
 describe('buildIssueBody', () => {
@@ -165,22 +123,6 @@ describe('buildIssueBody', () => {
     expect(out).toContain('Add dark mode for the input bar.');
     expect(out).not.toContain('<details>');
     expect(out).not.toContain('should not appear');
-  });
-});
-
-describe('smartTruncateLog', () => {
-  it('returns the input unchanged when under the line limit', () => {
-    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
-    expect(smartTruncateLog(lines, 50)).toBe(lines);
-  });
-
-  it('keeps the last N lines and prepends an omission marker', () => {
-    const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n');
-    const out = smartTruncateLog(lines, 50);
-    const outLines = out.split('\n');
-    expect(outLines[0]).toBe('… (150 earlier lines omitted)');
-    expect(outLines.at(-1)).toBe('line 199');
-    expect(outLines.length).toBe(51); // marker + 50 kept lines
   });
 });
 

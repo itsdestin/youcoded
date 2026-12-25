@@ -18,7 +18,7 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 describe('names agree everywhere', () => {
   const requests = names.filter((n) => !pushes.includes(n));
   it('every request channel has exactly one table entry, open to a phone (no desktopOnly, not refused)', () => {
-    expect(requests.length).toBe(14);
+    expect(requests.length).toBe(17);
     for (const n of requests) {
       expect(CHANNEL_TABLE.filter((d) => d.name === n), n).toHaveLength(1);
       expect(entry(n).desktopOnly, n).toBeFalsy();
@@ -34,9 +34,9 @@ describe('names agree everywhere', () => {
     const preload = read('../src/main/preload.ts');
     const shim = read('../src/renderer/remote-page-share-bridge.ts');
     for (const n of requests) expect(shim, n).toContain(`'${n}'`);
-    for (const [k, v] of Object.entries(IPC).filter(([k2]) => k2.startsWith('PAGESHARE_'))) { expect(preload, k).toContain(`IPC.${k}`); expect(preload, `generated ${k}`).toContain(`'${v}'`); }
+    for (const [k, v] of Object.entries(IPC).filter(([k2]) => k2.startsWith('PAGESHARE_'))) { expect(preload, `${k} (${v})`).toContain(`IPC.${k}`); }
     expect(shim).toContain("'pageshare:update-changed'");
-    expect(read('../src/renderer/remote-shim.ts')).toContain("case 'pageshare:update-changed'");
+    expect(read('../src/renderer/remote-shim.ts')).toMatch(/PLAIN_PUSHES[\s\S]*'pageshare:update-changed'/);
   });
 });
 

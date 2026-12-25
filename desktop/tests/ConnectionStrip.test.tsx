@@ -17,6 +17,15 @@ describe('the phone\'s connection band', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('where there is no message box, it says nothing about a draft, and still names an unreachable computer', () => {
+    vi.useFakeTimers();
+    const { container } = render(<ConnectionStrip sessionId="" noDraft conversationStatus="reconnecting" />);
+    expect(screen.getByText('Reconnecting to your computer…')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/draft/i);
+    act(() => { vi.advanceTimersByTime(21_000); });
+    expect(screen.getByText(/Can't reach your computer/)).toBeTruthy();
+  });
+
   it('says what is happening in each state, and Refresh asks for a fresh copy', () => {
     const onRefresh = vi.fn();
     const { rerender } = render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" onRefresh={onRefresh} />);
@@ -28,6 +37,15 @@ describe('the phone\'s connection band', () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     rerender(<ConnectionStrip sessionId="s1" conversationStatus="complete" waitingForComputer onRefresh={onRefresh} />);
     expect(screen.getByText('Up to date.')).toBeTruthy();
+  });
+
+  it('on the phone\'s own assistant it says "Reconnecting…" without naming a computer, and never "can\'t reach your computer"', () => {
+    vi.useFakeTimers();
+    render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" ownBackend />);
+    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    expect(screen.queryByText(/computer/)).toBeNull();
   });
 
   it('shows "Up to date." for a moment after catching up, then the slow-computer line if that still applies, else nothing', () => {

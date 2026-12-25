@@ -1,8 +1,6 @@
 // src/main/conversations/tag-registry.ts
-// IO shell for the tag registry (design §"Tag registry"). One JSON file per tag
-// under <personalRoot>/Tags/. All disk access lives here; all DECISIONS live in
-// tag-registry-core.ts. Uses the same mkdir-lock read-modify-write primitive and
-// path-traversal guards as conversation-store.ts.
+// IO for the tag registry: one JSON file per tag under <personalRoot>/Tags/; decisions live in
+// tag-registry-core.ts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -43,17 +41,8 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
     return target;
   }
 
-  // Read every *.json under the root, parse, drop nulls (corrupt), and FOLD
-  // same-id files into one converged record. The synced git transport
-  // materializes divergent cross-device edits as conflict-copy files
-  // ("tag_<id> (from <device>, <date>).json") that carry the SAME internal id as
-  // the canonical file. Left unfolded they'd surface as DUPLICATE tags — and a
-  // delete-tombstone could be RESURRECTED by an older rename copy. Grouping by
-  // the internal id (not filename) and folding each group through the tested
-  // foldTagConflicts (field-level newest-wins, tombstone dominates, and
-  // order-independent because mergeTag is commutative + associative) converges
-  // every id to one record on read. Mirrors the project-registry / conversation-
-  // store fold-on-read precedent; the copy files are left in place (rare, inert).
+  // Fold files by their INTERNAL id: sync conflict copies carry the same id and would otherwise show
+  // as duplicates, or an old copy could resurrect a deleted tag. Copies are left in place.
   async function readAll(): Promise<StoredTag[]> {
     let names: string[];
     try { names = fs.readdirSync(rootResolved); } catch { return []; }
@@ -93,8 +82,7 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
     async create(label, color) {
       const clean = label.trim();
       if (!clean) throw new Error('tag-registry: blank label');
-      // Reuse an existing non-archived tag with the same normalized label
-      // instead of making a duplicate.
+      // Reuse a live tag with the same label.
       const existing = (await readAll()).find(
         (t) => !t.deleted && !t.archived && normalizeLabel(t.label) === normalizeLabel(clean),
       );
@@ -141,7 +129,7 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
     async delete(id) {
       const committed = await mutateFileUnderLock(tagPath(id), (onDisk) => {
         const existing = onDisk ? parseTag(onDisk) : null;
-        if (!existing) return null; // already gone — nothing to tombstone
+        if (!existing) return null; // already gone
         const at = nowIso();
         return JSON.stringify({ ...existing, deleted: true, deletedUpdatedAt: at }, null, 2);
       });

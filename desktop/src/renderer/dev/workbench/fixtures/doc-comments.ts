@@ -1,18 +1,7 @@
-// Doc comments fixture data — moved here from the renderer's own
-// doc-comments-store.ts (T5, design docs/active/specs/2026-09-26-doc-
-// comments-build-design.md §7: "Seed data moves to mock-shim.ts... so
-// ?mode=workbench keeps showing every comment state without a real
-// backend"). Every quote below is an EXACT substring of the plan fixture
-// (fixtures/artifacts.ts, the onboarding-redesign plan) or the code fixture
-// (ChatView.tsx), so the in-document highlight (comment-highlight matching by
-// substring) finds them on first paint. Word + Excel fixtures are
-// fixtures/docs.ts / fixtures/sheets.ts; quotes are exact substrings of the
-// .docx body / exact cell addresses of the workbook.
-//
-// Shape: PersistedComment (shared/doc-comments-types.ts) — the SAME wire
-// shape `docComments:list` returns for real, so the workbench exercises the
-// real store's own PersistedComment -> DocComment mapping rather than a
-// separate, only-ever-used-in-the-workbench shape.
+// Doc-comment seeds. Every quote is an EXACT substring of its fixture (fixtures/artifacts.ts,
+// fixtures/docs.ts) or a cell address (fixtures/sheets-by-rep.ts), so highlights land on first paint.
+// 
+// Shape: PersistedComment (shared/doc-comments-types.ts), the wire shape `docComments:list` returns.
 import type { CommentAuthor, PersistedComment, ResolveEvent } from '../../../../shared/doc-comments-types';
 
 const PLAN_PATH = 'docs/active/plans/2026-09-24-onboarding-redesign.md';
@@ -108,7 +97,7 @@ export function seedDocComments(): PersistedComment[] {
       selector: {
         kind: 'text',
         selector: { type: 'TextQuoteSelector', exact: 'stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;', prefix: '', suffix: '', occurrence: 0 },
-        // Line 14 is where this text actually sits in the ChatView.tsx fixture.
+        // Line 14 of the ChatView.tsx fixture holds this text.
         lineHint: [14, 14],
       },
       text: 'Is 32px right on every pointer, or should this scale with line-height?',
@@ -118,8 +107,7 @@ export function seedDocComments(): PersistedComment[] {
       resolved: false,
       history: [],
     },
-    // 6-9. Word document. The two Priya comments stand for comments someone
-    // left in Word before the file reached you.
+    // 6-9. Word document; the Priya comments stand for ones already in the file.
     {
       id: 'seed-docx-priya-goal',
       path: DOCX_PATH,

@@ -1,12 +1,6 @@
-// git.ts — the git surface channels (git:*), one table entry each (spec docs/archive/specs/2026-07-22-git-surface.md).
-//
-// WHY (2026-09-30 one-core R3-7): these were ipcMain handlers in ipc-handlers.ts. A phone never had any
-// git channel (no `case` in remote-server.ts, so the phone door answered "isn't available over remote access
-// yet"), and that is kept exactly: every entry is `remoteAllowed: false`. A phone cannot read git status or
-// diffs, and above all cannot stage, commit or discard. Opening any of it to a phone is a separate decision.
-//
-// Known-roots gate: a git operation may only target a saved folder or an indexed project root — the same
-// allow-list the read-binary guard builds. That gate runs inside every entry (computer's windows).
+// The git:* channels, both doors. A visiting phone may name one file at a time, never a private one: a folder's
+// history would carry the private files inside it.
+// Known-roots gate: every entry may only target a saved folder or an indexed project root.
 import { IPC } from '../../shared/backend-contract';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readFolders } from '../saved-folders';
@@ -15,6 +9,9 @@ import { gitFileStatus, gitFileReview, gitCommitFileDiff, gitStage, gitUnstage, 
 import { watchGit, unwatchGit, dropGitSubscriber } from '../git/git-watcher';
 import { resolveRepoRoot, invalidateRepoRootCache } from '../git/git-exec';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { isVisitor } from './file-gates';
+import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -34,14 +31,31 @@ const gitGate = async <T extends object>(projectRoot: unknown, blocked: T, run: 
   return run();
 };
 
-/** Commits and checkouts can create or retarget repos — drop the cache so the next footer query re-resolves,
- *  then tell every window (never a phone: git:changed always went to windows only). ipc-handlers.ts's git
- *  watcher calls this too, with its own window sender. */
-export function broadcastGitChanged(sendToWindows: (channel: string, payload: unknown) => void, repoRoot: string): void {
+/** Commits and checkouts can create or retarget repos, so drop the root cache, then tell every screen.
+ *  ipc-handlers.ts's git watcher calls this too. */
+export function broadcastGitChanged(send: (channel: string, payload: unknown) => void, repoRoot: string): void {
   invalidateRepoRootCache();
-  sendToWindows(IPC.GIT_CHANGED, { repoRoot });
+  send(IPC.GIT_CHANGED, { repoRoot });
 }
-const announce = (ctx: MainChannelCtx, repoRoot: string) => ctx.desktop && broadcastGitChanged(ctx.desktop.sendToWindows, repoRoot);
+const announce = (ctx: MainChannelCtx, repoRoot: string) => broadcastGitChanged((channel, payload) => {
+  if (ctx.remote) { ctx.broadcast?.(channel, payload); return; }
+  ctx.desktop?.sendToWindows(channel, payload);
+  ctx.desktop?.sendToPhones({ type: channel, payload });
+}, repoRoot);
+
+/** The phone gate for every entry that names a file. */
+const refusePrivateFile = async (p: { projectRoot?: unknown; relPath?: unknown; prevPath?: unknown } | undefined): Promise<{ ok: false; error: string } | undefined> => {
+  if (typeof p?.projectRoot !== 'string') return undefined; // the folder gate answers
+  const root = p.projectRoot;
+  const named = [p.relPath, p.prevPath].filter((v) => v !== undefined);
+  if (named.some((v) => typeof v !== 'string' || v.length === 0)) return { ok: false, error: 'bad-request' };
+  const files = named.map((v) => path.resolve(root, v as string));
+  for (const file of files) {
+    const st = await fs.promises.stat(file).catch(() => null); // benign: a deleted file still has Git changes to show
+    if (st?.isDirectory()) return { ok: false, error: 'bad-request' };
+  }
+  return (await isPhoneDeniedFile(...files)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
+};
 
 const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Promise<{ ok: boolean; error?: string }>) =>
   gitGate<{ ok: boolean; error?: string }>(projectRoot, { ok: false, error: 'unknown-project-root' }, async () => {
@@ -53,39 +67,41 @@ const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Pro
     return result;
   });
 
-// A crashed/closed renderer never sends unwatch — drop its refs on destroy. One listener per webContents.
+// A closed renderer never sends unwatch: drop its refs on destroy, one listener per webContents.
 const gitWatchedSenders = new Set<number>();
 
 export const gitChannels: MainChannelDef[] = [
   defineChannel({
-    name: IPC.GIT_FILE_STATUS, kind: 'handle', remoteAllowed: false,
+    name: IPC.GIT_FILE_STATUS, kind: 'handle', remoteGuard: refusePrivateFile,
     handler: ({ projectRoot, relPath }) =>
       gitGate(projectRoot, { ok: false, error: 'unknown-project-root', isRepo: false, branch: null, counts: null, hasHistory: false, staged: false, conflicted: false } as Awaited<ReturnType<typeof gitFileStatus>>,
         () => gitFileStatus(projectRoot, relPath)),
   }),
   defineChannel({
-    name: IPC.GIT_FILE_REVIEW, kind: 'handle', remoteAllowed: false,
+    name: IPC.GIT_FILE_REVIEW, kind: 'handle', remoteGuard: refusePrivateFile,
     // The wire is one object; everything after the two named fields is the options bag (logSkip).
     handler: ({ projectRoot, relPath, ...opts }) =>
-      gitGate(projectRoot, { ok: false, error: 'unknown-project-root', isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0 } as Awaited<ReturnType<typeof gitFileReview>>,
+      gitGate(projectRoot, { ok: false, error: 'unknown-project-root', isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0, unmerged: [], mergeReady: false } as Awaited<ReturnType<typeof gitFileReview>>,
         () => gitFileReview(projectRoot, relPath, opts)),
   }),
   defineChannel({
-    name: IPC.GIT_COMMIT_FILE_DIFF, kind: 'handle', remoteAllowed: false,
-    handler: ({ projectRoot, sha, relPath, prevPath }) =>
+    name: IPC.GIT_COMMIT_FILE_DIFF, kind: 'handle', remoteGuard: refusePrivateFile,
+    handler: ({ projectRoot, sha, relPath, prevPath }, ctx) =>
       gitGate(projectRoot, { ok: false, error: 'unknown-project-root', hunks: [], binary: false } as Awaited<ReturnType<typeof gitCommitFileDiff>>,
-        () => gitCommitFileDiff(projectRoot, sha, relPath, prevPath)),
+        () => gitCommitFileDiff(projectRoot, sha, relPath, prevPath, { exactFile: isVisitor(ctx) })),
   }),
-  defineChannel({ name: IPC.GIT_STAGE, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitStage(projectRoot, relPath)) }),
-  defineChannel({ name: IPC.GIT_UNSTAGE, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitUnstage(projectRoot, relPath)) }),
-  defineChannel({ name: IPC.GIT_COMMIT, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, message }, ctx) => mutating(ctx, projectRoot, () => gitCommit(projectRoot, message)) }),
-  defineChannel({ name: IPC.GIT_DISCARD, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitDiscard(projectRoot, relPath)) }),
+  defineChannel({ name: IPC.GIT_STAGE, kind: 'handle', remoteGuard: refusePrivateFile, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitStage(projectRoot, relPath)) }),
+  defineChannel({ name: IPC.GIT_UNSTAGE, kind: 'handle', remoteGuard: refusePrivateFile, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitUnstage(projectRoot, relPath)) }),
+  defineChannel({ name: IPC.GIT_COMMIT, kind: 'handle', remoteGuard: refusePrivateFile, handler: ({ projectRoot, message, relPath }, ctx) => mutating(ctx, projectRoot, () => gitCommit(projectRoot, message, relPath)) }),
+  defineChannel({ name: IPC.GIT_DISCARD, kind: 'handle', remoteGuard: refusePrivateFile, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitDiscard(projectRoot, relPath)) }),
   defineChannel({
-    name: IPC.GIT_WATCH, kind: 'handle', remoteAllowed: false,
+    name: IPC.GIT_WATCH, kind: 'handle',
     handler: ({ projectRoot }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
         const repoRoot = await resolveRepoRoot(projectRoot);
         if (!repoRoot) return { ok: false };
+        // A phone's id is negative (never a window id) and dies with its socket.
+        if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId());
         const sender = ctx.sender;
         if (!sender) return { ok: false };
         if (!gitWatchedSenders.has(sender.id)) {
@@ -95,14 +111,14 @@ export const gitChannels: MainChannelDef[] = [
         return watchGit(repoRoot, sender.id);
       }),
   }),
-  // Gated like every other git channel — unwatch shells rev-parse, and the known-roots gate should be
-  // uniform even for read-only paths.
+  // Gated too: unwatch runs rev-parse.
   defineChannel({
-    name: IPC.GIT_UNWATCH, kind: 'handle', remoteAllowed: false,
+    name: IPC.GIT_UNWATCH, kind: 'handle',
     handler: ({ projectRoot }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
         const repoRoot = await resolveRepoRoot(projectRoot);
-        if (repoRoot && ctx.sender) unwatchGit(repoRoot, ctx.sender.id);
+        const id = ctx.remote ? ctx.remote.currentWatchId() : ctx.sender?.id;
+        if (repoRoot && id !== undefined) unwatchGit(repoRoot, id);
         return { ok: true };
       }),
   }),

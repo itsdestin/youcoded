@@ -17,6 +17,7 @@ import { defineChannel, type MainChannelCtx, type MainChannelDef } from './chann
 const NOT_AVAILABLE = { ok: false as const, code: 'NOT_AVAILABLE', message: 'Sharing pages is not available on this host.' };
 const FAILED = () => ({ ok: false as const, code: 'FAILED', message: 'Something went wrong. Try again.' });
 const str = (v: unknown) => String(v ?? '');
+import { isVisitor } from './file-gates';
 
 /** The caller as the door knows it; null only if a door failed to say who is calling (the handler then refuses). */
 function callerOf(ctx: MainChannelCtx): Caller | null {
@@ -85,6 +86,24 @@ export const pageSharingChannels: MainChannelDef[] = [
     // WHY the page id and not a listing id: main reads the listing id from that page's own share record, so a request can ask only
     // about a page of this library, never make the app fetch an arbitrary marketplace entry.
     handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.listing(str(p?.pageId)); },
+  }),
+  defineChannel({
+    name: IPC.PAGESHARE_NOTES, kind: 'handle', remoteOnError: FAILED,
+    handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.notes(str(p?.pageId)); },
+  }),
+  defineChannel({
+    name: IPC.PAGESHARE_ANSWER_NOTES, kind: 'handle', remoteOnError: FAILED,
+    // WHY only an explicit true allows, and never from a paired screen: this is what puts a stranger's words in
+    // front of the assistant. Reading them and Don't use stay open to a phone.
+    handler: async (p, ctx) => {
+      if (p?.allow === true && isVisitor(ctx)) return { ok: false as const, code: 'FINISH_ON_COMPUTER', message: 'Finish on your computer.' };
+      const s = getPageSharingService();
+      return !s ? NOT_AVAILABLE : s.answerNotes(str(p?.pageId), p?.allow === true, str(p?.hash));
+    },
+  }),
+  defineChannel({
+    name: IPC.PAGESHARE_BROWSE, kind: 'handle', remoteOnError: FAILED,
+    handler: async () => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.browse(); },
   }),
   defineChannel({
     name: IPC.PAGESHARE_UPDATE_APPLY, kind: 'handle', remoteOnError: FAILED,

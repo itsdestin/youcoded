@@ -1,0 +1,2 @@
+{"type":"tool_use","id":"toolu_01Plan","name":"ExitPlanMode","input":{"plan":"# Sort the receipts\n\n1. Move each file in `receipts/` into a folder for its month.\n2. Write `summary.csv` with a total per month.\n3. Check the totals against the bank export."}}
+{"type":"permission_request","tool_use_id":"toolu_01Plan","requestId":"native-fixture-plan","permissionMode":"auto-edit"}

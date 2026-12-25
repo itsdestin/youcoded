@@ -1,26 +1,14 @@
 // @vitest-environment jsdom
 /**
- * Pins the Resume Session / setup-prompt card (PromptCard.tsx) after the
- * 2026-07-26 keystroke fix.
- *
- * The bug being guarded against: every button used to send
- * `UP×(n+2) + DOWN×index + \r` in ONE pty write, and CC discards arrows that
- * share a write with the Enter — so all three options confirmed option 1
- * ("Resume from summary"), which runs /compact. Destin's report was "all options
- * just compact the session regardless of my intention".
- *
- * What must keep holding:
- *  1. A click sends the clicked option's OWN keystroke (its printed digit), and
- *     each button sends a distinct one.
- *  2. The number-key shortcuts answer the same option the digit does — they are
- *     the same mapping, not a parallel one that can drift.
- *  3. "Don't ask me again" needs two clicks. It writes `resumeReturnDismissed`
- *     into ~/.claude.json, so the prompt never appears again on ANY session; a
- *     mis-click there is unrecoverable from inside the app.
- */
+* The Resume Session / setup-prompt card.
+* 1. A click sends the clicked option's OWN keystroke (its printed digit): Claude Code discards arrows
+*    that share a write with Enter, so arrow-plus-Enter always confirms option 1 (which compacts).
+* 2. Number-key shortcuts use the same mapping.
+* 3. "Don't ask me again" needs two clicks: it writes `resumeReturnDismissed` into ~/.claude.json and
+*    cannot be undone from inside the app.
+*/
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import React from 'react';
 import PromptCard from '../src/renderer/components/PromptCard';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { Dialog } from '../src/renderer/components/ui/Dialog';
@@ -105,7 +93,7 @@ describe('PromptCard — Resume Session', () => {
     fireEvent.click(screen.getByRole('button', { name: /Don't ask me again/ }));
     expect(onSelect).not.toHaveBeenCalled();
 
-    const confirm = screen.getByRole('button', { name: /Click again to confirm/ });
+    const confirm = screen.getByRole('button', { name: /Press again/ });
     fireEvent.click(confirm);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0][0].input).toBe('3');
@@ -118,18 +106,8 @@ describe('PromptCard — Resume Session', () => {
     expect(screen.queryByText(/Enter to confirm/)).toBeNull();
   });
 
-  it('keyboard shortcuts can be disabled for multi-card feeds', () => {
-    const prompt = resumePrompt();
-    render(
-      <PromptCard prompt={prompt} sessionId="s1" onSelect={onSelect} keyboardShortcuts={false} />,
-    );
-    fireEvent.keyDown(window, { key: '2' });
-    expect(onSelect).not.toHaveBeenCalled();
-  });
-
   it('shows the folder-trust question as an ordinary card with Claude Code\'s own two choices', () => {
-    // WHY (2026-11-01): the full-screen trust takeover was removed; trust is a
-    // card like every other menu, answered through the same onSelect path.
+    // Trust is a card like every other menu, answered through the same onSelect.
     const menu = parseInkSelect(' ❯ 1. Yes, I trust this folder\n   2. No, exit');
     if (!menu) throw new Error('trust fixture no longer parses');
     const prompt: InteractivePrompt = {
@@ -188,7 +166,7 @@ describe('PromptCard — a dialog answered by verified navigation', () => {
     render(<PromptCard prompt={mcpPrompt()} sessionId="s1" onSelect={onSelect} />);
     fireEvent.click(screen.getByRole('button', { name: /all future MCP servers/ }));
     expect(onSelect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Click again to confirm/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Press again/ }));
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
@@ -208,7 +186,7 @@ describe('PromptCard — a dialog answered by verified navigation', () => {
 
 describe('PromptCard — a popup open over the chat', () => {
   it('ignores Enter and the number keys: they belong to the popup', () => {
-    // Destin, approved in chat 2026-10-12: Enter in a popup answered the card behind it.
+    // Enter in a popup must not answer the card behind it.
     const onSelect = vi.fn();
     render(
       <EscCloseProvider>

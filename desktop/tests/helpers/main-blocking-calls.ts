@@ -1,16 +1,6 @@
-// desktop/tests/helpers/main-blocking-calls.ts
-//
-// The scanner behind tests/main-blocking-calls.test.ts: finds every call in the
-// Electron MAIN process that blocks its one thread — `fs.*Sync(...)`,
-// child_process `execSync/execFileSync/spawnSync`, and the same names imported
-// on their own (`import { readFileSync } from 'fs'`).
-//
-// WHY the TypeScript compiler API and not a text regex: the old per-file
-// ast-grep rules each matched only the literal spelling `fs.XSync(...)`, so a
-// named import (`readFileSync(p)`), an aliased one (`existsSync as exists`) or
-// `require('fs').statSync(p)` slipped past all of them. Resolving each call back
-// to the module it was imported from catches every spelling, and the AST also
-// gives the enclosing function name the allowlist is keyed on.
+// The scanner behind tests/main-blocking-calls.test.ts: every call that blocks the Electron main thread (`fs.*Sync`,
+// child_process *Sync). Uses the TypeScript compiler API because a text match misses named, aliased and `require`
+// imports, and the allowlist is keyed on the enclosing function name.
 import * as ts from 'typescript';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
@@ -67,13 +57,8 @@ function channelArg(arg: ts.Expression | undefined, sf: ts.SourceFile): string |
 }
 
 /**
- * The name a function-like node contributes to the enclosing chain, or
- * undefined for an anonymous callback (which belongs to its parent's scope).
- *
- * WHY the `on('ready')` / `handle(IPC.X)` form: ipc-handlers.ts registers ~200
- * anonymous handlers inside ONE function. Without this every blocking call in
- * the file would share one allowlist key and one big count; with it each IPC
- * channel is its own entry, so the list says which handler blocks.
+ * The name a function-like node adds to the enclosing chain; undefined for an anonymous callback.
+ * The `on('ready')` / `handle(IPC.X)` form exists so each anonymous IPC handler gets its own allowlist entry.
  */
 function scopeName(n: ts.Node, sf: ts.SourceFile): string | undefined {
   if (ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) return n.name?.text ?? 'default';

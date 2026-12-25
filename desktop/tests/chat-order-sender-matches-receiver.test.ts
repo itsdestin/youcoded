@@ -1,13 +1,6 @@
-// Destin, 2026-09-11, phone test of remote access batches 2/3: "if i spam a few messages,
-// sometimes the responses and the messages interweave in different orders across the two
-// platforms."
-//
-// WHY this test exists: the device that sends a message draws it at once as a pending
-// bubble; every other device draws it only when Claude Code records it in the transcript.
-// A reply that starts after the send but before the transcript records the message used to
-// land BELOW the sender's pending bubble, and confirming the bubble never moved it — so the
-// sender kept send order while every other device showed transcript order. The two screens
-// must converge on transcript order.
+// The sending device draws a message at once as a pending bubble; other devices draw it only when
+// Claude Code records it in the transcript. A reply can start in between, so confirming the bubble
+// must move it: every screen converges on transcript order.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
@@ -139,11 +132,8 @@ describe('messages that used to stay unconfirmed', () => {
     expect(noPending(sender)).toBe(true);
   });
 
-  // Destin, 2026-09-23 ("UI Consistency Audit Review"): a message pasted from a chat table
-  // carried TAB characters. Claude Code takes a typed tab as the Tab KEY and records the
-  // message without it ("Purpose\tPath" was recorded as "PurposePath"), so the exact-text
-  // match failed: the recorded copy was drawn at the top AND the pending bubble stayed
-  // pinned at the bottom forever, with every reply appearing above it.
+  // Claude Code takes a typed TAB as the Tab key and records the message without it, so exact-text
+  // matching fails: the recorded copy is drawn AND the pending bubble stays pinned at the bottom.
   it('a message whose spacing Claude Code changed is confirmed, not drawn twice and left pinned', () => {
     const transcript: ChatAction[] = [
       recordedUser('see this: PurposePath Original outcome  and rules.md', 'u1', 1),

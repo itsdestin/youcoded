@@ -1,5 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as os from 'os';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readLogTail } from '../src/main/dev-tools';
 
 // WHY: dev-tools.ts now imports app from electron to call app.getVersion() when
@@ -9,6 +8,8 @@ vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '2.3.2') },
 }));
 
+// The real log writes through fs, which is replaced below.
+vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 vi.mock('fs', () => ({
   promises: {
     readFile: vi.fn(),
@@ -36,7 +37,7 @@ vi.mock('os', () => {
 vi.mock('child_process', () => ({
   execFile: vi.fn(),
   // spawn mock default: stub with no-op streams. Tests that exercise spawn
-  // (summarizeIssue, installWorkspace) override with mockImplementationOnce.
+  // (summarizeIssue) override with mockImplementationOnce.
   spawn: vi.fn(() => ({
     stdout: { on: vi.fn() },
     stderr: { on: vi.fn() },
@@ -77,7 +78,7 @@ describe('readLogTail', () => {
   });
 });
 
-import { execFile, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import { summarizeIssue } from '../src/main/dev-tools';
 
 // Helper: build a fake spawned process for summarizeIssue tests.
@@ -146,6 +147,39 @@ describe('summarizeIssue', () => {
     expect(out.flagged_strings).toEqual([]);
   });
 
+  // ChatGPT, OpenRouter and local-model users have no Claude Code: their own model does the rewrite.
+  it('rewrites with the person\'s own model when Claude Code is missing or fails', async () => {
+    for (const error of [Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' }), new Error('claude -p exited with code 1')]) {
+      vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ error }));
+      const ownModel = vi.fn(async (_prompt: string) => '```json\n{"title":"Tidy title","summary":"Tidy words","flagged_strings":[]}\n```');
+      const out = await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+      expect(out).toMatchObject({ assisted: true, title: 'Tidy title', summary: 'Tidy words' });
+      expect(ownModel.mock.calls[0][0]).toContain('something');
+    }
+  });
+
+  it('says plainly that nothing rewrote it, never the command or its output', async () => {
+    const failing = vi.fn(async () => { throw new Error('401 Incorrect API key sk-abc'); });
+    for (const ownModel of [undefined, vi.fn(async () => null), failing]) {
+      vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ exitCode: 1 }));
+      const out = await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+      expect(out.assisted).toBe(false);
+      expect(out.unavailable).toBeTruthy();
+      expect(out.unavailable).not.toMatch(/claude -p|code 1|sk-abc/);
+    }
+  });
+
+  // The ticket goes no further than the person's chosen default when Claude Code is there but fails.
+  it('asks only the default model when Claude Code fails, and any own model when it is missing', async () => {
+    const ownModel = vi.fn(async (_prompt: string, _onlyDefault: boolean) => null);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ exitCode: 1 }));
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[0][1]).toBe(true);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => { throw new Error('spawn claude ENOENT'); });
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[1][1]).toBe(false);
+  });
+
   it('falls back (does not crash) when stdin emits an async error', async () => {
     const stdinHandlers: Record<string, (e: Error) => void> = {};
     const proc: any = {
@@ -183,9 +217,8 @@ describe('summarizeIssue', () => {
 import { submitIssue } from '../src/main/dev-tools';
 import { setGithubClient } from '../src/main/github-client';
 
-// Phase 3 (2026-07-22): submitIssue posts through the shared github-client
-// (REST) instead of the gh CLI. Tests drive it by registering a FAKE client
-// singleton — the browser-prefill fallback remains the no-credential path.
+// submitIssue posts through the shared github-client (REST), so tests register a FAKE client singleton; with
+// no credential it falls back to a browser prefill.
 function fakeGithubClient(opts: {
   token?: string | null;
   issueStatus?: number;
@@ -282,7 +315,6 @@ describe('submitIssue', () => {
   afterEach(() => setGithubClient(null));
 });
 
-import { installWorkspace, _resetInstallGuard } from '../src/main/dev-tools';
 // Type-level import for the dev:open-session-in contract (Task 10).
 import type { CreateSessionOpts } from '../src/main/session-manager';
 import type { SessionInfo } from '../src/shared/types';
@@ -391,7 +423,7 @@ describe('openDevSessionIn — runtime handler logic', () => {
     );
   });
 
-  it('reads skipPermissions and model from the defaults file when present', async () => {
+  it('reads the model from the defaults file, and the Skip permissions unlock does not turn it on', async () => {
     const fs = await import('fs');
     vi.mocked(fs.readFileSync).mockReturnValue(
       JSON.stringify({ skipPermissions: true, model: 'opus' }) as any,
@@ -402,25 +434,8 @@ describe('openDevSessionIn — runtime handler logic', () => {
       { defaultsPrefPath: '/home/alice/.claude/youcoded-defaults.json', sessionManager: sm, homedir: () => '/home/alice' },
     );
     expect(sm.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ skipPermissions: true, model: 'opus' }),
+      expect.objectContaining({ skipPermissions: false, model: 'opus' }),
     );
   });
 });
 
-describe('installWorkspace concurrency', () => {
-  beforeEach(() => _resetInstallGuard());
-
-  it('rejects a second concurrent call', async () => {
-    // First call: leave a long-running clone unresolved.
-    vi.mocked(execFile).mockImplementation(((..._args: any[]) => {
-      // Never call cb — simulates an in-flight install.
-      return {} as any;
-    }) as any);
-
-    const first = installWorkspace(() => undefined);
-    const second = installWorkspace(() => undefined);
-    await expect(second).rejects.toThrow(/already in progress/i);
-    // first stays pending; we don't await it
-    void first;
-  });
-});

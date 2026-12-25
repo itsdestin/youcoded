@@ -1,10 +1,4 @@
-/**
- * Fake OpenAI Responses SSE bodies, driven through the REAL `@ai-sdk/openai`
- * responses provider (never a hand-rolled model). Extracted from
- * tests/openai-continuation.test.ts so the host-level continuation tests
- * exercise the same wire fixtures the harness-level ones do — one place to
- * change when the Responses event shape moves.
- */
+/** Fake OpenAI Responses SSE bodies, driven through the REAL `@ai-sdk/openai` provider, shared by harness and host tests. */
 
 /** One `text/event-stream` response carrying `events` then `[DONE]`. */
 export function sse(events: unknown[]): Response {
@@ -24,10 +18,8 @@ export function completed(usage: Record<string, unknown> = {}): unknown {
 }
 
 /**
- * A complete multi-part step: encrypted reasoning with a visible summary, a
- * `commentary` message, TWO parallel function calls, then a `final_answer`
- * message. `fileA`/`fileB` are the arguments the two calls carry — the host
- * tests point them at real files so the app's own Read tool can run.
+ * A step with encrypted reasoning, a `commentary` message, two parallel function calls and a `final_answer`.
+ * `fileA`/`fileB` let host tests point the calls at real files.
  */
 export function richToolStep(fileA = 'a.txt', fileB = 'b.txt'): unknown[] {
   return [
@@ -63,11 +55,8 @@ export function textStep(id: string, text: string): unknown[] {
 }
 
 /**
- * A step whose reasoning item carries ciphertext but NEVER emits a summary
- * delta — the real shape a low-reasoning-effort ChatGPT turn puts on the wire.
- * `@ai-sdk/openai` still opens a reasoning part for it, so `ai` hands the
- * harness a reasoning part whose text is `''` and whose providerOptions carry
- * the encrypted content. Nothing in the transcript can anchor empty text.
+ * A reasoning item with ciphertext but no summary delta (a low-effort ChatGPT turn): the harness gets a reasoning part
+ * with text `''`, which nothing in the transcript can anchor.
  */
 export function silentReasoningStep(id = 'msg-silent', text = 'answered', cipher = 'SILENT-CIPHERTEXT'): unknown[] {
   const item = { type: 'reasoning', id: 'rs-silent', encrypted_content: cipher };

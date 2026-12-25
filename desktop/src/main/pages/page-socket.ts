@@ -1,24 +1,10 @@
-// A page's one-shot socket exchange with its approved home device.
-//
-// Design: youcoded-dev/docs/archive/specs/2026-10-01-device-live-connection.md
-//
-// WHY: some devices offer their settings only over a socket (Home Assistant
-// renames things and moves them between rooms that way, never over plain web
-// requests), and the home-page-v2 deck (Q-where) chose renames and room moves
-// that happen in the device itself. This is the smallest door that allows it:
-//
-//   - ONLY a `device` connection that may make changes, and only at the exact
-//     host AND port the person allowed — the same `covers` rule as the fetch
-//     door, the same home/Tailscale-only address check, and no redirects
-//     (a socket upgrade that answers 3xx is refused, never followed);
-//   - the key reaches the socket only through the connection's own approved
-//     `socketHello`, substituted HERE. A page's own messages are sent exactly
-//     as written, so a page can never place its key in a message of its own
-//     (and so never store it somewhere it could read back);
-//   - every message received is redacted before it leaves main;
-//   - one exchange, then the socket is closed: send, collect `until` messages,
-//     close. Nothing stays open behind a hidden or closed page (performance
-//     rule 2), and each exchange counts once against the page's rate cap.
+// A page's one-shot socket exchange with its home device, for settings only a socket offers (Home
+// Assistant renames and room moves). Send, collect, close; counted against the page's rate cap.
+//   - only a `device` connection allowed to make changes, at the exact host and port, home or
+//     Tailscale addresses only, no redirects;
+//   - the key enters only through the approved `socketHello`, substituted here, so a page can never put
+//     it in its own message and read it back;
+//   - every received message is redacted.
 import WebSocket from 'ws';
 import { assertHomeHttpUrl } from '../harness/tools/net-guard';
 import { covers, fingerprint, SOCKET_KEY_TOKEN } from './page-connections';
@@ -80,26 +66,13 @@ function cleanPlan(socket: PageFetchRequest['socket']): { send: string[]; until:
   return { send, until, timeoutMs };
 }
 
-/** Message types refused on EVERY device socket whatever the manifest says; a
- *  manifest can only add to this (`socketDeny`). Threat: a page (or a later
- *  edit of it) minting a new login key for itself or changing who may log in.
- *  Home Assistant's `config/entity_registry/*`, `config/device_registry/*` and
- *  `config/area_registry/*` (renames, room moves) must NOT match: that is why
- *  the floor says `config/auth`, not `config/`. */
+/** Refused on every device socket; a manifest can only add (`socketDeny`). Stops a page minting a login
+ *  key or changing who may log in. `config/auth`, not `config/`: renames and room moves must pass. */
 const SOCKET_DENY_FLOOR = ['auth/', 'config/auth', 'person/'] as const;
 
-/** Check ONE page-written outgoing socket message and return the text that
- *  may be SENT. Main reads the message's `type` itself (a page is never
- *  trusted to say what it is sending): it must be a JSON object with a string
- *  `type`, and that type, trimmed and lower-cased, must not start with any
- *  floor or manifest-denied prefix.
- *
- *  WHY the caller sends `text` from the result and never the page's own string:
- *  JSON.parse keeps only the LAST of two `"type"` keys (even when one is
- *  written with escapes, which no text search can see), while a device may act
- *  on the first. Re-serialising the parsed object means what was checked is
- *  exactly what is sent; a duplicate collapses to the checked value. A nested
- *  `"type"` (a dashboard save) is ordinary and passes. */
+/** Check one page-written message and return the text that may be SENT: a JSON object whose `type` has
+ *  no denied prefix. Send `text`, never the original: with two `"type"` keys JSON.parse keeps the last
+ *  while a device may act on the first, so only the re-serialised object matches what was checked. */
 export type OutgoingCheck = { ok: true; text: string } | { ok: false; reason: string };
 export function checkOutgoingSocketMessage(text: string, extraDeny: readonly string[] = [], shape: { format?: 'json' | 'text'; typeField?: string } = {}): OutgoingCheck {
   const unreadable: OutgoingCheck = { ok: false, reason: 'That page tried to send a message the app could not read, so nothing was sent.' };
@@ -107,26 +80,29 @@ export function checkOutgoingSocketMessage(text: string, extraDeny: readonly str
   const denied = (t: string) => [...SOCKET_DENY_FLOOR, ...extraDeny].some((p) => t.startsWith(p.toLowerCase()));
   // pages-finish step 1b: a device that speaks plain text is checked by the start of
   // the text itself, the same deny list; the page's exact text is what is sent.
-  if (shape.format === 'text') {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { parsed = undefined; }
+  // WHY a JSON object is judged as one even on a "plain-text" line: the manifest is the page's own claim, and a
+  // device that reads JSON would act on it all the same.
+  if (shape.format === 'text' && (parsed === null || typeof parsed !== 'object')) {
     const t = text.trim().toLowerCase();
     return denied(t) ? refuse(t.slice(0, 40)) : { ok: true, text };
   }
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { return unreadable; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
+  const fields = parsed as Record<string, unknown>;
   // The field that names a message: Home Assistant's `type` unless the manifest says.
-  const type = (parsed as Record<string, unknown>)[shape.typeField ?? 'type'];
-  if (typeof type !== 'string') return unreadable;
-  const t = type.trim().toLowerCase();
-  return denied(t) ? refuse(t) : { ok: true, text: JSON.stringify(parsed) };
+  const type = fields[shape.typeField ?? 'type'];
+  if (shape.format !== 'text' && typeof type !== 'string') return unreadable;
+  // `type` is always checked too: naming another field must not hide what a Home Assistant reads.
+  for (const value of [type, fields.type]) {
+    const t = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (t && denied(t)) return refuse(t);
+  }
+  return { ok: true, text: JSON.stringify(parsed) };
 }
 
-/** Everything a socket to a home device must pass, in one place so the
- *  one-shot exchange here and the live socket and video later cannot drift
- *  apart (spec 2026-10-04, "One shared check function"). Order: the page's
- *  address, a `device` connection that covers host AND port, approved at the
- *  current fingerprint, full access, a saved key when the greeting needs one,
- *  and the home-address check (re-resolved every call). */
+/** Everything a device socket must pass, shared by the one-shot, live socket and video so they cannot
+ *  drift. The home address is re-resolved on every call. */
 /** A one-value credential: what a device's socket can carry. */
 type SingleCredential = Exclude<PageCredential, { in: 'multi' }>;
 
@@ -142,18 +118,15 @@ export async function checkDeviceSocketAccess(
   connectionId?: string,
 ): Promise<DeviceSocketAccess> {
   const no = (refusal: PageFetchResult): DeviceSocketAccess => ({ ok: false, refusal });
-  // The page names its device the way it names it for a fetch — its http(s)
-  // address — or as ws(s). Either way the match and the home check run on the
-  // http form, so the rule is the SAME one the fetch door applies.
+  // ws(s) is judged in its http(s) form, so the rule is the fetch door's.
   let httpUrl: URL;
   try { httpUrl = new URL(String(url ?? '')); }
   catch { return no(refuse('bad-url', 'That page asked for an address the app could not read.')); }
   const scheme = httpUrl.protocol;
   if (scheme === 'ws:' || scheme === 'wss:') httpUrl = new URL(httpUrl.toString().replace(/^ws/, 'http'));
-  else if (scheme !== 'http:' && scheme !== 'https:') return no(refuse('bad-url', 'A socket exchange needs a ws:// or http:// address.'));
+  else if (scheme !== 'http:' && scheme !== 'https:') return no(refuse('bad-url', 'This page needs a ws:// or http:// address to talk to that device.'));
 
-  // WHY the named id: two device lines can share an address (different service/profile); picking the first
-  // that covers it handed back the wrong line's hello, key and deny list.
+  // Two device lines can share an address with different hello, key and deny list, so honour the id.
   const connection = ctx.connections.find((c) => (connectionId === undefined || c.id === connectionId) && covers(c, httpUrl));
   if (!connection || connection.kind !== 'device') {
     return no(refuse('not-approved', `This page may not open a socket to ${httpUrl.hostname}. Only an allowed home device can be reached that way.`));
@@ -174,7 +147,7 @@ export async function checkDeviceSocketAccess(
   const secrets = credentialSecrets(credential);
   const hello = connection.socketHello;
   if (hello?.includes(SOCKET_KEY_TOKEN) && !credential) {
-    return no(refuse('not-approved', `There is no saved key for ${connection.service}. Remove this connection and add the key again.`));
+    return no(refuse('not-approved', `There is no saved key for ${connection.service}. ${REPLACE_KEY_HOW}`));
   }
 
   try {
@@ -185,13 +158,17 @@ export async function checkDeviceSocketAccess(
   return { ok: true, connection, httpUrl, credential, secrets, hello };
 }
 
+/** Where a person replaces a key: the page only shows these words, so they have to say where. */
+const REPLACE_KEY_HOW = 'Open this page’s settings (the gear next to its name), remove this connection, then add the key again.';
+// The open page shows that button itself (PageKeyNotice), on the computer only.
+export const KEY_REFUSED = 'The device refused the saved key. On your computer, press “Paste a new key” at the top of this page.';
+
 /** Where and how to open the wire for an approved device: the ws address, the
  *  upgrade headers, and the greeting with the key substituted. Shared by the
  *  one-shot exchange and the live socket so the two cannot drift. */
 export function socketTarget(checked: Extract<DeviceSocketAccess, { ok: true }>): { wsUrl: URL; headers: Record<string, string>; helloText: string | undefined } {
   const { httpUrl, credential, hello } = checked;
-  // The upgrade request carries the key the same way a fetch would, for a
-  // device that signs sockets in by header or address rather than a greeting.
+  // For a device that signs in by header or address rather than a greeting.
   const wsUrl = new URL(httpUrl.toString().replace(/^http/, 'ws'));
   const headers: Record<string, string> = {};
   if (credential && !hello) {
@@ -214,10 +191,7 @@ export async function performPageSocket(request: PageFetchRequest, ctx: PageSock
   if (!checked.ok) return checked.refusal;
   const { connection, httpUrl, secrets } = checked;
 
-  // WHY here: a denied message (a new login key, a changed login list) must be
-  // refused before anything is sent, so the whole exchange is refused, not
-  // half-run. Applies to every page message, never to the app's own greeting.
-  // The checked, re-serialised text is what gets sent (see checkOutgoingSocketMessage).
+  // Any denied message refuses the whole exchange before anything is sent.
   const toSend: string[] = [];
   for (const m of plan.send) {
     const vetted = checkOutgoingSocketMessage(m, connection.socketDeny, { format: connection.socketFormat, typeField: connection.socketTypeField });
@@ -248,16 +222,15 @@ export async function performPageSocket(request: PageFetchRequest, ctx: PageSock
 
     try { ws = connect(wsUrl.toString(), headers); }
     catch (error) {
-      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. ${redact(error instanceof Error ? error.message : String(error), secrets)}`));
+      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. Try again.`));
       return;
     }
     ws.on('unexpected-response', (_req, res) => {
-      // 3xx included: never followed (no second address), and 401/404 say the
-      // device does not offer a socket here, or refused the key.
+      // 3xx is never followed.
       finish(refuse('network', `${httpUrl.hostname} answered ${res?.statusCode ?? 'without a socket'} instead of opening a socket.`));
     });
-    ws.on('error', (e) => {
-      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. ${redact(e?.message ?? '', secrets)}`.trim()));
+    ws.on('error', () => {
+      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. Try again.`));
     });
     ws.on('open', () => {
       try {

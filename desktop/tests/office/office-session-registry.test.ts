@@ -1,11 +1,11 @@
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Pins the per-instance temp base (fix round 1, review of Task 3): the registry must not
-// hand out sessions before it has its own base, and must make that base unguessable and
+// The registry must not hand out sessions before it has its own temp base, which is unguessable and
 // disposable rather than a fixed shared path.
 describe('office session registry lifecycle', () => {
   let mod: typeof import('../../src/main/office/office-session-registry');
@@ -45,13 +45,8 @@ describe('office session registry lifecycle', () => {
     expect(mod.getOfficeSessions()?.get(session.token)).toBe(session);
   });
 
-  // WHY this — not the older "two createSessions() calls with different bases" test in
-  // office-sessions.test.ts (removed, fix round 2) — is what actually pins the per-instance
-  // fix: createSessions() has always taken an explicit base and isolated by it. What changed
-  // in fix round 1 is THIS module no longer building its singleton against one fixed path, so
-  // two separate app instances (simulated here as two fresh module loads, the way a dev
-  // instance and the live app are two separate processes) must land on different,
-  // non-overlapping bases.
+  // Two module loads stand for two app processes (dev instance and live app): their temp bases must
+  // not overlap, so the registry's singleton must not use one fixed path.
   it('gives two separate app instances of this registry non-overlapping bases', async () => {
     const sessionsA = await mod.initOfficeSessions();
     const openedA = await sessionsA.open('/docs/a.docx', 1);
@@ -135,8 +130,8 @@ describe('office session registry lifecycle', () => {
     expect(mod.getOfficeSessions()).toBeNull();
   });
 
-  // Final review, finding 4: quit waits at most 5 s. A save still running then is stopped and its
-  // file stays as it was; its edits stay in the document's recovery journal (Task 8).
+  // Quit waits a few seconds at most: a save still running is stopped, its file stays as it was, and
+  // the edits stay in the recovery journal.
   it('stops a save still running at quit, leaving the file as it was', async () => {
     const docs = await fsp.mkdtemp(path.join(tmpdir(), 'office-quit-docs-'));
     createdBases.push(docs);
@@ -162,12 +157,42 @@ describe('office session registry lifecycle', () => {
     expect(await fsp.readFile(file, 'utf8')).toBe('original');
   });
 
+  // An instance that crashed or was killed leaves the open documents' contents in its temp folder.
+  it('removes folders left by instances that are gone, and only those', async () => {
+    const make = async (pid?: number) => {
+      const base = await fsp.mkdtemp(path.join(tmpdir(), 'youcoded-office-'));
+      createdBases.push(base);
+      await fsp.mkdir(path.join(base, 'doc-x'));
+      if (pid !== undefined) await fsp.writeFile(path.join(base, 'owner.pid'), String(pid));
+      return base;
+    };
+    const gone = await make(spawnSync(process.execPath, ['-e', '']).pid);
+    const running = await make(process.pid);
+    // No marker: an older build, or one still starting. Never guessed at.
+    const unmarked = await make();
+    const sessions = await mod.initOfficeSessions();
+    createdBases.push(path.dirname((await sessions.open('/docs/a.docx', 1)).temp));
+    await vi.waitFor(() => expect(stat(gone)).rejects.toThrow());
+    await expect(stat(running)).resolves.toBeTruthy();
+    await expect(stat(unmarked)).resolves.toBeTruthy();
+  });
+
+  it('has removed the temp folder by the time quit is done', async () => {
+    const sessions = await mod.initOfficeSessions();
+    const base = path.dirname((await sessions.open('/docs/a.docx', 1)).temp);
+    createdBases.push(base);
+    const real = fsp.rm.bind(fsp);
+    vi.spyOn(fsp, 'rm').mockImplementation(async (p, o) => { await new Promise((r) => setTimeout(r, 50)); await real(p, o); });
+    await mod.quitOfficeSessions();
+    await expect(stat(base)).rejects.toThrow();
+  });
+
   it('does nothing (not throw) if cleanup runs before any init', async () => {
     await expect(mod.cleanupOfficeSessions()).resolves.toBeUndefined();
   });
 
-  // Item 1 (fix round 2): initOfficeSessionsSafely() must never let a failed mkdtemp (a full,
-  // unwritable or policy-blocked temp dir) escape as an unhandled rejection into startup code.
+  // A failed mkdtemp (full, unwritable or policy-blocked temp dir) must not become an unhandled
+  // rejection in startup code.
   describe('initOfficeSessionsSafely()', () => {
     it('resolves to null instead of throwing when the temp base cannot be created', async () => {
       vi.spyOn(fsp, 'mkdtemp').mockRejectedValueOnce(new Error('ENOSPC: no space left on device'));

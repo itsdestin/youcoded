@@ -1,7 +1,5 @@
-// The Browser's pieces that need no real browser: finding one, saved choices,
-// where it may go, what counts as a final step, the untrusted frame, the worker
-// proxy, and how the tools reach both session kinds. The live browser is
-// assistant-browser-live.test.ts; the Claude Code relay is claude-code-browser-mcp.test.ts.
+// The Browser's parts that need no real browser. The live one is assistant-browser-live.test.ts; the Claude
+// Code relay is claude-code-browser-mcp.test.ts.
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -118,6 +116,14 @@ describe('browser runner receipts and continuation', () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain('failed');
     expect(r.text).toContain('https://example.com/current');
+    await f.dispose();
+  });
+
+  it('a link straight to a file is a download, not a failed navigation', async () => {
+    const f = fixture(); f.page.goto.mockRejectedValue(new Error('page.goto: Download is starting'));
+    const r = await runBrowserTool(f.env, 'BrowserNavigate', { url: 'https://example.com/report.pdf' }, f.ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('the address is a file, so it is downloading');
     await f.dispose();
   });
 
@@ -342,6 +348,23 @@ describe('the Browser\'s saved choices', () => {
     expect(fs.existsSync(path.join(dir, 'preferences.json'))).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
+
+  it('keeps a copy of a damaged file, and will not save over one it cannot read', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'preferences.json');
+    fs.writeFileSync(file, '{"alwaysAllowedSites":["exam');
+    await new BrowserSettings(dir).update({ showWindow: true });
+    const copy = fs.readdirSync(dir).find((n) => n.startsWith('preferences.json.damaged-'))!;
+    expect(fs.readFileSync(path.join(dir, copy), 'utf8')).toBe('{"alwaysAllowedSites":["exam');
+
+    fs.rmSync(file); fs.mkdirSync(file); // reads as an error, like a locked file
+    const b = new BrowserSettings(dir);
+    expect(await b.read()).toMatchObject({ showWindow: false });
+    await expect(b.update({ showWindow: true })).rejects.toThrow();
+    fs.rmdirSync(file); fs.writeFileSync(file, JSON.stringify({ alwaysAllowedSites: ['example.org'] }));
+    expect((await b.read()).alwaysAllowedSites).toEqual(['example.org']);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
 });
 
 describe('where the Browser may go', () => {
@@ -380,6 +403,35 @@ describe('where the Browser may go', () => {
     expect(normaliseAddress('example.com/path')).toBe('https://example.com/path');
     expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
     expect(() => normaliseAddress('javascript:alert(1)')).toThrow(/Only http and https/);
+  });
+
+  // WHY: host:port addresses were mistaken for "scheme:" and refused.
+  it('accepts host:port addresses without a scheme', () => {
+    expect(normaliseAddress('localhost:3000')).toBe('http://localhost:3000/');
+    expect(normaliseAddress('example.com:8080/x')).toBe('https://example.com:8080/x');
+    expect(normaliseAddress('http://localhost:3000')).toBe('http://localhost:3000/');
+    expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
+  });
+});
+
+describe('typed local addresses open over http', () => {
+  it.each([
+    ['localhost:3000', 'http://localhost:3000/'],
+    ['localhost', 'http://localhost/'],
+    ['app.localhost:3000', 'http://app.localhost:3000/'],
+    ['127.0.0.1:8080', 'http://127.0.0.1:8080/'],
+    ['127.5.5.5', 'http://127.5.5.5/'],
+    ['[::1]:5173', 'http://[::1]:5173/'],
+    ['0.0.0.0:80/x', 'http://0.0.0.0/x'],
+    ['example.com:8080', 'https://example.com:8080/'],
+    ['example.com', 'https://example.com/'],
+    ['localhost.evil.com', 'https://localhost.evil.com/'],
+    ['192.168.1.5:3000', 'https://192.168.1.5:3000/'],
+    ['printer.local', 'https://printer.local/'],
+    ['https://localhost:3000', 'https://localhost:3000/'],
+    ['http://example.com', 'http://example.com/'],
+  ])('%s -> %s', (typed, opened) => {
+    expect(normaliseAddress(typed)).toBe(opened);
   });
 });
 
@@ -495,6 +547,68 @@ describe('the live picture\'s pace', () => {
     return { service, acks, frame };
   }
 
+  // The window's id is asked for first; a panel that shrinks meanwhile must not be grown back.
+  it('drops a window resize that was asked for a page size the panel no longer has', async () => {
+    const sent: string[] = [];
+    let onFrame: (f: unknown) => void = () => {};
+    let size = { width: 1800, height: 900 };
+    let answer: () => void = () => {};
+    const cdp = {
+      on: (ev: string, cb: (f: unknown) => void) => { if (ev === 'Page.screencastFrame') onFrame = cb; },
+      send: async (method: string) => {
+        sent.push(method);
+        if (method === 'Browser.getWindowForTarget') await new Promise<void>((r) => { answer = r; });
+        return { windowId: 7 };
+      },
+      detach: async () => {},
+    };
+    const page = { isClosed: () => false, viewportSize: () => size };
+    const service = new BrowserService({ rootDir: os.tmpdir(), chromium: {} as never, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    const svc = service as any;
+    svc.context = { newCDPSession: async () => cdp };
+    svc.entry('s').active = page;
+    service.watch('s');
+    const tick = () => new Promise((r) => setImmediate(r));
+    await tick();
+    onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth: 1800, deviceHeight: 813 } });
+    size = { width: 600, height: 500 };
+    answer();
+    await tick();
+    expect(sent).not.toContain('Browser.setContentsSize');
+  });
+
+  // Chrome on macOS keeps 87 px of a hidden window for a toolbar, so the picture stops short of the page.
+  it('gives the browser window room for the whole page when a picture does not match it', async () => {
+    const sent: [string, unknown][] = [];
+    let onFrame: (f: unknown) => void = () => {};
+    const cdp = {
+      on: (ev: string, cb: (f: unknown) => void) => { if (ev === 'Page.screencastFrame') onFrame = cb; },
+      send: async (method: string, args?: unknown) => { sent.push([method, args]); return { windowId: 7 }; },
+      detach: async () => {},
+    };
+    const page = { isClosed: () => false, viewportSize: () => ({ width: 600, height: 500 }) };
+    const service = new BrowserService({ rootDir: os.tmpdir(), chromium: {} as never, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    const svc = service as any;
+    svc.context = { newCDPSession: async () => cdp };
+    svc.entry('s').active = page;
+    service.watch('s');
+    const sized = () => sent.filter(([m]) => m === 'Browser.setContentsSize').map(([, a]) => a);
+    const frame = async (deviceWidth: number, deviceHeight: number) => { onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth, deviceHeight } }); await new Promise((r) => setImmediate(r)); };
+    await new Promise((r) => setImmediate(r));
+    await frame(600, 500);
+    // Larger than the page (another chat's size, or the window's minimum width): left alone, or two would fight.
+    await frame(1800, 900);
+    await frame(606, 500);
+    expect(sized()).toEqual([]);
+    await frame(600, 413);
+    await frame(600, 413); // the same short picture again is not asked for twice
+    expect(sized()).toEqual([{ windowId: 7, width: 600, height: 500 }]);
+    await frame(600, 500);
+    await frame(600, 413); // cut again (a full-page picture resets the window): asked again
+    expect(sized()).toHaveLength(2);
+    service.unwatch('s');
+  });
+
   it('ignores a queued screencast frame after unwatch has detached the view', async () => {
     vi.useFakeTimers();
     const { service, frame } = setup();
@@ -605,6 +719,22 @@ describe('the main process\'s handle on the Browser worker', () => {
     expect(await pending).toEqual({ text: 'The browser stopped unexpectedly during this step. Try again.', isError: true });
     void c.callTool('s', 'BrowserSnapshot', {}, { vision: true });
     expect(fork).toHaveBeenCalledTimes(2);
+  });
+
+  it('a worker that dies with pages open says so, and keeps their addresses for Try again', async () => {
+    const tab = { index: 0, title: 'Catalog', url: 'https://library.example.org/', active: true, loading: false, canGoBack: false, canGoForward: false };
+    const base = { run: 'running' as const, windowShown: false, myChrome: false, browserLabel: 'Chrome', prompt: null, error: null, used: true, busy: false, downloadPercent: null, zoom: null };
+    let w!: ReturnType<typeof fakeWorker>;
+    const c = new BrowserClient({ fork: () => (w = fakeWorker((m, reply) => {
+      if (m.t !== 'call') return;
+      reply({ t: 'state', state: { ...base, sessionId: 'open', tabs: [tab] } });
+      reply({ t: 'state', state: { ...base, sessionId: 'none', tabs: [] } });
+      reply({ t: 'reply', id: m.id, ok: true, value: { text: 'ok' } });
+    })) });
+    await c.callTool('open', 'BrowserSnapshot', {}, { vision: true });
+    w.die();
+    expect(c.cachedState('open')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab] });
+    expect(c.cachedState('none')).toMatchObject({ run: 'stopped', error: null });
   });
 
   it('stops forking after three crashes in five minutes', async () => {
@@ -737,6 +867,19 @@ describe('browser call lifecycle', () => {
         expect(service.state('s').busy).toBe(false);
       }
     } finally { await service.dispose(); vi.useRealTimers(); }
+  });
+});
+
+describe('a No with a note', () => {
+  it('keeps what the person wrote for the step that was waiting, once', async () => {
+    const service = lifecycleService();
+    try {
+      const waiting = service.ask('s', { kind: 'final', message: 'Buy?' }, { timeoutMs: 1000 });
+      service.answerPrompt('s', service.openPrompt('s')!.id, 'no', 'Find a cheaper one');
+      expect(await waiting).toBe('no');
+      expect(service.takeNoNote('s')).toBe('Find a cheaper one');
+      expect(service.takeNoNote('s')).toBeUndefined();
+    } finally { await service.dispose(); }
   });
 });
 

@@ -1,12 +1,5 @@
-// Pins the marketplace-prompt install/update path (marketplace overhaul Task 2).
-//
-// WHY this test exists: installing a `type: "prompt"` entry worked, but
-// updating one could not — the prompt branch never recorded a PackageInfo, so
-// the Update badge could never light, and `update()` returned `{ ok: true }`
-// even when it had found no row to rewrite. A silent false success. Today no
-// live entry is a prompt; Phase 2 introduces 257 of them from
-// awesome-cursorrules, all of which would freeze at their install-day snapshot
-// and claim to refresh.
+// Marketplace prompt install/update: installing must record a PackageInfo so the Update badge can light,
+// and update() must not report ok when it found no row to rewrite.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { UserSkillConfig } from '../src/shared/types';

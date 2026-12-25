@@ -1,8 +1,5 @@
-// AI services the Add provider form offers by name (custom-providers, 2026-10-20).
-// Real rows from models.dev/api.json, fetched 2026-10-20: name, published API
-// address and model count, for services reached through an OpenAI-compatible
-// endpoint. The real list is ~190 rows; this is a representative slice so the
-// workbench's search behaves the way the real one will.
+// AI services the Add provider form offers by name: a slice of models.dev/api.json's OpenAI-compatible
+// rows.
 import type { ServiceEntry } from '../../../../shared/provider-types';
 
 export function services(): ServiceEntry[] {
@@ -16,8 +13,7 @@ export function services(): ServiceEntry[] {
     ] },
     { id: 'fireworks-ai', label: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1', modelCount: 24 },
     { id: 'huggingface', label: 'Hugging Face', baseUrl: 'https://router.huggingface.co/v1', modelCount: 82 },
-    // models.dev, 2026-10-20: Mercury Edit 2 is listed without tool use, so it reads
-    // that way in the Models fold rather than being left out.
+    // No tool use, so it reads that way in the Models fold.
     { id: 'inception', label: 'Inception', baseUrl: 'https://api.inceptionlabs.ai/v1', modelCount: 4, models: [
       { id: 'mercury-3', label: 'Mercury 3', contextLength: 1000000, priceIn: 0.1, priceOut: 0.35, tools: true },
       { id: 'mercury-2.5', label: 'Mercury 2.5', contextLength: 260000, priceIn: 0.04, priceOut: 0.15, tools: true },

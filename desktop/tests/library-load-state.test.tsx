@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The Library never calls a load it could not finish "nothing installed".
- *
- * Error inventory 2026-09-10, false message 15: LibraryScreen reads `installedSkills` and
- * `themeEntries`, which start as [] and STAY [] when marketplace-context's fetchAll fails
- * (its Promise.all rejects before either is set). The screen never looked at `loading` or
- * `error`, so while the load was still running — and after it failed — it told someone
- * with plugins installed "Nothing installed yet." and "No themes installed yet.", and
- * offered to send them to the Marketplace for things they already had.
- *
- * Same provider tree as library-empty-state.test.tsx, which pins the REAL empty state.
+ * The Library never calls a load it could not finish "nothing installed": the lists start [] and stay [] when
+ * marketplace-context's fetch fails, so the screen must check `loading` and `error`.
+ * library-empty-state.test.tsx pins the REAL empty state.
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
@@ -132,9 +124,8 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     expect(screen.queryByText('Nothing installed yet.')).toBeNull();
   });
 
-  // WHY (error inventory 2026-09-10, Marketplace row 10): the update check failing used to swallow
-  // to {}, so every Update badge vanished - "everything is up to date" - with nothing said.
-  it('a failed update check says so, with the reason and Try again, and Try again asks again', async () => {
+  // A failed update check must say so, not read as "everything is up to date".
+  it('a failed update check says so plainly, with the reason under Details, Report bug, and Try again', async () => {
     setupWindowClaude(() => Promise.resolve([]));
     const getPackages = vi.fn()
       .mockRejectedValueOnce(new Error('update service unreachable'))
@@ -142,7 +133,11 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     (window as any).claude.marketplace.getPackages = getPackages;
     await renderLibrary();
 
-    expect(await screen.findByText(/Couldn.t check for updates: .*update service unreachable/)).toBeInTheDocument();
+    expect(await screen.findByText('Couldn\u2019t check for updates.')).toBeInTheDocument();
+    expect(screen.queryByText(/update service unreachable/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByText('Details')); });
+    expect(screen.getByText(/update service unreachable/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
     expect(screen.queryByText(/Couldn.t check for updates/)).toBeNull();
     expect(getPackages).toHaveBeenCalledTimes(2);

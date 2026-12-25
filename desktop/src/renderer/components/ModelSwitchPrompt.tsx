@@ -2,18 +2,8 @@ import { Button, Dialog, FieldError, OneJobCard, OneJobText } from './ui';
 import { useEscClose } from '../hooks/use-esc-close';
 
 /**
- * U11 — "This chat is too long for [new model]." Shown by the model picker when
- * a native chat would not fit the model the user just chose. Nothing has
- * changed yet: one button summarizes on the CURRENT model and then switches;
- * X or Esc keeps the current model and the chat exactly as they are.
- *
- * WHY a separate layer-3 dialog rather than inline text in the picker: the
- * picker's list stays usable underneath (pick a bigger model instead), and
- * X/Esc must close only this question, not the whole picker (LIFO Esc stack).
- *
- * While the summary runs the button is disabled and X/Esc means "stop and
- * stay" — the caller interrupts the summary. Copy approved on the Release 2
- * review deck (native-compaction-release2 B-2/B-3).
+ * "Too long for the new model": one button summarizes on the CURRENT model then switches; X or Esc changes nothing.
+ * A separate layer-3 dialog so Esc closes only this, not the picker. While summarizing, X/Esc interrupts it.
  */
 export type ModelSwitchPromptState =
   | { kind: 'ask' }
@@ -31,9 +21,6 @@ export default function ModelSwitchPrompt({ open, currentLabel, targetLabel, sta
   useEscClose(open, onClose);
   const working = state.kind === 'working';
   return (
-    // WHY `panel` and the shared one-job card (popup-cards-8#Q-2, Destin picked "Box them all": every small popup is the shared one-job card, the short ones too): one width, 12px words and a
-    // full-width button like the other small popups. The only action spans the card (Destin,
-    // 2026-09-23). Words unchanged.
     <Dialog open={open} onClose={onClose} layer={3} size="panel" title="Switch model" screen="chat/model-picker/switch-model">
       <OneJobCard actions={
         <Button variant="primary" onClick={onConfirm} disabled={working}>
@@ -51,7 +38,6 @@ export default function ModelSwitchPrompt({ open, currentLabel, targetLabel, sta
             </p>
           )}
         </OneJobText>
-        {/* FieldError: the design guide's error line */}
         {state.kind === 'error' && (
           <FieldError as="p" size="2xs">{state.message}</FieldError>
         )}
@@ -60,10 +46,7 @@ export default function ModelSwitchPrompt({ open, currentLabel, targetLabel, sta
   );
 }
 
-/** User-facing copy for a switch that did not happen. Specific where the cause
- *  is known; non-committal otherwise (docs/error-message-standards.md). Every
- *  line says the model did not change, because that is the one thing the user
- *  must not be wrong about. */
+/** Every line says the model did not change. */
 export function switchFailureMessage(reason: string, currentLabel: string, targetLabel: string, detail?: string): string {
   const stay = `Still using ${currentLabel}.`;
   switch (reason) {

@@ -1,9 +1,5 @@
-// Approving a page's connections, and where "Updated 2m" comes from.
-//
-// The store and the door have their own files (page-connections-store,
-// page-fetch); this pins the part that joins them — what Allow writes, what it
-// refuses to write, and the rule that only a request that actually worked may
-// move the time on the band.
+// What Allow writes and refuses to write, and that only a request that actually worked may move the
+// time on the band.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,6 +136,30 @@ describe('the time on the band', () => {
     expect((await service.listAndWatch())[0].refresh).toEqual({ at: fresh.at, failed: true });
   });
 
+  it('keeps the last good time across a restart, so an offline page still says how old it is', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    const at = (await service.listAndWatch())[0].refresh!.at;
+    service.stop();
+    await vi.waitFor(() => expect(readFileSync(path.join(root, 'local', 'page-refresh-times.json'), 'utf8')).toContain(at!));
+    start();
+    expect((await service.listAndWatch())[0].refresh).toEqual({ at, failed: false });
+  });
+
+  it('marks a saved key the service turned away, until it takes one', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    const line = async () => (await service.listAndWatch())[0].connections![0];
+    fetchMock.mockResolvedValue(new Response('nope', { status: 401 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect(await line()).toMatchObject({ savedKey: true, keyRefused: true });
+    await service.approve('personal:weather', {}, { remote: false });
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect((await line()).keyRefused).toBeUndefined();
+  });
+
   it('is not written to disk, because a fetch may happen sixty times a minute', async () => {
     await writePage('weather', [WEATHER]);
     await service.approve('personal:weather', { weather: KEY }, { remote: false });
@@ -224,10 +244,8 @@ describe('a page whose code changed after it was allowed', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §3): the approval to open a new
-// conversation is keyed to the manifest line, never the page's code — Frontier
-// Lab bakes its data into page.html every week, and that must not re-ask or
-// show the "code changed" note. A page with another approval still gets it.
+// The approval to open a new conversation is keyed to the manifest line, never the page's code: a page
+// that bakes new data into page.html must not re-ask or show "code changed".
 describe('a page that may open a new conversation', () => {
   const SESSION = { id: 'start-session', kind: 'session' };
   const PUBLIC = { id: 'feed', kind: 'public', address: 'hnrss.org' };
@@ -279,9 +297,8 @@ describe('a page that may open a new conversation', () => {
 });
 
 
-// Programs a page runs (spec 2026-10-16). What is pinned: the approval follows the program FILE (an edited
-// file asks again, an edited page does not), and a program runs only for an approved line whose file is
-// exactly the one that was approved — checked again at the moment of the run, not only in the listing.
+// A program's approval follows the program FILE (an edited file asks again, an edited page does not),
+// checked again at run time, not only in the listing.
 describe('a page that runs a program', () => {
   const PROGRAM = { id: 'work', kind: 'program', file: 'work-items.mjs' };
   const ECHO = 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write("echo:"+s));';
@@ -310,10 +327,24 @@ describe('a page that runs a program', () => {
     await writeProgram('board', 'work-items.mjs', ECHO);
     await service.approve('personal:board', {}, { remote: false });
     await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
-    expect(await connection()).toMatchObject({ approved: false });
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
     expect((await service.listAndWatch())[0].refresh).toBeUndefined();
     expect((await service.approve('personal:board', {}, { remote: false })).ok).toBe(true);
     expect(await connection()).toMatchObject({ approved: true });
+  });
+
+  it('never says the program changed when only the page of someone else was rewritten', async () => {
+    await writePage('board', [PROGRAM]);
+    await writeProgram('board', 'work-items.mjs', ECHO);
+    await fs.mkdir(path.join(dirOf('board'), '.share'));
+    await fs.writeFile(path.join(dirOf('board'), '.share', 'record.json'), JSON.stringify({ v: 1, packageId: 'p', origin: 'file', source: { kind: 'file' }, contentId: 'c' }));
+    expect((await service.approve('personal:board', {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
+    await fs.writeFile(path.join(dirOf('board'), 'page.html'), '<!doctype html><html><body>rebuilt</body></html>');
+    const asked = await connection();
+    expect(asked.approved).toBe(false);
+    expect(asked).not.toHaveProperty('changed');
+    await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
   });
 
   it('does not ask again, or show "code changed", when only the page is rewritten', async () => {
@@ -512,10 +543,12 @@ describe('a page that uses a folder of files', () => {
     await writePage('notes', [{ ...PICK, level: 'remember' }]);
     await service.approve('personal:notes', {}, { remote: false });
     const store = new PageConnectionsStore(userData, new SecretsStore(userData, getSecretStorage()));
-    const id = await store.rememberFile('personal:notes', 'one', 'list.txt', path.join(root, 'list.txt'));
+    // The app stores paths with forward slashes on every system.
+    const file = path.join(root, 'list.txt').split(path.sep).join('/');
+    const id = await store.rememberFile('personal:notes', 'one', 'list.txt', file);
     const listed = (await service.listAndWatch())[0];
     expect(listed.connections?.[0]).toMatchObject({ remembered: [{ id, name: 'list.txt' }] });
-    expect(JSON.stringify(listed)).not.toContain(path.join(root, 'list.txt'));
+    expect(JSON.stringify(listed)).not.toContain(file);
     const after = await service.forgetFile('personal:notes', 'one', id!);
     expect(after[0].connections?.[0]).not.toHaveProperty('remembered');
   });

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-/**
- * The buddy's chat window: the main window's cards drawn for its small window (one question at a time), and a chat that
- * is NOT rebuilt every time it opens.
- */
+// The buddy's chat window: the main window's cards drawn small (one question at a time), and a chat that
+// is not rebuilt on every open.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import React from 'react';
@@ -23,6 +21,7 @@ vi.mock('../src/renderer/components/buddy/BuddyChat', () => ({
   },
 }));
 import { BuddyChatApp } from '../src/renderer/components/buddy/BuddyChatApp';
+import { announce } from '../src/renderer/utils/announce';
 
 let respond: ReturnType<typeof vi.fn>;
 let chatState: ((s: { visible: boolean; mascot?: 'above' | 'below' }) => void) | null;
@@ -59,35 +58,25 @@ const renderCompact = (tool: ToolCallState) => render(
 );
 
 describe('the question card in the buddy', () => {
-  it('shows one question at a time, as chips, with the note box hidden until asked for', () => {
+  it('sends both answers on Send', async () => {
     renderCompact(twoQuestions());
-    expect(screen.getByText('What color for the walls?')).toBeTruthy();
-    expect(screen.queryByText('What color for the trim?')).toBeNull();
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getByRole('button', { name: '+ Note' })).toBeTruthy();
-    expect(screen.queryByText('Calm')).toBeNull(); // the explanation is the chip's hover hint, not a line of its own
-  });
-
-  it('moves to the next question when one answer is picked, and sends both answers on Submit', async () => {
-    vi.useFakeTimers();
-    try {
-      renderCompact(twoQuestions());
-      fireEvent.click(screen.getByRole('button', { name: 'Blue' }));
-      act(() => { vi.advanceTimersByTime(200); });
-      expect(screen.getByText('What color for the trim?')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Green' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.click(screen.getByRole('radio', { name: /Blue/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Green/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0][1].decision.updatedInput.orderedAnswers).toEqual([{ answer: 'Blue' }, { answer: 'Green' }]);
   });
 
-  it('the main window keeps its full card: every question at once, each with its note box', () => {
-    render(<ChatProvider><ToolCard tool={twoQuestions()} sessionId="s1" /></ChatProvider>);
+  it('is the main window\'s form: a page a question, each with its explanations and its own box', () => {
+    renderCompact(twoQuestions());
+    expect(screen.getByText('What color for the walls?')).toBeTruthy();
+    expect(screen.getByText('Calm')).toBeTruthy();
+    expect(screen.getByText('1 of 2')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'for the walls' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('What color for the trim?')).toBeTruthy();
-    expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
   });
 });
 
@@ -117,10 +106,18 @@ describe('opening the buddy chat', () => {
   });
 });
 
+describe('notices in the buddy', () => {
+  // announce() is only heard where <FloatingNotices> is mounted, and this window never mounts App's.
+  it('shows what the app announces', () => {
+    render(<BuddyChatApp />);
+    act(() => { announce('That file could not be attached.'); });
+    expect(screen.getByText('That file could not be attached.')).toBeTruthy();
+  });
+});
+
 describe('the chat panel between animations', () => {
-  // WHY (Destin, 2026-10-30: "a bit odd/jittery"): the frame between one animation and the next had no class at all, so
-  // it drew the whole panel at full size before the entrance hid it again — a flash at the start of every open and every
-  // size change. Every phase now carries a class, and the one between animations ('pre') is invisible.
+  // Every animation phase carries a class, and the one between animations ('pre') is invisible, or the full
+  // panel flashes at the start of every open and resize.
   it('never shows the panel without an animation class when it reopens or resizes', () => {
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
     const { container } = render(<BuddyChatApp />);
@@ -136,8 +133,7 @@ describe('the chat panel between animations', () => {
 });
 
 describe('message times in the buddy (contract R25)', () => {
-  // WHY a source pin: a 2026-10-26 refactor of buddy.css dropped this rule by accident and every message showed its time
-  // again; jsdom applies no stylesheet, so only the rule's text can be checked here.
+  // A source pin (jsdom applies no stylesheet): without this rule every message shows its time.
   const css = readFileSync(join(__dirname, '../src/renderer/styles/buddy.css'), 'utf8');
   it('folds every time away, shows it on a half-second rest, and keeps the newest one', () => {
     expect(css).toMatch(/html\[data-mode="buddy-chat"\] \.timeline-entry \.bubble-timestamp \{[^}]*max-height: 0/);

@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Settings row 95): a failed read of the search options emptied the
-// list, so the Tavily and Exa rows quietly vanished with nothing said.
-import React from 'react';
+// A failed read of the search options must say so, not drop the Tavily and Exa rows silently.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { SearchProvidersBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { SearchProvidersBlock } from '../src/renderer/components/ModelProviderBlocks';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -20,4 +18,17 @@ describe('Web search options when the read fails', () => {
     await waitFor(() => expect(screen.getByText('Tavily')).toBeTruthy());
     expect(screen.queryByText(/Couldn't load the search options/)).toBeNull();
   });
+});
+
+it('a key that cannot be stored says why, without the bridge wrapper', async () => {
+  (globalThis as any).window.claude = { search: {
+    list: async () => [{ id: 'tavily', label: 'Tavily', hasKey: false }],
+    test: async () => ({ ok: true, message: 'ok' }),
+    setKey: async () => { throw new Error("Error invoking remote method 'search:set-key': Error: Secure key storage is currently unavailable."); },
+  } };
+  render(<SearchProvidersBlock />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
+  fireEvent.change(screen.getByLabelText('Tavily API key'), { target: { value: 'tvly-x' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+  expect(screen.getByText('Secure key storage is currently unavailable.')).toBeTruthy();
 });

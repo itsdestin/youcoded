@@ -4,17 +4,18 @@ import { readSource } from './helpers/guard-scope';
 import { HITCH_CHANNEL, traceIpc } from '../src/main/hitch-recorder';
 import { CHANNEL_TABLE, registerDesktopChannels } from '../src/main/ipc/channel-table';
 import { join } from 'node:path';
+import { bridgeSource } from './helpers/bridge-source';
 
 const src = (...p: string[]) => readSource(join(__dirname, '..', ...p));
 
 describe('hitch recorder wiring', () => {
   it('preload, the shared contract and main agree on the one channel', () => {
-    expect(src('src', 'main', 'preload.ts')).toContain(`PERF_HITCH_BATCH: '${HITCH_CHANNEL}'`);
-    // WHY the contract, not types.ts: the preload's channel list is GENERATED from backend-contract.ts (generate-preload-channels.mjs).
+    expect(bridgeSource('preload')).toContain(`PERF_HITCH_BATCH: '${HITCH_CHANNEL}'`);
+    // The channel is named in the contract, not types.ts.
     expect(src('src', 'shared', 'backend-contract.ts')).toContain(`PERF_HITCH_BATCH: '${HITCH_CHANNEL}'`);
   });
   it('the channel is fire-only desktop: no remote shim or remote server carries it (the phone runs the desktop backend, so nothing else exists)', () => {
-    expect(src('src', 'renderer', 'remote-shim.ts')).not.toContain(HITCH_CHANNEL);
+    expect(bridgeSource('shim')).not.toContain(HITCH_CHANNEL);
     expect(src('src', 'main', 'remote-server.ts')).not.toContain(HITCH_CHANNEL);
   });
   it('main wraps ipcMain before registering handlers and honours the off switch', () => {
@@ -34,8 +35,7 @@ describe('hitch recorder wiring', () => {
       expect(src('src', 'main', f)).not.toMatch(/\b(readFileSync|writeFileSync|appendFileSync|existsSync|statSync|mkdirSync|renameSync|openSync)\b/);
     }
   });
-  // WHY (integration 2026-10-05): handlers now register through the channel table's registerDesktopChannels, on the SAME ipcMain
-  // object the trace wrapped. The "last channel" hint must therefore carry the table entry's own name, not a dispatcher's.
+  // The channel table registers on the same traced ipcMain, so the hint must carry the entry's own name.
   it('a channel registered by the channel table is named by its own name in the last-IPC hint', () => {
     const listeners = new Map<string, (...a: any[]) => unknown>();
     const fake = { handle: (c: string, f: any) => { listeners.set(c, f); }, on: (c: string, f: any) => { listeners.set(c, f); } };

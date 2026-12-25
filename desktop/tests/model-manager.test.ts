@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -30,7 +31,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, r
 // to see WHERE resume went, not to move bytes.
 const recordingFetch = (async (url: any) => {
   urls.push(String(url));
-  return new Response(null, { status: 500 });
+  return new Response(null, { status: 404 });
 }) as typeof fetch;
 
 function manager(opts: { freeDiskBytes?: number } = {}): ModelManager {
@@ -60,8 +61,7 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
 
 describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
   const GIB = 1024 ** 3;
-  // The engine's device list as written at install time: 84 GiB, from before a
-  // kernel setting raised the chip's share (Destin's Z13, September → December).
+  // A device list written at install time, stale after a kernel setting raised the chip's memory share.
   const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
   function withDevices(opts: Record<string, unknown>) {
     const userData = path.join(root, 'userData');
@@ -84,7 +84,7 @@ describe('ModelManager — which graphics-memory figure the fit is scored agains
 });
 
 describe('ModelManager.resume', () => {
-  it("starts a download of the manifest's repo and file set — with NO Hugging Face listing call", async () => {
+  it("starts a download of the manifest's repo and file set, even when Hugging Face's file list cannot be read", async () => {
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf'), Buffer.alloc(10));
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf.download.json'), JSON.stringify({
       v: 1, repo: 'unsloth/Half-GGUF', quant: 'UD-Q4_K_XL',
@@ -98,10 +98,118 @@ describe('ModelManager.resume', () => {
     const { downloadId } = await mm.resume('Half-UD-Q4_K_XL-00001-of-00002');
     expect(downloadId).toBeTruthy();
     await settled;
-    // Part 1 is already published, so the ONLY request is part 2's resolve URL.
+    // Part 1 is already published, so the only file asked for is part 2.
+    urls = urls.filter((u) => u.includes('/resolve/'));
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain('unsloth/Half-GGUF');
     expect(urls[0]).toContain('Half-UD-Q4_K_XL-00002-of-00002.gguf');
+  });
+
+  // The old checksum fails a finished download and deletes it, so every Resume fetched gigabytes to throw them away.
+  it('takes the new checksum and drops the stale pieces when the publisher replaced the file', async () => {
+    const names = ['Half-Q4_K_M-00001-of-00002.gguf', 'Half-Q4_K_M-00002-of-00002.gguf'];
+    const fresh = Buffer.from('new contents');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(cacheDir, names[0]), 'old part one');
+    fs.writeFileSync(path.join(cacheDir, `${names[1]}.partial`), 'old half');
+    fs.writeFileSync(path.join(cacheDir, `${names[0]}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Half-GGUF', quant: 'Q4_K_M', files: names, totalSizeBytes: 20,
+      sha256ByFile: { [names[0]]: 'a'.repeat(64), [names[1]]: 'b'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify(names.map((p) => ({ type: 'file', path: p, size: fresh.length, lfs: { oid: sha } }))))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('Half-Q4_K_M-00001-of-00002');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(names.map((n) => fs.readFileSync(path.join(cacheDir, n), 'utf8'))).toEqual(['new contents', 'new contents']);
+  });
+
+  it('does the same for a replaced vision file, leaving the finished model alone', async () => {
+    const folder = path.join(cacheDir, 'S-Q4_K_M');
+    fs.mkdirSync(folder, { recursive: true });
+    const fresh = Buffer.from('new eyes');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'weights');
+    fs.writeFileSync(path.join(folder, 'mmproj-F16.gguf.partial'), 'old');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf.download.json'), JSON.stringify({
+      v: 1, repo: 'o/S-GGUF', quant: 'Q4_K_M', files: ['S-Q4_K_M.gguf'], totalSizeBytes: 7,
+      sha256ByFile: { 'S-Q4_K_M.gguf': 'a'.repeat(64) },
+      visionFile: { path: 'mmproj-F16.gguf', size: 9, sha256: 'c'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify([
+        { type: 'file', path: 'S-Q4_K_M.gguf', size: 7, lfs: { oid: 'a'.repeat(64) } },
+        { type: 'file', path: 'mmproj-F16.gguf', size: fresh.length, lfs: { oid: sha } },
+      ]))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('S-Q4_K_M');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(fs.readFileSync(path.join(folder, 'mmproj-F16.gguf'), 'utf8')).toBe('new eyes');
+    expect(fs.readFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'utf8')).toBe('weights');
+  });
+
+  it('two presses of Resume on a replaced file do not delete the running download\'s own piece', async () => {
+    const file = 'R-Q4_K_M.gguf';
+    const fresh = Buffer.from('new contents');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(cacheDir, `${file}.partial`), 'old');
+    fs.writeFileSync(path.join(cacheDir, `${file}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/R-GGUF', quant: 'Q4_K_M', files: [file], totalSizeBytes: 20,
+      sha256ByFile: { [file]: 'a'.repeat(64) }, startedAt: 1,
+    }));
+    let listings = 0;
+    let answerSecond!: () => void;
+    let finishBody!: () => void;
+    const fetchImpl = (async (url: any) => {
+      if (String(url).includes('/tree/')) {
+        if (++listings === 2) await new Promise<void>((r) => { answerSecond = r; });
+        return new Response(JSON.stringify([{ type: 'file', path: file, size: fresh.length, lfs: { oid: sha } }]));
+      }
+      return new Response(new ReadableStream({
+        start(c) { c.enqueue(fresh.subarray(0, 4)); finishBody = () => { c.enqueue(fresh.subarray(4)); c.close(); }; },
+      }));
+    }) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    const first = mm.resume('R-Q4_K_M');
+    const second = mm.resume('R-Q4_K_M').catch(() => null);
+    await first;
+    const partial = path.join(cacheDir, `${file}.partial`);
+    await vi.waitFor(() => expect(fs.readFileSync(partial, 'utf8')).toBe('new '));
+    answerSecond?.();
+    await second;
+    finishBody();
+    expect(await settled).toMatchObject({ state: 'done' });
+  });
+
+  // A phone can delete the model while Resume is still asking Hugging Face, before there is a download to cancel.
+  it('does not download a model deleted while the file list was being read', async () => {
+    const file = 'Gone-Q4_K_M.gguf';
+    fs.writeFileSync(path.join(cacheDir, `${file}.partial`), 'half');
+    fs.writeFileSync(path.join(cacheDir, `${file}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Gone-GGUF', quant: 'Q4_K_M', files: [file], totalSizeBytes: 8,
+      sha256ByFile: { [file]: 'a'.repeat(64) }, startedAt: 1,
+    }));
+    const asked: string[] = [];
+    const engine = new EngineManager(home, path.join(root, 'userData'), 9999);
+    const fetchImpl = (async (url: any) => {
+      asked.push(String(url));
+      if (String(url).includes('/tree/')) await engine.deleteModel('Gone-Q4_K_M');
+      return new Response('[]');
+    }) as typeof fetch;
+    const mm = new ModelManager(home, engine, path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    await expect(mm.resume('Gone-Q4_K_M')).rejects.toThrow(/deleted/);
+    expect(asked.filter((u) => u.includes('/resolve/'))).toEqual([]);
   });
 
   it('names the real problem when there is no manifest', async () => {
@@ -149,10 +257,7 @@ const visionQuant = {
 
 describe('ModelManager.download — the disk guard reserves the projector', () => {
   it('refuses when weights + projector do not fit, though the weights alone would', async () => {
-    // 3.5 GB free against a 3 GB model: the old guard, which reserved
-    // `totalSizeBytes` alone, let this through and the download then ran the
-    // disk out partway through the projector (T15 handoff 2). The refusal has
-    // to quote 4.3 GB (4 GiB in decimal units) — the whole job — not 3.0.
+    // The guard reserves the whole job (weights + projector); the refusal quotes that total.
     await expect(manager({ freeDiskBytes: 3.5 * GB }).download('unsloth/V-GGUF', visionQuant as any)).rejects.toThrow(
       'Not enough free space: this download needs about 4.3 GB but only 3.8 GB is free.');
     expect(urls).toEqual([]);          // nothing was fetched
@@ -170,10 +275,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits the PROJECTOR already on disk, not only the weights', async () => {
-    // The projector is the half that was missing from bytesOnDiskFor's path
-    // list: with only it on disk, the guard has to see 3 GB left of a 4 GB job.
-    // Charging the whole 4 GB here would refuse a download that fits, and the
-    // obvious reaction — delete the .partial — destroys what made it fit.
+    // A projector already on disk counts: charging the whole job would refuse a download that fits.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), '');
     fs.truncateSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), GB);
@@ -188,8 +290,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits a half-fetched model file in the folder, so a resume is judged on what is LEFT', async () => {
-    // The 2026-08-26 trap: charging a resume the full size tells the user to
-    // delete the very .partial that made it fit.
+    // A resume charged full size tells the user to delete the .partial that made it fit.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     // Sparse — statSync reports 3 GB, the disk holds nothing.
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'V-Q4_K_M.gguf'), '');
@@ -308,11 +409,7 @@ function miniGguf(): Buffer {
 
 describe('a foldered model is found by the header reader and by the loaded-memory sum', () => {
   it("reads the model's HEADER from its folder — a wrong path degrades every estimate to 'up to'", async () => {
-    // localHeader used to build `<cacheDir>/<id>.gguf`, which for a vision model
-    // is not where the file is. The failure is silent: the read throws, the
-    // catch turns it into "header unknown", and the KV estimate quietly becomes
-    // a ceiling — the model card then reads "up to 8.0 GB for 32k context" for
-    // a file the app could have measured exactly.
+    // A vision model's file is in its folder. Reading the flat path fails silently into a ceiling estimate.
     const folder = path.join(cacheDir, 'V-Q4_K_M');
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'V-Q4_K_M.gguf'), miniGguf());
@@ -334,9 +431,7 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it('a model in an ADDED folder (an external drive): exact context memory, projector counted once, draft head not a model (round 3)', async () => {
-    // Destin asked why a 27B model on the SanDisk warned. The numbers behind it must be this model's own:
-    // its header read from the DRIVE path (else every figure becomes an "up to" ceiling), the projector
-    // counted ONCE, and the speculative-decoding draft file beside it never counted as a second model.
+    // A drive-folder model: header read from the drive path, projector counted once, the draft file never a second model.
     const drive = path.join(root, 'SanDisk'); const sub = path.join(drive, 'qwen27');
     fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), miniGguf());
@@ -357,13 +452,8 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it("counts a RESIDENT model's projector in what is already loaded", async () => {
-    // loadedBytes sums the models holding memory right now. `sizeBytes` is the
-    // weights alone, so without the projector term a resident vision model is
-    // under-counted by up to 2.6 GB — and the number it feeds is the one that
-    // decides whether the NEXT model is refused.
-    // WHY a projector of exactly 1e9 bytes (2026-11-13): the headline is in 1000-based GB to one
-    // decimal (#143), so a 1024-based GB (1.074) made the delta 1.0 or 1.1 depending on how the
-    // rest of the sum rounded — it turned 1.1 when the default context became 64k.
+    // loadedBytes includes projectors, or the next model is wrongly allowed. Projector is exactly 1e9 so the 1000-based
+    // one-decimal headline does not flip with rounding.
     plantVisionFolder('R-Q4_K_M', 3 * GB, 1e9);          // the resident one
     plantVisionFolder('V-Q4_K_M', 4 * GB, 2 * GB);       // the one being checked
     const userData = path.join(root, 'userData');
@@ -391,38 +481,18 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 });
 
-// ── The remembered memory warning (design §D4) ──────────────────────────────
-//
-// The rule these pin, end to end through config.json: "don't warn me about this
-// model again" is a promise made AT ONE CONTEXT LENGTH. The same model at four
-// times the context needs about four times the memory, so the promise cannot
-// outlive a change to that length — the model's own setting or the engine-wide
-// default it inherits. fit-estimator.test.ts pins the same rule on the pure
-// function, which takes the context length as an argument; only these can reach
-// the half the design note is actually about, where nothing about the MODEL
-// changed and the engine-wide number moved underneath it.
+// ── The remembered memory warning ───────────────────────────────────────────
+// "Don't warn me about this model again" holds at ONE context length, whether the length is the model's own or the
+// engine-wide default it inherits.
 
-/** A model on disk with a real GGUF header, so its context memory is measured
- *  rather than guessed — the whole rule turns on a context length, so the number
- *  it turns on has to be a real reading of this file.
- *
- *  WHY the file is only the header, not padded to the model's size: every §D4
- *  test scores the model at the size `liveModels` reports (warnMachine's
- *  `sizeBytes`, or the too-large test's own stub), never at the file's length,
- *  and the header parse finishes inside the first read. Padding it with
- *  `truncateSync(file, 8 GB)` was free only on Linux and macOS (sparse files): on
- *  Windows it is not, and Windows CI measured that one call at
- *  226 ms to 3,133 ms (run 35328039563). The test that plants a model and then
- *  checks it six times timed out at 30 s on Windows (run 35325056026) while
- *  every other step in it took single-digit milliseconds. */
+/** A model on disk with a real GGUF header, so context memory is measured. Header only: every test takes the size from
+ *  `liveModels`, and padding with truncateSync is slow on Windows (no sparse files) and timed tests out. */
 function plantModel(id: string): void {
   fs.writeFileSync(path.join(cacheDir, `${id}.gguf`), miniGguf());
 }
 
-/** A manager for a machine with plenty of memory in total but little free right
- *  now — the `tight` tier, which is the ONLY verdict §D4 lets anyone dismiss.
- *  Rebuilt per call because the settings are read from config.json at each
- *  check, and a stale instance would answer from the file as it was. */
+/** A machine with plenty of memory but little free: the `tight` tier, the only dismissible verdict. Rebuilt per call,
+ *  as settings are read from config.json. */
 function warnMachine(ids: string[], sizeBytes = 8 * GB): ModelManager {
   const userData = path.join(root, 'userData');
   plantEngine(userData);
@@ -458,10 +528,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it("raising the ENGINE-WIDE context asks again, though this model's own setting never moved", async () => {
-    // The case the whole design note is about (R3-4/R3-23). This model is on the
-    // engine-wide default, so its own `contextLength` stays null throughout —
-    // storing THAT number, or a bare timestamp, would keep the dismissal alive
-    // for exactly the model that now needs four times the memory.
+    // On the engine-wide default the model's own contextLength stays null: storing that would keep the dismissal alive.
     plantModel('M-Q4_K_M');
     await writeModelSettings('M-Q4_K_M', {
       contextLength: null, memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE),
@@ -492,6 +559,14 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
     expect(after.headline).toContain('for 128k context');
   });
 
+  // Its memory is already counted in what is free: asking for it again warned about a model that was right there.
+  it('a model already in memory is not warned about', async () => {
+    plantModel('M-Q4_K_M');
+    const mm = warnMachine(['M-Q4_K_M']);
+    (mm as any).engine.liveModels = async () => [{ id: 'M-Q4_K_M', sizeBytes: 8 * GB, loaded: true, state: 'loaded' as const }];
+    expect((await mm.memoryCheck('M-Q4_K_M')).verdict).toBe('ok');
+  });
+
   it('a dismissal belongs to ONE model and does not answer for another', async () => {
     plantModel('A-Q4_K_M');
     plantModel('B-Q4_K_M');
@@ -502,10 +577,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a too-large model is never silenced — it is a hard block, not a warning', async () => {
-    // 8 GB of weights on an 8 GB machine: too large before a single byte of
-    // context cache is counted, so the "KV may reach tight, never too-large"
-    // clamp does not rescue it either. RuntimeBinding refuses to create the
-    // session on this verdict, so a dismissal must not be able to reach it.
+    // Too large for weights alone: RuntimeBinding refuses, so no dismissal may reach it.
     plantModel('H-Q4_K_M');
     await writeModelSettings('H-Q4_K_M', { memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE) });
     const userData = path.join(root, 'userData');
@@ -522,10 +594,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a stored dismissal missing EITHER half is no dismissal', async () => {
-    // config.json is a plain file a person can edit and an older build can have
-    // written. A record without the length it was made at cannot answer "is this
-    // the same length?", and one without a time is not a record of an answer —
-    // both mean "ask again", never "assume yes".
+    // Hand-edited or older records without a length or time mean "ask again".
     plantModel('M-Q4_K_M');
     const broken = [
       { contextLength: 32768 },                    // no `at`
@@ -695,9 +764,7 @@ describe('ModelManager — downloading into an added folder', () => {
     (mm as any).downloaders.clear();
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
-    // WHY wait for it to stop: ending the test straight after cancel left the
-    // download still writing while the shared teardown deleted the folder
-    // (ENOTEMPTY under load, 2026-12-11). Wait on its own last event.
+    // Wait for the download's own last event, or teardown deletes the folder mid-write (ENOTEMPTY).
     const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
       if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
     }));
@@ -719,5 +786,61 @@ describe('ModelManager — downloading into an added folder', () => {
     expect(fs.existsSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'))).toBe(true);
     expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.download.json'))).toBe(false);   // nothing stranded in the root
     expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.partial'))).toBe(false);
+  });
+});
+
+describe('ModelManager — a download that is running now', () => {
+  const quant = { quant: 'Q4_K_M', description: '', files: ['M-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {} };
+  /** Sends ten bytes, then nothing until aborted. */
+  const quiet = (async (_u: any, init?: any) => new Response(new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new Uint8Array(10));
+      init.signal.addEventListener('abort', () => c.error(new DOMException('Aborted', 'AbortError')));
+    },
+  }), { status: 200 })) as typeof fetch;
+
+  function mk() {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    return { engine, mm: new ModelManager(home, engine, userData, { fetchImpl: quiet, totalVramBytes: null, freeDiskBytes: 1e12 }) };
+  }
+
+  it('is listed with its newest progress, even before its first byte is on disk', async () => {
+    const { mm } = mk();
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    const { downloadId } = await mm.download('o/M-GGUF', quant);
+    // said at once, before any byte
+    await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+    expect(events[0]).toMatchObject({ downloadId, state: 'downloading', receivedBytes: 0 });
+    const [row] = await mm.installedModels();
+    expect(row).toMatchObject({ id: 'M-Q4_K_M', status: 'unfinished', download: { downloadId, state: 'downloading' } });
+    await mm.cancelFor('M-Q4_K_M');
+    expect((await mm.installedModels())[0]?.download).toBeUndefined();
+  });
+
+  it('a download refused before its first byte stays listed as unfinished', async () => {
+    const userData = path.join(root, 'userData');
+    const refused = (async () => new Response(null, { status: 403 })) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, userData, 9999), userData, { fetchImpl: refused, totalVramBytes: null, freeDiskBytes: 1e12 });
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    await mm.download('o/M-GGUF', quant);
+    await vi.waitFor(() => expect(events.at(-1)?.state).toBe('error'));
+    const rows = await mm.installedModels();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ repo: 'o/M-GGUF', quant: 'Q4_K_M', status: 'unfinished' });
+  });
+
+  it('cancelFor stops the download and waits, so a delete leaves nothing behind', async () => {
+    const { mm, engine } = mk();
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    // at once: no progress event has arrived yet
+    await mm.download('o/M-GGUF', quant);
+    await mm.cancelFor('M-Q4_K_M');
+    expect(events.at(-1)?.state).toBe('cancelled');
+    await engine.deleteModel('M-Q4_K_M');
+    expect(fs.readdirSync(cacheDir)).toEqual([]);
   });
 });

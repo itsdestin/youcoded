@@ -2,33 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <!-- interactive-widget=resizes-visual: when the soft keyboard appears, shrink
-       the VISUAL viewport and leave the layout viewport alone. useVisualViewport
-       reads that as (innerHeight - visualViewport.height) and drives --vvp-offset,
-       so the input bar rises with the keyboard in one smooth, OS-synced animation.
-
-       Fix: this used to say overlays-content, which the old comment described as
-       "overlay it and report geometry via visualViewport". That is not what the
-       spec says — under overlays-content NEITHER viewport resizes, and the only
-       source of keyboard geometry is the VirtualKeyboard API. That API requires a
-       secure context, so over plain-HTTP remote access (a phone on the LAN IP) it
-       is undefined and NOTHING reported the keyboard: measured on Chrome/Android
-       with the keyboard open, innerHeight 732 vs visualViewport.height 733, and
-       navigator.virtualKeyboard absent. The input bar stayed pinned under the
-       keyboard. resizes-visual is what the hook was always written against. -->
+  <!-- interactive-widget=resizes-visual: the soft keyboard shrinks only the VISUAL viewport, which useVisualViewport
+       turns into --vvp-offset. Not overlays-content: then only the VirtualKeyboard API reports geometry, and it needs
+       HTTPS, which remote access over LAN lacks. -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-visual" />
   <title>YouCoded</title>
-  <!-- Inline boot skeleton. Everything here must stay inline: the point is to
-       paint SOMETHING before the entry chunk (~2 MB) has parsed. A linked
-       stylesheet would be one more blocking round-trip and defeat it.
-
-       Remote clients feel this most — over remote access the app is not mounted
-       until the WebSocket has connected AND authenticated (index.tsx Root), so
-       the pre-React window is seconds, not milliseconds, and it used to be a
-       blank WHITE page that reads as a hung browser tab.
-
-       #030712 is gray-950 — the same color App.tsx's own loading gate paints,
-       so this hands off to the app without a flash. -->
+  <!-- Inline boot skeleton: paints before the entry chunk parses (over remote access, seconds). Must stay inline.
+       #030712 matches App.tsx's loading gate, so there is no flash. -->
   <style>
     html { background: #030712; color-scheme: dark; }
     body { margin: 0; }
@@ -42,21 +22,29 @@
     @media (prefers-reduced-motion: reduce) { #boot > div { animation: none; } }
     @keyframes boot-spin { to { transform: rotate(360deg); } }
   </style>
-  <!-- WHY (2026-10-22 phone speed): a phone keeps this page for a week (remote-static-policy cacheControlFor) instead of asking
-       the computer for it on every open, which cost a round trip (~0.5 s) before anything ran. So a page that came from that
-       copy asks in the background, once it has loaded, whether the computer still serves this version, and loads the new one
-       if not (after an app update). Plain script, here, so it works whatever the app code does, even if it no longer loads.
-       Only over the network: the desktop and Android apps load this file from disk. Once per new version, so it cannot loop. -->
+  <!-- The stylesheet's own default is the light theme, and the real theme is named only once the whole script has loaded:
+       until then every launch of a dark theme showed white. So paint with the colours the last theme used; a downloaded
+       theme keeps them until it has been read. Not in a buddy window, which is clear. -->
+  <script>
+    try {
+      var boot = JSON.parse(localStorage.getItem('yc-boot-theme'));
+      if (boot && !/[?&]mode=buddy-/.test(location.search)) {
+        for (var name in boot.vars) document.documentElement.style.setProperty(name, boot.vars[name]);
+        document.documentElement.setAttribute('data-theme-mode', boot.mode);
+      }
+    } catch (e) {}
+  </script>
+  <!-- A phone caches this page for a week (remote-static-policy), so a cached copy asks in the background whether the
+       computer still serves this version and reloads if not, once per version. The app asks again after a reconnect: the
+       computer may have updated under an open tab. Inline so it works even if the app no longer loads. -->
   <script>
     (function () {
       if (!/^https?:$/.test(location.protocol)) return;
-      // The Android app serves its own bundled page over https too (appassets.androidplatform.net): it is not a copy a computer served.
+      // The Android app's own bundled page is https too, not a computer's copy.
       if (location.hostname === 'appassets.androidplatform.net') return;
-      addEventListener('load', function () {
+      var entry = function (doc) { var s = doc.querySelector('script[type="module"][src]'); return s && s.getAttribute('src'); };
+      var check = window.__ycCheckPageVersion = function () {
         try {
-          var nav = performance.getEntriesByType('navigation')[0];
-          if (nav && nav.transferSize > 0) return;   // fetched from the computer just now: already current
-          var entry = function (doc) { var s = doc.querySelector('script[type="module"][src]'); return s && s.getAttribute('src'); };
           fetch(location.href.split('#')[0], { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (html) {
             var served = html && entry(new DOMParser().parseFromString(html, 'text/html'));
             if (!served || served === entry(document) || sessionStorage.getItem('yc-page-reloaded') === served) return;
@@ -64,25 +52,24 @@
             location.reload();
           }).catch(function () {});
         } catch (e) {}
+      };
+      addEventListener('load', function () {
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.transferSize > 0) return;   // fetched from the computer just now: already current
+        check();
       });
     })();
   </script>
 </head>
 <body>
-  <!-- Lives inside #root so React's first commit clears it — createRoot()
-       replaces the container's existing children, so no teardown code needed.
-
-       id="boot" is LOAD-BEARING beyond styling: main.ts's dev-load-recovery
-       watchdog decides "did React mount?" by checking this element is gone
-       (src/main/dev-mount-probe.ts). Renaming or removing it, or adding other
-       pre-React content inside #root, breaks the only recovery path for a dev
-       window whose module fetches were aborted mid-boot — and breaks it
-       SILENTLY, which is exactly what happened for the six days after this
-       skeleton landed. tests/dev-load-recovery.test.tsx runs that probe against
-       this file, so it fails instead of rotting. -->
+  <!-- Inside #root so React's first commit clears it. id="boot" is LOAD-BEARING: main.ts's dev-load-recovery checks it
+       is gone to know React mounted (dev-mount-probe.ts; tests/dev-load-recovery.test.tsx). -->
   <div id="root">
     <div id="boot" role="status" aria-label="Loading YouCoded"><div></div></div>
   </div>
+  <!-- Keep, right after #root: popups are appended to <body>, and without this each one turned #root from "last child"
+       into "not last", an extra restyle of a few hundred of the app's elements (tests/popups-restyle-guard.test.ts). -->
+  <div id="after-root" hidden></div>
   <script type="module" src="./index.tsx"></script>
 </body>
 </html>

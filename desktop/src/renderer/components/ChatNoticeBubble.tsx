@@ -1,56 +1,74 @@
 import React from 'react';
 import { FoldRow } from './ui/FoldRow';
 
-// The chat's notice card: a reply-shaped bubble with a status ring, one plain
-// sentence, an optional Details fold, and its buttons at the right.
-//
-// WHY its own file (card #236): the red error card in AttentionBanner was the only
-// user of this shape. The expired-sign-in and no-internet cards are the same job —
-// "the reply could not happen, here is what to do" — so they render through this one
-// shell instead of copying its classes (design guide "New UI reuses what exists").
-// The markup is the SortedErrorCard's, moved here unchanged.
+// The chat's notice card: status ring, one sentence, optional Details, buttons at
+// the right. Shared by the error, expired-sign-in and no-internet cards.
 
-// Only the two tones any card uses (review F10 removed the unused `warning` and `quiet`).
+// Only the two tones any card uses.
 export type ChatNoticeTone = 'danger' | 'success';
 
-// Status hues stay fixed across themes and live only in the ring (guide: "Status
-// colours … only in a tint", never in the words).
-const RING: Record<ChatNoticeTone, string> = {
+// Status hues are fixed across themes and live only in the ring, never the words.
+export const NOTICE_RING: Record<ChatNoticeTone, string> = {
   danger: 'ring-1 ring-[var(--destructive)]',
-  // A fixed problem (signed in again, back online): the same card, green, so it reads as the
-  // previous step resolved rather than a different kind of message (review R-2: no style jumps).
+  // A fixed problem: the same card, green.
   success: 'ring-1 ring-green-500',
 };
 
-export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
-  tone: ChatNoticeTone;
+/** The row and bubble of a notice card: the reply bubble's own margins, tail and theme hooks, so theme bubble
+ *  styles, phone density and the buddy's sizes reach it too. Keep in step with AssistantTurnBubble.tsx
+ *  (tests/chat-notice-bubbles.test.tsx compares the two). `in-view` is what turns on wallpaper glass, and
+ *  `max-w-17/20` is the reply's 85% written without an off-scale value. */
+export function ChatNoticeShell({ className, footer, children }: {
+  className: string;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-start gap-1 px-4 py-0.5 in-view">
+      <div className={`assistant-bubble max-w-17/20 break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 py-3.5 ${className}`}>
+        {children}
+      </div>
+      {footer}
+    </div>
+  );
+}
+
+interface NoticeBody {
   line: React.ReactNode;
   /** The card's buttons, outlined first and the one filled main action last. */
   buttons?: React.ReactNode;
   /** Machine words (a provider's raw message) — only ever under this fold. */
   details?: string | null;
+}
+
+/** The inside of a notice card, for a bubble that draws its own shell (a reply that ended in an error). */
+export function ChatNoticeBody({ line, buttons, details }: NoticeBody) {
+  const row = buttons ? <div className="ml-auto flex items-center justify-end gap-2 shrink-0" data-parts-agree="chat-notice">{buttons}</div> : null;
+  return (
+    <>
+      {/* With Details the buttons sit below it; without, beside the sentence. */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-sm text-fg-2 min-w-0">{line}</span>
+        {!details && row}
+      </div>
+      {details && (
+        <FoldRow title="Details">
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text">{details}</p>
+        </FoldRow>
+      )}
+      {details && row}
+    </>
+  );
+}
+
+export function ChatNoticeBubble({ tone, footer, ...body }: NoticeBody & {
+  tone: ChatNoticeTone;
   /** Small print under the card (a request id). */
   footer?: React.ReactNode;
 }) {
-  const row = buttons ? <div className="ml-auto flex items-center justify-end gap-2 shrink-0" data-parts-agree="chat-notice">{buttons}</div> : null;
   return (
-    <div className="flex flex-col items-start gap-1 px-4 py-1.5 in-view">
-      <div className={`flex flex-col gap-2 bg-inset rounded-2xl rounded-bl-sm px-4 py-2.5 max-w-full ${RING[tone]}`}>
-        {/* Guide (Status and notices, gt-r1#E-2/#E-3): what happened, the machine's own
-            words if you want them, then what you can do — so with a Details fold the
-            buttons sit BELOW it, at the right; without one they sit beside the sentence. */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm text-fg-2 min-w-0">{line}</span>
-          {!details && row}
-        </div>
-        {details && (
-          <FoldRow title="Details" flush>
-            <p className="text-2xs text-fg-2 font-mono break-all select-text">{details}</p>
-          </FoldRow>
-        )}
-        {details && row}
-      </div>
-      {footer}
-    </div>
+    <ChatNoticeShell className={`flex flex-col gap-2 ${NOTICE_RING[tone]}`} footer={footer}>
+      <ChatNoticeBody {...body} />
+    </ChatNoticeShell>
   );
 }

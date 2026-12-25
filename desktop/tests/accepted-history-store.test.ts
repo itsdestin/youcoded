@@ -123,8 +123,7 @@ describe('AcceptedHistoryStore', () => {
       .toEqual({ ok: true, messages: proposal().messages, messageOrigins: [['u1'], null], eventUuids: ['u1', 'r1', 'a1'], revision });
   });
 
-  // 2026-09-27: a transcript that exists but could not be read (a Windows lock,
-  // EMFILE) made restore() DELETE the checkpoint as if the transcript were gone.
+  // A transcript that exists but cannot be read (Windows lock, EMFILE) must not cost the checkpoint.
   it('a transcript it cannot read right now fails the restore but KEEPS the checkpoint', async () => {
     const revision = await store.invalidate(sessionId, 'history-mutation');
     await expect(store.publish({ ...proposal(), revision })).resolves.toEqual({ ok: true });
@@ -275,10 +274,8 @@ describe('AcceptedHistoryStore', () => {
   });
 
   it('publishes an empty-summary reasoning part with no transcript reference and restores it byte-for-byte', async () => {
-    // WHY: @ai-sdk/openai emits reasoning-start for an encrypted reasoning item that never
-    // produces summary text, so `ai` builds a reasoning part whose text is ''. No anchor can
-    // ever reproduce an empty target, so before this every such turn published
-    // `unreferenced-history` forever and the session could never become durable.
+    // @ai-sdk/openai emits reasoning-start for an encrypted item with no summary text, giving a reasoning part
+    // with text ''. No anchor can reproduce an empty target, so the session would never become durable.
     const events: Fixture[] = [
       { type: 'user-message', sessionId, uuid: 'u1', data: { text: 'hello' } },
       { type: 'assistant-text', sessionId, uuid: 'a1', data: { partId: 'text-0', text: 'answer' } },
@@ -315,8 +312,7 @@ describe('AcceptedHistoryStore', () => {
     const revision = await store.invalidate(sessionId, 'history-mutation');
     await expect(store.publish(proposal({ revision }))).resolves.toEqual({ ok: true });
     const dir = path.dirname(store.manifestPath(sessionId));
-    // A name `encodeURIComponent` could never have produced: decodeURIComponent THROWS
-    // on it, and that used to abandon the whole sweep at whatever readdir order it hit.
+    // A name decodeURIComponent THROWS on must not abandon the sweep.
     fs.writeFileSync(path.join(dir, '%E0%A4%A.manifest.json'), '{}');
     // A fence whose manifest never landed — the crash window leaves exactly this.
     fs.writeFileSync(path.join(dir, 'gone.eligibility.json'), JSON.stringify({ v: 1, sessionId: 'gone', revision: 1, eligible: false, reason: 'x' }));
@@ -440,10 +436,8 @@ describe('AcceptedHistoryStore', () => {
   });
 
   it('publish and restore of an image-bearing history make no synchronous file read (blocking-calls B8)', async () => {
-    // WHY: publish() runs at every turn boundary and restore() on every Resume;
-    // both used to stat/read attachments, tool images and the transcript with
-    // *Sync calls, freezing every window. The attachment AND two tool images
-    // here also exercise publish's describe → read-missing → describe-again loop.
+    // publish() runs every turn boundary and restore() every Resume, so no *Sync reads. The attachment and two
+    // tool images also drive publish's describe → read-missing → describe-again loop.
     const a = path.join(root, 'a.png');
     const b = path.join(root, 'b.png');
     const c = path.join(root, 'c.png');
@@ -717,7 +711,7 @@ describe('AcceptedHistoryStore', () => {
   });
 
   it('removes its temp file when a publish fails before the rename', async () => {
-    // WHY: a failed write/rename used to leave a full-size .tmp copy behind every turn.
+    // A failed write or rename must not leave a full-size .tmp behind.
     let writes = 0;
     const failing = new AcceptedHistoryStore(path.join(root, 'electron-user-data'), { beforeRename: () => { if (++writes > 1) throw new Error('locked'); } });
     const rev = await failing.invalidate(sessionId, 'history-mutation');
@@ -743,10 +737,8 @@ describe('AcceptedHistoryStore', () => {
     expect(fs.existsSync(store.manifestPath(sessionId))).toBe(false);
   });
 
-  // 2026-09-16 smoothness sweep, C1: publish() runs at every turn boundary and
-  // used to re-read and re-parse the whole transcript synchronously. The reader
-  // now keeps the parsed prefix and reads only what was appended, off the main
-  // thread — and must answer exactly what the whole-file reader answered.
+  // The reader keeps the parsed prefix and reads only what was appended, and must answer what a whole-file
+  // read answers.
   describe('incremental transcript reader', () => {
     const extra: Fixture[] = [
       { type: 'user-message', sessionId, uuid: 'u2', data: { text: 'more' } },
@@ -862,9 +854,8 @@ describe('AcceptedHistoryStore', () => {
     });
 
     it('a junk line in the middle is skipped, and events after it stay referenceable — incrementally too', async () => {
-      // WHY (review, 2026-09-16): a crash-sealed torn record is exactly this
-      // shape. An earlier draft stopped parsing at it, which made every later
-      // publish for that session "unreferenced-history" for good.
+      // A crash-sealed torn record looks like this: parsing must continue past it, or every later publish is
+      // "unreferenced-history".
       await expect(publishFresh()).resolves.toEqual({ ok: true });
       fs.appendFileSync(transcript, '{"type":"user-message","sessionId":"x","uuid":"torn","data":{"te\n');
       appendTranscript(extra);

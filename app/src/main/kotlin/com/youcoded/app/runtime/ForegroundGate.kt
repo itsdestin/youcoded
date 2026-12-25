@@ -1,9 +1,6 @@
 package com.youcoded.app.runtime
 
-/**
- * Remembers the last on/off-screen value sent to the backend so an unchanged value is not resent.
- * WHY a separate class: BackendService cannot be unit-tested, and the "forget on restart" rule needs a test.
- */
+/** Avoids resending an unchanged on/off-screen value; separate so it can be unit-tested. */
 class ForegroundGate {
     private var last: Boolean? = null
 

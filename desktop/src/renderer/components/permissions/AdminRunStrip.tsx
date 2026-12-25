@@ -1,15 +1,9 @@
-import React, { useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ShellRunView } from '../../../shared/types';
 import { Button, StatusStrip } from '../ui';
-import { useElapsed } from '../tool-views/ToolBody';
+import { useElapsed } from '../../hooks/useElapsed';
 
-/**
- * "Running as admin" — a command that passed the admin password card is still
- * running something with full control of the computer (admin-password design,
- * Q-still-running, 2026-09-25: one approval must not quietly grant admin power
- * for hours). Sits on the card OUTSIDE the collapsible body, so it stays in view
- * while the card is folded, until the command ends.
- */
+/** "Running as admin": shown outside the collapsible body until the command ends. */
 export function AdminRunStrip({ run, sessionId }: { run: ShellRunView; sessionId?: string }) {
   const elapsed = useElapsed(run.startedAt || undefined, run.endedAt);
   const [stopping, setStopping] = useState(false);
@@ -23,7 +17,7 @@ export function AdminRunStrip({ run, sessionId }: { run: ShellRunView; sessionId
   }, [run.shellId, sessionId]);
 
   return (
-    <div className="px-3 py-2 border-t border-edge">
+    <div className="px-2.5 pb-2">
       <StatusStrip
         tone="warn"
         detail="Still has full control of your computer until it ends."

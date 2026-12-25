@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// use-presence.test.tsx
-// Focused tests for usePresence (Task 7) — the account-identity presence hook
-// that replaced usePartyLobby. game-context and account-context are mocked so
-// the test observes exactly which reducer actions the hook dispatches in
-// response to the platform-layer presence events.
+// usePresence: which reducer actions it dispatches for platform presence events.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
@@ -72,7 +68,7 @@ describe('usePresence — desired state', () => {
     expect((window as any).claude.social.presenceConnect).not.toHaveBeenCalled();
   });
 
-  // Incognito connects HIDDEN (round 5): this device still sees friends, they never see it.
+  // Incognito connects HIDDEN: this device sees friends, they never see it.
   it('stored incognito=true connects hidden, never visibly', async () => {
     (window as any).claude.getIncognito = vi.fn().mockResolvedValue(true);
     renderHook(() => usePresence());
@@ -162,7 +158,7 @@ describe('usePresence — incognito after a remote reconnect', () => {
   });
 });
 
-// Final review F5: a choice that could not be read must never count as "not incognito".
+// An unreadable choice must never count as "not incognito".
 describe('usePresence — the incognito choice cannot be read', () => {
   it('connects nothing until an answer arrives, then honours it', async () => {
     vi.useFakeTimers();
@@ -180,7 +176,7 @@ describe('usePresence — the incognito choice cannot be read', () => {
   });
 });
 
-// Final review F27: a switch made in another window (or a phone) reaches the window holding the connection.
+// A switch made in another window or a phone reaches the window holding the connection.
 describe('usePresence — a switch made elsewhere', () => {
   it('a relayed incognito switch reconnects hidden; a local switch is relayed to the others', async () => {
     let onSync: (prefs: unknown) => void = () => {};
@@ -198,7 +194,7 @@ describe('usePresence — a switch made elsewhere', () => {
   });
 });
 
-// Final review F4: the reason incognito is not connected is kept, so the card can say what is true.
+// The reason incognito is not connected is kept, so the card can say what is true.
 describe('usePresence — why incognito is not connected', () => {
   it.each([['hidden-unsupported', 'unsupported'], ['hidden-check-failed', 'unreachable']])('%s → PRESENCE_HIDDEN_BLOCKED %s', async (type, why) => {
     renderHook(() => usePresence());
@@ -237,8 +233,7 @@ describe('usePresence on a phone', () => {
   });
 });
 
-// WHY (2026-11-01 phone: Games stuck on "Connecting…" until a hand-typed presenceConnect): the one fire-and-forget call could be
-// lost while the phone's page socket was still settling, and nothing asked again.
+// The one connect call can be lost while the phone's socket settles, so it is re-asked.
 describe('usePresence — connect is re-asserted until the backend answers', () => {
   it('asks again when the first connect gets no answer, and stops once an event arrives', async () => {
     vi.useFakeTimers();

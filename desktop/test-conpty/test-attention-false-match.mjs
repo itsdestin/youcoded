@@ -1,24 +1,6 @@
 #!/usr/bin/env node
-// False-match probe for the attention classifier — accurate version using
-// @xterm/headless to render CC's PTY output the same way production xterm
-// does. The earlier naive-strip version mis-flagged real spinner lines as
-// "false matches" because consecutive cursor-positioned writes got
-// concatenated; @xterm/headless resolves cursor moves correctly so we see
-// the same buffer.active production sees.
-//
-// What this proves:
-// - Whether Claude's response text (markdown bullets, literal spinner
-//   strings) triggers the production SPINNER_RE in xterm's resolved buffer.
-// - Whether CC's UI chrome (status line, divider, footer) ever produces a
-//   match outside the actual spinner row.
-//
-// Each scenario:
-//   1. Spawn CC under node-pty
-//   2. Stream every PTY chunk into a headless xterm Terminal (cols=120 rows=30)
-//   3. Tick every 1s — read terminal.buffer.active, run SPINNER_RE on each
-//      visible line, log all matches with positional context
-//   4. After full response window, also do one final scan to capture the
-//      post-response state (Claude's content scrolled into view)
+// Can reply text or Claude Code's chrome match the spinner pattern? Renders real output through a
+// headless xterm, as the app does, and logs every match.
 
 import pty from 'node-pty';
 import path from 'node:path';
@@ -55,9 +37,7 @@ function pretrustCwd(cwd) {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 }
 
-// Same xterm version + buffer extraction as production terminal-registry.ts
-// getScreenText. We mirror that line-walking exactly so the probe sees
-// what the production classifier sees.
+// Same line walking as the app's getScreenText.
 function getScreenText(term) {
   const buf = term.buffer.active;
   const lines = [];

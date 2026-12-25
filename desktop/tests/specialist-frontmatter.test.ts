@@ -1,10 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { parseFrontmatter } from '../src/main/harness/specialists/frontmatter';
 
-// Frontmatter is hand-rolled (no YAML dependency exists in this codebase — every
-// config reader here is hand-rolled) and deliberately tolerant: unknown shapes
-// become strings rather than throwing, since a specialist file with a typo in
-// its frontmatter should still load with a warning, not crash the catalog read.
+// Frontmatter parsing is hand-rolled and tolerant: an unknown shape becomes a string
+// rather than throwing, so a typo warns instead of crashing the catalog read.
 describe('parseFrontmatter', () => {
   it('parses an inline list', () => {
     const result = parseFrontmatter('---\ntools: [Read, Write, Edit]\n---\nBody text.');
@@ -57,5 +55,24 @@ describe('parseFrontmatter', () => {
     const raw = '---\nname: Test\n---\n\nLine one.\n\nLine two with   extra   spaces.\n';
     const result = parseFrontmatter(raw);
     expect('data' in result && result.body).toBe('\nLine one.\n\nLine two with   extra   spaces.\n');
+  });
+});
+
+describe('parseFrontmatter wrapped lines, blank lines and comments', () => {
+  const parse = (fm: string) => {
+    const r = parseFrontmatter(`---\n${fm}\n---\nbody`);
+    if ('error' in r) throw new Error(r.error);
+    return r.data;
+  };
+  it('keeps wrapped plain values', () => {
+    expect(parse('description: Use this when\n  asked for review\nname: x').description).toBe('Use this when asked for review');
+    expect(parse('description: Use this when\n  asked for review\nname: x').name).toBe('x');
+  });
+  it('keeps list items after blank lines and ignores comments', () => {
+    expect(parse('tools:\n  - Read\n\n  - Grep').tools).toEqual(['Read', 'Grep']);
+    expect(parse('tools:\n  - Read\n  # reads only\n  - Grep').tools).toEqual(['Read', 'Grep']);
+  });
+  it('keeps folded paragraphs after a blank line', () => {
+    expect(parse('description: >\n  one\n  two\n\n  three').description).toBe('one two\nthree');
   });
 });

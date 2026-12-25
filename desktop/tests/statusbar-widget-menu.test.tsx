@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/statusbar-widget-menu.test.tsx
-//
-// The menu must never offer what the bar refuses to draw, and must never
-// explain away a widget that is missing for a different reason (git-branch).
-//
-// Scaffolding note: the brief's draft uses @testing-library/user-event, which
-// is not a dependency of this repo (task 6 hit the same gap — see
-// import-file-dialog.test.tsx). Swapped to RTL's own `fireEvent`, this repo's
-// existing convention; every assertion below is verbatim from the brief.
+// The Customize menu must never offer what the bar refuses to draw, nor give the wrong
+// reason for a missing widget (git-branch).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { emptyTotals } from '../src/renderer/state/session-totals';
@@ -15,12 +8,7 @@ import type { ReactElement } from 'react';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import StatusBar from '../src/renderer/components/StatusBar';
 
-// Master added <SpecialistsChip> to the bar (useSpecialistSummary → useChatStore),
-// so StatusBar can no longer mount outside a ChatProvider. Every render here
-// goes through the REAL store + reducer this branch already uses for hook tests
-// (helpers/chat-store-harness.ts), seeded with the 's1' session these tests name.
-// With no specialist runs in that session the chip renders null, so the bar's
-// DOM — and every assertion below — is unchanged.
+// StatusBar needs a ChatProvider (SpecialistsChip reads the chat store).
 function render(ui: ReactElement) {
   return rtlRender(ui, { wrapper: makeStoreWrapper(['s1']).wrapper });
 }
@@ -86,17 +74,8 @@ function totals(over: Record<string, unknown>) {
   };
 }
 
-// The row a dimmed widget occupies: walk up from its label to the first
-// ancestor that also holds the reason line, then TWO levels further, so the
-// element under test is at least the whole row however the row is stacked.
-// Deliberately not a class-name lookup — this file's point is structure.
-//
-// WHY two levels and not one (review of 7ec9e8e7): one level lands on the
-// opacity-50 wrapper, which is a SIBLING of the row's "(i)" info button, not
-// an ancestor of it. With one level the focusable-element test passed even
-// when the info button's `!reason` gate was removed entirely — it simply could
-// not see the button. Proven by mutation: un-gate the "(i)" at StatusBar.tsx
-// and this file must go red.
+// The whole row a widget occupies. TWO levels above the first ancestor holding the reason:
+// one level misses the "(i)" button (a sibling), and the focusable test passes falsely.
 /** The row's switch, or null when the row offers none (fixed or dimmed). */
 function switchFor(label: string): HTMLElement | null {
   return screen.queryByRole('switch', { name: label });
@@ -109,9 +88,7 @@ function rowAround(label: HTMLElement, reason: string): HTMLElement {
 }
 
 describe('Always On section and announcement popup', () => {
-  // WHY: these four are the controls the bar always draws. final-fixes#PR-7d (Destin: "add a new
-  // "always on" section … with on but greyed toggles that can't be disabled") replaced the one line
-  // under the title (pick-menus#PM-2) with a first section of rows whose switches are on and greyed.
+  // The controls the bar always draws: listed first with greyed, on switches.
   it('opens on an "Always on" section: Model, Permissions, Tags & note, Announcements and Version, switched on and locked', async () => {
     await openMenu('claude');
     expect(screen.queryByText(/are always shown\./)).toBeNull();
@@ -175,11 +152,7 @@ describe('Customize status bar menu', () => {
     expect(row.textContent).not.toMatch(/only|not measured|no published/i);
   });
 
-  // The reported bug: a ChatGPT-plan session's 5h/7d chips draw real numbers
-  // on the bar (they have their own rolling ChatGPT-plan windows), but the
-  // Customize menu judged the row on session runtime alone — which is
-  // 'native' for a ChatGPT session too — and called it "Claude Code sessions
-  // only" even though that exact chip was on screen with a real number.
+  // The menu must not judge a ChatGPT-plan session's 5h/7d rows on runtime ('native') alone.
   it('leaves the subscription rows switchable for a ChatGPT-plan session', async () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['usage-5h', 'usage-7d']));
     await openMenu('native', undefined, undefined, 'chatgpt');
@@ -190,10 +163,7 @@ describe('Customize status bar menu', () => {
 
   it('explains nothing in a Claude Code session', async () => {
     await openMenu('claude');
-    // Positive control FIRST: the two assertions below are absence checks, and
-    // an absence check passes just as happily against a menu that never opened.
-    // The 5h usage row is the row those reasons would attach to, so finding it
-    // proves the menu is open AND that this row carries no reason line.
+    // Positive control first: the absence checks pass against a menu that never opened.
     expect(screen.getByText('5h usage')).toBeTruthy();
     expect(screen.queryByText(/Claude Code sessions only/)).toBeNull();
     expect(screen.queryByText(/Not available in this kind/)).toBeNull();
@@ -213,9 +183,7 @@ describe('Customize status bar menu', () => {
     expect(screen.queryByText('No published price for this model')).toBeNull();
   });
 
-  // Task 20, defect A. This row used to read "No published price for this
-  // model" while the bar was drawing a `Cost: not listed` chip — a chip on the
-  // bar whose switch looked unavailable, and which the user could not turn off.
+  // The bar draws a `Cost: not listed` chip here, so its switch must be usable.
   it('leaves the Cost row switchable for a metered model with no published rate', async () => {
     await openMenu('native', totals({ anyUnpriced: true }));
     expect(screen.queryByText('No published price for this model')).toBeNull();
@@ -223,10 +191,7 @@ describe('Customize status bar menu', () => {
     expect(switchFor('Session cost')).toBeTruthy();
   });
 
-  // Task 20, defect B. A free local parent that delegated to a metered
-  // specialist has anyFree AND anyUnpriced: metered work really ran, so the
-  // "costs nothing to run" sentence would be false (spec §5 names exactly this
-  // delegation shape as the one that must not be hidden).
+  // anyFree AND anyUnpriced: metered work ran, so "costs nothing to run" would be false.
   it('never tells a session it is free to run when metered work also ran', async () => {
     await openMenu('native', totals({ anyFree: true, anyUnpriced: true }));
     expect(screen.queryByText("Models on your own machine don't cost anything to run")).toBeNull();
@@ -234,11 +199,8 @@ describe('Customize status bar menu', () => {
   });
 
   it('stacks the reason under the label instead of beside it', async () => {
-    // Checkpoint #6: the reason used to sit BESIDE the label on the same
-    // single-line flex row, which wrapped "Session duration" onto two lines and
-    // made that row taller than its neighbours. Structure, not pixels: the
-    // reason must not be a direct child of the row that holds the checkbox
-    // spacer, and must share a two-child wrapper with the label.
+    // The reason must not sit beside the label on the same row (it wrapped the label): it
+    // shares a two-child wrapper with it.
     await openMenu('native');
     const label = screen.getByText('5h usage');
     const reason = screen.getAllByText('Claude Code sessions only')[0];
@@ -266,19 +228,11 @@ describe('Customize status bar menu', () => {
   });
 });
 
-// The bar and the Customize menu are ONE rule written in two places: the chip's
-// render condition in StatusBar.tsx and the session-cost branch in
-// status-widgets.ts. This table is what keeps them honest — it drives both
-// surfaces from a SINGLE render of the real <StatusBar/>, so changing either
-// one alone turns it red. The invariant that matters (spec §9) is stated at the
-// bottom of the test body: the bar must never draw a chip whose switch looks
-// unavailable.
+// The chip's render condition (StatusBar.tsx) and the menu's cost branch (status-widgets.ts)
+// are one rule in two places; this table drives both from one render.
 describe('the bar and the Customize menu agree about Cost', () => {
-  // chip:       the value the bar draws, or null when it draws no chip at all.
-  // rowEnabled: whether the menu row is still a switch the user can operate —
-  //             a dimmed row renders its label in a plain div, an offered row
-  //             renders it inside the checkbox <button>.
-  // reason:     the dimmed row's sentence, asserted byte-for-byte.
+  // chip: the value the bar draws, or null. rowEnabled: the row is still an operable switch.
+  // reason: the dimmed row's sentence, byte-for-byte.
   const shapes: Array<{
     name: string;
     provider: 'claude' | 'native';

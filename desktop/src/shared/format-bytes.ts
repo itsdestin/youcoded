@@ -1,12 +1,7 @@
-// The ONE place a file or download size becomes words (card #143, Destin 2026-11-12: "go ahead with 1000-based sizes").
+// The ONE place a file or download size becomes words. 1000-based, as download pages and file managers count;
+// tests/format-bytes-guard.test.ts fails if a new copy of the arithmetic appears.
 //
-// WHY 1000, not 1024: Hugging Face, macOS Finder, Linux file managers and every download page count 1 GB as 1,000,000,000
-// bytes. The app counted 1 GB as 1,073,741,824, so the same model read 74.2 GB here and 79.7 GB on its download page.
-// About twenty places each had their own copy of the divide-by-1024 arithmetic; they all call this now, and
-// tests/format-bytes-guard.test.ts fails if a new copy appears.
-//
-// NOT covered, on purpose: memory arithmetic that decides whether a model fits (GiB constants in main/models) — those compare
-// bytes with bytes and never show a unit — and fixed "limit" sentences written as round numbers ("25 MB").
+// NOT covered: memory arithmetic deciding whether a model fits (GiB constants in main/models) and fixed round-number limits.
 
 const KB = 1_000;
 export const MB = 1_000_000;

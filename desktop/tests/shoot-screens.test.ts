@@ -1,13 +1,6 @@
-// The screen list (dev/workbench/screens) and the components' `useScreenOpen`
-// registrations must agree, so neither can drift from the other.
-//
-// WHY source text and not an ast-grep rule: this compares two sets across many
-// files (every registration vs. one list), which a per-file rule cannot see.
-// WHY not at runtime here: registrations are only live in the photo-only
-// build, which needs a browser (`shoot --check`, scripts/shoot/ in the workspace, opens every
-// entry for real). This test is the browser-free half: it fails the moment a
-// component registers a name the list lacks, a listed name has no registration
-// anywhere, or the list repeats a name.
+// The screen list (dev/workbench/screens) and the components' `useScreenOpen` registrations must agree. Two
+// sets across many files, beyond a per-file rule; `shoot --check` opens each for real, this is the
+// browser-free half.
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -72,10 +65,8 @@ describe('screen list ↔ useScreenOpen registrations', () => {
   });
 });
 
-// Every <Dialog> says which screen it is, or why it has none. WHY: the two checks above
-// only compare names someone remembered to register; a NEW dialog with neither was
-// invisible to `shoot --all` and nothing said so (16 files like that on 2026-09-26).
-// The tag is read to its closing `>` with braces balanced, so a multi-line tag counts.
+// Every <Dialog> says which screen it is or why it has none, or a new dialog is silently invisible to
+// `shoot --all`. Tags are read to their closing `>` with braces balanced.
 function openingTags(text: string, name: string): { line: number; tag: string }[] {
   const out: { line: number; tag: string }[] = [];
   for (const m of text.matchAll(new RegExp(`<${name}\\b`, 'g'))) {
@@ -113,26 +104,5 @@ describe('every dialog is a screen, or says why not', () => {
     const unknown = dialogs.flatMap((d) => [...d.tag.matchAll(/\bscreen="([^"]+)"/g)].map((m) => m[1]))
       .filter((n) => !listed.map(base).includes(n));
     expect(unknown).toEqual([]);
-  });
-});
-
-// verify.sh "screens open": Home screens came back LOOK-ALIKE under load (#media-group = #group, then #remote = #device)
-// because the picture was taken while the Home page still said "Loading your rooms...".
-describe('Home screens that run the page wait for it to draw', () => {
-  const by = (n: string) => SCREENS.find((s) => s.name === n);
-  const running = SCREENS.filter((s) => /^pages\/(page|focus)\/page-home/.test(s.name) && s.params?.pagesHome && s.params.pagesHome !== 'refused');
-  it('every one has a frameReady, and the default is "rooms drawn" (the loading bulbs gone)', () => {
-    expect(running.length).toBeGreaterThan(20);
-    expect(running.filter((s) => !s.frameReady).map((s) => s.name)).toEqual([]);
-    expect(by('pages/page/page-home#remote')?.frameReady).toBe('#rooms:not(:has(.fx-bulbs))');
-    expect(by('pages/page/page-home#device')?.frameReady).toBe('#rooms:not(:has(.fx-bulbs))');
-  });
-  it('the two that differ only by what the page has drawn name their own thing', () => {
-    expect(by('pages/page/page-home#media-group')?.frameReady).toBe('.mv-tog');
-    expect(by('pages/page/page-home#group')?.frameReady).toBe('.glist');
-  });
-  it('screens that do not run the page are not made to wait for a frame', () => {
-    expect(by('pages/page/page-home#refused')?.frameReady).toBeUndefined();
-    expect(by('pages/page/page-home')?.frameReady).toBeUndefined();
   });
 });

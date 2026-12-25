@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Where the project picker's list opens: never wider than its window, and upward when there is no room below — the
 // buddy's 320px chat put the 320px list 8px off its left edge, running off the bottom (buddy-rebuild-tryit#T-8).
-import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FolderSwitcher from '../src/renderer/components/FolderSwitcher';
@@ -46,5 +45,40 @@ describe('the project picker list', () => {
     const panel = await openAt({ w: 1200, h: 900 }, { top: 100, bottom: 130, left: 400, width: 280 });
     expect(panel.style.width).toBe('320px');
     expect(panel.style.top).toBe('134px');
+  });
+});
+
+describe('a project folder that is gone', () => {
+  const rows = [{ path: '/home/me/gone', nickname: 'gone', addedAt: 2, exists: false }, { path: '/home/me/proj', nickname: 'proj', addedAt: 1, exists: true }];
+  it('is never picked for the person', async () => {
+    (window as any).claude.folders.list = vi.fn(async () => rows);
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="" onChange={onChange} />);
+    await act(async () => {});
+    expect(onChange).toHaveBeenCalledWith('/home/me/proj');
+  });
+
+  it('says Missing on the closed field when it is the chosen one', async () => {
+    (window as any).claude.folders.list = vi.fn(async () => rows);
+    render(<FolderSwitcher value="/home/me/gone" onChange={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByRole('button').textContent).toContain('Missing');
+  });
+});
+
+describe('the project picker from the keyboard', () => {
+  it('moves into the list when opened, and every row is a button that picks it', async () => {
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="/home/me/proj" onChange={onChange} />);
+    await act(async () => {});
+    const trigger = screen.getByRole('button');
+    await act(async () => { fireEvent.click(trigger); });
+    const panel = document.querySelector('[data-folder-switcher-portal]') as HTMLElement;
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const row = screen.getByRole('button', { name: /No folder/ });
+    expect(row.getAttribute('type')).toBe('button');
+    await act(async () => { fireEvent.click(row); });
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining(''));
+    expect(document.activeElement).toBe(trigger);
   });
 });

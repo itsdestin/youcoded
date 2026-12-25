@@ -3,24 +3,16 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createConversationStore } from '../src/main/conversations/conversation-store';
-import { nativeStoreSlug } from '../src/main/slug-encoding';
+import { nativeStoreSlug, ccProjectSlug } from '../src/main/slug-encoding';
 // Static on purpose: the transcript-meta cache reads no home-derived path, so it
 // needs none of the reset-and-reimport the listPastSessions cases use.
 import { readSessionTranscriptMetaCached, __clearTranscriptMetaCacheForTests } from '../src/main/session-browser';
 
-// Task 7 (store union): session-browser reads the Conversation Store via a
-// dynamic import of './conversations/service' inside listPastSessions. The real
-// service singleton is only non-null after startConversationStore() runs (which
-// drags in the whole sync-spaces graph). We mock the service module to a thin
-// facade whose getConversationStore() reads a mutable holder — each store test
-// drops a REAL createConversationStore(tempRoot) into the holder, exercising the
-// genuine store read path without booting sync-spaces. resetModules re-applies
-// vi.mock automatically, so the harness's per-call reset still works.
+// session-browser imports the Conversation Store dynamically; the real service needs all of sync-spaces,
+// so it is mocked to a facade over a holder, and each store test drops a REAL store into it.
 const storeHolder = vi.hoisted(() => ({ current: null as any }));
-// Saved folders the mocked buildLocalProjectResolver resolves against. Empty by
-// default → resolution is originalPath-only (the pre-fix behavior most tests
-// assume). A cross-OS test drops THIS device's folder in to exercise the
-// name/basename fallback that fixes cross-device resume.
+// Saved folders for the mocked resolver. Empty by default (originalPath only); a cross-OS test adds this
+// device's folder for the name/basename fallback.
 const savedHolder = vi.hoisted(() => ({ current: [] as Array<{ path: string }> }));
 vi.mock('../src/main/conversations/service', async () => {
   // Reuse the REAL resolver so the mock can't drift from production behavior;
@@ -92,6 +84,13 @@ function writeNativeTranscript(cwd: string, sid: string): string {
   const file = path.join(dir, `${sid}.jsonl`);
   fs.writeFileSync(file, JSON.stringify({ v: 1, sessionId: sid, cwd }) + '\n');
   return file;
+}
+
+/** A project folder that exists, as Claude Code would name its transcript folder. */
+function realProjectSlug(name: string): string {
+  const dir = path.join(tmpHome, name);
+  fs.mkdirSync(dir, { recursive: true });
+  return ccProjectSlug(dir);
 }
 
 const SID_A = '11111111-1111-4111-8111-111111111111';
@@ -238,11 +237,8 @@ describe('listPastSessions — existing gates still hold', () => {
   });
 });
 
-// A Claude Code conversation has no provider binding to resolve, so the ONLY
-// place its model is recorded is `message.model` on each assistant line in the
-// transcript. Reading it here is what puts a model on a CC card in the Resume
-// Browser; without it the chip is native-only. The read piggybacks on the tail
-// chunk that was already being scanned for the last timestamp.
+// A Claude Code conversation's model is recorded only as `message.model` on assistant lines; it is read
+// from the tail chunk already scanned for the timestamp.
 describe('listPastSessions — last model used (Claude Code)', () => {
   it('derives lastUsedModel from the last assistant message', async () => {
     writeTranscript('C--proj-alpha', SID_A, { model: 'claude-sonnet-4-5-20250929' });
@@ -281,10 +277,8 @@ describe('listPastSessions — last model used (Claude Code)', () => {
   });
 
   it('skips CC\'s <synthetic> placeholder and reports the real model behind it', async () => {
-    // Regression (2026-08-26): Claude Code stamps `"model": "<synthetic>"` on
-    // assistant lines IT composed — "You've hit your session limit", "You're
-    // out of usage credits", "Please run /login · API Error: 401". Those land
-    // LAST, so the card labelled a 308-turn Opus conversation `<synthetic>`.
+    // Claude Code stamps `"model": "<synthetic>"` on lines IT composed (limit and API errors), which land
+    // last.
     writeTranscript('C--proj-alpha', SID_A, {
       model: 'claude-opus-5',
       trailing: [
@@ -385,13 +379,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
   const absentProject = () => path.join(tmpHome, 'not-on-this-device', 'remote-proj');
 
   it('a record poisoned with <synthetic> does not override the transcript scan', async () => {
-    // The bug the FIRST placeholder fix missed. The store overlay assigns
-    // rec.lastUsedModel over the freshly-scanned transcript value
-    // (session-browser.ts, `if (rec.lastUsedModel)`), so a record written
-    // before the writer was guarded defeated the transcript-side fix entirely
-    // — and 3 of Destin's 1,855 real records were in exactly that state,
-    // including the card that started this whole investigation. The read-side
-    // filter in store-core's sanitizeModelRef is what heals them.
+    // The store overlay overrides the transcript's lastUsedModel, so old records holding a placeholder are
+    // healed by the read-side filter (store-core sanitizeModelRef).
     const store = seedStore();
     writeTranscript('C--proj-alpha', SID_A, { model: 'claude-opus-5' });
     await store.upsert({
@@ -468,7 +457,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
   it('collapses a store record + local transcript into ONE row (store metadata wins, local slug kept)', async () => {
     seedStore();
     // Legacy transcript under a real slug, older content timestamp.
-    writeTranscript('C--proj-alpha', SID_A, {
+    const slug = realProjectSlug('alpha');
+    writeTranscript(slug, SID_A, {
       firstUserText: 'the original local prompt for this session',
       lastTimestamp: '2026-06-01T10:05:00Z',
     });
@@ -490,14 +480,15 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     expect(row.device).toBe('phone');
     expect(row.provider).toBe('claude');
     // ...but the LOCAL transcript keeps the resume slug/path working.
-    expect(row.projectSlug).toBe('C--proj-alpha');
+    expect(row.projectSlug).toBe(slug);
     // A both-sources row is resumable here, so it's not flagged missing.
     expect(row.missingProject).toBeUndefined();
   });
 
   it('leaves a legacy row untouched when the store is off (regression guard)', async () => {
     // storeHolder.current stays null (sync off / store unavailable).
-    const file = writeTranscript('C--proj-alpha', SID_A, {
+    const slug = realProjectSlug('alpha');
+    const file = writeTranscript(slug, SID_A, {
       firstUserText: 'legacy only conversation with no store record',
       lastTimestamp: '2026-06-08T09:00:00Z',
     });
@@ -508,7 +499,7 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     const row = sessions[0];
     expect(row.sessionId).toBe(SID_A);
     expect(row.name).toBe('legacy only conversation with no store record');
-    expect(row.projectSlug).toBe('C--proj-alpha');
+    expect(row.projectSlug).toBe(slug);
     expect(row.lastModified).toBe(Date.parse('2026-06-08T09:00:00Z'));
     expect(row.size).toBe(size);
     // Store-only fields never set on a pure legacy row.
@@ -538,12 +529,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
 
   it('never resurfaces a LIVE session from the store (double-attach hazard)', async () => {
     const store = seedStore();
-    // A live session gains a store record within seconds of starting (live
-    // intake upserts on transcript events). The union must honor the same
-    // activeSessionIds exclusion the legacy scan applies — otherwise the
-    // running session shows up as a resumable store-only row, and resuming it
-    // spawns a second `claude --resume` against the transcript the live
-    // session is appending to.
+    // A live session has a store record within seconds; the union must apply the same activeSessionIds
+    // exclusion, or resuming the row spawns a second `claude --resume` on the live transcript.
     await store.upsert({
       id: SID_A,
       provider: 'claude',
@@ -583,10 +570,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
 
   it('resolves a CROSS-OS store-only record by saved-folder basename', async () => {
     const store = seedStore();
-    // THIS device's copy of the project. Its basename ('youcoded-dev') matches
-    // the record's projectName; the record's originalPath is the OTHER device's
-    // path (a Linux /home/... on the real machine), modeled here as an absolute
-    // path that does not exist locally.
+    // THIS device's copy of the project (basename matches projectName); the record's originalPath is the
+    // other device's, absent here.
     const localProj = path.join(tmpHome, 'youcoded-dev');
     fs.mkdirSync(localProj, { recursive: true });
     savedHolder.current = [{ path: localProj }];
@@ -603,11 +588,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     const sessions = await listSessions();
     expect(sessions).toHaveLength(1);
     const row = sessions[0];
-    // Before the fix, the foreign originalPath resolved to null → the row was
-    // (wrongly) missingProject and, if launched, resume ran in the foreign cwd →
-    // blank spawn + exit. Now it resolves to THIS device's folder: an accurate
-    // 'not synced yet' row (transcript not materialized in this test) carrying a
-    // LOCAL cwd, never the foreign path.
+    // The row resolves to THIS device's folder (not synced yet), never the foreign path, or resume spawns
+    // blank and exits.
     expect(row.missingProject).toBeUndefined();
     expect(row.notSyncedYet).toBe(true);
     expect(row.projectPath).toBe(localProj);
@@ -619,10 +601,7 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
       firstUserText: 'derived name beats the placeholder',
       lastTimestamp: '2026-06-01T10:05:00Z',
     });
-    // Older clients synced literal 'Untitled' topic content; a record seeded
-    // fresh through upsert carries it verbatim (only the merge-override path
-    // rejects the placeholder, not first-write). The union must not let it
-    // clobber a real derived name.
+    // A synced literal 'Untitled' seeded through upsert must not clobber a real derived name.
     await store.upsert({
       id: SID_A,
       provider: 'claude',
@@ -697,6 +676,7 @@ describe('listPastSessions — native rows join the SAME overlay', () => {
     await store.setFlag('native', 'native-3', 'tag:tag_1', true);
     await store.setNote('native', 'native-3', 'left off here');
 
+    fs.mkdirSync(path.join(tmpHome, 'native-proj'));
     const entries = [nativeEntry({ sessionId: 'native-3', title: 'Header Title' })];
     const sessions = await listSessions(undefined, entries);
     expect(sessions).toHaveLength(1);
@@ -907,10 +887,8 @@ describe('readSessionTranscriptMetaCached', () => {
   });
 });
 
-// A project folder whose name the quick first-line match can't resolve (a real
-// one: "PAF 574 - Diversity, Ethics, & Public Change") sent every Resume open
-// into reading every transcript in that folder in full. The answer is now kept
-// until the folder gains or loses a transcript.
+// A folder name the first-line match can't resolve would force a full read on every open, so the answer
+// is kept until the folder's transcripts change.
 describe('listPastSessions — slug folder resolution is remembered', () => {
   it('reads an unmatchable folder in full once, not on every open, and again once it changes', async () => {
     const slug = '-odd-folder';
@@ -941,5 +919,113 @@ describe('listPastSessions — slug folder resolution is remembered', () => {
     await mod.listPastSessions();
     expect(fullReads()).toBeGreaterThan(afterFirst);
     readFile.mockRestore();
+  });
+});
+
+describe('listPastSessions Antigravity rows', () => {
+  it('lists two Antigravity chats from our own lane, newest first, tagged antigravity, and leaves an open one out', async () => {
+    vi.resetModules();
+    const mod = await import('../src/main/session-browser');
+    const entry = (sessionId: string, mtimeMs: number, title?: string) => ({
+      v: 1 as const, provider: 'antigravity' as const, sessionId, acpSessionId: 'S', cwd: '/work/proj', createdAt: 1, ...(title ? { title } : {}),
+      mtimeMs, sizeBytes: 10, path: path.join(tmpHome, '.youcoded', 'antigravity-sessions', 'slug', `${sessionId}.jsonl`),
+    });
+    const rows = await mod.listPastSessions(new Set(['open-one']), [], undefined, [entry('old', 1000, 'Old chat'), entry('new', 2000), entry('open-one', 3000)]);
+    const agy = rows.filter((r) => r.provider === 'antigravity');
+    expect(agy.map((r) => r.sessionId)).toEqual(['new', 'old']);
+    expect(agy.map((r) => r.name)).toEqual(['Untitled', 'Old chat']);
+    expect(agy[0]).toMatchObject({ projectPath: '/work/proj', projectSlug: 'slug' });
+  });
+
+  it('shows no row for a chat that lives on another computer, and keeps the one whose file is here', async () => {
+    const store = createConversationStore(path.join(tmpHome, 'Conversations'));
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj'); fs.mkdirSync(cwd);
+    for (const [id, provider] of [['agy-elsewhere', 'antigravity'], ['agy-here', 'antigravity'], ['native-elsewhere', 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, lastActive: '2026-12-01T00:00:00.000Z', device: 'd', transcriptRef: `${provider}/transcripts/proj/${id}.jsonl` });
+    }
+    await store.setTitle('antigravity', 'agy-here', 'Kept name');
+    const lane = path.join(tmpHome, '.youcoded', 'antigravity-sessions', nativeStoreSlug(cwd));
+    fs.mkdirSync(lane, { recursive: true });
+    fs.writeFileSync(path.join(lane, 'agy-here.jsonl'), '{}\n');
+    // WHY no list of local Antigravity chats here: Project View asks without one, so the file itself must decide.
+    const rows = await listSessions();
+    expect(rows.map((r) => r.sessionId).sort()).toEqual(['agy-here', 'native-elsewhere']);
+    expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
+  });
+});
+
+describe('a past chat whose folder is gone from this computer', () => {
+  it('is marked so it is not offered for Resume, while one whose folder is here is not', async () => {
+    const here = path.join(tmpHome, 'kept-proj');
+    fs.mkdirSync(here, { recursive: true });
+    writeNativeTranscript(here, SID_A);
+    const rows = await listSessions(undefined, [
+      nativeEntry({ sessionId: SID_A, cwd: here }),
+      nativeEntry({ sessionId: SID_B, cwd: path.join(tmpHome, 'moved-away') }),
+    ]);
+    expect(rows.find((r) => r.sessionId === SID_A)?.missingProject).toBeFalsy();
+    expect(rows.find((r) => r.sessionId === SID_B)?.missingProject).toBe(true);
+    // Gone from this computer, not merely written on another one.
+    expect(rows.find((r) => r.sessionId === SID_B)?.folderGone).toBe(true);
+  });
+});
+
+// Count work, not time: a large history has thousands of records, and one awaited file call each adds up.
+describe('listPastSessions — file calls per scan', () => {
+  async function seeded() {
+    const root = path.join(tmpHome, 'YouCoded', 'Personal', 'Conversations');
+    const store = createConversationStore(root);
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj');
+    fs.mkdirSync(cwd, { recursive: true });
+    const { ccProjectSlug } = await import('../src/main/slug-encoding');
+    writeTranscript(ccProjectSlug(cwd), SID_A);
+    writeNativeTranscript(cwd, SID_B);
+    for (const [id, provider] of [[SID_A, 'claude'], [SID_B, 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, title: `T ${provider}`, lastActive: '2026-06-20T10:00:00Z' } as any);
+    }
+    vi.resetModules();
+    return { mod: await import('../src/main/session-browser'), cwd };
+  }
+  // session-browser imports `fs` itself, so spy on the object it holds.
+  const spyFs = async () => (await import('fs')).default.promises;
+
+  it('asks the disk nothing more about transcripts it has just listed, or topic files that are not there', async () => {
+    const { mod, cwd } = await seeded();
+    const p = await spyFs();
+    const access = vi.spyOn(p, 'access');
+    const readFile = vi.spyOn(p, 'readFile');
+    try {
+      const rows = await mod.listPastSessions(undefined, [nativeEntry({ sessionId: SID_B, cwd })]);
+      expect(rows.map((r) => [r.sessionId, r.notSyncedYet ?? false]).sort()).toEqual([[SID_A, false], [SID_B, false]]);
+      expect(access.mock.calls.filter((c) => String(c[0]).endsWith('.jsonl'))).toHaveLength(0);
+      expect(readFile.mock.calls.filter((c) => path.basename(String(c[0])).startsWith('topic-'))).toHaveLength(0);
+    } finally { access.mockRestore(); readFile.mockRestore(); }
+  });
+
+  it('shares one whole-list scan between callers that ask at the same moment', async () => {
+    const { mod } = await seeded();
+    const readdir = vi.spyOn(await spyFs(), 'readdir');
+    const projects = path.join(tmpHome, '.claude', 'projects');
+    try {
+      const [a, b] = await Promise.all([mod.listPastSessions(), mod.listPastSessions()]);
+      expect(b).toBe(a);
+      expect(readdir.mock.calls.filter((c) => c[0] === projects)).toHaveLength(1);
+      // Not kept afterwards: the next ask reads the disk again.
+      expect(await mod.listPastSessions()).not.toBe(a);
+    } finally { readdir.mockRestore(); }
+  });
+});
+
+// A brand-new user has no projects folder, and the welcome screen waits for this list at launch.
+describe('listPastSessions with no projects folder', () => {
+  it('asks once: a missing folder is an answer, not a fault to retry', async () => {
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+    try {
+      await expect(listSessions()).resolves.toEqual([]);
+      const asked = readdir.mock.calls.filter(([p]) => String(p) === path.join(tmpHome, '.claude', 'projects'));
+      expect(asked).toHaveLength(1);
+    } finally { readdir.mockRestore(); }
   });
 });

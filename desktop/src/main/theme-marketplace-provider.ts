@@ -1,4 +1,6 @@
 import fs from 'fs';
+import { fetchWithIdleLimit } from './fetch-idle';
+import { offlineOr } from './network-check';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -12,7 +14,11 @@ import { THEMES_DIR, listUserThemes, userThemeManifest } from './theme-watcher';
 import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-theme-synthesizer';
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
-import { themeFingerprint } from '../shared/theme-fingerprint';
+import { themeFingerprint, themeFilesChanged } from '../shared/theme-fingerprint';
+import { isNewerVersion } from '../shared/version-compare';
+import type { ItemUpdate } from '../shared/update-available';
+import type { ThemeInstallResult, ThemeUpdateResult } from '../shared/skills-types';
+import { folderHash, keepCopy, previousPath } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
 // Registry is fetched from this URL (GitHub Pages or raw GitHub)
@@ -25,25 +31,19 @@ const REGISTRY_URL =
 const CACHE_DIR = path.join(os.homedir(), '.claude', 'youcoded-cache');
 const CACHE_PATH = path.join(CACHE_DIR, 'theme-registry.json');
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const STALE_LIST = 'did not match the reviewed version';
 
 // Max total download size per theme (10 MB)
 const MAX_THEME_SIZE_BYTES = 10 * 1024 * 1024;
+// Time limits per download, so a stalled server ends as "failed" instead of "installing" for ever.
 
-// Max size per individual file when publishing. Matches the wecoded-themes
-// CI rule — any file over this will be rejected at PR review anyway, so we
-// surface it as a clear pre-flight error instead of a cryptic mid-upload failure.
+// The wecoded-themes CI limit, checked here so publishing fails early and clearly.
 const MAX_PUBLISH_FILE_BYTES = 10 * 1024 * 1024;
 
 // Slug must be kebab-case: lowercase letters, digits, hyphens only
 const SAFE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** True when the theme's preview.png exists and was last modified at or
- * after the manifest.json was last modified. Used by publishTheme() to
- * avoid regenerating a preview that the /theme-builder skill (or a
- * previous publisher run) just produced. The mtime comparison is `>=`
- * not `>` because manifest and preview can be written close enough in
- * time to land on the same millisecond — strict greater-than would
- * needlessly regenerate in that case. */
+// `>=`: the manifest and preview can be written in the same millisecond.
 export function isPreviewFresh(themeDir: string): boolean {
   const previewPath = path.join(themeDir, 'preview.png');
   const manifestPath = path.join(themeDir, 'manifest.json');
@@ -58,9 +58,7 @@ export function isPreviewFresh(themeDir: string): boolean {
 export class ThemeMarketplaceProvider {
   private cachedIndex: ThemeRegistryIndex | null = null;
   private cacheTimestamp = 0;
-  // Phase 3a: optional config store for unified package tracking across
-  // skills + themes. Passed by ipc-handlers so we write to the same
-  // youcoded-skills.json "packages" map.
+  // The shared config store, so theme installs appear in the same packages map as skills.
   private configStore: SkillConfigStore | null = null;
 
   constructor(configStore?: SkillConfigStore) {
@@ -115,9 +113,7 @@ export class ThemeMarketplaceProvider {
       installed: this.isInstalled(t.slug),
     }));
 
-    // Merge in local user themes (built via /theme-builder, never published).
-    // Any on-disk theme not in the marketplace list becomes a synthesized local entry.
-    // listUserThemes() returns slug strings only — we read each manifest here.
+    // Themes on disk that the marketplace does not list (built locally) become local entries.
     const localRecords: LocalThemeRecord[] = [];
     try {
       for (const slug of listUserThemes()) {
@@ -149,24 +145,31 @@ export class ThemeMarketplaceProvider {
     return { ...entry, installed: this.isInstalled(slug) };
   }
 
-  /**
-   * WHY (security apparatus, 2026-11): theme files are only ever downloaded from our own theme
-   * repo, and when the registry carries fingerprints each file must match its fingerprint. The
-   * registry pins file URLs to the exact reviewed commit; this check makes a swapped or corrupted
-   * download fail instead of being written to disk and drawn into the app.
-   */
+  // Theme files come only from our theme repo and must match the registry's fingerprints, so a swapped or corrupted
+  // download is never written to disk and drawn into the app.
   static fileProblem(url: string, bytes: Buffer, expected: string | undefined, label: string): string | null {
     if (!url.startsWith(THEME_FILES_ORIGIN)) return `Theme file ${label} is not hosted by the theme store`;
     if (expected === undefined) return null;
     const actual = crypto.createHash('sha256').update(bytes).digest('hex');
-    return actual === expected.toLowerCase() ? null : `Theme file ${label} did not match the reviewed version`;
+    return actual === expected.toLowerCase() ? null : `Theme file ${label} ${STALE_LIST}`;
   }
 
-  /**
-   * Install a theme from the marketplace.
-   * Downloads manifest.json + assets, validates, sanitizes CSS, writes to disk.
-   */
-  async installTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
+  async installTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const result = await this.installThemeOnce(slug);
+    return result.status === 'failed' && result.error ? { ...result, error: await offlineOr(result.error) } : result;
+  }
+
+  private async installThemeOnce(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const first = await this.downloadTheme(slug);
+    if (!first.error?.endsWith(STALE_LIST)) return first;
+    // The fingerprints come from a list cached for 15 minutes while files come from the store as it is now, so a
+    // theme updated in between never matches. Read the list again once before reporting it.
+    this.invalidateRegistryCache();
+    return this.downloadTheme(slug);
+  }
+
+  // Download the manifest and assets, check and sanitize them, then write.
+  private async downloadTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
     try {
       // Validate slug
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -177,11 +180,11 @@ export class ThemeMarketplaceProvider {
       const index = await this.fetchRegistry();
       const entry = index.themes.find(t => t.slug === slug);
       if (!entry) {
-        return { status: 'failed', error: 'Theme not found in registry' };
+        return { status: 'failed', error: 'Couldn’t find that theme in the theme list.' };
       }
 
       // Download manifest
-      const manifestRes = await fetch(entry.manifestUrl);
+      const manifestRes = await fetchWithIdleLimit(entry.manifestUrl);
       if (!manifestRes.ok) {
         return { status: 'failed', error: `Failed to download manifest: ${manifestRes.status}` };
       }
@@ -198,10 +201,7 @@ export class ThemeMarketplaceProvider {
       const manifestWithSource = { ...theme, source: 'community' };
 
       const themeDir = path.join(THEMES_DIR, slug);
-      // WHY (security apparatus, 2026-11): download and check EVERY file before writing any. A file
-      // that fails its check (or the size limit) used to arrive after earlier files were already
-      // written over the installed copy, so a failed update left a half-replaced theme; now the
-      // installed theme stays exactly as it was unless the whole new set passed.
+      // Every file is downloaded and checked BEFORE any is written: a failed update must leave the installed theme intact.
       let totalBytes = Buffer.byteLength(JSON.stringify(manifestWithSource));
       const downloads: Array<{ resolved: string; buffer: Buffer }> = [];
 
@@ -210,10 +210,10 @@ export class ThemeMarketplaceProvider {
           // Validate relative path (no path traversal)
           const resolved = path.resolve(themeDir, relativePath);
           if (!resolved.startsWith(themeDir + path.sep)) {
-            return { status: 'failed', error: `Invalid asset path: ${relativePath}` };
+            return { status: 'failed', error: `This theme names a file that isn’t allowed: ${relativePath}` };
           }
 
-          const assetRes = await fetch(url);
+          const assetRes = await fetchWithIdleLimit(url);
           if (!assetRes.ok) {
             return { status: 'failed', error: `Failed to download asset ${relativePath}: ${assetRes.status}` };
           }
@@ -226,6 +226,24 @@ export class ThemeMarketplaceProvider {
             return { status: 'failed', error: 'Theme exceeds 10MB size limit' };
           }
           downloads.push({ resolved, buffer });
+        }
+      }
+
+      // An update replaces the folder's files: keep a copy of a theme that was edited here (or that has
+      // no recorded fingerprint), and remove what the new version dropped. Only files an install itself
+      // recorded are removed.
+      let keptCopy: string | undefined;
+      const previous = this.configStore?.getPackage?.(`theme:${slug}`);
+      if (previous && fs.existsSync(themeDir)) {
+        if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
+          const backup = previousPath(`theme-${slug}`);
+          await fs.promises.cp(themeDir, backup, { recursive: true });
+          keptCopy = backup;
+        }
+        const written = new Set(downloads.map((d) => d.resolved));
+        for (const relative of previous.themeFiles ?? []) {
+          const old = path.resolve(themeDir, relative);
+          if (old.startsWith(themeDir + path.sep) && !written.has(old)) await fs.promises.rm(old, { force: true });
         }
       }
 
@@ -242,10 +260,7 @@ export class ThemeMarketplaceProvider {
         'utf-8',
       );
 
-      // Phase 3a: record install in unified packages map for version tracking.
-      // Key by slug so the marketplace UI can look up install state alongside
-      // skill packages. Theme ids in the unified packages map are prefixed
-      // "theme:" to avoid collisions with skill ids.
+      // Recorded under "theme:<slug>", so it cannot collide with a skill id.
       if (this.configStore) {
         try {
           this.configStore.recordPackageInstall(`theme:${slug}`, {
@@ -256,6 +271,8 @@ export class ThemeMarketplaceProvider {
             // WHY: remember which file list we just installed so a later in-place edit (same
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
+            themeFiles: Object.keys(entry.assetUrls ?? {}),
+            filesHash: (await folderHash(themeDir)) || undefined,
             components: [{
               type: 'theme',
               path: themeDir,
@@ -267,18 +284,33 @@ export class ThemeMarketplaceProvider {
         }
       }
 
-      return { status: 'installed' };
+      return { status: 'installed', ...(keptCopy ? { keptCopy } : {}) };
     } catch (err: any) {
       return { status: 'failed', error: err?.message ?? 'Unknown error' };
     }
   }
 
-  /**
-   * Phase 3b: update a theme by re-downloading from registry, overwriting
-   * files at the same slug path. Config in ~/.claude/youcoded-config/ is
-   * NOT touched. Returns the new version on success.
-   */
-  async updateTheme(slug: string): Promise<{ ok: boolean; newVersion?: string; error?: string }> {
+  /** Installed themes with a newer version or changed files in the store. */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const packages = this.configStore?.getPackages() ?? {};
+    if (!Object.keys(packages).some((k) => k.startsWith('theme:'))) return [];
+    const out: ItemUpdate[] = [];
+    for (const theme of (await this.fetchRegistry()).themes) {
+      const pkg = packages[`theme:${theme.slug}`];
+      if (!pkg || !(isNewerVersion(pkg.version, theme.version) || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme)))) continue;
+      const changed = !!pkg.filesHash && (await folderHash(path.join(THEMES_DIR, theme.slug))) !== pkg.filesHash;
+      out.push({ id: theme.slug, name: theme.name, kind: 'theme', ...(changed ? { changed } : {}) });
+    }
+    return out;
+  }
+
+  // Re-downloads over the same folder; the person's config is not touched.
+  async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
+    const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+    if (!confirmed && recorded && (await folderHash(path.join(THEMES_DIR, slug))) !== recorded) {
+      const name = (await this.fetchRegistry()).themes.find((t) => t.slug === slug)?.name ?? slug;
+      return { ok: false, needsOk: { id: slug, name, kind: 'theme', changed: true } };
+    }
     // Re-install overwrites everything at the same path
     const result = await this.installTheme(slug);
     if (result.status === 'failed') {
@@ -288,12 +320,10 @@ export class ThemeMarketplaceProvider {
     // Read back the version from registry for the response.
     const index = await this.fetchRegistry();
     const entry = index.themes.find(t => t.slug === slug);
-    return { ok: true, newVersion: entry?.version };
+    return { ok: true, newVersion: entry?.version, ...(result.keptCopy ? { keptCopy: result.keptCopy } : {}) };
   }
 
-  /**
-   * Uninstall a community theme. Refuses to delete user-created themes.
-   */
+  // Refuses to delete a theme the person made.
   async uninstallTheme(slug: string): Promise<{ status: 'uninstalled' | 'failed'; error?: string }> {
     try {
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -310,12 +340,15 @@ export class ThemeMarketplaceProvider {
       // Read manifest and verify it's a community theme
       const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
       if (raw.source !== 'community') {
-        return { status: 'failed', error: 'Cannot uninstall non-community themes via marketplace' };
+        return { status: 'failed', error: 'Only themes from the community can be uninstalled here.' };
       }
 
+      // Edited here: set aside rather than deleted, as an edited plugin is.
+      const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+      if (recorded && (await folderHash(themeDir)) !== recorded) await keepCopy(themeDir, `theme-${slug}`);
       await fs.promises.rm(themeDir, { recursive: true, force: true });
 
-      // Phase 3a: mirror install — remove package entry when uninstalling
+      // Mirror of install: remove the package entry.
       if (this.configStore) {
         try {
           this.configStore.removePackage(`theme:${slug}`);
@@ -330,13 +363,7 @@ export class ThemeMarketplaceProvider {
     }
   }
 
-  /**
-   * Publish a user theme to the wecoded-themes repo via GitHub PR.
-   *
-   * Phase 3 (2026-07-22): goes through the shared github-client / forkPublish
-   * REST pipeline — no `gh` CLI required. Token acquisition (app store → gh)
-   * and the coded plain-language auth errors live in the client.
-   */
+  // Publish a person's theme to wecoded-themes as a pull request (no gh CLI needed).
   async publishTheme(
     slug: string,
     opts: { existingEntry?: ThemeRegistryEntry } = {},
@@ -364,11 +391,7 @@ export class ThemeMarketplaceProvider {
       ? `update-theme/${slug}-${Date.now()}`
       : `theme/${slug}`;
 
-    // Use the local preview.png if it's already fresh (theme-builder generates
-    //    it via wecoded-themes/scripts/generate-previews.js at finalize). Falling
-    //    back to BrowserWindow capture only when the local file is missing or
-    //    stale keeps the canonical Playwright-rendered preview as the source
-    //    of truth instead of letting the publisher's variant overwrite it.
+    // A fresh local preview.png (theme-builder renders the canonical one) wins over our own capture.
     if (!isPreviewFresh(themeDir)) {
       try {
         await generateThemePreview(themeDir, manifest);
@@ -379,13 +402,9 @@ export class ThemeMarketplaceProvider {
       console.log('[ThemeMarketplace] Using existing fresh preview.png from theme-builder');
     }
 
-    // 5. Collect all theme files (manifest + assets + preview)
     const filesToUpload: { repoPath: string; localPath: string; binary: boolean }[] = [];
 
-    // Compute a stable content hash of manifest + assets (excluding preview.png
-    // and the three ephemeral fields stripped below). Baked into the manifest so
-    // wecoded-themes CI can copy it into the registry entry without
-    // recomputing — this is what lets the app later detect local drift.
+    // The content hash goes into the manifest, so CI copies it and the app can detect local edits.
     const { computeThemeContentHash } = await import('./theme-content-hash');
     const contentHash = await computeThemeContentHash(themeDir);
 
@@ -415,7 +434,6 @@ export class ThemeMarketplaceProvider {
       }
     }
 
-    // Add preview.png if it was generated
     const previewPath = path.join(themeDir, 'preview.png');
     if (fs.existsSync(previewPath)) {
       filesToUpload.push({
@@ -425,9 +443,7 @@ export class ThemeMarketplaceProvider {
       });
     }
 
-    // 5b. Pre-flight size validation — reject oversized files before any API
-    // call so the user gets a specific actionable error instead of discovering
-    // the problem halfway through the upload (leaving a half-populated branch).
+    // Checked before any API call, so an upload never stops half way.
     const oversized: { repoPath: string; bytes: number }[] = [];
     for (const file of filesToUpload) {
       // Skip the cleaned manifest — its size is computed at upload time, but
@@ -443,16 +459,13 @@ export class ThemeMarketplaceProvider {
       }
     }
     if (oversized.length > 0) {
-      const fmt = (b: number) => formatBytes(b); // 1000-based (card #143)
+      const fmt = (b: number) => formatBytes(b); // 1000-based
       const list = oversized.map(f => `  • ${f.repoPath} (${fmt(f.bytes)})`).join('\n');
       throw new Error(
         `Cannot publish — the following files exceed the 10 MB registry limit:\n${list}\n\nResize or recompress them, then try again.`
       );
     }
 
-    // 6. Base64 all contents (bodies ride the REST request — no argv limits,
-    // the class of bug ghApiWithBody used to work around), then run the shared
-    // fork → branch → upload → PR pipeline.
     const publishFiles: import('./github-fork-publish').PublishFile[] = [];
     for (const file of filesToUpload) {
       const content = (file.repoPath.endsWith('manifest.json') && file.localPath === manifestPath)
@@ -493,39 +506,24 @@ export class ThemeMarketplaceProvider {
     return { prUrl: result.prUrl, prNumber: result.prNumber };
   }
 
-  // Lazily-constructed PR lookup — initialized on first use so the module is
-  // not required at class instantiation time (which breaks Vitest's CommonJS
-  // transform boundary). Tests that need to stub ThemePRLookup can do so
-  // before calling resolvePublishStateForSlug or invalidatePRStatus.
+  // Created on first use; tests stub it before calling.
   private _prLookup: InstanceType<typeof import('./theme-pr-lookup').ThemePRLookup> | null = null;
 
   private get prLookup(): InstanceType<typeof import('./theme-pr-lookup').ThemePRLookup> {
     if (!this._prLookup) {
-      // Why require() not import(): this file is in main process (CommonJS).
-      // The existing file already uses require('which') at module scope for
-      // the same reason. Using require() here keeps the instantiation lazy
-      // (deferred to first method call) without hoisting concerns.
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      // require(), not import(): main is CommonJS and this stays lazy.
       const { ThemePRLookup } = require('./theme-pr-lookup');
       this._prLookup = new ThemePRLookup();
     }
     return this._prLookup!;
   }
 
-  /**
-   * Resolve the publish-state for a local user theme. Combines the registry
-   * fetch, gh PR lookups (open + recently merged), and a fresh local content
-   * hash into a discriminated `PublishState`. Errors degrade to
-   * `{ kind: 'unknown', reason }` rather than throwing — callers render a
-   * degraded-mode warning instead of a crash.
-   */
+  // The publish state from the registry, the person's pull requests and a local hash. Errors give `unknown`, never a
+  // throw.
   async resolvePublishStateForSlug(
     slug: string,
   ): Promise<import('../shared/theme-marketplace-types').PublishState> {
-    // Hard cap on the whole operation — if registry fetch OR any gh call hangs
-    // (slow network, gh prompting for auth, dead DNS), we still return a state
-    // the UI can render instead of leaving the user stuck on "Checking publish
-    // status…". 10s is well past the normal ~200ms happy path.
+    // A hung lookup must not leave "Checking publish status…" on screen.
     const TIMEOUT_MS = 10_000;
     const timeout = new Promise<import('../shared/theme-marketplace-types').PublishState>(
       (resolve) => setTimeout(
@@ -540,7 +538,7 @@ export class ThemeMarketplaceProvider {
     slug: string,
   ): Promise<import('../shared/theme-marketplace-types').PublishState> {
     const { resolvePublishState } = await import('../renderer/state/publish-state-resolver');
-    const { computeThemeContentHash } = await import('./theme-content-hash');
+    const { computeThemeContentHashes, localHashFor } = await import('./theme-content-hash');
 
     if (!SAFE_SLUG_RE.test(slug)) {
       return { kind: 'unknown', reason: 'invalid slug' };
@@ -552,34 +550,40 @@ export class ThemeMarketplaceProvider {
       return { kind: 'unknown', reason: 'theme not found on disk' };
     }
 
-    // Resolve author: prefer the local manifest (it's the source of truth for
-    // who authored the theme). Fall back to the github-client's authed login
-    // (app token or gh — Phase 3) so a manifest with no author still gets a
-    // reasonable answer.
-    let author: string;
+    // The registry matches on the manifest's free-text author; the pull request search needs the GitHub login.
+    let manifestAuthor = '';
     try {
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
-      if (typeof manifest.author === 'string' && manifest.author.length > 0) {
-        author = manifest.author;
-      } else {
-        const { getGithubClient } = await import('./github-client');
-        const client = getGithubClient();
-        if (!client) return { kind: 'unknown', reason: 'GitHub not connected' };
-        author = await client.fetchAuthedLogin();
-      }
+      if (typeof manifest.author === 'string') manifestAuthor = manifest.author;
     } catch {
       return { kind: 'unknown', reason: 'GitHub not connected' };
     }
 
+    let login = '';
+    try {
+      const { getGithubClient } = await import('./github-client');
+      const client = getGithubClient();
+      if (client) login = await client.fetchAuthedLogin();
+    } catch { /* benign: falls back to the manifest author below */ }
+
+    // WHY: the manifest author is only a fallback for the PR search when the
+    // login can't be fetched; with neither we keep the old "not connected" answer.
+    const prAuthor = login || manifestAuthor;
+    if (!prAuthor) return { kind: 'unknown', reason: 'GitHub not connected' };
+    const author = manifestAuthor || login;
+
     // All four lookups are independent — parallelize.
-    const [index, openPR, recentlyMergedPR, localHash] = await Promise.all([
+    const [index, openPR, recentlyMergedPR, localHashes] = await Promise.all([
       this.fetchRegistry().catch(() => null),
-      this.prLookup.findOpenPR(slug, author),
-      this.prLookup.findRecentlyMergedPR(slug, author),
-      computeThemeContentHash(themeDir),
+      this.prLookup.findOpenPR(slug, prAuthor),
+      this.prLookup.findRecentlyMergedPR(slug, prAuthor),
+      computeThemeContentHashes(themeDir),
     ]);
 
     const registryEntry = index?.themes.find(t => t.slug === slug && t.author === author) ?? null;
+    // WHY: compare with the hash made the same way the registry's was (see theme-content-hash.ts), so a theme
+    // published before the hash fix does not suddenly read as edited.
+    const localHash = localHashFor(registryEntry?.contentHash, localHashes);
 
     return resolvePublishState({ registryEntry, openPR, recentlyMergedPR, localHash });
   }

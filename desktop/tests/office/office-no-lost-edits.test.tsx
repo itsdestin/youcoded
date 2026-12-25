@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-// No Office edit is dropped by an editor going away (C2), and a save that fails is never
-// silently thrown away (I1): the paths that used to unmount an editor mid-autosave, and the
-// save-failed actions the owner chose — Retry, Save a copy…, Close without saving.
+// No Office edit is dropped by an editor going away, and a failed save is never silently thrown
+// away (Retry, Save a copy…, Close without saving).
 import FloatingNotices from '../../src/renderer/components/FloatingNotices';
 import React, { useRef } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import { PageHost } from '../../src/renderer/components/pages/PageHost';
@@ -176,6 +175,41 @@ describe('when an Office save fails', () => {
     expect(screen.getByRole('button', { name: 'Close without saving' })).toBeInTheDocument();
   });
 
+  const kept = [{ id: 'k', name: 'plan.docx', docType: 'word', modifiedMs: 1 }];
+  const noCopy = () => vi.fn(async () => ({ ok: true as const, possible: false }));
+
+  it('can close and keep the changes for later when no copy can be made', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? kept : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    await waitFor(() => expect(officeDocFor(FILE.path)).toBeNull(), { timeout: 3000 });
+    // The recovery copy is what brings them back.
+    expect(invoke.mock.calls.map((c) => c[1])).not.toContain('recovery_discard');
+  });
+
+  it('stays open when there is no recovery copy to keep the changes in', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? [] : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    expect(await screen.findByText("Office couldn't keep your changes for later, so this stays open.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(officeDocFor(FILE.path)).not.toBeNull();
+  });
+
+  it('stays open when the recovery copy is missing edits', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? [{ ...kept[0], partial: true }] : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    expect(await screen.findByText("Office couldn't keep your changes for later, so this stays open.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(officeDocFor(FILE.path)).not.toBeNull();
+  });
+
+  it('offers Report bug only when the reason is not known', async () => {
+    await failedTab({ saveCopy: noCopy() });
+    expect(screen.queryByRole('button', { name: 'Report bug' })).toBeNull();
+    act(() => markFailed(FILE.path, "Office couldn't save this file."));
+    expect(await screen.findByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+  });
+
   it('does not offer Save a copy… when a copy cannot succeed', async () => {
     const saveCopy = vi.fn(async () => ({ ok: true as const, possible: false }));
     await failedTab({ saveCopy });
@@ -212,7 +246,7 @@ describe('when an Office save fails', () => {
       invoke,
       saveCopy: vi.fn(async (_t: string, mode: string) => (mode === 'check' ? { ok: true as const, possible: true } : { ok: true as const, folder: 'Documents', path: COPY, unchanged: true })),
     });
-    // The editor answers each save with its bytes, then save_file (fix round 5: a copy needs them).
+    // The editor answers each save with its bytes, then save_file (a copy needs them).
     const iframe = frameOf(container) as HTMLIFrameElement;
     posted.mockImplementation((msg: unknown) => {
       if ((msg as { type?: string }).type !== 'yc:office-save') return;
@@ -270,10 +304,9 @@ describe('the header briefcase ("Open in Office") on an in-place edit', () => {
   });
 });
 
-// Task 8: closing a window no longer waits for Office saves — every edit is in the document's
-// recovery journal (tests/office/office-recovery.test.ts). What stays here: an Office document not
-// saved yet counts in the one quit prompt, saves the moment that prompt shows, and Discard throws
-// its changes (and its journal) away; a reload still saves first; Office never vetoes an unload.
+// Closing a window does not wait for Office saves (edits are in the recovery journal). An unsaved
+// document counts in the one quit prompt and saves as it shows, Discard drops changes and journal,
+// a reload saves first, and Office never vetoes an unload.
 describe('quitting, closing or reloading with an Office document not saved yet', () => {
   function host(open: boolean) {
     return (
@@ -353,10 +386,8 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     await waitFor(() => expect(journalDone).toHaveBeenCalledWith('j1'));
   });
 
-  // Final review fix 2, item 1: closing a window that is not the last one asks nothing, so the
-  // edits made inside the autosave delay must not stay only in the journal — the editor starts
-  // its normal save as the close begins, and main hears "done" only once that save's commands
-  // have gone to main (main then lets the save finish after the window is gone).
+  // Closing a non-last window asks nothing, so the editor starts its save as the close begins and main
+  // hears "done" only once that save's commands have reached main.
   it('a closing window starts the save of unsaved edits, and answers main once the save is with main', async () => {
     let request!: (id: string) => void;
     const journalDone = vi.fn();
@@ -412,9 +443,24 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     act(() => openDoc(FILE));
     render(<OfficeView />);
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('t1', 'recovery_discard_held', {}));
     await waitFor(() => expect(screen.queryByText(/were kept, but this file has changed since/)).toBeNull());
     expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  // It deletes the only copy of that typing, so one stray click must not do it.
+  it('Discard on that offer asks first, and Cancel keeps the changes and the offer', async () => {
+    const invoke = vi.fn(async () => null);
+    withOffice({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: 'office://t1', recoverOffer: true as const })), invoke } as Partial<OfficeBridge>);
+    act(() => openDoc(FILE));
+    render(<OfficeView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    expect(screen.getByText('Discard unsaved changes?')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard unsaved changes?')).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard_held', {});
+    expect(screen.getByText(/were kept, but this file has changed since/)).toBeInTheDocument();
   });
 
   it('a reload saves first, and reloads whether or not the save made it (the journal keeps the rest)', async () => {
@@ -505,7 +551,7 @@ describe('the kept, hidden Office view', () => {
     rerender(host(false));
     act(() => closeDoc(FILE.path));
     send({ yc: 'rpc', id: 2, cmd: 'save_file', args: { data: '' } });
-    expect(await screen.findByText("An Office document couldn't be saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Office couldn't save plan.docx.")).toBeInTheDocument();
     expect(officeDocFor(FILE.path)).toMatchObject({ closing: false });
   });
 });
@@ -537,7 +583,7 @@ describe('Save a copy while the editor could still change', () => {
       if (r.container.querySelector('[aria-busy="true"]')) overlaySeen = true;
       const n = ++asked;
       queueMicrotask(() => act(() => {
-        // An editor that skips the hand-over sends only save_file (fix round 5).
+        // An editor that skips the hand-over sends only save_file.
         if (opts.handsOver?.(n) ?? true) from({ yc: 'rpc', id: Math.random(), cmd: 'write_editor_bin', args: { data: 'x' } });
         from({ yc: 'rpc', id: Math.random(), cmd: 'save_file', args: { data: '' } });
       }));
@@ -571,8 +617,7 @@ describe('Save a copy while the editor could still change', () => {
     expect(officeDocFor(COPY)).toBeNull();
     expect(officeDocFor(FILE.path)).not.toBeNull();
   });
-  // Fix round 5: the copy is made only from bytes the editor handed over for THIS request —
-  // not from an older Editor.bin when no hand-over came.
+  // The copy is made only from bytes handed over for THIS request, never an older Editor.bin.
   it('does not copy or switch when the editor hands nothing over before the copy', async () => {
     const { saveCopy } = await failedWith({ handsOver: () => false });
     fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' }));
@@ -830,7 +875,8 @@ describe('two editors on one document when a restore lands', () => {
     await waitFor(() => { from({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } }); expect(saveStateFor(FILE.path).phase).toBe('unsaved'); });
     act(() => push!({ path: FILE.path, token: 't1' }));
     expect(saveStateFor(FILE.path)).toMatchObject({ keptAfterRestore: true });
-    act(() => ref.current!.discard());
+    // Braces: discard() returns a promise, and handing it to act() leaves React unable to render in every later test.
+    act(() => { void ref.current!.discard(); });
     expect(saveCopy).toHaveBeenCalledWith('t1', 'release');
     const invoke = vi.mocked(office.invoke);
     invoke.mockClear();
@@ -851,5 +897,12 @@ describe('the "Saved a copy" note', () => {
     expect(saveStateFor(FILE.path).copiedTo).toBe('Documents');
     vi.advanceTimersByTime(5_000);
     expect(saveStateFor(FILE.path).copiedTo).toBeUndefined();
+  });
+});
+
+describe('after the restore tests', () => {
+  it('React still renders', () => {
+    const r = render(<div data-testid="after">x</div>);
+    expect(r.queryByTestId('after')).not.toBeNull();
   });
 });

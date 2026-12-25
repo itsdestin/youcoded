@@ -51,6 +51,8 @@ export class ClaudeQueue {
     const r = this.records.get(id); if (!r) throw Error('Unknown queue'); return r;
   }
   snapshot(id: string): QueueJournal { return structuredClone(this.get(id)); }
+  /** Is anything queued at all, in any state? No copy: asked on every chunk of terminal output. */
+  hasItems(id: string): boolean { return (this.records.get(id)?.items.length ?? 0) > 0; }
   /** Adapter gate for ALL automated body/Enter/command writes, not merely queue dequeue. */
   hasWriteBarrier(id: string): boolean {
     const r = this.get(id);
@@ -174,7 +176,7 @@ export class ClaudeQueue {
   }
   private waiting(r: QueueJournal, itemId: string): QueueItem {
     const i = r.items.find(i => i.queueItemId === itemId);
-    if (!i || i.status !== 'waiting') throw Error('Item is no longer waiting'); return i;
+    if (!i || i.status !== 'waiting') throw Object.assign(Error('Item is no longer waiting'), { reason: 'not-waiting' }); return i;
   }
   private retire(r: QueueJournal, i: QueueItem, reason: QueueTombstone['reason'], transcriptUuid?: string): void {
     r.items.splice(r.items.indexOf(i), 1);
@@ -196,9 +198,8 @@ export class ClaudeQueue {
       for (const waiting of r.items) { delete waiting.pauseBypass; delete waiting.immediate; }
       // WHY: keep pre-existing waiting intent paused, but do not poison future queue cycles.
       if (!r.items.length && !this.hasPendingClear(r)) { r.paused = false; delete r.pauseCause; }
-      // WHY (2026-10-22, "it just kinda broke"): when THIS unconfirmed message is what paused a running queue, the person
-      // dismissing it has resolved the only unknown, so the messages behind it continue by themselves. A queue paused for
-      // any other reason (restart, Clear, an earlier pause) has no matching cause and stays paused exactly as before.
+      // If THIS message is what paused a running queue, dismissing it resolves the only unknown, so the rest continue.
+      // A pause with another cause (restart, Clear) stays.
       this.releaseCause(r, a.attemptId);
     });
   }
@@ -410,6 +411,13 @@ export class ClaudeQueue {
       return { clearId: r.clear.clearId, revoked };
     });
   }
+  /** Give up on a Clear nobody is waiting for. Waiting messages stay paused, so nothing sends by itself. */
+  abandonClear(id: string): Promise<void> {
+    return this.serial(async () => {
+      const previous = this.get(id); if (!this.hasPendingClear(previous)) return;
+      await this.commit({ ...structuredClone(previous), clear: null }, previous.revision);
+    });
+  }
   rebindAfterClear(id: string, clearId: string, alias: QueueAlias, incarnation: string): Promise<void> {
     validAlias(alias); const replacement = structuredClone(alias);
     return this.transition(id, r => {
@@ -438,11 +446,9 @@ export class ClaudeQueue {
     });
   }
   /**
-   * Let go of a conversation's live mark when no running helper holds it any more (`held` says which incarnations still do).
-   * WHY: a chat whose cleanup failed, or whose Claude Code helper restarted, left the record marked live for an incarnation
-   * that no longer exists, and every later bind refused with "already bound to another live incarnation" until the app
-   * restarted — the chat could never send. This is exactly what close() would have done: in-flight deliveries are kept
-   * for recovery (never resent) and the queue is paused, as after an app restart.
+   * Let go of a conversation's live mark when no running helper holds it (`held` says which incarnations still do);
+   * otherwise a failed cleanup or restarted helper makes every later bind refuse. Acts as close() does:
+   * in-flight deliveries are kept (never resent) and the queue is paused.
    */
   releaseStaleLive(alias: QueueAlias, held: (incarnation: string) => boolean): Promise<void> {
     return this.serial(async () => {

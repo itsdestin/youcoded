@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-// 2026-09-28 PR review: comment highlights wrap and split the text nodes React
-// rendered. When a commented markdown file changed on disk (the assistant
-// editing it), React patched those same nodes — highlighted words appeared
-// twice, or React threw "The node to be removed is not a child of this node"
-// and the viewer was replaced by an error. Separately, the old undo called
-// `normalize()` on the whole document, merging React's own neighbouring text
-// nodes, so later updates to a file went missing even with no comments.
-import React, { useRef, useState } from 'react';
+// Comment highlights split the text nodes React rendered, so when a commented file changed on disk React
+// patched them (words doubled, or "not a child of this node"). Undo must not `normalize()` the whole
+// document either: that merges React's own text nodes and later updates go missing.
+import { useRef, useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach } from 'vitest';
 import { act, render } from '@testing-library/react';
@@ -44,8 +40,7 @@ describe('a commented markdown file that changes on disk', () => {
   it('removing the highlighted words does not crash the viewer', () => {
     const path = 'test-fixtures/react-updates-structural.md';
     addComment(path, 'tail words', path);
-    // " tail words" is its own React text node; the highlight moves it into a
-    // <mark>, so React's later removeChild of it used to throw.
+    // " tail words" is its own React text node; the highlight moves it into a <mark>.
     const { container, rerender } = render(<MarkdownView absolutePath={`/p/${path}`} isEditable={false} path={path} content={'Intro **bold** tail words'} />);
     expect(container.querySelector('mark[data-comment-id]')).not.toBeNull();
 

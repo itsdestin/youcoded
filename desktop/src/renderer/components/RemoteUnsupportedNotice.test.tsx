@@ -22,20 +22,14 @@ describe('remoteFeatureName', () => {
     expect(remoteFeatureName('artifacts:get')).toBe('Project files');
   });
 
-  // 'theme-marketplace:' also starts with... nothing shared with 'theme:', but
-  // 'theme:' IS a prefix of neither — the ordering hazard is real the other way:
-  // a naive map could match 'theme:' first for 'theme-marketplace:list' if the
-  // separator were dropped. Pin the intended winner.
+  // A naive map could match 'theme:' for 'theme-marketplace:list' if the separator were dropped.
   it('prefers the longer namespace when two could match', () => {
     expect(remoteFeatureName('theme-marketplace:list')).toBe('Theme browsing');
     expect(remoteFeatureName('theme:list')).toBe('Theme editing');
   });
 
-  // The four names the local-engine work added (2026-09-05). WHY pinned: they
-  // were the only rows in the table with no test, and deleting one is silent —
-  // the notice falls back to the raw channel, so a phone opening its model
-  // picker reads "provider:list isn't available via remote access yet." That
-  // exact sentence was the regression this feature had to fix.
+  // Deleting one of these rows is silent: the notice falls back to the raw channel name
+  // ("provider:list isn't available via remote access yet" on a phone).
   it('names the local-engine and provider channels', () => {
     expect(remoteFeatureName('models:settings')).toBe('The local model manager');
     expect(remoteFeatureName('engine:prereqs')).toBe('The local engine');
@@ -55,8 +49,7 @@ describe('remoteFeatureName', () => {
       .toBe("Friends and challenges isn't available via remote access yet.");
   });
 
-  // The phone's own bridge refuses too (2026-09-10). A phone doing no remote
-  // access must not be told "via remote access" — that is a lie about its setup.
+  // A phone doing no remote access must not be told "via remote access".
   it('says "on the phone" when the phone itself refused', () => {
     expect(remoteUnsupportedMessage('syncspaces:enable', 'phone'))
       .toBe("Syncing across your devices isn't available on the phone yet.");

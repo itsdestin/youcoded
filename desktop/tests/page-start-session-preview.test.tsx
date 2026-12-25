@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// Review F4 (Destin picked "preview", 2026-10-14): the new-conversation window a
-// page opens shows the page's whole message, read-only, ABOVE the project /
-// model / permission choices, so it is read before Create Session. And when the
-// chat opens, the caret sits at the START of that message, so a long one shows
-// its beginning rather than its tail. Normal new-session windows are unchanged.
-import React from 'react';
+// The new-conversation window a page opens shows the whole message, read-only, ABOVE the choices, so
+// it is read before Create; the caret lands at the END of it, so what the person adds follows the message
+// (deck Q-F4 picked the preview, not "cursor at start"). Normal windows are unchanged.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, act, renderHook, waitFor } from '@testing-library/react';
@@ -53,7 +50,7 @@ describe('the message preview in a page-opened window', () => {
     expect(preview.querySelector('textarea, input, [contenteditable="true"]')).toBeNull();
     // Reachable by keyboard so a long message can be scrolled without a mouse.
     expect(preview).toHaveAttribute('tabindex', '0');
-    expect(screen.getByText(/waits in the message box until you press Enter/)).toBeInTheDocument();
+    expect(screen.getByText(/waits in the message box until you send it/)).toBeInTheDocument();
     const form = screen.getByTestId('new-session-form');
     expect(preview.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -72,13 +69,13 @@ describe('where the caret lands when the chat opens', () => {
   const mount = (sessionId: string, initialInput: string) => render(
     <ChatProvider><SkillProvider><InputBar sessionId={sessionId} provider="native" initialInput={initialInput} /></SkillProvider></ChatProvider>);
 
-  it('puts it at the start of a message a page wrote', async () => {
+  it('puts it at the end of a message a page wrote', async () => {
     const prompt = `${LONG}\n(caret test)`;
     openFromPage(prompt);
     mount('page-started', prompt);
     await waitFor(() => expect(composer().value).toBe(prompt));
-    await waitFor(() => expect(composer().selectionStart).toBe(0));
-    expect(composer().selectionEnd).toBe(0);
+    await waitFor(() => expect(composer().selectionStart).toBe(prompt.length));
+    expect(composer().selectionEnd).toBe(prompt.length);
   });
 
   it('keeps it at the end for any other waiting text', async () => {

@@ -1,11 +1,8 @@
-// artifacts:list-folder — one folder of a project, read from disk, paged
-// (Project Files at any size, Stage 1, spec 2026-09-18). Real folders under
-// os.tmpdir(), because every promise here is about what the disk holds:
-//   - no depth limit, and the folders whole-project search skips (dot-folders,
-//     node_modules, nested git repos) are ordinary folders here;
-//   - what is NOT listed, and only that: links, credential folders, import temps;
-//   - paging is stable, files come first, 'recent' sorts newest first;
-//   - a folder that cannot be read answers its real reason, never an empty list.
+// artifacts:list-folder: one folder of a project read from disk and paged, on real folders.
+//   - No depth limit; folders that search skips (dot-folders, node_modules, nested repos) are ordinary.
+//   - Not listed: links, credential folders, import temps.
+//   - Stable paging, files first, 'recent' newest first.
+//   - An unreadable folder answers its real reason, never an empty list.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -149,7 +146,6 @@ describe('a folder that cannot be listed says why', () => {
   });
 });
 
-// Code review 2026-09-18, F3.
 describe('each reader pages its own listing', () => {
   it('a second reader of the same folder does not disturb the first one mid-scroll', async () => {
     for (let i = 0; i < 12; i++) write(`shared/f-${String(i).padStart(2, '0')}.txt`);

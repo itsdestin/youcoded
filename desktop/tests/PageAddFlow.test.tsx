@@ -2,7 +2,6 @@
 // Add a page (pages sharing slice 4): the three-row popup, Import, and the Add popup, on the real inspect / add channels (here a
 // stand-in bridge). Pins what a person can see: the lists come from the inspected page, every failure is the shared notice with the
 // cause main gave, a page that is already here cannot be added twice by accident, and a failure never loses the person's place.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -38,6 +37,15 @@ describe('Add a page', () => {
     expect(screen.getByText('Browse the marketplace')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Create a page/ }));
     expect(onClose).toHaveBeenCalled(); expect(onCreate).toHaveBeenCalled();
+  });
+
+  it('Browse the marketplace closes the Pages screen, so nothing stays over the marketplace', () => {
+    (window as unknown as { claude: unknown }).claude = { pageShare: {} };
+    const store = createArtifactStore();
+    store.dispatch({ type: 'PAGE_VIEW_OPENED' });
+    render(<ArtifactProvider store={store}><AddFlow onClose={vi.fn()} onCreate={vi.fn()} screens={{ menu: 'm', paste: 'p', confirm: 'c' }} /></ArtifactProvider>);
+    fireEvent.click(screen.getByRole('button', { name: /Browse the marketplace/ }));
+    expect(store.getState()).toMatchObject({ pageViewOpen: false, pagesViewOpen: false });
   });
 
   it('adds from a link: the lists are the inspected page\'s own, Not reviewed once, and Add writes it', async () => {
@@ -102,5 +110,21 @@ describe('Add a page', () => {
     await screen.findByText('The page could not be saved into your library.');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('adding on a device that cannot open someone else\'s page', () => {
+  afterEach(() => { delete (window as { __PLATFORM__?: string }).__PLATFORM__; });
+  it('says so before Add on the Android app, and only there', async () => {
+    const words = 'This page comes from someone else. For now it can only be opened on your computer.';
+    setup({ inspect: async () => ok() });
+    await toConfirm();
+    expect(screen.queryByText(words)).toBeNull();
+    cleanup();
+    (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
+    setup({ inspect: async () => ok() });
+    await toConfirm();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
   });
 });

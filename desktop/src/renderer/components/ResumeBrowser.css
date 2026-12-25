@@ -1,6 +1,4 @@
-/* WHY: Destin chose Matching for Resume Session (R-1, 2026-09-23).
-   Scope the shared-looking treatment to the list-side outer header and scroll
-   container: it is not a rule for the transcript, nested pickers or other popups. */
+/* Scoped to the Resume list's header and scroll container only. */
 [data-resume-header]::after {
   content: '';
   position: absolute;
@@ -11,6 +9,4 @@
   pointer-events: none;
   background: linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent);
 }
-/* Resume's scroll fade is the app's one fade (`.scroll-mask`, styles/scroll-mask.css) since
-   2026-10-15 — this file used to carry a private copy (42px, eased, with an unfaded 4% strip at
-   each side that Destin had already removed from dialogs: "the fade looks really strange"). */
+/* The scroll fade is the app's one (`.scroll-mask`, styles/scroll-mask.css). */

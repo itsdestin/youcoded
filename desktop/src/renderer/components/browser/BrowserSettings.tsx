@@ -1,25 +1,18 @@
-// Assistant settings → Browser (2026-10-13; spec docs/archive/specs/2026-10-13-assistant-browser-design.md
-// §2 Screens, design review UX #4/#13/#18). The computer's own window only
-// (capabilities.assistantBrowser); the page list hides it everywhere else.
+// Assistant settings → Browser. The computer's own window only (capabilities.assistantBrowser). The page
+// draws only once picked, so merely opening Settings never starts the Browser's worker process.
 //
-// WHY a page of Assistant settings, not its own row in Settings (Destin, 2026-10-15,
-// browser-fit-1#N-1: "it should probably be hidden under assistant settings"): the
-// Browser is a tool the assistant uses, like its models and permissions, so it lives
-// with them. The page only draws once picked, so merely opening Settings still never
-// starts the Browser's worker process.
-//
-// Two plain questions instead of "modes": WHICH browser (the assistant's own,
-// or My Chrome — Experimental) and whether to SHOW a window. Everything else is
-// the things a person may want to undo: allowed sites, saved sign-ins.
+// Two plain questions, not "modes": WHICH browser (the assistant's own, or My Chrome) and whether to SHOW
+// a window. The rest is what a person may want to undo: allowed sites, saved sign-ins.
 import { useCallback, useEffect, useState } from 'react';
 import type { BrowserInfo, MyChromeCheck } from '../../../shared/browser-types';
+import { plainMessage } from '../../utils/ipc-error';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, ProgressBar, RadioGroup, SectionLabel, Select, SettingRow, Toggle } from '../ui';
 
 function bridge() { return (window as any).claude.browser; }
 
 const WHICH = ['own', 'my-chrome'] as const;
 
-/** The page's (i) beside its title — what was the old dialog's subtitle. */
+/** The page's (i) beside its title. */
 export const BROWSER_INFO = {
   label: 'About the Browser',
   body: <p>The assistant's own web browser, for sites that need clicking, typing or a sign-in.</p>,
@@ -28,6 +21,8 @@ export const BROWSER_INFO = {
 export default function BrowserSettings() {
   const [info, setInfo] = useState<BrowserInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The last action that failed, so Try again repeats it (reloading the page would only hide the failure).
+  const [failed, setFailed] = useState<{ what: string; detail: string; again: () => void } | null>(null);
   const [check, setCheck] = useState<MyChromeCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -35,36 +30,36 @@ export default function BrowserSettings() {
 
   const load = useCallback(() => {
     setLoadError(null);
-    void bridge().info().then(setInfo).catch((e: Error) => setLoadError(e?.message || 'The browser settings could not be read.'));
+    void bridge().info().then(setInfo).catch((e: unknown) => setLoadError(plainMessage(e, 'The browser settings could not be read.')));
   }, []);
   useEffect(() => {
     load();
     return bridge().onInfoChanged(load);
   }, [load]);
 
-  const run = useCallback(async (fn: () => Promise<BrowserInfo | unknown>) => {
+  const run = useCallback(async function attempt(what: string, fn: () => Promise<BrowserInfo | unknown>): Promise<void> {
     setBusy(true);
+    setFailed(null);
     try {
       const r = await fn();
       if (r && typeof r === 'object' && 'settings' in (r as object)) setInfo(r as BrowserInfo);
     } catch (e) {
-      setLoadError((e as Error)?.message || 'That didn\'t work.');
+      setFailed({ what, detail: plainMessage(e, ''), again: () => void attempt(what, fn) });
     } finally { setBusy(false); }
   }, []);
 
   const doCheck = useCallback(async () => {
     setChecking(true);
-    try { setCheck(await bridge().checkMyChrome()); } catch (e) { setCheck({ ok: false, message: (e as Error)?.message || 'Could not check.' }); }
+    try { setCheck(await bridge().checkMyChrome()); } catch (e) { setCheck({ ok: false, message: plainMessage(e, 'Could not check.') }); }
     setChecking(false);
   }, []);
 
-  // Showing/hiding the window or switching browsers restarts the browser for
-  // EVERY chat — ask first when pages are open, like the panel does (code
-  // review F13, UX review 2 U4).
+  // Showing/hiding the window or switching browsers restarts the browser for EVERY chat: ask when pages are open.
   const [pending, setPending] = useState<null | { kind: 'window' | 'mychrome'; value: boolean }>(null);
   const apply = useCallback((p: { kind: 'window' | 'mychrome'; value: boolean }) => {
     setPending(null);
-    void run(() => (p.kind === 'window' ? bridge().setShowWindow(p.value) : bridge().updateSettings({ useMyChrome: p.value })));
+    const what = p.kind === 'mychrome' ? 'Couldn\'t switch browsers' : `Couldn't ${p.value ? 'show' : 'hide'} the browser window`;
+    void run(what, () => (p.kind === 'window' ? bridge().setShowWindow(p.value) : bridge().updateSettings({ useMyChrome: p.value })));
   }, [run]);
   const confirmThen = useCallback((p: { kind: 'window' | 'mychrome'; value: boolean }) => {
     if (p.kind === 'mychrome' && p.value === !!info?.settings.useMyChrome) return;
@@ -77,13 +72,9 @@ export default function BrowserSettings() {
   return (
     <>
       {loadError && <ErrorState className="mb-3" message={loadError} onRetry={load} />}
+      {failed && <ErrorState className="mb-3" message={`${failed.what}.`} details={failed.detail || undefined} onRetry={failed.again} />}
       {!info && !loadError && <LoadingState what="browser settings" />}
-      {/* WHY rebuilt on the shared pieces (2026-10-14, the new-surface check after merging master;
-          design guide "Popups", "Card levels", "Headings"): this page arrived with all-caps
-          spaced headings, plain grey boxes with no card outline, loose lines on the popup and a
-          lone right-aligned button. Now every group is a small sentence-case label over one
-          first-level card holding its rows, words and buttons — Settings → Backup & sync's shape.
-          Same words, same controls, same behaviour. */}
+      {/* Each group is a small label over one first-level card (Settings → Backup & sync's shape). */}
       {info && s && (
         <div className="space-y-4">
           <section>
@@ -126,17 +117,16 @@ export default function BrowserSettings() {
               <SectionLabel className="mb-2">On this computer</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
               <SettingRow
-                // item: the description is real guidance and must wrap, not cut (nav rows truncate).
+                // item: the description is guidance and must wrap (nav rows truncate).
                 variant="item"
                 header
                 title="Show a browser window"
-                // One sentence for both states, so the row keeps its height when switched (UX review 2, U15).
+                // One sentence for both states, so the row keeps its height when switched.
                 description="On: a real window you can watch. Off: hidden — follow along in the chat's Browser panel."
                 control={<Toggle checked={s.showWindow} disabled={busy} aria-label="Show a browser window" onChange={(v) => confirmThen({ kind: 'window', value: v })} />}
               />
               {info.browsers.length >= 2 ? (
-                // A wide control goes below its title and hint (guide "Settings"): a dropdown beside
-                // the title squeezed the title onto three lines at dialog width.
+                // A dropdown beside the title would squeeze it onto three lines, so it goes below.
                 <div className="space-y-1.5">
                   <div className="text-xs text-fg font-medium">Browser to use</div>
                   <div className="text-2xs text-fg-muted">Which browser on this computer the assistant uses.</div>
@@ -144,7 +134,7 @@ export default function BrowserSettings() {
                     size="sm"
                     value={s.preferredBrowser ?? info.chosen?.kind ?? info.browsers[0].kind}
                     options={info.browsers.map((b) => ({ value: b.kind, label: b.label }))}
-                    onChange={(v) => void run(() => bridge().updateSettings({ preferredBrowser: v }))}
+                    onChange={(v) => void run('Couldn\'t change which browser is used', () => bridge().updateSettings({ preferredBrowser: v }))}
                   />
                 </div>
               ) : info.chosen ? (
@@ -153,11 +143,10 @@ export default function BrowserSettings() {
               {!info.chosen && info.install.phase !== 'downloading' && (
                 <div className="space-y-2">
                   <p className="text-xs text-fg-2 leading-relaxed">No Chrome, Edge, Chromium or Brave was found on this computer. YouCoded can download a browser just for the assistant (about 150 MB, kept inside YouCoded).</p>
-                  {/* A failed action replaces its button: one plain sentence, the installer's own
-                      words under Details inside the box (guide "Status and notices"). */}
+                  {/* A failed action replaces its button; the installer's own words go under Details. */}
                   {info.install.phase === 'failed'
-                    ? <ErrorState message="The download didn't finish." details={info.install.error ?? undefined} onRetry={() => void run(() => bridge().download())} />
-                    : <Button variant="primary" className="w-full" onClick={() => void run(() => bridge().download())}>Download</Button>}
+                    ? <ErrorState message="The download didn't finish." details={info.install.error ?? undefined} onRetry={() => void run('Couldn\'t start the download', () => bridge().download())} />
+                    : <Button variant="primary" className="w-full" onClick={() => void run('Couldn\'t start the download', () => bridge().download())}>Download</Button>}
                 </div>
               )}
               {info.install.phase === 'downloading' && (
@@ -169,14 +158,14 @@ export default function BrowserSettings() {
               )}
               {/* A follow-up action under a group: full-width outlined (guide "Buttons"). */}
               {info.running && (
-                <Button variant="secondary" className="w-full" onClick={() => void run(() => bridge().stop())}>Close the browser</Button>
+                <Button variant="secondary" className="w-full" onClick={() => void run('Couldn\'t close the browser', () => bridge().stop())}>Close the browser</Button>
               )}
               </div>
             </section>
           )}
 
           <section>
-            {/* A count is the word then a smaller, fainter number (guide "Text and numbers"). */}
+            {/* A count is the word then a smaller, fainter number. */}
             <SectionLabel className="mb-2">Sites you've allowed{s.alwaysAllowedSites.length ? <span className="ml-1 text-3xs text-fg-faint">{s.alwaysAllowedSites.length}</span> : null}</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3`}>
             {s.alwaysAllowedSites.length === 0 ? (
@@ -185,7 +174,7 @@ export default function BrowserSettings() {
               <ul className="space-y-1">
                 {s.alwaysAllowedSites.map((h) => (
                   <li key={h}>
-                    <SettingRow title={h} control={<Button variant="secondary" size="sm" onClick={() => void run(() => bridge().removeSite(h))}>Remove</Button>} />
+                    <SettingRow title={h} control={<Button variant="secondary" size="sm" onClick={() => void run(`Couldn't remove ${h}`, () => bridge().removeSite(h))}>Remove</Button>} />
                   </li>
                 ))}
               </ul>
@@ -203,7 +192,7 @@ export default function BrowserSettings() {
               <ul className="space-y-1">
                 {s.alwaysAllowedFormSites.map((h) => (
                   <li key={h}>
-                    <SettingRow title={h} control={<Button variant="secondary" size="sm" onClick={() => void run(() => bridge().removeSite(h, true))}>Remove</Button>} />
+                    <SettingRow title={h} control={<Button variant="secondary" size="sm" onClick={() => void run(`Couldn't remove ${h}`, () => bridge().removeSite(h, true))}>Remove</Button>} />
                   </li>
                 ))}
               </ul>
@@ -235,7 +224,7 @@ export default function BrowserSettings() {
         layer={3}
         noScreen="a two-button confirm inside Assistant settings → Browser; its wording is pinned by BrowserSettings.test.tsx"
       >
-        {/* WHY the shared one-job card (guide "Popups": every one-job popup, short questions too). */}
+        {/* The shared one-job card. */}
         <OneJobCard actions={<>
           <Button variant="primary" onClick={() => pending && apply(pending)}>{pending?.kind === 'window' ? (pending.value ? 'Show window' : 'Hide window') : 'Switch'}</Button>
           <Button variant="secondary" onClick={() => setPending(null)}>Cancel</Button>
@@ -257,7 +246,7 @@ export default function BrowserSettings() {
         noScreen="a two-button confirm inside Assistant settings → Browser; its wording is pinned by BrowserSettings.test.tsx"
       >
         <OneJobCard actions={<>
-          <Button variant="danger" onClick={() => { setConfirmClear(false); void run(() => bridge().clearSignins()); }}>Sign out of everything</Button>
+          <Button variant="danger" onClick={() => { setConfirmClear(false); void run('Couldn\'t clear the saved sign-ins', () => bridge().clearSignins()); }}>Sign out of everything</Button>
           <Button variant="secondary" onClick={() => setConfirmClear(false)}>Cancel</Button>
         </>}>
           <OneJobText><p>The assistant's browser closes and forgets every sign-in. You'll need to sign in again the next time a task needs it. Your own browser isn't affected.</p></OneJobText>

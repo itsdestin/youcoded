@@ -1,28 +1,15 @@
 // @vitest-environment jsdom
 /**
- * Pins malformed-input hardening for the EXPANDED tool card (ToolBody.tsx) and
- * the AskUserQuestion card's deep fields (ToolCard.tsx).
- *
- * Tool inputs are unknown-typed JSON from the model/provider. PR #295 fixed the
- * collapsed header (friendlyToolDisplay), but the expanded body kept the same
- * lie-casts: `input.x as string` guarded only by truthiness. An object survives
- * `(x as string) || ''` (objects are truthy), then either
- *  - a string method / basename() throws, or
- *  - React throws "Objects are not valid as a React child",
- * taking down the whole Chat pane via its ErrorBoundary. Template-literal sites
- * instead render "[object Object]".
- *
- * Exposure is on card expand, so these tests drive the real ToolCard the way
- * ToolCard.test.tsx's Always-allow section does: mount inside ChatProvider, click the
- * header to expand, and assert the body rendered without crashing or leaking
- * "[object Object]".
+ * Tool inputs are unknown-typed model JSON. A non-string in the EXPANDED card (ToolBody.tsx,
+ * AskUserQuestion fields) must not crash the chat pane or render "[object Object]". The
+ * exposure is on expand, so these click the real ToolCard open.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 // This suite mounts many cards; auto-cleanup isn't configured globally, so
 // clean up explicitly or queries match prior tests' leftover DOM.
@@ -40,6 +27,7 @@ const tool = (toolName: string, input: Record<string, unknown>, extra: Partial<T
 // Expand the card the way a user does — click the header button (the chevron
 // testid sits inside it). Returns the rendered container for text assertions.
 function renderExpanded(t: ToolCallState): HTMLElement {
+  __resetRememberedOpenForTests(); // a different card under the same id starts closed
   const { container } = render(<ChatProvider><ToolCard tool={t} sessionId="s1" /></ChatProvider>);
   fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
   expect(screen.getByTestId('tool-card-body')).toBeTruthy();
@@ -94,7 +82,7 @@ describe('ToolBody — malformed (non-string) inputs never crash or leak [object
 
   it('Read: a legitimate offset of 0 still renders the range chip (no falsy-zero trap)', () => {
     const container = renderExpanded(tool('Read', { file_path: '/a/b.ts', offset: 0, limit: 5 }));
-    expect(container.textContent).toContain('lines 0–5');
+    expect(container.textContent).toContain('lines 0–4'); // offset 0, five lines: 0 to 4
   });
 
   it('WebFetch: object-valued url/prompt neither crash new URL() fallback nor render', () => {
@@ -167,11 +155,12 @@ describe('AskUserQuestion — malformed deep fields degrade gracefully', () => {
         />
       </ChatProvider>,
     );
-    expect(container.textContent).not.toContain('[object Object]');
     // The valid parts still render — malformed members degrade, they don't
     // invalidate the whole card.
     expect(screen.getByText('Pick one')).toBeTruthy();
-    expect(screen.getByText('A')).toBeTruthy();
+    fireEvent.click(screen.getByText('A'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(container.textContent).not.toContain('[object Object]');
     expect(screen.getByText('Second question')).toBeTruthy();
     expect(screen.getByText('C')).toBeTruthy();
   });
@@ -190,6 +179,7 @@ describe('AskUserQuestion — malformed deep fields degrade gracefully', () => {
     );
     expect(container.textContent).not.toContain('[object Object]');
     expect(screen.getByText('Pick one')).toBeTruthy();
-    expect(screen.getByText('Submit')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(container.textContent).not.toContain('1 of'); // the bad question is gone, not a blank page
   });
 });

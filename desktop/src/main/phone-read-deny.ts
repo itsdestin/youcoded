@@ -1,11 +1,6 @@
-// phone-read-deny.ts — the ONE check every file read a PHONE can reach goes through.
-//
-// WHY (2026-10-01 one-core R3-SEC): reads were guarded by small per-channel lists (.ssh, .netrc, dotenv) that
-// never covered a project's `.git/config`, `.git-credentials`, `id_rsa` or `*.pem`, and fs:read-head had no
-// folder gate at all. The list lives in harness/tools/credential-paths.ts (isPhoneDeniedPath, which extends the
-// native assistant's credential list without changing it); this file decides it on the REAL path:
-// symlinks are resolved first, so a harmless-looking link inside a project that points at a secret is caught,
-// and the name the phone typed is checked too. The computer's own windows never call this.
+// The ONE check every file read a PHONE can reach goes through. The list is isPhoneDeniedPath
+// (harness/tools/credential-paths.ts). Decided on the REAL path (symlinks resolved, so an innocent-looking
+// link to a secret is caught) and on the name the phone typed. The computer's own windows never call this.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -16,10 +11,9 @@ import { isPhoneDeniedPath } from './harness/tools/credential-paths';
 export const KEPT_ON_COMPUTER = 'kept-on-computer';
 
 /**
- * WHY (2026-10-01 one-core R3-SEC review): on Windows `id_rsa.`, `id_rsa ` and `id_rsa::$DATA` all open the file
- * `id_rsa`, so a typed name that does not exist on disk (nothing to resolve) could dodge the name check. Strip, from
- * every segment, trailing dots and spaces and any `:stream` suffix before matching. Harmless on other systems: it can
- * only make the phone check stricter. Input is a canonicalize()'d path (forward slashes).
+ * On Windows `id_rsa.`, `id_rsa ` and `id_rsa::$DATA` all open `id_rsa`, so a typed name that does not exist
+ * on disk could dodge the name check. Strip trailing dots, spaces and any `:stream` suffix from every
+ * segment before matching; elsewhere this only makes the check stricter. Input is a canonicalize()'d path.
  */
 export function normalizeTypedPath(canonical: string): string {
   return canonical.split('/').map((seg, i) => {
@@ -29,11 +23,13 @@ export function normalizeTypedPath(canonical: string): string {
   }).join('/');
 }
 
-/** The home folder in both spellings (as set, and with symlinks resolved), canonical. */
+/** The home folder in both spellings (as set, and with symlinks resolved), canonical. The account's own home counts too:
+ *  a copy started with a stand-in HOME can still reach it. */
 async function homes(): Promise<string[]> {
-  const set = os.homedir();
-  const real = await fs.promises.realpath(set).catch(() => set);
-  return [...new Set([canonicalize(set, null), canonicalize(real, null)])];
+  const set = [os.homedir()];
+  try { set.push(os.userInfo().homedir); } catch { /* benign: no account record (some containers), so HOME is all there is */ }
+  const real = await Promise.all(set.map((h) => fs.promises.realpath(h).catch(() => h))); // benign: the folder's plain name is still checked
+  return [...new Set([...set, ...real].filter(Boolean).map((h) => canonicalize(h, null)))];
 }
 
 /**
@@ -51,4 +47,25 @@ export async function isPhoneDeniedFile(...candidates: Array<string | undefined 
     for (const form of forms) for (const h of hs) if (isPhoneDeniedPath(form, h)) return true;
   }
   return false;
+}
+
+/** isPhoneDeniedFile by name alone, for a stream of files under one folder: no disk read per file. */
+export async function phoneDeniedByName(root: string): Promise<(rel: string) => boolean> {
+  const hs = await homes();
+  const real = await fs.promises.realpath(root).catch(() => root); // benign: the folder's plain name is still checked
+  return (rel) => [...new Set([root, real])].some((r) => { const c = canonicalize(path.join(r, rel), null); return hs.some((h) => isPhoneDeniedPath(c, h)); });
+}
+
+/** A folder where programs keep settings and sign-ins (or one inside it): hidden, or a system's own such folder. */
+export async function isSettingsFolder(dir: string): Promise<boolean> {
+  if (await isPhoneDeniedFile(dir)) return true;
+  const real = await fs.promises.realpath(dir).catch(() => dir); // benign: the plain name is still checked
+  const hs = await homes();
+  return [dir, real].some((d) => {
+    const c = canonicalize(path.resolve(d), null);
+    if (c.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)) return true;
+    // Judged from the nearest home: a stand-in home may itself sit in the real one's AppData.
+    const nearest = hs.filter((h) => c.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
+    return nearest !== undefined && /^(?:library|appdata)(?:\/|$)/i.test(c.slice(nearest.length + 1));
+  });
 }

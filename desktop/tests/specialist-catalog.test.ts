@@ -1,13 +1,12 @@
-// Tests for SpecialistCatalog — the disk-reading half of user-defined
-// specialists (Task 3, plan 1c). Real filesystem (temp dirs per test), no fs
-// mocking except where a test needs to PROVE no read happened.
+// SpecialistCatalog, the disk-reading half of user-defined specialists. Real temp dirs; fs is mocked only to
+// PROVE no read happened.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';
-import { SpecialistCatalog, resolveOffered, type RawEntry } from '../src/main/harness/specialists/catalog';
-import { STARTER_FILE_NAME } from '../src/main/harness/specialists/definition-files';
+import { SpecialistCatalog, resolveOffered, toListResult, type RawEntry } from '../src/main/harness/specialists/catalog';
+import { STARTER_FILE_CONTENTS, STARTER_FILE_NAME } from '../src/main/harness/specialists/definition-files';
 import { MAX_OFFERED_SPECIALISTS } from '../src/main/harness/specialists/limits';
 import { BUILTIN_SPECIALISTS } from '../src/main/harness/specialists/builtins';
 
@@ -84,11 +83,8 @@ describe('SpecialistCatalog', () => {
     expect(projectEntry?.path).toBe(path.join(projectAgentsDir(), 'project-helper.md'));
   });
 
-  // D2 (2026-08-26) — THE decision that keeps a repo-shipped helper's grant from
-  // travelling. Only the catalog knows which folder a file came from
-  // ('claude-code' spans two), so it is the only place the literals live. This
-  // test is what makes swapping them at catalog.ts (refreshClaudeUser /
-  // refreshProject) fail instead of passing 393 other tests.
+  // The FOLDER a file came from decides grantScope, which keeps a repo-shipped helper's grant from travelling.
+  // Only the catalog knows the folder ('claude-code' spans two).
   it('the FOLDER a file came from decides its grantScope', async () => {
     fs.mkdirSync(personalDir(), { recursive: true });
     fs.writeFileSync(path.join(personalDir(), 'mine.md'), personalFile('mine'));
@@ -269,11 +265,30 @@ describe('SpecialistCatalog', () => {
 
     await catalog.ensurePersonalFolder();
     expect(fs.existsSync(target)).toBe(true);
+    // Untouched, it is documentation: neither listed as the person's own nor offered to the assistant.
+    expect(catalog.snapshot().entries.some((e) => e.definition.id === 'example')).toBe(false);
+    expect(catalog.snapshot().skipped).toEqual([]);
+    // The copy an older version wrote (with its retired stepCap line) is the same untouched file.
+    fs.writeFileSync(target, STARTER_FILE_CONTENTS.replace('model: parent\n', 'model: parent\nstepCap: 25\n'));
+    await catalog.reload();
+    expect(catalog.snapshot().entries.some((e) => e.definition.id === 'example')).toBe(false);
+    fs.writeFileSync(target, STARTER_FILE_CONTENTS.replace('name: Example Specialist', 'name: My Helper'));
+    await catalog.reload();
     expect(catalog.snapshot().entries.some((e) => e.definition.id === 'example')).toBe(true);
 
     fs.writeFileSync(target, 'the user edited this file directly');
     await catalog.ensurePersonalFolder();
     expect(fs.readFileSync(target, 'utf8')).toBe('the user edited this file directly');
+  });
+
+  it('Settings reads a plain line for each built-in, not the text written for the assistant', async () => {
+    const catalog = new SpecialistCatalog({ home, claudeUserDir });
+    await catalog.ensureFresh(cwd);
+    for (const d of toListResult(catalog.snapshot()).definitions) {
+      expect(d.fullDescription).toBeTruthy();
+      expect(d.fullDescription).not.toMatch(/WebSearch|file:line|^Use /);
+      expect(d.description).not.toBe(d.fullDescription);
+    }
   });
 
   it('snapshot().folders reports all three paths', async () => {

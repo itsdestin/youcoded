@@ -1,5 +1,5 @@
-// screens-rig.ts — the computer's own copy of a Claude Code terminal (main/session-screens.ts) wired to a real record and a real live-facts publisher, with
-// a virtual clock and the REAL @xterm/headless terminal wrapped so a test can wait for parsing instead of sleeping (one-core R5-4b).
+// main/session-screens.ts wired to a real record and live-facts publisher, with a virtual clock and a wrapped real
+// @xterm/headless so tests wait for parsing instead of sleeping.
 import { vi, expect } from 'vitest';
 import { Terminal } from '@xterm/headless';
 import { SessionRecords } from '../../src/main/session-record';

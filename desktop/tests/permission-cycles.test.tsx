@@ -35,7 +35,7 @@ describe('the native cycle, for a named chat', () => {
   it('asks the first-time warning before Full auto, and keeps the old mode when the host answers something else', async () => {
     (window as any).claude = { native: { setPermissionMode: vi.fn(async () => ({ ok: false })) } };
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    let stored = new Map<string, any>([['page-chat', 'auto-edit']]);
+    let stored = new Map<string, any>([['page-chat', 'plan']]); // Plan is the stop before Full auto
     const gate = vi.fn((go: () => void) => go());
     const { result } = renderHook(() => {
       const latest = usePermissionLatest({ activeId: null, modes: new Map(), nativeModes: stored, models: new Map() });
@@ -43,7 +43,7 @@ describe('the native cycle, for a named chat', () => {
     });
     await act(async () => { await result.current('page-chat'); });
     expect(gate).toHaveBeenCalledTimes(1);
-    expect(stored.get('page-chat')).toBe('auto-edit');
+    expect(stored.get('page-chat')).toBe('plan');
     vi.restoreAllMocks();
   });
 });

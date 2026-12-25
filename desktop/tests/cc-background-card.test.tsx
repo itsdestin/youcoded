@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
-// The card a person sees for a Claude Code background helper (2026-09-24,
-// "background agents often get immediately marked as complete"): it spins
-// while the helper works, and its Report is the helper's own report — never
-// Claude Code's launch receipt, which tells the model "do not mention to user".
+// The card for a Claude Code background helper: it spins while the helper works, and its Report is the
+// helper's report, never Claude Code's launch receipt.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { CollapsedToolGroup } from '../src/renderer/components/AssistantTurnBubble';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -27,15 +24,15 @@ function open(t: ToolCallState) {
 describe('Claude Code background helper card', () => {
   it('running: spinner, no check, and the receipt is not shown as a report', () => {
     const c = open(agent({ taskId: 'a3ecf', status: 'running' }));
-    // BrailleSpinner draws braille glyphs; a settled card draws an icon instead.
+    // A running card draws the spinner; a settled card draws an icon instead.
     const header = screen.getByTestId('tool-card-chevron').closest('button')!;
-    expect(header.textContent).toMatch(/[\u2800-\u28FF]/);
+    expect(header.querySelector('.braille-spinner')).not.toBeNull();
     expect(c.textContent).not.toContain('Async agent launched');
     expect(c.textContent).not.toContain('Report');
   });
   it('completed: no spinner, and the Report is the helper report', () => {
     const c = open(agent({ taskId: 'a3ecf', status: 'completed', result: 'All sources fetched.' }));
-    expect(screen.getByTestId('tool-card-chevron').closest('button')!.textContent).not.toMatch(/[\u2800-\u28FF]/);
+    expect(screen.getByTestId('tool-card-chevron').closest('button')!.querySelector('.braille-spinner')).toBeNull();
     expect(c.textContent).toContain('Report');
     expect(c.textContent).toContain('All sources fetched.');
     expect(c.textContent).not.toContain('Async agent launched');
@@ -51,10 +48,10 @@ describe('Claude Code background helper card', () => {
       { ...agent({ taskId: 'a2', status: st }), id: 'x2', toolUseId: 't2' },
     ];
     const { container, rerender } = render(<ChatProvider><CollapsedToolGroup tools={two('running')} sessionId="s1" /></ChatProvider>);
-    const header = () => container.querySelector('button')!.textContent ?? '';
-    expect(header()).toMatch(/[\u2800-\u28FF]/);
+    const spinner = () => container.querySelector('button .braille-spinner');
+    expect(spinner()).not.toBeNull();
     rerender(<ChatProvider><CollapsedToolGroup tools={two('completed')} sessionId="s1" /></ChatProvider>);
-    expect(header()).not.toMatch(/[\u2800-\u28FF]/);
+    expect(spinner()).toBeNull();
   });
 });
 
@@ -68,8 +65,8 @@ describe('collapsed group header outcomes (A3 / B9)', () => {
     const { container } = render(<ChatProvider><CollapsedToolGroup tools={tools} sessionId="s1" /></ChatProvider>);
     return container.querySelector('button')!.textContent ?? '';
   };
-  it('counts a helper that failed after launch as failed', () => {
-    expect(header(two('completed', 'failed'))).toContain('1 failed');
+  it('leaves a failure to the icon and the opened list', () => {
+    expect(header(two('completed', 'failed'))).toBe('|Ran 2 specialists');
   });
   it('counts a stopped helper as stopped, not failed', () => {
     const h = header(two('completed', 'stopped'));

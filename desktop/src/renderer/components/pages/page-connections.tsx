@@ -1,53 +1,35 @@
-// Page connections — the words, the approval screen and the per-page list
-// (Pages Phase 2; decided on two questions decks, 2026-09-19).
-//
-// ONE function writes the sentence for a connection, so the approval screen,
-// the card's list and Settings can never describe the same access two ways.
-// The wording rules come from the decks and are load-bearing:
-//   - access is a plain sentence per thing reached, no levels or badges;
-//   - "look-up only" is enforced by the app, so "Cannot change anything there"
-//     is true — and the second half says what it does NOT stop (deck 3,
-//     Q-lookup: a look-up can still carry what the page knows to that address)
-//     as written — but never "read-only" or "safe" for an outside service;
-//   - the whole internet is its own blunt line, never softened;
-//   - Remove "stops future use", never "revokes": the app cannot take back
-//     what a service already received.
+// Page connections: the words, the approval screen and the per-page list. ONE function writes
+// the sentence, so every surface describes access the same way. Wording rules are load-bearing:
+// plain sentences, no levels or badges; "Cannot change anything there" plus what it does NOT
+// stop, never "read-only"/"safe" for an outside service; the whole internet gets its own blunt
+// line; Remove "stops future use", never "revokes".
 import React, { useState } from 'react';
-import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
-import { getCapabilities, isRemoteMode } from '../../platform';
+import { getCapabilities, isAndroid, isRemoteMode } from '../../platform';
 import { isWorkbenchMode } from '../../workbench-mode';
+import { foreignPageNeedsWall, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
 import { publishPages } from './use-pages';
+import { pagesBridge as bridge } from './pages-bridge';
 
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
-
-/** A new key is typed on the computer only (deck Q-phone): over remote access
- *  the approval says "Finish setting this up on your computer" instead of
- *  showing a key box. `?pagesPhone=1` shows that state in the workbench.
- *  WHY not exported: only this file calls it; the export was knip's one unused
- *  export that pushed the combined tree past the remote branch's lowered ratchet. */
-function keysEnteredHere(): boolean {
+/** Keys, programs and folders are set up on the computer only. WHY Android too: the app's own page on the phone reaches
+ *  its backend the way a paired phone does, so main refuses a key or a program from it; the card must not offer them.
+ *  `?pagesPhone=1` shows the phone state. */
+export function setUpHere(): boolean {
   if (isWorkbenchMode() && new URLSearchParams(location.search).get('pagesPhone') === '1') return false;
-  return !isRemoteMode();
+  return !isRemoteMode() && !isAndroid();
 }
 
-/** The sentence for one connection. `what` is the main clause; `limit` is the
- *  quieter second sentence. Written to follow "This page can…". */
-/** Destin chose "both facts" (deck 3, Q-lookup) over the old "Cannot send
- *  changes.", which read as "nothing about me leaves". */
+/** `what` is the main clause ("This page can…"); `limit` says both facts. */
 const LOOKUP_LIMIT = 'Cannot change anything there. The page decides what it sends to this address.';
 
 export function describeConnection(c: PageConnection): { what: string; limit: string } {
   switch (c.kind) {
     case 'youcoded':
-      // A page may change things on YouCoded only at places it names (a
-      // campaign builder: one place). The card names each one and says the
-      // rest of the account is out of reach, which main enforces.
+      // `writePaths`: the only places the page may change things; main enforces it.
       if (c.writePaths?.length) {
         return {
           what: `Look things up on YouCoded's own service using your YouCoded sign-in, and make changes at ${c.writePaths.join(', ')}.`,
@@ -76,31 +58,24 @@ export function describeConnection(c: PageConnection): { what: string; limit: st
         : { what: 'Look up and change things on GitHub using your GitHub sign-in.', limit: 'That includes your repositories.' };
     case 'open':
       return { what: 'Reach any website.', limit: 'Anything shown in this page, or typed into it, could be sent anywhere.' };
-    // Home-device deck (2026-10-01): one device, never the internet
-    // (S-only-home), and the key is the person's own (S-key-and-control).
     case 'device': {
       const using = c.needsKey ? ` using your ${c.service} key` : '';
-      // No usable address yet (the box holds something refused): name the
-      // device, not an address.
+      // No usable address yet: name the device only.
       const at = c.address ? ` at ${c.address}` : '';
       const only = 'Only this one device in your home; nothing on the internet.';
       return c.access === 'lookup'
         ? { what: `Look things up on your ${c.service}${at}${using}.`, limit: `Cannot change anything there. ${only}` }
         : { what: `Look up and change things on your ${c.service}${at}${using}.`, limit: c.needsKey ? `It can do whatever that key allows. ${only}` : only };
     }
-    // Finance dashboard (2026-10-05). Practice mode says so plainly, so nobody
-    // thinks their real bank is reachable from a sandbox page.
+    // Practice mode says so, so nobody thinks a real bank is reachable.
     case 'plaid':
       return c.environment === 'sandbox'
         ? { what: "See Plaid's made-up practice banks, using your Plaid keys.", limit: 'Nothing real is reached.' }
         : { what: 'See balances, credit limits and due dates from banks you connect through Plaid, using your Plaid keys.', limit: 'Cannot move money. Each bank is added only when you sign in to it in your browser, and you can remove it any time.' };
-    // Page start session (spec 2026-10-14, §4). The second sentence is the
-    // safety: the message is shown in full and nothing is sent until Start.
+    // The second sentence is the safety: nothing is sent until Start.
     case 'session':
       return { what: 'Open a new-conversation window with a message this page writes.', limit: "You'll see the message and choose the project before anything is sent." };
-    // Pages read and change chats (spec 2026-10-16, deck Q-1/Q-2). The scope is
-    // named exactly as the page asked for it; the limit says what stays out of
-    // reach, which main enforces: never what was said, never rename or delete.
+    // The limit names what main enforces.
     case 'chats': {
       const which = 'all' in c.scope ? 'your chats'
         : 'projects' in c.scope ? `your chats in ${listWords(c.scope.projects)}`
@@ -109,8 +84,6 @@ export function describeConnection(c: PageConnection): { what: string; limit: st
         ? { what: `See ${which}: names, dates, tags, notes, projects and models, and reopen one when you click.`, limit: 'Cannot see what was said in them, and cannot change anything.' }
         : { what: `See ${which}: names, dates, tags, notes, projects and models, reopen one when you click, and change their tags, notes and pinned or complete marks.`, limit: 'Cannot see what was said in them, rename them or delete them.' };
     }
-    // Computer programs (Pages scope §9): the blunt line, like the whole
-    // internet's, never softened. The limit is what the app really controls.
     case 'program':
       return { what: `Run ${c.file} on this computer.`, limit: 'It can do anything your account on this computer can.' };
     // The person's files (pages-finish step 2). The sentence names the level and
@@ -155,7 +128,7 @@ function allFilesMeans(c: Extract<PageConnection, { kind: 'files' }>): string[] 
 /** The plain words for what a service recipe allows, each once, in the order the
  *  recipe lists them (several method + path pairs may share one sentence). Empty
  *  for a line with no recipe list. */
-function doesOf(c: PageConnection): string[] {
+export function doesOf(c: PageConnection): string[] {
   const rules = c.kind === 'key' || c.kind === 'public' ? c.allow ?? [] : [];
   return [...new Set(rules.map((r) => r.does))];
 }
@@ -165,10 +138,7 @@ function listWords(items: string[]): string {
   return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-/** What running a program means in practice, under its sentence — the same
- *  treatment as the whole internet (review round 1, C-4), because it is the
- *  widest power a page can ask for (Pages scope §9: "explicit broad
- *  permission"; approval follows the exact version; stopping does not undo). */
+/** The widest permission a page can ask for gets its meaning spelled out. */
 const PROGRAM_MEANS = [
   'It can read and change your files, use your sign-ins, and reach the internet.',
   'Allowed for this exact version of the file. If the file changes, the page asks again.',
@@ -235,10 +205,7 @@ export function CombinedRisk({ connections, openSites }: { connections: PageConn
   return words ? <div data-combined-risk><Callout tone="warning" compact>{words}</Callout></div> : null;
 }
 
-/** Extra plain lines for a device whose manifest asks for more than ordinary look-ups: a live connection
- *  (a login greeting or a "logged in" reply means the page keeps a socket open) and camera video. Only the
- *  fields that are present produce a line, so a device that asks for neither shows nothing new.
- *  WHY: both ride the approval fingerprint, so the person was approving them without being told. */
+/** A live connection and camera video ride the approval fingerprint, so they are stated. */
 const LIVE_CONNECTION_LINE = 'Keeps a live connection open for instant updates.';
 const CAMERA_VIDEO_LINE = 'Can play camera video through the app.';
 function deviceExtraLines(c: PageConnection): string[] {
@@ -249,18 +216,13 @@ function deviceExtraLines(c: PageConnection): string[] {
   return lines;
 }
 
-/** Home-device deck, S-plain-connection: most home devices only speak the
- *  unencrypted form of web traffic, so the card says what that means rather
- *  than hiding it. Tailscale encrypts on its own, which is why the line says
- *  "your home wifi" and not "anyone". */
+/** Most home devices speak unencrypted web traffic. */
 const DEVICE_NOT_ENCRYPTED = 'The connection to a home device is usually not encrypted. Someone already on your home wifi could see what passes between them, including the key. Over Tailscale it is encrypted.';
 
-/** Two-label endings that are registries rather than somebody's website, so
- *  the real site is the THIRD label from the right. A short hand-kept list, not
- *  the public suffix list: bundling and updating that list is a dependency this
- *  screen does not need, and being one label too generous ("bbc.co.uk" shown as
- *  "co.uk" would be) is the failure worth avoiding. An unlisted ending simply
- *  emphasises the last two labels, which is right for nearly every address. */
+/**
+ * Two-label registry endings, so the real site is the third label. A short hand list, not the
+ * public suffix list.
+ */
 const REGISTRY_ENDINGS = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'sch.uk',
   'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
@@ -271,10 +233,10 @@ const REGISTRY_ENDINGS = new Set([
   'ac.in', 'net.in', 'org.in',
 ]);
 
-/** The website an address really belongs to, and the rest of it.
- *  `api.openweathermap.org.evil.example` is a perfectly legal address that
- *  reads as OpenWeather at a glance (design review 1, finding 6), so the part
- *  that decides who receives the request is the part that is emphasised. */
+/**
+ * The part that decides who receives the request is emphasised: `x.org.evil.example` must not
+ * read as x.
+ */
 export function splitAddress(address: string): { prefix: string; site: string } {
   const labels = address.split('.').filter(Boolean);
   if (labels.length <= 2) return { prefix: '', site: address };
@@ -284,12 +246,8 @@ export function splitAddress(address: string): { prefix: string; site: string } 
   return { prefix: address.slice(0, address.length - site.length), site };
 }
 
-/** The address as it is read: the real website solid, everything in front of
- *  it dim. Same everywhere an address appears, so one screen never teaches a
- *  way of reading that another screen breaks. */
 function Address({ address, device }: { address: string; device?: boolean }) {
-  // A home device has no "real website" hiding inside it — 100.99.234.114:8123
-  // split at its dots would emphasise "234.114:8123" — so it is shown whole.
+  // A device address is shown whole: splitting an IP at dots would emphasise "0.50:8123".
   if (device) return <span data-page-address={address} className="text-fg font-medium">{address}</span>;
   const { prefix, site } = splitAddress(address);
   return (
@@ -304,8 +262,6 @@ function addressOf(c: PageConnection): string | undefined {
   return c.kind === 'key' || c.kind === 'public' || c.kind === 'device' ? c.address : undefined;
 }
 
-/** The connection's sentence, with its address rendered rather than written —
- *  the same words, only read correctly. */
 function withAddress(text: string, address: string | undefined, device?: boolean): React.ReactNode {
   if (!address) return text;
   const at = text.indexOf(address);
@@ -313,27 +269,20 @@ function withAddress(text: string, address: string | undefined, device?: boolean
   return <>{text.slice(0, at)}<Address address={address} device={device} />{text.slice(at + address.length)}</>;
 }
 
-/** True while any line is waiting for a yes — the page stays closed until then. */
 export function needsApproval(page: PageSummary | null): boolean {
   return !!page?.connections?.some((c) => !c.approved);
 }
 
-/** What the whole internet means in practice, spelled out under its sentence
- *  (review round 1, C-4: "clearer about what the permission actually means in
- *  practice, and associated risks"). The last line is true because an
- *  open-internet page never also holds a key or sign-in (deck Q-open-mix). */
+/** The last line holds because an open-internet page never also has a key or sign-in. */
 const OPEN_INTERNET_MEANS = [
   'It can load from, and send to, any site. There is no fixed list.',
   'Anything you type or paste into this page could be sent somewhere you did not choose.',
   'It still cannot see your files, your other pages, or your saved keys and sign-ins.',
-  // Deck 3, Q-home-network: the protection is real but can lose a timing race
-  // (net-guard.ts HONESTY LIMIT), so the line says what the app does, not a
-  // guarantee.
+  // Says what the app does, not a guarantee: the block can lose a timing race (net-guard.ts).
   'YouCoded blocks it from reaching your router, your Pi and anything else on your home network.',
 ];
 
-/** No glyph beside the sentence (review round 1: "remove the key symbol",
- *  "drop icon") — the words carry it. */
+/** No glyph beside the sentence: the words carry it. */
 export function ConnectionLine({ c, children, small }: { c: PageConnectionStatus; children?: React.ReactNode; small?: boolean }) {
   const words = describeConnection(c);
   const does = doesOf(c);
@@ -357,13 +306,9 @@ export function ConnectionLine({ c, children, small }: { c: PageConnectionStatus
   );
 }
 
-/** How to find a key: the page's author may supply the steps (they travel with
- *  the page); otherwise a general pointer. Shown as the author's words, not the
- *  app's, because the app cannot vouch for them. */
+/** Key-finding steps are the page author's words, not the app's. */
 type KeyedLine = (PageConnectionStatus & { kind: 'key' | 'device' })
-  // A Plaid line is keyed like the rest, under the service and address its
-  // saved key lives at (pages-types plaidAddress), so the saved-key offer and
-  // the storage note read the same way for it.
+  // A Plaid line is keyed like the rest (pages-types plaidAddress).
   | (PageConnectionStatus & { kind: 'plaid'; service: string; address: string });
 
 function plaidKeyed(c: PageConnectionStatus & { kind: 'plaid' }): KeyedLine {
@@ -390,13 +335,14 @@ const PLAID_KEY_STEPS = (env: string) => [
   `Copy your client ID and your ${env === 'sandbox' ? 'Sandbox' : 'Production'} secret into the two boxes below.`,
 ];
 
+// What a person has to know before fetching Plaid keys (plaid.com/docs/account/billing, read 2026-12-22).
+const PLAID_ABOUT = (env: string) => env === 'sandbox'
+  ? 'Plaid is a service for developers that connects apps to banks. These Sandbox keys are free and show made-up test banks, not yours.'
+  : 'Plaid is a service for developers that connects apps to banks. An account is free, but to read your real banks you must first apply to Plaid for access. It has a limited free trial in the US and Canada and charges beyond that.';
+
 function KeyHelp({ c }: { c: KeyedLine }) {
   const steps = c.keyHelp?.steps ?? (c.kind === 'plaid' ? PLAID_KEY_STEPS(c.environment) : []);
-  // Home-device deck, S-key-and-control: a device that names where its keys
-  // are made gets a button straight there, on the address the person allowed,
-  // so nobody has to find a settings screen inside Home Assistant by hand.
-  // Full width (screens review, S-key: "make the open home assistant button
-  // full width"), matching the stacked buttons below it.
+  // A device that names its key page gets a button to it, on the allowed address.
   const openOnDevice = c.kind === 'device' && c.keyPage ? (
     <div>
       <Button
@@ -429,7 +375,9 @@ function KeyHelp({ c }: { c: KeyedLine }) {
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="text-xs text-fg-dim">Where to find it, from this page's author:</div>
+      {c.kind === 'plaid' && <p className="text-xs text-fg-2 leading-relaxed">{PLAID_ABOUT(c.environment)}</p>}
+      {/* The author is named only for steps the page really came with. */}
+      <div className="text-xs text-fg-dim">{c.keyHelp?.steps ? "Where to find it, from this page's author:" : 'Where to find it:'}</div>
       <ol className="list-decimal pl-5 text-sm text-fg-2 leading-relaxed flex flex-col gap-0.5">
         {steps.map((t, i) => <li key={i}>{t}</li>)}
       </ol>
@@ -476,10 +424,7 @@ export function FolderField({ folder, onChoose, canChoose, label = 'Choose folde
   );
 }
 
-/** The address box on a device line (home-device deck, Q-address): the page
- *  suggests, the person may change it before allowing. Checked as they type
- *  with the same rule main applies, so a refusal is explained here instead of
- *  arriving later as a failed Allow. */
+/** Checked as typed with main's rule, so a refusal is explained here. */
 function DeviceAddressField({ c, value, onChange }: { c: PageConnectionStatus & { kind: 'device' }; value: string; onChange: (v: string) => void }) {
   const ok = cleanDeviceAddress(value) !== null;
   return (
@@ -497,24 +442,17 @@ function DeviceAddressField({ c, value, onChange }: { c: PageConnectionStatus & 
         aria-invalid={!ok}
         className="select-text"
       />
-      {/* WHY FieldError (final review; guide "Status and notices": a short error line under a
-          field is the notice box in miniature): this was plain grey text, unlike every other
-          field's error line. FieldError keeps the words grey and puts the red in the box. */}
       {!ok && <FieldError as="div" size="2xs">{deviceAddressProblem(value)}</FieldError>}
       <div className="text-xs text-fg-muted leading-relaxed" data-device-not-encrypted>{DEVICE_NOT_ENCRYPTED}</div>
     </div>
   );
 }
 
-/** Shown IN PLACE OF the page until every line is approved (decks Q-own-pages,
- *  S-change, S-key-entry). Same card species as the library's welcome card;
- *  actions stack full width, primary over secondary, like the app's dialogs.
- *
- *  TWO STEPS when a key must be typed (review round 1, C-1: "the explanation of
- *  the permission and the key entry are kinda separate things… just have a
- *  continue button, then a second page that has instructions for how to find
- *  the relevant key"): step 1 is what the page may do, step 2 is the key. */
-export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: () => void }) {
+/**
+ * Shown IN PLACE OF the page until every line is approved. When a key must be typed there are
+ * two steps: what the page may do, then the key.
+ */
+export function PageApproval({ page, onNotNow, startAddresses }: { page: PageSummary; onNotNow: () => void; startAddresses?: Record<string, string> }) {
   const all = page.connections ?? [];
   // WHY (pages sharing, approved first-run warning): a page that came from someone else asks for one tick before its program may run;
   // the person's own pages never do (nothing here says "nobody has reviewed" about a page the assistant just made for them).
@@ -522,11 +460,12 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const [understood, setUnderstood] = useState(false);
   const asking = all.filter((c) => !c.approved);
   const already = all.filter((c) => c.approved);
-  // A re-ask after an edit shows what was already allowed too, so the new line
-  // is read in context; the first ask has nothing approved yet.
+  // A re-ask also shows what was already allowed.
   const isChange = already.length > 0;
-  // `?pagesStep=keys` opens the key step directly in the workbench, so it is
-  // a screen of its own (shoot) rather than only reachable by clicking.
+  // A program allowed before whose file has changed since (only these, or among new things).
+  const changedPrograms = asking.flatMap((c) => (c.kind === 'program' && c.changed ? [c.file] : []));
+  const onlyChanged = changedPrograms.length > 0 && changedPrograms.length === asking.length;
+  // `?pagesStep=keys` opens the key step directly (a `shoot` screen).
   const [step, setStep] = useState<'what' | 'keys'>(() =>
     isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -544,23 +483,15 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   });
   const [differentKey, setDifferentKey] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
-  // Allowing can fail where nothing is wrong with the page: a computer with no
-  // keychain, where the secrets store refuses by design and NO approval is
-  // recorded (design review 1, finding 11). Before this, the button simply
-  // un-greyed and the screen stayed — which reads as "nothing happened".
+  // Allowing can fail with no keychain (no approval recorded), so say so.
   const [failure, setFailure] = useState<string | null>(null);
-  const here = keysEnteredHere();
-  // Home-device deck, Q-address: each device line's address as the person has
-  // it right now, starting from the page's suggestion.
+  const here = setUpHere();
+  // Each device line's address as typed, starting from the one the person had allowed before, else the page's suggestion.
   const [addresses, setAddresses] = useState<Record<string, string>>(() =>
-    Object.fromEntries(asking.filter((c) => c.kind === 'device').map((c) => [c.id, (c as { address: string }).address])));
+    Object.fromEntries(asking.filter((c) => c.kind === 'device').map((c) => [c.id, startAddresses?.[c.id] ?? (c as { address: string }).address])));
 
-  // A device line with its address replaced by the one being typed, so the
-  // sentence, the key step and the Open button all name the device that will
-  // actually be allowed — never the suggestion the person already changed.
-  // An address that is not allowed becomes '' rather than the typed text, so
-  // the sentence never reads "…at evil.example.com… only this one device in
-  // your home" while the box is showing why that address is refused.
+  // Name the address that will actually be allowed; a refused one becomes '' so the sentence
+  // never reads it back.
   const asTyped = (c: PageConnectionStatus): PageConnectionStatus =>
     c.kind === 'device' && addresses[c.id] !== undefined ? { ...c, address: cleanDeviceAddress(addresses[c.id]) ?? '' } : c;
   const shown = asking.map(asTyped);
@@ -582,17 +513,26 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
 
   const keyLines: KeyedLine[] = shown.flatMap((c): KeyedLine[] =>
     c.kind === 'key' || (c.kind === 'device' && c.needsKey) ? [c as KeyedLine] : c.kind === 'plaid' ? [plaidKeyed(c)] : []);
-  // A saved key is kept per service AND address, so it is only offered while
-  // the device is still at the address it was saved for.
+  // A saved key is per service AND address.
   const suggested = (id: string) => {
     const a = asking.find((x) => x.id === id);
     return a?.kind === 'device' ? a.address : undefined;
   };
   const savedHere = (c: KeyedLine) => !!c.savedKey && (c.kind !== 'device' || c.address === suggested(c.id));
-  const toType = keyLines.filter((c) => !savedHere(c) || differentKey[c.id]);
+  // A key that was just turned away is not the answer: ask for a new one unless the person says otherwise.
+  const askNew = (c: KeyedLine) => differentKey[c.id] ?? (here && !!c.keyRefused);
+  const toType = keyLines.filter((c) => !savedHere(c) || askNew(c));
   const missingKey = toType.some((c) => !(keys[c.id] ?? '').trim());
   const waitingPrograms = asking.filter((c) => c.kind === 'program');
   const needsTick = !!page.foreign && waitingPrograms.length > 0;
+  // What this screen cannot finish, said where Allow would be. A folder already chosen is approved, so it is not asked here.
+  const elsewhere = here ? null
+    // Someone else's page is never drawn in the Android app (no wall), so a yes here would lead nowhere.
+    : isAndroid() && foreignPageNeedsWall(page.foreign) ? OPENS_ON_COMPUTER_MESSAGE
+    : waitingPrograms.length > 0 ? 'A program can only be allowed on your computer. Open this page there.'
+    : toType.length > 0 ? "Adding a key isn't supported on the phone yet. Open this page on your computer to set it up."
+    : folderLines.length > 0 ? "Choosing a folder isn't supported on the phone yet. Open this page on your computer to set it up."
+    : null;
 
   const allow = async () => {
     const b = bridge();
@@ -606,13 +546,11 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
     const sentFolders = Object.fromEntries(Object.entries(folders).map(([id, f]) => [id, f.token]));
     try {
       const r = await b.approve(page.id, sent, sentAddresses, sentFolders, needsTick && understood ? waitingPrograms.map((c) => c.id) : undefined);
-      // On a yes the host replaces this screen with the page itself, so the
-      // button stays "Allowing…" rather than flicking back to Allow for the
-      // frame or two in between — which would invite a second press.
+      // Stay "Allowing…" until the host swaps in the page, or it invites a second press.
       if (r.ok) { publishPages(r.pages); return; }
       setFailure(r.message);
     } catch {
-      // The reason is not known here, so none is claimed — Retry is the offer.
+      // The reason is unknown, so none is claimed.
       setFailure("Allowing this page didn't finish.");
     }
     setBusy(false);
@@ -633,7 +571,6 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-5 h-5" />
       </span>
       <div className="min-w-0">
-        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel>{eyebrow}</SectionLabel>
         <h3 className="text-base font-semibold text-fg leading-snug">{title}</h3>
       </div>
@@ -679,12 +616,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
           )}
         </div>
       ))}
-      {/* Review round 2, D-2: "page never sees it" read as nonsense to someone
-          pasting a key precisely so the page can use it. This says what is true
-          of the storage instead: SecretsStore encrypts with the OS keychain,
-          refuses a plaintext fallback, and lives in per-install app data that
-          sync never touches. The key does leave the machine — to its own
-          service — so that is said too, never "not accessible to anyone". */}
+      {/* Must stay true: encrypted with the OS keychain, never synced, and the key does leave the
+          machine to its own service, so never "not accessible to anyone". */}
       <div className="text-xs text-fg-muted leading-relaxed" data-key-storage-note>
         {signIn ? 'These are' : 'Your key is'} stored encrypted on this computer only. {signIn ? "They aren't" : "It isn't"} backed up or synced, and YouCoded sends {signIn ? 'them' : 'it'} only to {toType.length === 1 ? <Address address={toType[0].address} device={toType[0].kind === 'device'} /> : 'the service it belongs to'}.
       </div>
@@ -701,18 +634,14 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   return shell(<>
     {/* "connect" only when something on the list is out on the network; a page that
         asks for files or app abilities alone "wants access" (pages-finish step 2). */}
-    {heading(isChange ? 'This page changed' : 'Before this page opens', isChange ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
+    {heading(isChange || changedPrograms.length > 0 ? 'This page changed' : 'Before this page opens', isChange && !onlyChanged ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
 
     <div className="flex flex-col gap-2">
+      {changedPrograms.map((file) => <div key={file} className="text-sm text-fg" data-program-changed>{file} changed since you allowed it.</div>)}
       <div className="text-xs text-fg-dim">This page would be able to:</div>
-      {/* Two boxes on a re-ask, one under each label (review round 3, E-2):
-          the new permissions, then what was already allowed. A first ask has
-          only the one box and no labels. */}
-      {/* WHY: kept a plain div, not SectionLabel — this "New" marker needs
-          text-fg (not SectionLabel's fixed text-fg-muted) to stand out
-          against "Already allowed" below it. Just drops the spaced-caps
-          eyebrow (labels batch, guide: no spaced capitals). */}
-      {isChange && <div className="text-xs font-medium text-fg" data-new-label>New</div>}
+      {/* On a re-ask: new permissions, then already allowed. A plain div, not SectionLabel, so "New"
+          can be text-fg. */}
+      {isChange && <div className="text-xs font-medium text-fg" data-new-label>{onlyChanged ? 'Changed' : 'New'}</div>}
       <div className="rounded-lg border border-edge bg-inset/40 p-3 flex flex-col gap-3">
         {shown.map((c) => (
           <ConnectionLine key={c.id} c={c}>
@@ -726,6 +655,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
                 {PROGRAM_MEANS.map((t) => <li key={t}>{t}</li>)}
               </ul>
             )}
+            {c.kind === 'program' && c.cannotRun && <Callout tone="warning" compact>{c.cannotRun}</Callout>}
             {c.kind === 'device' && (
               <DeviceAddressField c={c} value={addresses[c.id] ?? ''} onChange={(v) => setAddresses((m) => ({ ...m, [c.id]: v }))} />
             )}
@@ -741,10 +671,10 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
               const k = keyLines.find((x) => x.id === c.id);
               return k && savedHere(k) ? (
                 <div className="flex items-center gap-2 text-xs text-fg-muted" data-saved-key-offer>
-                  <span>{differentKey[c.id] ? `You'll paste a different ${k.service} key next.` : `Uses your saved ${k.service} key.`}</span>
+                  <span>{!askNew(k) ? `Uses your saved ${k.service} key.` : k.keyRefused ? `${k.service} refused your saved key. You'll paste a new one next.` : `You'll paste a different ${k.service} key next.`}</span>
                   {here && (
-                    <Button variant="secondary" size="sm" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !m[c.id] }))}>
-                      {differentKey[c.id] ? 'Use the saved key' : 'Use a different key'}
+                    <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !askNew(k) }))}>
+                      {askNew(k) ? 'Use the saved key' : 'Use a different key'}
                     </Button>
                   )}
                 </div>
@@ -775,7 +705,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
       <Callout tone="warning" title="Not reviewed">
         <div className="flex flex-col gap-3">
           <div>Nobody has reviewed this program. It can do anything you can do on this computer.</div>
-          <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>
+          {/* No tick where Allow cannot be pressed: ticking it would do nothing. */}
+          {!elsewhere && <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>}
         </div>
       </Callout>
     )}
@@ -790,13 +721,13 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
             <span className="text-2xs opacity-80">Pages can't use files on the phone yet. Open this page in YouCoded on your computer.</span>
           </span>
         </Button>
-      ) : toType.length > 0 && !here ? (
+      ) : elsewhere ? (
         // The reason sits INSIDE the greyed button (review round 2, D-6), so
         // the one control where Allow would be carries its own explanation.
         <Button variant="primary" disabled className="w-full h-auto" data-finish-on-computer>
           <span className="flex flex-col items-center gap-0.5 py-1 whitespace-normal text-center">
             <span>Finish on your computer</span>
-            <span className="text-2xs opacity-80">Adding a key isn't supported on the phone yet. Open this page on your computer to set it up.</span>
+            <span className="text-2xs opacity-80">{elsewhere}</span>
           </span>
         </Button>
       ) : toType.length > 0 ? (

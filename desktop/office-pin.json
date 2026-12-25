@@ -1,21 +1,21 @@
 {
-  "version": "0.1.44",
+  "version": "0.1.45",
   "platforms": {
     "linux-x64": {
-      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.44/youcoded-office-0.1.44-linux-x64.tar.gz",
-      "sha256": "ceeca1ea1fd2a9b67c0ae8f9db8480dd0451d931b39a1b62f5b95f3b94152450"
+      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.45/youcoded-office-0.1.45-linux-x64.tar.gz",
+      "sha256": "3a677a79effd02c56eca4bc1d9e7f75b8ea9e5618e2f71e9e290a5766a8bc492"
     },
     "darwin-x64": {
-      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.44/youcoded-office-0.1.44-darwin-x64.tar.gz",
-      "sha256": "9369cc6382b2ef4113ab129edaf487bdde10f1e6a8852b8b13b9703cc9a99eaf"
+      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.45/youcoded-office-0.1.45-darwin-x64.tar.gz",
+      "sha256": "6e10b7a713a488d3cf8383f5e73e8eb340093e9739a75ebfe96b71b12867d599"
     },
     "darwin-arm64": {
-      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.44/youcoded-office-0.1.44-darwin-arm64.tar.gz",
-      "sha256": "9f2f82259e8818f6e57297795f87738b7eb5d219172bfcd65a2d22a92ade5cc0"
+      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.45/youcoded-office-0.1.45-darwin-arm64.tar.gz",
+      "sha256": "fc2a05858a91b3dad897168376f2c15c1be866ceeb9e179e950d6d497347224f"
     },
     "win32-x64": {
-      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.44/youcoded-office-0.1.44-win32-x64.tar.gz",
-      "sha256": "a1e6c90345b7d7f08f3fdbb0c3c632c4a145dcc5614ca5738605f977806dd401"
+      "url": "https://github.com/itsdestin/youcoded-office/releases/download/v0.1.45/youcoded-office-0.1.45-win32-x64.tar.gz",
+      "sha256": "c95589509c6f70a56fbd295cc9704be39be4dbd4e7be58809bf67d05db0b8aba"
     }
   }
 }

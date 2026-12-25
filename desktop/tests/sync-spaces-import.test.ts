@@ -13,13 +13,8 @@ import { SIDECAR_SCHEMA_VERSION } from '../src/shared/artifacts/types';
 
 let tmp: string;
 beforeEach(() => {
-  // Canonicalize: import-project.ts realpaths the destination before computing
-  // the CC slug dir (that's the dir CC will actually write to — see the
-  // "CC slugs realpath(cwd)" comment there). On macOS os.tmpdir() is a symlink
-  // (/var/folders/… -> /private/var/…) and on Windows CI it can resolve
-  // through an 8.3 short name, so every path this file derives from `tmp`
-  // must already be canonical or ccProjectSlug(dest) computed here won't
-  // match the slug dir the code under test actually creates.
+  // Canonicalize: import-project.ts realpaths the destination before computing CC's slug, and
+  // os.tmpdir() is a symlink on macOS (8.3 name on some Windows).
   tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-import-')));
 });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -97,12 +92,8 @@ describe('countFilesBounded', () => {
   });
 
   it('treats a walk deeper than MAX_DEPTH (100) as over-limit', async () => {
-    // Build a 120-level-deep chain of single-char dirs with one file at the
-    // bottom. This stands in for the junction-cycle hazard: isSymbolicLink()
-    // misses NTFS junctions, so an unbounded walk would recurse forever. The
-    // depth cap must fire and return the over-limit signal (> limit) even
-    // though only one real file exists. Short segment names keep us under
-    // Windows MAX_PATH (modern Node uses the \\?\ long-path prefix anyway).
+    // A 120-deep chain stands in for a junction cycle (isSymbolicLink() misses NTFS junctions):
+    // the depth cap must report over-limit.
     let deep = path.join(tmp, 'deep');
     for (let i = 0; i < 120; i++) deep = path.join(deep, 'd');
     fs.mkdirSync(deep, { recursive: true });
@@ -110,9 +101,7 @@ describe('countFilesBounded', () => {
     expect(await countFilesBounded(path.join(tmp, 'deep'), 100)).toBeGreaterThan(100);
   });
 
-  // main-blocking-calls B6 (2026-09-24): the walk is async now. Pin that it
-  // really yields — a timer queued before the walk must get to run while the
-  // walk is still going (a sync walk would finish first, then the timer).
+  // The walk must yield: a timer queued first has to run while it is still going.
   it('yields to other work while it walks (does not hold the main thread)', async () => {
     const root = path.join(tmp, 'wide');
     for (let i = 0; i < 30; i++) {
@@ -144,6 +133,20 @@ describe('checkImport', () => {
     expect(await checkImport(ctx())).toBeNull();
   });
 
+  // Running out of time says nothing about the folder's size.
+  it('says the check took too long, not that there are too many files, when a slow drive runs out the clock', async () => {
+    const c = ctx();
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 60_000));
+    try {
+      const refusal = await checkImport(c);
+      expect(refusal).toMatch(/took too long/);
+      expect(refusal).not.toMatch(/too many files/);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('rejects a missing source', async () => {
     expect(await checkImport(ctx({ sourcePath: path.join(tmp, 'ghost') }))).toMatch(/no longer exists/);
   });
@@ -165,6 +168,15 @@ describe('checkImport', () => {
     expect(await checkImport({ ...c, sourcePath: inside })).toMatch(/already inside your YouCoded folder/);
   });
 
+  it('lets the imported-chats folder be synced, though it sits inside ~/YouCoded', async () => {
+    const c = ctx();
+    const imported = path.join(c.youcodedRoot, 'Imported chats');
+    fs.mkdirSync(path.join(imported, 'ChatGPT'), { recursive: true });
+    expect(await checkImport({ ...c, sourcePath: imported, name: 'Imported chats' })).toBeNull();
+    expect(await checkImport({ ...c, sourcePath: path.join(imported, 'ChatGPT'), name: 'ChatGPT' }))
+      .toMatch(/already inside your YouCoded folder/);
+  });
+
   it('rejects a source that CONTAINS ~/YouCoded (would move the destination into itself)', async () => {
     const c = ctx();
     expect(await checkImport({ ...c, sourcePath: tmp, name: 'everything' })).toMatch(/contains your YouCoded folder/);
@@ -182,6 +194,28 @@ describe('checkImport', () => {
     expect(await checkImport({ ...c, liveCwds: [c.sourcePath] })).toMatch(/session is currently open/);
     expect(await checkImport({ ...c, liveCwds: [path.join(tmp, 'elsewhere')] })).toBeNull();
   });
+});
+
+// On Linux and Mac these codes are a permission refusal; closing programs never helps.
+describe('a folder the computer will not let move', () => {
+  it.each([['linux', 'EACCES', /did not allow/], ['darwin', 'EPERM', /did not allow/], ['linux', 'EBUSY', /Another program/], ['win32', 'EPERM', /Another program/]] as const)(
+    '%s %s', async (platform, code, words) => {
+      const youcodedRoot = path.join(tmp, 'YouCoded');
+      const projectsRoot = path.join(youcodedRoot, 'Projects');
+      fs.mkdirSync(projectsRoot, { recursive: true });
+      const source = path.join(tmp, 'locked');
+      fs.mkdirSync(source, { recursive: true });
+      const real = process.platform;
+      Object.defineProperty(process, 'platform', { value: platform });
+      const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      try {
+        const res = await importProjectFolder({ sourcePath: source, name: 'locked', projectsRoot, youcodedRoot, liveCwds: [], claudeDir: path.join(tmp, '.claude') });
+        expect(res).toMatchObject({ ok: false, error: expect.stringMatching(words) });
+      } finally {
+        rename.mockRestore();
+        Object.defineProperty(process, 'platform', { value: real });
+      }
+    });
 });
 
 describe('importProjectFolder', () => {
@@ -270,6 +304,30 @@ describe('importProjectFolder', () => {
     expect(fs.readFileSync(path.join(s.claudeDir, 'projects', ccProjectSlug(dest), 'session1.jsonl'), 'utf8')).toBe('{}');
   });
 
+  it('remaps the transcript dir when the source is reached through a symlinked parent', async () => {
+    if (process.platform === 'win32') return; // symlink creation needs privileges there
+    const claudeDir = path.join(tmp, '.claude');
+    const projectsRoot = path.join(tmp, 'YouCoded', 'Projects');
+    fs.mkdirSync(projectsRoot, { recursive: true });
+    const realParent = path.join(tmp, 'realdocs');
+    fs.mkdirSync(path.join(realParent, 'proj'), { recursive: true });
+    fs.writeFileSync(path.join(realParent, 'proj', 'a.txt'), 'x');
+    const linkParent = path.join(tmp, 'linkdocs');
+    fs.symlinkSync(realParent, linkParent);
+    // CC slugs the REAL path, so the transcripts live under the real path's slug
+    const slugDir = path.join(claudeDir, 'projects', ccProjectSlug(path.join(realParent, 'proj')));
+    fs.mkdirSync(slugDir, { recursive: true });
+    fs.writeFileSync(path.join(slugDir, 's.jsonl'), '{}');
+    const result = await importProjectFolder({
+      sourcePath: path.join(linkParent, 'proj'), name: 'proj',
+      projectsRoot, youcodedRoot: path.join(tmp, 'YouCoded'), liveCwds: [], claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    const dest = path.join(projectsRoot, 'proj');
+    expect(fs.existsSync(slugDir)).toBe(false);
+    expect(fs.readFileSync(path.join(claudeDir, 'projects', ccProjectSlug(fs.realpathSync.native(dest)), 's.jsonl'), 'utf8')).toBe('{}');
+  });
+
   it('refuses (ok:false) when a guard fails, without touching the source', async () => {
     const s = await setup();
     const result = await importProjectFolder({
@@ -281,12 +339,12 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(s.source)).toBe(true);
   });
 
-  it('degrades a store-remap failure to ok:true + warning (corrupt central index)', async () => {
+  it('degrades a store-remap failure to ok:true + warning (an index it cannot use)', async () => {
     const s = await setup();
-    // Corrupt the index AFTER setup wrote a valid one: remapProjectPath's
-    // parseIndex (JSON.parse inside mutateFileUnderLock) throws on this, which
-    // must surface as a WARNING while the move itself still succeeds.
-    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{not json');
+    // Spoil the index AFTER setup wrote a valid one: a format this version does not know makes
+    // remapProjectPath throw (merely damaged JSON is set aside and started fresh), which must
+    // surface as a WARNING while the move itself still succeeds.
+    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{"newer":true}');
     const result = await importProjectFolder({
       sourcePath: s.source, name: 'budget-app',
       projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,
@@ -295,7 +353,7 @@ describe('importProjectFolder', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.warnings).toContain(
-      'The artifact index could not be updated — artifact history may restart for this project.'
+      'The list of files could not be updated — file history may start over for this project.'
     );
     // The move and the OTHER remaps still went through.
     const dest = path.join(s.projectsRoot, 'budget-app');
@@ -319,9 +377,7 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(path.join(newSlugDir, 'session1.jsonl'))).toBe(true);
     expect(fs.existsSync(path.join(newSlugDir, 'existing.jsonl'))).toBe(true);
   });
-  // main-blocking-calls B6 (2026-09-24): the cross-drive branch is async now
-  // (fs.promises.cp / rm). EXDEV can't be produced inside one tmp dir, so fake
-  // the rename refusal and check the copy-then-delete MOVE still happens.
+  // EXDEV cannot be produced in one tmp dir, so fake the rename refusal.
   it('cross-drive (EXDEV) import copies then deletes the source — still a MOVE', async () => {
     const s = await setup();
     const realRename = fs.promises.rename;
@@ -338,6 +394,23 @@ describe('importProjectFolder', () => {
     const dest = path.join(s.projectsRoot, 'budget-app');
     expect(fs.readFileSync(path.join(dest, 'docs', 'plan.md'), 'utf8')).toBe('the plan');
     expect(fs.existsSync(s.source)).toBe(false);
+  });
+
+  it('cross-drive import keeps relative symlinks relative (not pointing at the deleted source)', async () => {
+    const s = await setup();
+    fs.symlinkSync(path.join('..', 'docs', 'plan.md'), path.join(s.source, 'docs', 'link.md'));
+    const realRename = fs.promises.rename;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === s.source) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+      return realRename(from, to);
+    });
+    const result = await importProjectFolder({
+      sourcePath: s.source, name: 'budget-app',
+      projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,
+      liveCwds: [], claudeDir: s.claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    expect(fs.readlinkSync(path.join(s.projectsRoot, 'budget-app', 'docs', 'link.md'))).toBe(path.join('..', 'docs', 'plan.md'));
   });
 
   it('cross-drive import refuses, touching nothing, when the destination appeared after the check', async () => {
@@ -361,10 +434,8 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(path.join(s.source, 'docs', 'plan.md'))).toBe(true);
   });
 
-  // WHY: check + move used to be one synchronous step, so two imports to the
-  // same name in this process could never interleave. Now both await; without
-  // the in-flight claim both could pass the check, and on Linux/macOS rename()
-  // silently replaces an EMPTY destination folder.
+  // Check and move both await, so without an in-flight claim two imports could both pass;
+  // rename() silently replaces an EMPTY destination on Linux/macOS.
   it('two overlapping imports to the same name: exactly one moves, the other is refused', async () => {
     const s = await setup();
     const other = path.join(tmp, 'other-budget');

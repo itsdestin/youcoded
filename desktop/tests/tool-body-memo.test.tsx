@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// Perf pin: re-rendering a tool card must not re-split its whole output. Output boxes (Bash),
-// Grep and Glob cards used to split/filter the full response on every render though they draw a
-// slice; the split now happens once per response.
-import React from 'react';
+// Re-rendering a tool card must not re-split its whole output: once per response.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';
@@ -41,9 +38,11 @@ describe('tool cards do not re-split a big response per render', () => {
     for (let i = 0; i < 5; i++) rerender(ui());
     expect(splits()).toBe(afterFirst);
     if (name === 'Bash') {
-      // Toggling Show more / Show less re-renders the block too.
-      fireEvent.click(screen.getByText(/Show \d+ more lines/));
-      fireEvent.click(screen.getByText('Show less'));
+      // Opening and closing the output re-renders the block too.
+      fireEvent.click(screen.getByText('5,000 lines of output'));
+      expect(screen.getByTestId('command-output').textContent).toContain('output line 0');
+      fireEvent.click(screen.getByText('5,000 lines of output'));
+      expect(screen.queryByTestId('command-output')).toBeNull();
       expect(splits()).toBe(afterFirst);
     }
   });

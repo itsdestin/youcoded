@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Unsaved edits (open text editors, parked drafts; Office documents too since Task 8 — see
-// office-no-lost-edits.test.tsx): the window tells main their file
-// names so a quit — or the last window's close — can be refused before anything is torn down,
-// and the refused prompt lists them with a way to open each parked draft or discard them all.
-import React from 'react';
+// Unsaved edits: the window tells main their file names so a quit or last-window close can
+// be refused, and the prompt lists them to open or discard. Office: office-no-lost-edits.test.tsx.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -42,7 +39,7 @@ describe('unsaved edits', () => {
 
   it('a parked draft holds its name until it is applied — a failed restore keeps it parked', () => {
     const { office } = bridge();
-    stashDraft('k', { draft: 'x', mtimeMs: null, name: 'plan.txt' });
+    stashDraft('k', { draft: 'x', mtimeMs: null, name: 'plan.txt', path: '/p/plan.txt' });
     expect(office.setOtherUnsaved).toHaveBeenLastCalledWith(['plan.txt']);
     expect(takeDraft('k')?.draft).toBe('x');
     expect(takeDraft('k')).toBeUndefined(); // one consumer at a time
@@ -80,6 +77,29 @@ describe('the refused-quit prompt', () => {
     expect(goneDiscard).toHaveBeenCalled();
   });
 
+  it('an open editor offers Save here; saving the last file goes through with the close', async () => {
+    const { office, prompt } = bridge();
+    let release: () => void = () => {};
+    const save = vi.fn(async () => { release(); return true; });
+    release = holdUnsavedEditor({ name: 'notes.md', save, discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt({ mode: 'close' });
+    expect(screen.getByText(/Save it to close the window\./)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(save).toHaveBeenCalled();
+    expect(office.proceedClose).toHaveBeenCalled();
+  });
+
+  it('an open editor that cannot save yet closes the prompt so the reason behind it shows', async () => {
+    const { office, prompt } = bridge();
+    holdUnsavedEditor({ name: 'notes.md', save: async () => false, discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt({ mode: 'close' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(screen.queryByText(/unsaved changes\./)).toBeNull();
+    expect(office.proceedClose).not.toHaveBeenCalled();
+  });
+
   it('a check that could not read the file shows why, with Retry — not "no longer available"', async () => {
     const { prompt } = bridge();
     let answer: DraftFileStatus = { error: 'YouCoded couldn’t read this file: permission denied.' };
@@ -106,8 +126,7 @@ describe('the refused-quit prompt', () => {
     quiet.mockRestore();
   });
 
-  // WHY no "Everything is saved" popup (Destin, final-review#CH-21: "why is there even a popup if
-  // everything is saved?"): once the last file is saved the held quit simply goes on.
+  // No "Everything is saved" popup: saving the last file just lets the held quit go on.
   it('saving the last file here lets the quit go on, with no "all saved" popup', async () => {
     const { office, prompt } = bridge();
     let release!: () => void;
@@ -321,14 +340,14 @@ describe('saving a parked draft (the editor\'s own save path)', () => {
   };
   it('saves with the draft\'s token and clears the draft on success', async () => {
     const save = withSave({ ok: true, mtimeMs: 2 });
-    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md' });
+    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md', path: '/p/notes.md' });
     await expect(saveParkedDraft({ ...base, baseMtimeMs: 1 })).resolves.toEqual({ ok: true });
     expect(save).toHaveBeenCalledWith('/p', 'p', 'p', 'notes.md', 'new text', 's1', { baseMtimeMs: 1 });
     expect(takeDraft(draftKey('/p', 'notes.md'))).toBeUndefined();
   });
   it('reports a conflict, and a failure with its reason; the draft stays', async () => {
     withSave({ ok: false, error: 'conflict' });
-    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md' });
+    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md', path: '/p/notes.md' });
     await expect(saveParkedDraft({ ...base, baseMtimeMs: 1 })).resolves.toEqual({ conflict: true });
     withSave({ ok: false, error: 'disk-full' });
     const r = await saveParkedDraft({ ...base, baseMtimeMs: 1 });
@@ -381,8 +400,7 @@ describe('whether a parked draft can still go to its file', () => {
     await expect(draftFileStatus('/p', artifact)).resolves.toMatchObject({ error: expect.any(String) });
   });
 
-  // Final review, finding 5: a request that failed outright carries a raw message (it can name
-  // folders); the person sees a general sentence, and the detail goes to the log.
+  // A failed request's raw message can name folders: show a general sentence, log the detail.
   it('says only that the file could not be read when the request itself fails, and logs why', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     (window as unknown as { claude: unknown }).claude = { artifacts: { get: vi.fn(async () => { throw new Error("EACCES: open '/home/you/secret/notes.md'"); }) } };

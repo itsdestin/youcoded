@@ -1,8 +1,6 @@
-// The providers, ChatGPT / OpenRouter / Claude Code sign-in, search keys, local engine and model-manager
-// channels that moved into the channel table (one-core R3-6). channel-table-families.test.ts proves every entry
-// runs ONE handler for both doors and that no hand-written copy is left. This file pins what that cannot see:
-// what a phone may still do, the two sign-ins a phone is refused, that no key is ever in an answer, the answers
-// a phone gets before the runtime exists, and the one place the doors differ (run-in-terminal).
+// Provider, sign-in, search-key, engine and model channels in the channel table. channel-table-families.test.ts covers
+// one handler per entry; this pins what a phone may do or is refused, that no key is ever in an answer, the
+// pre-runtime answers, and run-in-terminal where the doors differ.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -10,7 +8,7 @@ import { bindSessionOps } from '../src/main/ipc/session';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);
@@ -21,10 +19,10 @@ afterEach(() => { bindSessionOps(null); vi.restoreAllMocks(); });
 describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
-    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
-    // 17 models (13 + 4 folder channels, card #333) + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
+    // 17 models + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(50);
+    expect(names.length).toBe(52);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });
@@ -33,10 +31,17 @@ describe('what is in the table and who may call it', () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
     // Card #333: the three model-folder writes are the computer's alone (a phone cannot reach its drives).
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in']);
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
+    // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
+    expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
+    // Asking for newer Antigravity limits only reads, so a phone may.
+    const usage = { fiveHour: { usedPercent: 12 } };
+    const refreshUsage = vi.fn(async () => usage);
+    expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({ agy: { refreshUsage } }))).toEqual({ reply: true, payload: usage });
+    expect(refreshUsage).toHaveBeenCalledTimes(1);
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
-    for (const name of refused.filter((n) => !n.startsWith('models:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    for (const name of refused.filter((n) => !n.startsWith('models:') && !n.startsWith('provider:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
     expect(signIn).not.toHaveBeenCalled(); // never reached the browser-opening code
     // The computer's own window runs them.
     expect(await call('chatgpt:sign-in', undefined, desktopCtx(rt))).toBe(true);
@@ -144,7 +149,7 @@ describe('failures, as a phone and a window see them', () => {
 describe('a local-engine download or install starts once, from whichever door asked', () => {
   it('download, resume, add-vision, install and restart each make exactly one call', async () => {
     const mm = { download: vi.fn(async () => ({ downloadId: 'd' })), resume: vi.fn(async () => ({ downloadId: 'd' })), addVision: vi.fn(async () => ({ downloadId: 'd' })) };
-    const em = { install: vi.fn(async () => {}), restart: vi.fn(async () => {}), status: vi.fn(() => ({ state: 'running' })) };
+    const em = { install: vi.fn(async () => {}), restart: vi.fn(async () => {}), status: vi.fn(() => ({ state: 'running' })), registryHook: () => ({ installed: () => true }) };
     const rt: any = { modelManager: mm, engineManager: em };
     for (const run of [(n: string, p: unknown) => call(n, p, desktopCtx(rt)), (n: string, p: unknown) => serve(n, p, phoneCtx(rt))]) {
       await run('models:download', { repo: 'r', quant: { file: 'f' } });
@@ -239,5 +244,85 @@ describe('engine:run-in-terminal', () => {
       await out;
       expect(createSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('provider:catalog carries the Antigravity rows', () => {
+  const runtime = (agy: any) => ({
+    providerRegistry: { list: async () => [] },
+    modelCatalog: { get: vi.fn(() => [{ id: 'a/b', providerId: 'pv', label: 'AB' }]) },
+    agy,
+  });
+  const agyOf = (data: any, probing = false, state = 'ready') => ({ savedModels: async () => ({ data, probing }), status: () => ({ state, at: 1 }) });
+
+  it("appends one row per model FAMILY agy named (never per level), in agy's own order, with each family's levels, after the other rows", async () => {
+    const levels = [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }];
+    const data = { families: [{ id: 'z', name: 'Zed', levels: [] }, { id: 'a', name: 'Alpha', levels }], current: { family: 'a', level: 'high' }, at: 1 };
+    const rows: any[] = await call('provider:catalog', undefined, desktopCtx(runtime(agyOf(data))));
+    expect(rows.map((r) => r.label)).toEqual(['AB', 'Zed', 'Alpha']);
+    expect(rows[1]).toMatchObject({ id: 'z', providerId: 'antigravity', agy: { status: 'ready', levels: [] } });
+    expect(rows[2].agy).toMatchObject({ current: true, defaultLevel: 'high', levels });
+    expect(rows[1].agy.current).toBeUndefined();
+  });
+  it('with no list yet it sends one stand-in row (agy\'s default) that says whether the one-time fetch is running', async () => {
+    const rows: any[] = await call('provider:catalog', undefined, phoneCtx(runtime(agyOf(null, true, 'unknown'))));
+    expect(rows[1]).toMatchObject({ id: '', providerId: 'antigravity', label: 'Antigravity', agy: { status: 'unknown', placeholder: true, probing: true } });
+  });
+  it('never puts the rows into the model catalog the native assistant searches', async () => {
+    const rt = runtime(agyOf({ families: [{ id: 'z', name: 'Zed', levels: [] }], current: { family: 'z' }, at: 1 }));
+    await call('provider:catalog', undefined, desktopCtx(rt));
+    expect(rt.modelCatalog.get).toHaveBeenCalledTimes(1);
+    expect(rt.modelCatalog.get.mock.results[0].value).toHaveLength(1);
+  });
+  it.each([['a phone', phoneCtx], ['the computer', desktopCtx]])('only a screen that shows Antigravity (here on %s) may start it; every other reader gets the saved list', async (_where, ctx) => {
+    const modelsNow = vi.fn(async () => ({ data: null, probing: true })); const savedModels = vi.fn(async () => ({ data: null, probing: false }));
+    const rt = runtime({ modelsNow, savedModels, status: () => ({ state: 'unknown', at: 0 }) });
+    await call('provider:catalog', undefined, ctx(rt));
+    expect(modelsNow).not.toHaveBeenCalled();
+    await call('provider:catalog', { antigravity: true }, ctx(rt));
+    expect(modelsNow).toHaveBeenCalledOnce();
+    expect(savedModels).toHaveBeenCalledOnce();
+  });
+  it('an agy that cannot answer never breaks the catalog', async () => {
+    const broken = { savedModels: async () => { throw new Error('x'); }, status: () => ({ state: 'unknown', at: 0 }) };
+    const rows: any[] = await call('provider:catalog', undefined, desktopCtx(runtime(broken)));
+    expect(rows.map((r) => r.label)).toEqual(['AB', 'Antigravity']);
+  });
+});
+
+// A model downloaded with no engine cannot be picked anywhere, and nothing said why.
+describe('Download brings the engine with it', () => {
+  const runtime = (installed: boolean, download = vi.fn(async () => ({ downloadId: 'd' }))) => {
+    const install = vi.fn(async () => { installed = true; });
+    return { install, rt: { modelManager: { download, resume: download }, engineManager: { registryHook: () => ({ installed: () => installed }), install } } as any };
+  };
+
+  it.each([['models:download', { repo: 'a/b', quant: {} }], ['models:resume', { modelId: 'm' }]] as const)('%s with no engine installs it', async (name, payload) => {
+    const { rt, install } = runtime(false);
+    expect(await call(name, payload, desktopCtx(rt))).toEqual({ downloadId: 'd' });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it('an engine already there is left alone', async () => {
+    const { rt, install } = runtime(true);
+    await call('models:download', { repo: 'a/b', quant: {} }, desktopCtx(rt));
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('a refused download fetches nothing', async () => {
+    const { rt, install } = runtime(false, vi.fn(async () => { throw new Error('Not enough disk space.'); }));
+    await expect(call('models:download', { repo: 'a/b', quant: {} }, desktopCtx(rt))).rejects.toThrow('disk space');
+    expect(install).not.toHaveBeenCalled();
+  });
+});
+
+// Cancelling first threw away the vision download of a model that was then not deleted.
+describe('a Delete that is refused', () => {
+  it('leaves the downloads running', async () => {
+    const modelManager = { cancelFor: vi.fn(async () => {}) };
+    const engineManager = { refuseWhileAnswering: () => { throw new Error('m is answering a message right now.'); }, deleteModel: vi.fn() };
+    await expect(call('models:delete', { id: 'm' }, desktopCtx({ modelManager, engineManager } as any))).rejects.toThrow('answering');
+    expect(modelManager.cancelFor).not.toHaveBeenCalled();
+    expect(engineManager.deleteModel).not.toHaveBeenCalled();
   });
 });

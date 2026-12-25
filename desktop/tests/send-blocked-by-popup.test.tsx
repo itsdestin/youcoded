@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-// A chat message must never be typed into a Claude Code pop-up (one-core R6-4 fix). Found 2026-10-01 in a dev instance: after a typed /model, Claude Code
-// shows "Switch model?" (a confirmation no hook reports); "hi" was typed into it, its Enter answered "Yes", and the chat showed a sent bubble and
-// "Simmering" forever while Claude Code never received the message. origin/master refuses such a send; the one-core branch had lost that gate.
+// A chat message must never be typed into a Claude Code pop-up (e.g. "Switch model?", which no hook
+// reports): its Enter answers the pop-up and the message is lost.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
@@ -116,6 +115,27 @@ describe('InputBar while Claude Code shows a pop-up', () => {
     expect(onToast).not.toHaveBeenCalled();
   });
 
+  // Send anyway waits for the pop-up to close; the one message box may be showing another chat by then.
+  it('Send anyway sends nothing once another chat is shown, and that chat keeps its draft', async () => {
+    screenText = POPUP;
+    const onBlocked = vi.fn();
+    (global as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    mount(undefined, onBlocked); cleanup();
+    const ui = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="claude" onSendBlocked={onBlocked} /></SkillProvider></ChatProvider>;
+    const view = render(ui('sess-1'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'for the first chat' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    act(() => onBlocked.mock.calls[0][0]());
+    view.rerender(ui('sess-2'));
+    fireEvent.change(box(), { target: { value: 'half written' } });
+    screenText = BOX;
+    // settle: long enough for the message box to read as clear; nothing more may be sent.
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(sendInput.mock.calls).toEqual([['sess-1', '\x1b']]);
+    expect(box().value).toBe('half written');
+  });
+
   it('sends normally when the message box is live', async () => {
     screenText = BOX;
     const box = mount();
@@ -139,8 +159,7 @@ describe('held back, shown in the strip', () => {
   const setup = () => {
     (window as any).claude = { capabilities: { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true } };
     (window as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    const chatState = { current: new Map() };
-    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn(), chatState }),
+    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn() }),
       { wrapper: ({ children }) => <ChatProvider>{children}</ChatProvider> });
     return { ...hook, announced };
   };
@@ -177,7 +196,7 @@ describe('held back, shown in the strip', () => {
     expect(getChatNotice('c1')).toBeUndefined();
   });
 
-  // Destin, wording pass: "we can drop the floating notice for 'held back in another chat' on different chats".
+  // A chat not on screen gets no floating notice.
   it('a chat that is not on screen gets only its strip, no floating notice', () => {
     const { result, announced } = setup();
     setScreenInputBlock('c2', POPUP_BLOCK);

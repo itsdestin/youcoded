@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ClaudeSignIn, NO_LOGIN_LINK_MESSAGE } from '../src/main/claude-sign-in';
+import { ClaudeSignIn, NO_LOGIN_LINK_MESSAGE, SIGN_IN_ENDED_MESSAGE } from '../src/main/claude-sign-in';
 
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 
@@ -164,5 +164,31 @@ describe('Claude sign-in again — while the link is still coming', () => {
     await expect(p1).rejects.toThrow(NO_LOGIN_LINK_MESSAGE);
     await expect(p2).rejects.toThrow(NO_LOGIN_LINK_MESSAGE);
     expect(t.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Bug: a login that exits with an error after the browser opened left the card spinning for 10 minutes.
+describe('Claude sign-in again — the login ends with an error', () => {
+  it('records the failure, frees the login, and the next press opens a fresh browser', async () => {
+    const t = rig({ statuses: [{ state: 'signed-out' }] });
+    expect(await t.flow.signIn(t.account as any)).toBe(true);
+    expect(t.flow.lastFailure()).toBeNull();
+    t.exit(1);
+    expect(t.flow.lastFailure()).toBe(SIGN_IN_ENDED_MESSAGE);
+    // A second press must start again (before the fix it was answered true with no browser).
+    expect(await t.flow.signIn(t.account as any)).toBe(true);
+    expect(t.flow.lastFailure()).toBeNull(); // the fresh attempt forgot the old failure
+  });
+
+  it('a clean exit (0) is not a failure, and Cancel is never reported as one', async () => {
+    const t = rig({ statuses: [{ state: 'signed-out' }] });
+    await t.flow.signIn(t.account as any);
+    t.exit(0);
+    expect(t.flow.lastFailure()).toBeNull();
+    const u = rig({ statuses: [{ state: 'signed-out' }] });
+    await u.flow.signIn(u.account as any);
+    u.flow.cancel();
+    u.exit(1); // the kill's own exit arrives after Cancel
+    expect(u.flow.lastFailure()).toBeNull();
   });
 });

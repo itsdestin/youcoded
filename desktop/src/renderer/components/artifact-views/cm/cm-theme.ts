@@ -8,21 +8,12 @@ import type { Extension } from '@codemirror/state';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { deriveSyntaxColors } from './syntax-colors';
+import { expandHex, parseHex, rgbLuminance } from '../../../themes/colour-math';
 
 function cssVar(name: string, fallback: string): string {
   if (typeof document === 'undefined') return fallback;
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
-}
-
-function relLum(hex: string): number {
-  const h = hex.replace('#', '');
-  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
-  const chan = (i: number) => {
-    const c = (parseInt(full.slice(i, i + 2), 16) || 0) / 255;
-    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * chan(0) + 0.7152 * chan(2) + 0.0722 * chan(4);
 }
 
 export function buildCmThemeExtensions(): Extension {
@@ -86,7 +77,7 @@ export function buildCmThemeExtensions(): Extension {
     },
     '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--link) 30%, transparent)' },
     '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in srgb, var(--accent) 45%, transparent)' },
-  }, { dark: relLum(inset) < 0.2 });
+  }, { dark: rgbLuminance(...parseHex(expandHex(inset))) < 0.2 });
 
   return [theme, syntaxHighlighting(highlight)];
 }

@@ -104,7 +104,8 @@ export async function installVersion(deps: ApplyDeps, input: { pageId: string; p
   const sameAnswer = !!newNotes && !!record.notes && record.notes !== 'withheld' && record.notesHash === notesFingerprint(newNotes.bytes);
   const next: ShareRecord = {
     ...rest, contentId: validated.contentId, displayVersion: validated.pkg.version,
-    ...(sameAnswer ? { notes: record.notes, notesHash: record.notesHash } : newNotes ? { notes: 'withheld' as const } : {}),
+    // The old fingerprint is kept with 'withheld' so the question can say the notes CHANGED; 'withheld' never passes.
+    ...(sameAnswer ? { notes: record.notes, notesHash: record.notesHash } : newNotes ? { notes: 'withheld' as const, ...(record.notesHash ? { notesHash: record.notesHash } : {}) } : {}),
   };
   try { await swapPackage({ pageDir: input.pageDir, files: validated.files, record: next, checkpointAt: String(cp.at), hooks: deps.swapHooks }); }
   catch {

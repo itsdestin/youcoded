@@ -1,9 +1,9 @@
-// remote-wall.ts — how a phone's browser, and the Android app on its own backend, reach the walled-off address
-// (pages sharing task 20, design 4.2). Its own module so remote-shim.ts stays inside its line budget.
+// remote-wall.ts — how a phone's browser, and the Android app on its own backend, reach the walled-off address.
+// Its own module so remote-shim.ts stays inside its line budget.
 //
 // WHAT: the host answers `wall:open` with a path (`/w/<token>`) and the port of its second listener. The frame's address is
 // that path on the SAME host name the app page itself came from, at the wall's port. A different port is a different origin,
-// which is the whole point (spike S3).
+// which is the whole point.
 //
 // WHEN the wall is usable here: only where this screen can name the host the wall lives on and the page's own policy can
 // frame it:
@@ -38,7 +38,7 @@ export function withWallForThisScreen(caps: Capabilities, env: WallHostEnv): Cap
   return caps.wall && wallHostBase(env) === null ? { ...caps, wall: false } : caps;
 }
 
-/** WHY (review 3, finding 9): the handshake's `wall` flag is the answer at the moment of sign-in; the wall listener may bind a moment later.
+/** WHY: the handshake's `wall` flag is the answer at the moment of sign-in; the wall listener may bind a moment later.
  *  The host announces `wall:state`, and this updates what screens read (they read `capabilities.wall` on every call, never cached). */
 export function applyWallState(bridge: { capabilities?: Capabilities } | undefined, wall: unknown, env: WallHostEnv): void {
   if (!bridge?.capabilities || typeof wall !== 'boolean') return;

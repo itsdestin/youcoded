@@ -1,7 +1,5 @@
-// End-to-end name ownership through the composition root, against REAL stores
-// on a temp directory — the naming sidecar and the conversation record both.
-// This is the "a name you chose is never replaced" promise, proved at the layer
-// that actually writes files, not at the layer that decides to.
+// Name ownership through the composition root against REAL stores: "a name you chose is never replaced",
+// proved at the layer that writes files.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -77,6 +75,20 @@ describe('name ownership, end to end', () => {
     expect(await storedTitle('c1')).toBe('Fix chat scroll');
   });
 
+  // A write that fails for a passing reason must not be reported as this computer having no storage.
+  it('says why a name or note could not be written', async () => {
+    // A file where the folder should be: every write under it fails.
+    for (const dir of ['ConversationNames', 'Conversations']) {
+      fs.rmSync(path.join(tmpRoot, 'Personal', dir, 'claude'), { recursive: true, force: true });
+      fs.mkdirSync(path.join(tmpRoot, 'Personal', dir), { recursive: true });
+      fs.writeFileSync(path.join(tmpRoot, 'Personal', dir, 'claude'), '');
+    }
+    const named = await svc.setManualSessionName('claude', 'c1', 'Mine');
+    expect(named).toMatchObject({ ok: false, error: expect.stringMatching(/^Could not save: .*(ENOTDIR|EEXIST|ENOENT|not a directory)/) });
+    const noted = await svc.noteSessionNote('c1', 'n', false);
+    expect(noted).toMatchObject({ ok: false, error: expect.stringMatching(/ENOTDIR|EEXIST|ENOENT|not a directory/) });
+  });
+
   it('refuses a blank name instead of quietly handing the session back', async () => {
     await svc.setManualSessionName('claude', 'c1', 'Mine');
     expect(await svc.setManualSessionName('claude', 'c1', '   ')).toEqual({ ok: false, error: 'Enter a name.' });
@@ -84,10 +96,8 @@ describe('name ownership, end to end', () => {
   });
 
   it('remembers the automatic name it displaced, for whatever offers it back later', async () => {
-    // R11 took the reset action off the dialog, so nothing reaches this today.
-    // The record still keeps the generated name, because a name that was shown
-    // and then covered is not the same thing as a name that never existed —
-    // and re-deriving it later would mean another model call.
+    // Nothing reaches this from the dialog; the record keeps the generated name so it never needs another
+    // model call.
     await svc.noteAutomaticTitle('c1', 'Fix chat scroll', 'claude');
     await svc.setManualSessionName('claude', 'c1', 'Biology revision');
     const rec = await svc.getNamingRecord('claude', 'c1');

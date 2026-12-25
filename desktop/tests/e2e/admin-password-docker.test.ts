@@ -1,26 +1,8 @@
-// admin-password-docker.test.ts — admin-password design §9/§11 task 6, the
-// ONE test in this feature that touches a REAL sudo. Everything else
-// (askpass-server.test.ts, askpass-verify.test.ts, admin-password-
-// service.test.ts, bash-env.test.ts, admin-forget.test.ts, shell-registry.
-// test.ts, harness-session-loop.test.ts) drives the same code against fakes.
-// This one builds a disposable Debian container with `sudo` and a throwaway
-// user of a KNOWN password, then runs the REAL AskpassServer + the REAL
-// shipped `askpass.cjs`/`youcoded-askpass` + the REAL system `sudo` inside
-// it, delivering that known password over the real unix-socket protocol —
-// never against Destin's own account, never against the host at all.
+// The ONE admin-password test that touches a REAL sudo: a disposable Debian container with a throwaway user of
+// known password, running the real AskpassServer, askpass scripts and system sudo, never on the host.
 //
-// SKIPPED BY DEFAULT. Set YOUCODED_DOCKER_E2E=1 to run it (needs a working
-// `docker` on PATH the current user can reach without sudo). It builds an
-// image and runs one container; nothing here writes outside its own temp
-// build context and the image it creates (removed at the end).
-//
-// Electron cannot run inside this container (no display, no X libs, and
-// nothing here needs Electron at all — AskpassServer/RunningCalls/verify.ts
-// are plain Node modules). The harness that runs inside the container is
-// therefore plain Node (via `tsx`, so it can import the real .ts sources
-// unmodified) — YOUCODED_ASKPASS_RUNTIME inside the container is the
-// container's own `node`, not an Electron binary, exactly as the design
-// allows for a build/test rig that has no Electron to point at.
+// SKIPPED BY DEFAULT: set YOUCODED_DOCKER_E2E=1 (needs `docker` usable without sudo). Electron cannot run in
+// the container, so the harness is plain Node via `tsx` and YOUCODED_ASKPASS_RUNTIME is the container's `node`.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -56,10 +38,7 @@ CMD ["npx", "tsx", "e2e-harness.ts"]
 
 const PACKAGE_JSON = JSON.stringify({ name: 'youcoded-admin-password-e2e', private: true, version: '0.0.0' });
 
-// The container-side driver: a REAL AskpassServer + RunningCalls, importing
-// this repo's ACTUAL .ts sources (copied verbatim below, never hand-copied
-// logic) — so a regression in the real code fails this test, not a
-// reimplementation of it.
+// The container-side driver imports this repo's ACTUAL .ts sources, so a regression in the real code fails.
 const HARNESS_TS = `
 import * as path from 'path';
 import * as fs from 'fs';

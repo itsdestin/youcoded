@@ -1,42 +1,10 @@
 #!/usr/bin/env node
-// capture-startup-dialogs.mjs — record the REAL dialogs Claude Code shows
-// before a session starts: folder trust, the bypass-permissions warning, the
-// project MCP-server approval, and whatever comes next.
-//
-// WHY this exists: the app turns these terminal menus into buttons by reading
-// the screen (src/renderer/parser/ink-select-parser.ts). Claude Code reshapes
-// them between versions — 2.1.281 dropped the "1." / "2." numbers from the
-// trust and bypass dialogs and put "No, exit" first — and every time it did,
-// new sessions silently sat on "Initializing session…". The only trustworthy
-// test input is the real bytes, so this probe drives the installed `claude`
-// through a PTY for every situation in startup-scenarios.mjs and saves what it
-// printed as fixtures the unit tests replay through a headless xterm (the same
-// screen the app's parser reads). Same approach as capture-plan-menu.mjs, and
-// the same isolation (cc-capture-lib.mjs).
-//
-// It also ANSWERS each dialog the way the app does — arrows one per write,
-// checking the screen after each, then Enter as its own write — and records
-// what Claude Code did (trusted the folder? exited?). So the fixtures double as
-// proof that the app's way of answering really works on this version.
-//
-// COST: nothing. No scenario sends a message; signed-out scenarios make no
-// network call that needs an account. The two `-signed-in` scenarios copy the
-// access token only (never the refresh token) and still send no message.
-//
-// Usage (from youcoded/desktop):
-//   node test-conpty/capture-startup-dialogs.mjs                 # every scenario
-//   node test-conpty/capture-startup-dialogs.mjs --only untrusted,bypass-untrusted
-//     [--claude /path/to/claude]   a specific build (default: `claude` on PATH)
-//     [--no-auth]                  skip the signed-in scenarios
-//     [--out tests/fixtures/startup-dialogs]
-//     [--print]                    also print each dialog's screen
-// Re-run after every Claude Code update, then `npx vitest run tests/startup-dialogs.test.ts`.
-// check-startup-drift.mjs does both for you and names what changed.
-//
+// Records the dialogs Claude Code shows before a session starts, which ink-select-parser.ts turns
+// into buttons, and answers each the way the app does. A reshaped dialog leaves new sessions on
+// "Initializing session...". Free: no message is sent.
+//   node test-conpty/capture-startup-dialogs.mjs [--only a,b] [--claude <bin>] [--no-auth] [--out <dir>] [--print]
+// check-startup-drift.mjs runs this and names what changed.
 // Output: <out>/cc-<version>-<scenario>-<cols>x<rows>.json
-//   { ccVersion, scenario, key, folder, trusted, args, files, auth, cols, rows,
-//     chunks: [{t, b64}], marks: [{t, label, chunkIndex, data?}],
-//     dialogs: [<shapeSummary>], outcome }
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -74,11 +42,7 @@ function sameDialog(a, b) {
     && JSON.stringify(a.options) === JSON.stringify(b.options);
 }
 
-/**
- * Run one scenario in a fresh isolated home and return its fixture object.
- * Never throws for a Claude Code misbehaviour — that goes in `outcome.error`,
- * because a changed Claude Code is exactly what the drift check wants to see.
- */
+/** Never throws on a Claude Code misbehaviour (it goes in outcome.error): that is what drift looks like. */
 export async function runScenario(s, { claudeBin, ccVersion, print = false }) {
   const cols = s.cols ?? DEFAULT_COLS;
   const rows = s.rows ?? DEFAULT_ROWS;
@@ -91,17 +55,12 @@ export async function runScenario(s, { claudeBin, ccVersion, print = false }) {
   }
   if (s.folder === 'git') execFileSync('git', ['init', '-q'], { cwd });
 
-  // Onboarding (theme picker, sign-in) is its own flow; these scenarios start
-  // where a YouCoded user starts — past it.
-  // WHY `fresh`: the first-install scenarios must see the theme picker and the
-  // sign-in screen, so they get NO onboarding/theme keys at all.
+  // `fresh` scenarios get no onboarding keys, so the theme picker and sign-in screens appear.
   const claudeJson = s.fresh ? {} : { hasCompletedOnboarding: true, theme: 'dark' };
   if (s.trusted) claudeJson.projects = { [cwd.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } };
   fs.writeFileSync(path.join(iso.configDir, '.claude.json'), JSON.stringify(claudeJson, null, 2));
 
-  // A user-level SessionStart hook that only logs the time — answers "does the
-  // app's 'first hook event = Claude Code is ready' signal arrive before or
-  // after each dialog?" (the app's init gate depends on it).
+  // Logs whether "first hook = ready" arrives before or after each dialog; the app's init gate needs it.
   const hookLog = path.join(iso.root, 'session-start.log');
   const hookScript = path.join(iso.root, 'session-start-hook.js');
   fs.writeFileSync(hookScript, `require('fs').appendFileSync(${JSON.stringify(hookLog)}, Date.now() + '\\n');`);
@@ -162,12 +121,7 @@ export async function runScenario(s, { claudeBin, ccVersion, print = false }) {
     return null;
   }
 
-  /**
-   * A first-install screen that has stopped changing. Only the question and its
-   * options are compared (the logo above animates, so the whole screen never
-   * holds still), and it must differ from the screen before (`notKey`) so a
-   * slow redraw after our keys is never mistaken for the next screen.
-   */
+  /** Compare only question and options (the logo animates), and require a change from the last screen. */
   async function waitStableScreen(notKey) {
     const end = Date.now() + T.appear;
     let key = null;
@@ -249,9 +203,7 @@ export async function runScenario(s, { claudeBin, ccVersion, print = false }) {
     if (s.until === 'main-prompt') {
       const up = await waitUntil(T.mainPrompt, () => {
         const text = viewport(term).join('\n');
-        // The input box: "? for shortcuts" in normal mode; in bypass mode the
-        // hint line says "bypass permissions on" instead, so also accept the
-        // empty ❯ row itself.
+        // Bypass mode shows a different hint line, so accept the empty prompt row too.
         return (/for shortcuts/i.test(text) || /^❯\s*$/m.test(text)) && !shape().present;
       });
       mark(up ? 'main-prompt-visible' : 'main-prompt-missing');

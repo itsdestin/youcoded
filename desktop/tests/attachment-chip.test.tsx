@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-//
-// Pins the composer's attachment card (components/AttachmentChip.tsx — design
-// C, Destin 2026-08-27, ledger P-19): name strip + type glyph for every kind,
-// a RENDERED markdown preview (a `##` heading becomes an <h2>, never literal
-// `##` text — Destin's rule), a failed image load falling back to the glyph,
-// the ✕ present without hover and keeping its accessible name, and the head
-// read being capped at the shared default and cached per path.
+// The composer's attachment card: name strip and glyph, a RENDERED markdown preview, image-load fallback,
+// an always-present labelled ✕, and a capped, cached head read.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, within, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, within, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
 import { AttachmentChip, clearFileHeadCache } from '../src/renderer/components/AttachmentChip';
 import { READ_HEAD_DEFAULT_BYTES } from '../src/shared/read-head';
 
@@ -104,8 +99,9 @@ describe('AttachmentChip', () => {
     const img = container.querySelector('img') as HTMLImageElement;
     expect(img).toBeTruthy();
     expect(img.getAttribute('src')).toBe('file:///home/destin/Pictures/screenshot.png');
+    // The chip first asks the computer for the picture's bytes; with no answer it shows the glyph.
     fireEvent.error(img);
-    expect(container.querySelector('img')).toBeNull();
+    await waitFor(() => expect(container.querySelector('img')).toBeNull());
     const glyph = within(container).getByTestId('glyph-preview');
     expect(glyph.textContent).toBe('png');
     expect(readHead).not.toHaveBeenCalled();
@@ -141,9 +137,7 @@ describe('AttachmentChip', () => {
   });
 });
 
-// Fix (2026-08-27 sweep): a tile is itself a <button>; the preview must never put a
-// button or a link inside it — React logged "<button> cannot be a descendant of <button>"
-// on every Projects screen when the code-block Copy button rode along.
+// A tile is a <button>, so its preview must hold no button or link.
 import { render as renderPreview } from '@testing-library/react';
 import { MarkdownHeadPreview } from '../src/renderer/components/HeadPreview';
 describe('MarkdownHeadPreview is inert', () => {
@@ -156,8 +150,7 @@ describe('MarkdownHeadPreview is inert', () => {
   });
 });
 
-// A preview whose read failed (a phone's connection dropping mid-read) used to stay failed
-// for the page's life: the failure was cached with the path.
+// A failed read must not be cached with the path, or the preview stays failed for the page's life.
 describe('AttachmentChip after a failed read', () => {
   const PATH = '/home/destin/Documents/notes.txt';
 
@@ -191,5 +184,12 @@ describe('AttachmentChip after a failed read', () => {
     render(<AttachmentChip path={PATH} onRemove={() => {}} />);
     await flush();
     expect(readHead).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a picture whose name or folder has # or ?', () => {
+  it('asks for the whole file, not the part before the sign', () => {
+    const { container } = render(<AttachmentChip path="/home/u/Project #1/Screenshot #2?.png" name="Screenshot #2?.png" onRemove={() => {}} />);
+    expect(container.querySelector('img')!.getAttribute('src')).toBe('file:///home/u/Project%20%231/Screenshot%20%232%3F.png');
   });
 });

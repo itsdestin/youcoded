@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-// Guards the native-harness preset lifecycle hook (RuntimeBinding.usePreset).
-// The regression these cover is I2: the per-form copies re-armed by resetting a
-// `touched` ref AND re-setting cwd to the default folder, relying on a cwd change
-// to re-run a useEffect([cwd]). After the first create the folder is ALREADY the
-// default, so the cwd never changed → the effect never re-ran → the user's last
-// manual pick stuck across reopen. usePreset keys the re-arm on the `active`
-// (form-open) false→true edge instead, so an UNCHANGED cwd can't trap it.
+// usePreset re-arms on the form-open false→true edge. Keying on a cwd change left the last
+// manual pick stuck, since the folder is already the default.
 import { describe, it, expect } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { usePreset } from '../src/renderer/components/RuntimeBinding';
 
 describe('usePreset', () => {
@@ -76,5 +71,12 @@ describe('usePreset', () => {
     expect(result.current.preset).toBe('assistant');
     rerender({ active: true, cwd: '/proj2' });
     expect(result.current.preset).toBe('coder');
+  });
+
+  it('(home) the home folder is not a project, so it gets Assistant once the folder list says which it is', async () => {
+    (window as any).claude = { folders: { list: async () => [{ path: '/home/me', home: true }] } };
+    const { result } = renderHook(() => usePreset({ active: true, cwd: '/home/me' }));
+    await waitFor(() => expect(result.current.preset).toBe('assistant'));
+    delete (window as any).claude;
   });
 });

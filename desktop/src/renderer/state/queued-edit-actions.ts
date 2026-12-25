@@ -10,7 +10,7 @@ export interface QueuedEditApi {
 }
 export interface QueuedEditComposer {
   snapshot(): QueueDraftSnapshot | undefined;
-  /** Atomically compare the actual current session/draft, then fill text AND files. False changes nothing. */
+  /** Atomically compare session and draft, then fill text AND files. False changes nothing. */
   fillIfCurrent(before: QueueDraftSnapshot, text: string, attachments: string[]): boolean;
 }
 export type QueuedEditOutcome = 'edited' | 'draft-busy' | 'session-changed' | 'draft-changed' | 'too-late' | 'unknown' | 'too-many-pending';
@@ -21,7 +21,7 @@ interface PendingEdit {
   cancelOutcome?: QueuedEditOutcome;
 }
 
-/** One coordinator per mounted app/composer, never a module-global registry shared across views. */
+/** One coordinator per mounted composer, never a module-global shared across views. */
 export function createQueuedEditActions(options: { api: QueuedEditApi; composer: QueuedEditComposer; makeId?: () => string; maxPending?: number; storage?: {load():string|null;save(value:string):void} }): {
   edit(sessionId: string, itemId: string, sendEpoch?: string): Promise<QueuedEditOutcome>;
 } {
@@ -40,9 +40,9 @@ export function createQueuedEditActions(options: { api: QueuedEditApi; composer:
         if (!before || before.sessionId !== sessionId) return 'session-changed';
         if (!before.empty) return 'draft-busy';
         if (pending.size >= limit) return 'too-many-pending';
-        // WHY: a retry belongs to the epoch in which its ownership request began, never the newest snapshot.
+        // A retry belongs to the epoch its ownership request began in, never the newest snapshot.
         entry = { before: { ...before }, token: { checkoutId: (options.makeId ?? newSendId)(), sessionId, draftRevision: before.revision, ...(sendEpoch ? { sendEpoch } : {}) }, phase: 'checkout' };
-        pending.set(key, entry);persist(); // checkpoint token BEFORE checkout IPC, including a lost reply/reload
+        pending.set(key, entry);persist(); // keep the token BEFORE the checkout call, in case of a lost reply or reload
       }
       if (entry.phase === 'indeterminate') return 'unknown';
       if (entry.phase === 'checkout') {
@@ -52,8 +52,7 @@ export function createQueuedEditActions(options: { api: QueuedEditApi; composer:
         if (result.item.queueItemId !== itemId) {
           entry.phase = 'cancel'; entry.cancelOutcome = 'unknown';
         } else {
-          // WHY: the draft/session can change during checkout. The composer performs the final
-          // synchronous compare-and-fill; only an actual successful transfer may retire the host copy.
+          // The draft can change during checkout: only a successful compare-and-fill retires the host copy.
           let filled: boolean;
           try { filled = options.composer.fillIfCurrent(entry.before, result.item.originalText, [...result.item.attachments]); }
           catch { entry.phase = 'indeterminate'; return 'unknown'; }
@@ -61,17 +60,16 @@ export function createQueuedEditActions(options: { api: QueuedEditApi; composer:
           entry.cancelOutcome = 'draft-changed';
         }
       }
-      persist(); // draft persistence belongs to atomic fillIfCurrent; phase/token must survive before ack
+      persist(); // phase and token must survive until the ack
       if (entry.phase === 'ack') {
-        // WHY: retain this token if the reply is lost. A retry acknowledges only; it never refills
-        // the composer again or overwrites text the user added after the first successful refill.
+        // Keep the token if the reply is lost: a retry only acknowledges, never refills.
         await options.api.ack(sessionId, entry.token);
         pending.delete(key); persist(); return 'edited';
       }
       await options.api.cancel(sessionId, entry.token);
       pending.delete(key); persist(); return entry.cancelOutcome ?? 'draft-changed';
     } catch {
-      // A missing reply is not proof the host did nothing. Keep the phase/token for an idempotent retry.
+      // A missing reply is not proof the host did nothing: keep the token for an idempotent retry.
       return 'unknown';
     }
   }

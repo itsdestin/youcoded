@@ -1,0 +1,123 @@
+{"type": "user_message", "text": "make the recipe search faster and make sure nothing else broke"}
+{"type": "assistant_text", "partId": "a", "text": "Checking every page."}
+{"type": "tool_use", "id": "m0", "name": "Bash", "input": {"command": "node scripts/check.js page-0", "description": "Check page 1"}, "timestamp": -520000}
+{"type": "tool_result", "tool_use_id": "m0", "content": "ok", "is_error": false, "timestamp": -518000}
+{"type": "tool_use", "id": "m1", "name": "Bash", "input": {"command": "node scripts/check.js page-1", "description": "Check page 2"}, "timestamp": -516000}
+{"type": "tool_result", "tool_use_id": "m1", "content": "ok", "is_error": false, "timestamp": -514000}
+{"type": "tool_use", "id": "m2", "name": "Bash", "input": {"command": "node scripts/check.js page-2", "description": "Check page 3"}, "timestamp": -512000}
+{"type": "tool_result", "tool_use_id": "m2", "content": "ok", "is_error": false, "timestamp": -510000}
+{"type": "tool_use", "id": "m3", "name": "Bash", "input": {"command": "node scripts/check.js page-3", "description": "Check page 4"}, "timestamp": -508000}
+{"type": "tool_result", "tool_use_id": "m3", "content": "ok", "is_error": false, "timestamp": -506000}
+{"type": "tool_use", "id": "m4", "name": "Bash", "input": {"command": "node scripts/check.js page-4", "description": "Check page 5"}, "timestamp": -504000}
+{"type": "tool_result", "tool_use_id": "m4", "content": "ok", "is_error": false, "timestamp": -502000}
+{"type": "tool_use", "id": "m5", "name": "Bash", "input": {"command": "node scripts/check.js page-5", "description": "Check page 6"}, "timestamp": -500000}
+{"type": "tool_result", "tool_use_id": "m5", "content": "ok", "is_error": false, "timestamp": -498000}
+{"type": "tool_use", "id": "m6", "name": "Bash", "input": {"command": "node scripts/check.js page-6", "description": "Check page 7"}, "timestamp": -496000}
+{"type": "tool_result", "tool_use_id": "m6", "content": "ok", "is_error": false, "timestamp": -494000}
+{"type": "tool_use", "id": "m7", "name": "Bash", "input": {"command": "node scripts/check.js page-7", "description": "Check page 8"}, "timestamp": -492000}
+{"type": "tool_result", "tool_use_id": "m7", "content": "ok", "is_error": false, "timestamp": -490000}
+{"type": "tool_use", "id": "m8", "name": "Bash", "input": {"command": "node scripts/check.js page-8", "description": "Check page 9"}, "timestamp": -488000}
+{"type": "tool_result", "tool_use_id": "m8", "content": "ok", "is_error": false, "timestamp": -486000}
+{"type": "tool_use", "id": "m9", "name": "Bash", "input": {"command": "node scripts/check.js page-9", "description": "Check page 10"}, "timestamp": -484000}
+{"type": "tool_result", "tool_use_id": "m9", "content": "ok", "is_error": false, "timestamp": -482000}
+{"type": "tool_use", "id": "m10", "name": "Bash", "input": {"command": "node scripts/check.js page-10", "description": "Check page 11"}, "timestamp": -480000}
+{"type": "tool_result", "tool_use_id": "m10", "content": "ok", "is_error": false, "timestamp": -478000}
+{"type": "tool_use", "id": "m11", "name": "Bash", "input": {"command": "node scripts/check.js page-11", "description": "Check page 12"}, "timestamp": -476000}
+{"type": "tool_result", "tool_use_id": "m11", "content": "ok", "is_error": false, "timestamp": -474000}
+{"type": "tool_use", "id": "m12", "name": "Bash", "input": {"command": "node scripts/check.js page-12", "description": "Check page 13"}, "timestamp": -472000}
+{"type": "tool_result", "tool_use_id": "m12", "content": "ok", "is_error": false, "timestamp": -470000}
+{"type": "tool_use", "id": "m13", "name": "Bash", "input": {"command": "node scripts/check.js page-13", "description": "Check page 14"}, "timestamp": -468000}
+{"type": "tool_result", "tool_use_id": "m13", "content": "ok", "is_error": false, "timestamp": -466000}
+{"type": "tool_use", "id": "m14", "name": "Bash", "input": {"command": "node scripts/check.js page-14", "description": "Check page 15"}, "timestamp": -464000}
+{"type": "tool_result", "tool_use_id": "m14", "content": "ok", "is_error": false, "timestamp": -462000}
+{"type": "tool_use", "id": "m15", "name": "Bash", "input": {"command": "node scripts/check.js page-15", "description": "Check page 16"}, "timestamp": -460000}
+{"type": "tool_result", "tool_use_id": "m15", "content": "ok", "is_error": false, "timestamp": -458000}
+{"type": "tool_use", "id": "m16", "name": "Bash", "input": {"command": "node scripts/check.js page-16", "description": "Check page 17"}, "timestamp": -456000}
+{"type": "tool_result", "tool_use_id": "m16", "content": "ok", "is_error": false, "timestamp": -454000}
+{"type": "tool_use", "id": "m17", "name": "Bash", "input": {"command": "node scripts/check.js page-17", "description": "Check page 18"}, "timestamp": -452000}
+{"type": "tool_result", "tool_use_id": "m17", "content": "ok", "is_error": false, "timestamp": -450000}
+{"type": "tool_use", "id": "m18", "name": "Bash", "input": {"command": "node scripts/check.js page-18", "description": "Check page 19"}, "timestamp": -448000}
+{"type": "tool_result", "tool_use_id": "m18", "content": "ok", "is_error": false, "timestamp": -446000}
+{"type": "tool_use", "id": "m19", "name": "Bash", "input": {"command": "node scripts/check.js page-19", "description": "Check page 20"}, "timestamp": -444000}
+{"type": "tool_result", "tool_use_id": "m19", "content": "ok", "is_error": false, "timestamp": -442000}
+{"type": "tool_use", "id": "m20", "name": "Bash", "input": {"command": "node scripts/check.js page-20", "description": "Check page 21"}, "timestamp": -440000}
+{"type": "tool_result", "tool_use_id": "m20", "content": "ok", "is_error": false, "timestamp": -438000}
+{"type": "tool_use", "id": "m21", "name": "Bash", "input": {"command": "node scripts/check.js page-21", "description": "Check page 22"}, "timestamp": -436000}
+{"type": "tool_result", "tool_use_id": "m21", "content": "ok", "is_error": false, "timestamp": -434000}
+{"type": "tool_use", "id": "m22", "name": "Bash", "input": {"command": "node scripts/check.js page-22", "description": "Check page 23"}, "timestamp": -432000}
+{"type": "tool_result", "tool_use_id": "m22", "content": "ok", "is_error": false, "timestamp": -430000}
+{"type": "tool_use", "id": "m23", "name": "Bash", "input": {"command": "node scripts/check.js page-23", "description": "Check page 24"}, "timestamp": -428000}
+{"type": "tool_result", "tool_use_id": "m23", "content": "ok", "is_error": false, "timestamp": -426000}
+{"type": "tool_use", "id": "m24", "name": "Bash", "input": {"command": "node scripts/check.js page-24", "description": "Check page 25"}, "timestamp": -424000}
+{"type": "tool_result", "tool_use_id": "m24", "content": "ok", "is_error": false, "timestamp": -422000}
+{"type": "tool_use", "id": "m25", "name": "Bash", "input": {"command": "node scripts/check.js page-25", "description": "Check page 26"}, "timestamp": -420000}
+{"type": "tool_result", "tool_use_id": "m25", "content": "ok", "is_error": false, "timestamp": -418000}
+{"type": "tool_use", "id": "m26", "name": "Bash", "input": {"command": "node scripts/check.js page-26", "description": "Check page 27"}, "timestamp": -416000}
+{"type": "tool_result", "tool_use_id": "m26", "content": "ok", "is_error": false, "timestamp": -414000}
+{"type": "tool_use", "id": "m27", "name": "Bash", "input": {"command": "node scripts/check.js page-27", "description": "Check page 28"}, "timestamp": -412000}
+{"type": "tool_result", "tool_use_id": "m27", "content": "ok", "is_error": false, "timestamp": -410000}
+{"type": "tool_use", "id": "m28", "name": "Bash", "input": {"command": "node scripts/check.js page-28", "description": "Check page 29"}, "timestamp": -408000}
+{"type": "tool_result", "tool_use_id": "m28", "content": "ok", "is_error": false, "timestamp": -406000}
+{"type": "tool_use", "id": "m29", "name": "Bash", "input": {"command": "node scripts/check.js page-29", "description": "Check page 30"}, "timestamp": -404000}
+{"type": "tool_result", "tool_use_id": "m29", "content": "ok", "is_error": false, "timestamp": -402000}
+{"type": "tool_use", "id": "m30", "name": "Bash", "input": {"command": "node scripts/check.js page-30", "description": "Check page 31"}, "timestamp": -400000}
+{"type": "tool_result", "tool_use_id": "m30", "content": "ok", "is_error": false, "timestamp": -398000}
+{"type": "tool_use", "id": "m31", "name": "Bash", "input": {"command": "node scripts/check.js page-31", "description": "Check page 32"}, "timestamp": -396000}
+{"type": "tool_result", "tool_use_id": "m31", "content": "ok", "is_error": false, "timestamp": -394000}
+{"type": "tool_use", "id": "m32", "name": "Bash", "input": {"command": "node scripts/check.js page-32", "description": "Check page 33"}, "timestamp": -392000}
+{"type": "tool_result", "tool_use_id": "m32", "content": "ok", "is_error": false, "timestamp": -390000}
+{"type": "tool_use", "id": "m33", "name": "Bash", "input": {"command": "node scripts/check.js page-33", "description": "Check page 34"}, "timestamp": -388000}
+{"type": "tool_result", "tool_use_id": "m33", "content": "ok", "is_error": false, "timestamp": -386000}
+{"type": "tool_use", "id": "m34", "name": "Bash", "input": {"command": "node scripts/check.js page-34", "description": "Check page 35"}, "timestamp": -384000}
+{"type": "tool_result", "tool_use_id": "m34", "content": "ok", "is_error": false, "timestamp": -382000}
+{"type": "tool_use", "id": "m35", "name": "Bash", "input": {"command": "node scripts/check.js page-35", "description": "Check page 36"}, "timestamp": -380000}
+{"type": "tool_result", "tool_use_id": "m35", "content": "ok", "is_error": false, "timestamp": -378000}
+{"type": "tool_use", "id": "m36", "name": "Bash", "input": {"command": "node scripts/check.js page-36", "description": "Check page 37"}, "timestamp": -376000}
+{"type": "tool_result", "tool_use_id": "m36", "content": "ok", "is_error": false, "timestamp": -374000}
+{"type": "tool_use", "id": "m37", "name": "Bash", "input": {"command": "node scripts/check.js page-37", "description": "Check page 38"}, "timestamp": -372000}
+{"type": "tool_result", "tool_use_id": "m37", "content": "ok", "is_error": false, "timestamp": -370000}
+{"type": "tool_use", "id": "m38", "name": "Bash", "input": {"command": "node scripts/check.js page-38", "description": "Check page 39"}, "timestamp": -368000}
+{"type": "tool_result", "tool_use_id": "m38", "content": "ok", "is_error": false, "timestamp": -366000}
+{"type": "tool_use", "id": "m39", "name": "Bash", "input": {"command": "node scripts/check.js page-39", "description": "Check page 40"}, "timestamp": -364000}
+{"type": "tool_result", "tool_use_id": "m39", "content": "ok", "is_error": false, "timestamp": -362000}
+{"type": "tool_use", "id": "m40", "name": "Bash", "input": {"command": "node scripts/check.js page-40", "description": "Check page 41"}, "timestamp": -360000}
+{"type": "tool_result", "tool_use_id": "m40", "content": "ok", "is_error": false, "timestamp": -358000}
+{"type": "tool_use", "id": "m41", "name": "Bash", "input": {"command": "node scripts/check.js page-41", "description": "Check page 42"}, "timestamp": -356000}
+{"type": "tool_result", "tool_use_id": "m41", "content": "ok", "is_error": false, "timestamp": -354000}
+{"type": "tool_use", "id": "m42", "name": "Bash", "input": {"command": "node scripts/check.js page-42", "description": "Check page 43"}, "timestamp": -352000}
+{"type": "tool_result", "tool_use_id": "m42", "content": "ok", "is_error": false, "timestamp": -350000}
+{"type": "tool_use", "id": "m43", "name": "Bash", "input": {"command": "node scripts/check.js page-43", "description": "Check page 44"}, "timestamp": -348000}
+{"type": "tool_result", "tool_use_id": "m43", "content": "ok", "is_error": false, "timestamp": -346000}
+{"type": "tool_use", "id": "m44", "name": "Bash", "input": {"command": "node scripts/check.js page-44", "description": "Check page 45"}, "timestamp": -344000}
+{"type": "tool_result", "tool_use_id": "m44", "content": "ok", "is_error": false, "timestamp": -342000}
+{"type": "tool_use", "id": "m45", "name": "Bash", "input": {"command": "node scripts/check.js page-45", "description": "Check page 46"}, "timestamp": -340000}
+{"type": "tool_result", "tool_use_id": "m45", "content": "ok", "is_error": false, "timestamp": -338000}
+{"type": "tool_use", "id": "m46", "name": "Bash", "input": {"command": "node scripts/check.js page-46", "description": "Check page 47"}, "timestamp": -336000}
+{"type": "tool_result", "tool_use_id": "m46", "content": "ok", "is_error": false, "timestamp": -334000}
+{"type": "tool_use", "id": "m47", "name": "Bash", "input": {"command": "node scripts/check.js page-47", "description": "Check page 48"}, "timestamp": -332000}
+{"type": "tool_result", "tool_use_id": "m47", "content": "ok", "is_error": false, "timestamp": -330000}
+{"type": "tool_use", "id": "m48", "name": "Bash", "input": {"command": "node scripts/check.js page-48", "description": "Check page 49"}, "timestamp": -328000}
+{"type": "tool_result", "tool_use_id": "m48", "content": "ok", "is_error": false, "timestamp": -326000}
+{"type": "tool_use", "id": "m49", "name": "Bash", "input": {"command": "node scripts/check.js page-49", "description": "Check page 50"}, "timestamp": -324000}
+{"type": "tool_result", "tool_use_id": "m49", "content": "ok", "is_error": false, "timestamp": -322000}
+{"type": "tool_use", "id": "m50", "name": "Bash", "input": {"command": "node scripts/check.js page-50", "description": "Check page 51"}, "timestamp": -320000}
+{"type": "tool_result", "tool_use_id": "m50", "content": "ok", "is_error": false, "timestamp": -318000}
+{"type": "tool_use", "id": "m51", "name": "Bash", "input": {"command": "node scripts/check.js page-51", "description": "Check page 52"}, "timestamp": -316000}
+{"type": "tool_result", "tool_use_id": "m51", "content": "ok", "is_error": false, "timestamp": -314000}
+{"type": "tool_use", "id": "m52", "name": "Bash", "input": {"command": "node scripts/check.js page-52", "description": "Check page 53"}, "timestamp": -312000}
+{"type": "tool_result", "tool_use_id": "m52", "content": "ok", "is_error": false, "timestamp": -310000}
+{"type": "tool_use", "id": "m53", "name": "Bash", "input": {"command": "node scripts/check.js page-53", "description": "Check page 54"}, "timestamp": -308000}
+{"type": "tool_result", "tool_use_id": "m53", "content": "ok", "is_error": false, "timestamp": -306000}
+{"type": "tool_use", "id": "m54", "name": "Bash", "input": {"command": "node scripts/check.js page-54", "description": "Check page 55"}, "timestamp": -304000}
+{"type": "tool_result", "tool_use_id": "m54", "content": "ok", "is_error": false, "timestamp": -302000}
+{"type": "tool_use", "id": "m55", "name": "Bash", "input": {"command": "node scripts/check.js page-55", "description": "Check page 56"}, "timestamp": -300000}
+{"type": "tool_result", "tool_use_id": "m55", "content": "ok", "is_error": false, "timestamp": -298000}
+{"type": "tool_use", "id": "m56", "name": "Bash", "input": {"command": "node scripts/check.js page-56", "description": "Check page 57"}, "timestamp": -296000}
+{"type": "tool_result", "tool_use_id": "m56", "content": "ok", "is_error": false, "timestamp": -294000}
+{"type": "tool_use", "id": "m57", "name": "Bash", "input": {"command": "node scripts/check.js page-57", "description": "Check page 58"}, "timestamp": -292000}
+{"type": "tool_result", "tool_use_id": "m57", "content": "ok", "is_error": false, "timestamp": -290000}
+{"type": "tool_use", "id": "m58", "name": "Bash", "input": {"command": "node scripts/check.js page-58", "description": "Check page 59"}, "timestamp": -288000}
+{"type": "tool_result", "tool_use_id": "m58", "content": "ok", "is_error": false, "timestamp": -286000}
+{"type": "tool_use", "id": "m59", "name": "Bash", "input": {"command": "node scripts/check.js page-59", "description": "Check page 60"}, "timestamp": -284000}
+{"type": "tool_result", "tool_use_id": "m59", "content": "ok", "is_error": false, "timestamp": -282000}
+{"type": "tool_use", "id": "r1", "name": "Bash", "input": {"command": "npm test && npm run test:pages", "description": "Run every test"}, "timestamp": 1188000}

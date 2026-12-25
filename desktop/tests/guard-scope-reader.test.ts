@@ -6,8 +6,7 @@ import { readSource, readStripped } from './helpers/guard-scope';
 
 describe('guard-scope readers', () => {
   it('readSource and readStripped never hand back a carriage return', () => {
-    // WHY: a Windows checkout is CRLF; every text guard that split on '\n' then
-    // saw "nsis:\r" and matched nothing (Windows CI, 2026-09-10 to 09-16).
+    // WHY: a Windows checkout is CRLF, so a text guard splitting on '\n' sees "nsis:\r" and matches nothing.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-reader-'));
     const file = path.join(dir, 'crlf.ts');
     fs.writeFileSync(file, 'a: 1\r\n// comment\r\nb: 2\r\n');

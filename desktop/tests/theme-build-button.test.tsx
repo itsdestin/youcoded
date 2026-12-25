@@ -1,19 +1,14 @@
 // @vitest-environment jsdom
-// ThemeScreen's "Build new theme with Claude" — the M3 handoff calls this "the
-// single most visible instance of the gap M3 closes" (§2.3).
-//
-// It called onSendInput, which App wired straight to guardedPtySend, which
-// REFUSES for native sessions — and whose return value was discarded. The button
-// did nothing whatsoever: no toast, no message, no session. Routing a COMMAND
-// instead reaches the slash dispatcher, which knows how to drive a harness.
-//
-// Per Q5 (Destin, 2026-07-28) it runs in the CURRENT session, not a new one.
+// "Build new theme with Claude" runs in the current session as a routed COMMAND, so the
+// slash dispatcher drives native sessions too (guardedPtySend refuses them silently).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MarketplaceProvider } from '../src/renderer/state/marketplace-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import ThemeScreen from '../src/renderer/components/ThemeScreen';
+import { ThemeProvider } from '../src/renderer/state/theme-context';
+import midnight from '../src/renderer/themes/builtin/midnight.json';
 
 beforeEach(() => {
   // jsdom has no ResizeObserver; ThemeScreen's layout hooks construct one.
@@ -66,6 +61,12 @@ describe('ThemeScreen build button', () => {
     expect(onSendInput).toHaveBeenCalledWith('/theme-builder ');
   });
 
+  // Containing the wheel here left 'Text size', below the box, out of reach at large text.
+  it('hands the wheel on to the popup at the end of the themes box', () => {
+    renderScreen({});
+    expect(screen.getByLabelText('Favorited themes').className).not.toContain('overscroll-contain');
+  });
+
   it('still closes the screen either way', () => {
     const onClose = vi.fn();
     renderScreen({ onClose, onRunCommand: vi.fn() });
@@ -74,8 +75,28 @@ describe('ThemeScreen build button', () => {
   });
 });
 
-// The particle-dropdown tests that lived here (roadmap themes, bug 5: an unlisted
-// preset showed as unset and was lost on the next pick) went with the per-theme editor
-// (appearance-questions AQ-1, 2026-10-01). Particles are now an every-theme choice that
-// never writes the theme file, so a theme's own preset can't be lost; the override's
-// rules are pinned in look-overrides.test.ts.
+// A theme whose file cannot be read used to vanish from the grid with nothing said.
+describe('ThemeScreen unreadable theme', () => {
+  it('names the theme, keeps the reason under Details, and Try again reads it again', async () => {
+    let broken = true;
+    const claude = (window as any).claude;
+    claude.theme.list = vi.fn(async () => ['sea-glass']);
+    claude.theme.readFile = vi.fn(async () => (broken ? '{ half a file' : JSON.stringify({ ...midnight, slug: 'sea-glass', name: 'Sea Glass' })));
+    claude.appearance.get = vi.fn(async () => null);
+    render(
+      <ThemeProvider>
+        <SkillProvider>
+          <MarketplaceProvider>
+            <ThemeScreen onClose={() => {}} showInfo={false} />
+          </MarketplaceProvider>
+        </SkillProvider>
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText("'sea-glass' couldn't be read")).toBeTruthy();
+    expect(screen.getByText('Details')).toBeTruthy();
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText("'sea-glass' couldn't be read")).toBeNull());
+  });
+});
+

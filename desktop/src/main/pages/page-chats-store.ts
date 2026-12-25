@@ -1,5 +1,4 @@
-// page-chats-store.ts — which chats belong to which page, for the page's assistant (pages-finish step 3; build
-// design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md, section A).
+// page-chats-store.ts — which chats belong to which page, for the page's assistant.
 //
 // A page chat is an ordinary chat (it shows in the session strip and in Resume under its project); this file
 // only remembers that it was started for a page, so the page can reopen its last chat and list its earlier
@@ -57,7 +56,7 @@ export class PageChatsStore {
   whenSaved(): Promise<void> { return this.saving.catch(() => {}); } // benign: the earlier save already told its own caller; this only keeps the queue moving
 
   /** A session was just started for a page (new, or resuming `conversationId`). */
-  async started(pageId: string, sessionId: string, provider: 'claude' | 'native', cwd: string, conversationId?: string): Promise<void> {
+  async started(pageId: string, sessionId: string, provider: PageAssistantChat['provider'], cwd: string, conversationId?: string): Promise<void> {
     const chats = await this.load();
     const now = this.stamp();
     const at = conversationId ? chats.findIndex((c) => c.conversationId === conversationId) : -1;
@@ -66,6 +65,20 @@ export class PageChatsStore {
     this.live.add(sessionId);
     this.prune(pageId);
     this.save();
+  }
+
+  /** The page a saved conversation was started for, or null. */
+  async pageOfConversation(conversationId: string): Promise<string | null> {
+    return (await this.load()).find((x) => x.conversationId === conversationId)?.pageId ?? null;
+  }
+
+  /** A page's saved conversation runs again, opened from outside the page. WHY not started(): reopening is not
+   *  using, so the page's "chat used last" stays the one it was. */
+  async reopened(sessionId: string, conversationId: string): Promise<void> {
+    const c = (await this.load()).find((x) => x.conversationId === conversationId);
+    if (!c) return;
+    c.sessionId = sessionId;
+    this.live.add(sessionId);
   }
 
   /** Main learned the saved conversation's id for a running session (a no-op for a chat not started for a page). */

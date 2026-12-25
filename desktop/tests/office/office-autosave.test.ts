@@ -17,7 +17,7 @@ const B = file('b.docx');
 beforeEach(() => resetOfficeStoreForTests());
 
 describe('save label', () => {
-  // WHY: waiting-for-autosave must not claim "Saving…" (owner decision 2026-10-01).
+  // Waiting for autosave must not claim "Saving…".
   it('says Edited while changes wait, Saving… only during a save, then Saved', () => {
     markChanged(A.path);
     expect(saveLabel(saveStateFor(A.path))).toBe('Edited');
@@ -25,6 +25,8 @@ describe('save label', () => {
     expect(saveLabel(saveStateFor(A.path))).toBe('Saving…');
     markSaved(A.path);
     expect(saveLabel(saveStateFor(A.path))).toBe('Saved');
+    // The Office tab names the folder, so a new file can be found.
+    expect(saveLabel(saveStateFor(A.path), 'Documents')).toBe('Saved in Documents');
   });
 });
 

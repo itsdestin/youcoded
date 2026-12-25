@@ -1,34 +1,14 @@
 #!/usr/bin/env node
-// The app's OWN Claude Code hooks (relay, permission relay, auto-title,
-// statusline): where their scripts are staged and what their
-// settings.json entries look like.
-//
-// WHY this file exports functions instead of running on require (2026-09-16
-// audit W3/D5/W4): it used to copy every script over itself, then read,
-// mutate and unconditionally rewrite ~/.claude/settings.json on every launch,
-// with its own reader and writer. Now `stageHookScripts()` skips the copy when
-// the staged version stamp already matches this build, and `applyAppHooks()`
-// edits a settings object it is handed — main/launch-settings-chores.ts runs
-// it inside claude-settings.ts's single locked read/compare/write, so nothing
-// is written when nothing changed. It stays plain CommonJS under scripts/
-// because that directory is packaged (and asar-unpacked) as-is.
+// The app's own Claude Code hooks: where their scripts are staged and what goes in settings.json.
+// Exports functions so main/launch-settings-chores.ts can write inside the one locked settings pass.
+// Plain CommonJS: scripts/ is packaged and unpacked as is.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-// --- Resolve hook scripts to a STABLE location -----------------------------
-//
-// In packaged builds __dirname is inside app.asar; the hook scripts are
-// extracted to app.asar.unpacked so Claude Code (an external process) can read
-// them. But on Linux YouCoded ships as an AppImage, which mounts at a
-// *different* random /tmp/.mount_XXXXXX path on EVERY launch. Baking that
-// volatile path into ~/.claude/settings.json means every hook (relay,
-// auto-title, statusline) silently breaks the moment the app is closed — and
-// for any `claude` CLI session run outside the app.
-//
-// Fix: copy the bundled hook scripts into a fixed directory under ~/.claude
-// (once per app version — see the stamp), and point settings.json at that
-// stable copy instead.
+// --- Stable hook location ---
+// An AppImage mounts somewhere new each launch, so a bundled path in settings.json would break every
+// hook once the app closes. Scripts are copied under ~/.claude and settings point there.
 const rawHookSrcDir = path.resolve(__dirname, '..', 'hook-scripts');
 const HOOK_SRC_DIR = rawHookSrcDir.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 
@@ -42,10 +22,7 @@ function stableHookDir() {
 // each restages; the same build launched twice does not.
 const VERSION_STAMP_FILE = '.version';
 
-// Safety: refuse to run when the bundled scripts live inside a dev worktree.
-// settings.json is a shared resource — staging worktree-version scripts into
-// the stable dir would have the installed app run dev code. Belt-and-suspenders
-// backstop for the YOUCODED_PROFILE gate in main.ts.
+// Never stage from a dev worktree: the installed app would run dev code.
 function isWorktreeSource(srcDir = HOOK_SRC_DIR) {
   return srcDir.includes(`${path.sep}.worktrees${path.sep}`);
 }
@@ -66,7 +43,7 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
       return { hookDir: stableDir, copied: false };
     }
     for (const file of fs.readdirSync(srcDir)) {
-      // recursive:true so a future lib/ subdir (statusline.sh sources one) copies too.
+      // recursive so a subdirectory would be staged too
       fs.cpSync(path.join(srcDir, file), path.join(stableDir, file), { recursive: true });
       if (file.endsWith('.sh')) fs.chmodSync(path.join(stableDir, file), 0o755);
     }
@@ -74,6 +51,9 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
     // The copy loop above only adds and overwrites, so remove the copy earlier
     // app versions staged here; no token-reading code should be left on disk.
     try { fs.rmSync(path.join(stableDir, 'usage-fetch.js'), { force: true }); } catch { /* best effort */ }
+    // WHY: the scripts are CommonJS `.js` files. A package.json with "type": "module" in the person's home folder would make node
+    // read them as modules and every hook, permission cards included, would fail; the nearest package.json wins, so ours settles it.
+    fs.writeFileSync(path.join(stableDir, 'package.json'), '{"type":"commonjs"}\n', 'utf8');
     // Trust the stable dir only if the critical script actually landed; stamp
     // it only then, so a half-failed copy is retried next launch.
     if (fs.existsSync(path.join(stableDir, 'relay.js'))) {
@@ -101,18 +81,33 @@ const FIRE_AND_FORGET_EVENTS = [
   'SubagentStop',
 ];
 
-// Replace the entry at `idx` (or append) — counting a replacement whose
-// command actually differed, which is what "a stale hook path" means for the
-// app's own entries. Replaces the launch-time pre-scan that only produced a
-// log line.
-function upsert(list, idx, entry, stats) {
-  if (idx >= 0) {
-    // Update in place — preserves position relative to other hooks
-    if (JSON.stringify(list[idx]) !== JSON.stringify(entry)) stats.repaired++;
-    list[idx] = entry;
-  } else {
-    list.push(entry);
-  }
+// WHY basename match, not substring: 'relay.js' also appears inside a user's
+// own 'node ~/bin/notify-relay.js'. Requiring a path separator/quote/space right
+// before the name means only a script actually called relay.js (the app's) matches.
+const isAppRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay\.js["']?\s*$/.test(h.command);
+const isAppBlockingRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay-blocking\.js["']?\s*$/.test(h.command);
+const isAppTitle = (h) => typeof h?.command === 'string' && /[\\/]title-update(\.sh)?["']?\s*$/.test(h.command);
+
+// Drop only the app's own hooks from a matcher group; a group goes away only
+// once nothing else is left in it.
+function stripAppHooks(group, isApp) {
+  if (!group || !Array.isArray(group.hooks) || !group.hooks.some(isApp)) return [group];
+  const kept = group.hooks.filter((h) => !isApp(h));
+  return kept.length ? [{ ...group, hooks: kept }] : [];
+}
+
+// Replace per hook, not per group: a user's own hook may share the matcher group.
+function upsert(list, isApp, entry, stats) {
+  const before = JSON.stringify(list);
+  const idx = list.findIndex((g) => g?.hooks?.some?.(isApp));
+  const rebuilt = [];
+  list.forEach((g, i) => {
+    if (i === idx) rebuilt.push(entry);
+    rebuilt.push(...stripAppHooks(g, isApp));
+  });
+  if (idx < 0) rebuilt.push(entry);
+  list.splice(0, list.length, ...rebuilt);
+  if (idx >= 0 && JSON.stringify(list) !== before) stats.repaired++;
 }
 
 // Mutate `settings` (the parsed ~/.claude/settings.json) so every app-owned
@@ -132,35 +127,23 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
       settings.hooks[event] = [];
     }
 
-    // Find any existing relay hook (may have a stale path from a previous install)
-    const existingIdx = settings.hooks[event].findIndex((matcher) =>
-      matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-    );
-
-    upsert(settings.hooks[event], existingIdx, {
+    // Replaces any existing app relay hook (may have a stale path from a previous install)
+    upsert(settings.hooks[event], isAppRelay, {
       matcher: '',
       hooks: [{ type: 'command', command: expectedRelayCmd, timeout: 10 }],
     }, stats);
   }
 
-  // Register PermissionRequest with blocking relay. Tier-3 backstop: 3h —
-  // 30m ABOVE the relay's 2h30m so Claude Code's own timeout never wins (it
-  // kills the hook with no decision; see relay-blocking.js). Margins are
-  // load-bearing; pinned by tests/permission-timeout-margins.test.ts.
+  // 3h, above the relay's 2h30m: Claude Code's timeout kills a hook with no decision.
+  // Pinned by tests/permission-timeout-margins.test.ts.
   if (!settings.hooks['PermissionRequest']) {
     settings.hooks['PermissionRequest'] = [];
   }
 
   // Remove any old fire-and-forget relay for PermissionRequest
-  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].filter((matcher) =>
-    !matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-  );
+  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].flatMap((g) => stripAppHooks(g, isAppRelay));
 
-  const existingBlockingIdx = settings.hooks['PermissionRequest'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('relay-blocking.js'))
-  );
-
-  upsert(settings.hooks['PermissionRequest'], existingBlockingIdx, {
+  upsert(settings.hooks['PermissionRequest'], isAppBlockingRelay, {
     matcher: '',
     hooks: [{ type: 'command', command: expectedBlockingCmd, timeout: 10800 }],
   }, stats);
@@ -174,22 +157,13 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     settings.hooks['PostToolUse'] = [];
   }
 
-  const existingTitleIdx = settings.hooks['PostToolUse'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('title-update'))
-  );
-
-  upsert(settings.hooks['PostToolUse'], existingTitleIdx, {
+  upsert(settings.hooks['PostToolUse'], isAppTitle, {
     matcher: '',
     hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeTitlePath)}`, timeout: 10 }],
   }, stats);
 
-  // --- Write-guard hook (retired) ---
-  // WHY: write-guard.sh was deleted from the app, so a registration left in
-  // settings.json would point at a missing script and fail on every Write/Edit.
-  // Strip any earlier registration instead of re-adding it.
-  // WHY per hook, not per group: a user's own hook may share the matcher group;
-  // only write-guard's entry goes, and a group is dropped only once it is empty.
-  // Non-array / null shapes are left alone rather than throwing mid-install.
+  // --- Retired write-guard hook ---
+  // Strip old registrations, which would fail every Write/Edit; keep a user's hooks in the same group.
   if (Array.isArray(settings.hooks['PreToolUse'])) {
     const isWriteGuard = (h) => typeof h?.command === 'string' && h.command.includes('write-guard.sh');
     settings.hooks['PreToolUse'] = settings.hooks['PreToolUse'].flatMap((matcher) => {
@@ -206,10 +180,7 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     );
   }
 
-  // --- Statusline ---
-  // Always use the app-bundled statusline script (app owns context % display).
-  // Only set if unset or pointing to a known youcoded-core/app path — don't overwrite
-  // custom user scripts.
+  // Set the statusline only if unset or already ours: never overwrite a custom script.
   const activeStatuslinePath = path.join(hookDir, 'statusline.sh');
   const currentStatuslineCmd = settings.statusLine?.command || '';
   const isOurStatusline = !currentStatuslineCmd

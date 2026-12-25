@@ -3,11 +3,8 @@ import { gameReducer } from '../src/renderer/state/game-reducer';
 import { createInitialGameState, type GameState } from '../src/renderer/state/game-types';
 import { matchIdOf, outcomeFor } from '../src/renderer/hooks/useMatchReport';
 
-// Head-to-head records (games spec §6.2). Everything here guards ONE claim:
-// that this client can say, correctly and exactly once, WHO it played and HOW
-// that match ended. Get either wrong and the app writes a permanent, visible,
-// wrong fact about another person — which is why the server also refuses to
-// write anything until both players independently agree.
+// Head-to-head records must say correctly, and exactly once, who was played and how it ended: a wrong one is a
+// permanent claim about another person (the server also needs both players to agree).
 
 const start = (s: GameState, seat: 0 | 1 = 0, opponent = 'Jake'): GameState =>
   gameReducer(s, { type: 'GAME_START', seat, opponent, play: {}, turnSeat: 0 });
@@ -53,10 +50,7 @@ describe('learning who you are playing', () => {
 });
 
 describe('a rematch is a different match', () => {
-  // THE bug this counter exists to prevent. A rematch reuses the room, so if the
-  // match id were the room code the second game would look to the server like a
-  // duplicate of the first and be silently discarded — the player would win
-  // twice and see one win.
+  // A rematch reuses the room, so the match id cannot be the room code or the server drops the second game.
   it('gives each game in one room its own id', () => {
     let s = gameReducer(createInitialGameState(),
       { type: 'ROOM_CREATED', code: 'ABCD', seat: 0, opponentId: 'acct-jake' });
@@ -121,10 +115,8 @@ describe('the settled record', () => {
     wins: 4, losses: 2, draws: 1, last_played_at: 1756600000,
   };
 
-  /** A match actually in progress: chess against Jake, first game in ABCD.
-   *  These tests MUST start from one — a record is only accepted for the match
-   *  on screen, so dispatching against a lobby state would make every
-   *  assertion below pass vacuously (see the guard in game-reducer.test.ts). */
+    /** A match in progress. A record is accepted only for the match on screen, so a lobby state would pass
+     *  everything vacuously. */
   const inMatch = (): GameState => start(gameReducer(createInitialGameState(),
     { type: 'ROOM_CREATED', code: 'ABCD', seat: 0, opponentId: 'acct-jake' }));
 

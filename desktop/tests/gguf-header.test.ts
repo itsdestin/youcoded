@@ -1,10 +1,5 @@
-// Guards for the GGUF header reader (design §D1). Every fixture below is the
-// shape of a REAL file: the numbers were read out of Destin's own GGUFs in
-// ~/.cache/llama.cpp on 2026-09-05 with a throwaway dumper, and the layer rules
-// were transcribed from llama.cpp's own source at /home/destin/src/llama.cpp.
-//
-// The fixtures are synthetic on purpose. The real files are 2–5 GB and are not
-// on CI; probe-headers.mjs is the half of this that runs against real bytes.
+// The GGUF header reader. Fixtures are synthetic, shaped from real files (too big for CI) with layer rules
+// transcribed from llama.cpp; probe-headers.mjs checks real bytes.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -29,11 +24,9 @@ function tokenizerTail(): Kv[] {
 }
 
 // ---------------------------------------------------------------------------
-// The real Gemma 4 E2B header, key for key.
+// The real Gemma 4 E2B header: 35 layers, every 5th full attention, half-width KV on sliding layers, 20 layers
+// with no KV of their own.
 // ---------------------------------------------------------------------------
-// Read out of ~/.cache/llama.cpp/gemma-4-E2B-it-Q8_0.gguf: 35 layers, every 5th
-// one full attention (28 slide, 7 don't), half-width keys and values on the
-// sliding layers, and 20 layers that store no KV of their own.
 const GEMMA4_PATTERN = Array.from({ length: 35 }, (_, i) => (i + 1) % 5 !== 0);
 
 function gemma4Kvs(): Kv[] {
@@ -120,12 +113,8 @@ describe('parseGgufHeader — the two sliding_window_pattern shapes', () => {
 });
 
 describe('parseGgufHeader — per-layer head counts (llama.cpp get_key_or_arr)', () => {
-  // Measured 2026-09-05 against unsloth/gemma-4-12b-it-GGUF's real header via
-  // probe-headers.mjs: 48 layers, `attention.head_count_kv` written as a
-  // 48-element int32 ARRAY — 8 KV heads on the five sliding layers of each
-  // repeat, 1 on the sixth (full-attention) layer. Reading only the first entry
-  // would over-size that model's KV cache six-fold on one layer in six; reading
-  // the array header as a number would produce nonsense.
+  // gemma-4-12b writes `head_count_kv` as a 48-element int32 ARRAY (8 on sliding layers, 1 on each sixth):
+  // reading one entry over-sizes the KV cache.
   const KV_HEADS_12B = Array.from({ length: 48 }, (_, i) => ((i + 1) % 6 === 0 ? 1 : 8));
 
   const kvs12b = (): Kv[] => [
@@ -210,11 +199,8 @@ describe('parseGgufHeader — Qwen3.5 / Qwen3.6', () => {
   });
 
   it('an MTP/NextN block is never recurrent, even where the interval says it would be', () => {
-    // Measured in ~/.cache/llama.cpp/Qwen3.6-35B-A3B-UD-Q6_K_XL.gguf: 41 blocks
-    // with nextn_predict_layers = 1. block_count is llama.cpp's n_layer_all and
-    // the derivation runs over n_layer() = n_layer_all - nextn, so the last
-    // block is a dense attention layer that DOES hold KV. (41 + 0) % 4 != 0
-    // would otherwise mark index 40 recurrent and under-count the cache.
+    // block_count is llama.cpp's n_layer_all and the recurrent rule runs over n_layer() = that - nextn, so the
+    // last (MTP) block is attention and holds KV (seen in Qwen3.6-35B-A3B).
     const { header } = parseGgufHeader(buildGguf([
       { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
       { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
@@ -227,10 +213,8 @@ describe('parseGgufHeader — Qwen3.5 / Qwen3.6', () => {
   });
 
   it('attention.recurrent_layers WINS over full_attention_interval when the file has both', () => {
-    // llama.cpp qwen35.cpp:21 reads the array first and only computes the
-    // interval when that key is ABSENT. Scoring a file that carries the array
-    // off its interval instead would put the wrong layers in the cache — this
-    // fixture makes the two disagree on every layer so nothing can coincide.
+    // llama.cpp qwen35.cpp reads the array first and computes the interval only when it is absent; this
+    // fixture makes the two disagree everywhere.
     const byArray = [false, false, false, true, false, false, false, true]; // only layers 3 and 7 are recurrent
     const { header } = parseGgufHeader(buildGguf([
       { key: 'general.architecture', type: T.string, value: 'qwen35' },
@@ -290,10 +274,8 @@ describe('parseGgufHeader — Qwen3.5 / Qwen3.6', () => {
 });
 
 describe('swaPatternMask — llama.cpp\'s set_swa_pattern, per architecture', () => {
-  // Transcribed from /home/destin/src/llama.cpp/src/llama-hparams.cpp:
-  //   dense_first ? (il % n != 0) : (il % n < n - 1)
-  // The two examples below are the ones spelled out in llama-hparams.h's own
-  // comment, so this test fails if either side drifts.
+  // llama.cpp llama-hparams.cpp: dense_first ? (il % n != 0) : (il % n < n - 1). Examples from
+  // llama-hparams.h.
   it('matches llama-hparams.h example 1 (n_pattern = 3, dense_first = false)', () => {
     expect(swaPatternMask(6, 3, false)).toEqual([true, true, false, true, true, false]);
   });
@@ -305,11 +287,7 @@ describe('swaPatternMask — llama.cpp\'s set_swa_pattern, per architecture', ()
     expect(swaPatternMask(4, 1, false)).toEqual([false, false, false, false]);
   });
 
-  // The dense_first flag is the third argument to set_swa_pattern in
-  // llama.cpp/src/models/*.cpp. Verified 2026-09-05:
-  //   rg -n "set_swa_pattern" src/models/  →  17 call sites, exactly three of
-  //   which pass `true` (cohere2moe.cpp:33, smallthinker.cpp:11,
-  //   modern-bert.cpp:10). Every other caller takes the default, false.
+  // dense_first is set_swa_pattern's third argument in llama.cpp src/models/*.cpp.
   it('exactly three architectures are dense-first', () => {
     expect([...DENSE_FIRST_ARCHITECTURES].sort()).toEqual(['cohere2moe', 'modern-bert', 'smallthinker']);
   });
@@ -327,10 +305,7 @@ describe('swaPatternMask — llama.cpp\'s set_swa_pattern, per architecture', ()
       .toEqual([true, true, true, false, true, true, true, false]);
   });
 
-  // Each default is the local `uint32_t swa_period = N;` in that architecture's
-  // src/models/*.cpp, read 2026-09-05. They are the periods llama.cpp uses when
-  // the file carries no pattern key, so getting one wrong silently mis-sizes
-  // the KV cache for that whole family.
+  // Each is `swa_period = N` in that architecture's src/models/*.cpp, used when the file has no pattern key.
   it('the per-architecture default periods match llama.cpp', () => {
     expect(SWA_PATTERN_DEFAULTS).toEqual({
       afmoe: 4, cohere2: 4, cohere2moe: 4, 'exaone-moe': 4, exaone4: 4,
@@ -421,11 +396,8 @@ describe('parseGgufHeader — refuses bytes that are not a GGUF v3 header', () =
   });
 
   it('ACCEPTS v2 — its KV table is laid out exactly like v3', () => {
-    // TheBloke's Llama-2 GGUFs are v2 and still among the most-downloaded on
-    // the Hub. Refusing them would show an error on that card where every other
-    // model shows a memory line. Only v1 used 32-bit lengths, which this reader
-    // genuinely cannot walk. Verified 2026-09-05 against
-    // TheBloke/Llama-2-7B-GGUF's real header.
+    // v2 files (e.g. TheBloke's Llama-2) are still popular and share v3's KV layout; only v1 used 32-bit
+    // lengths.
     const v2 = buildGguf([
       { key: 'general.architecture', type: T.string, value: 'llama' },
       { key: 'llama.block_count', type: T.u32, value: 32 },
@@ -446,10 +418,7 @@ describe('parseGgufHeader — refuses bytes that are not a GGUF v3 header', () =
 
 describe('parseGgufHeader — hostile or corrupt bytes never crash the app', () => {
   it('a NESTED array is refused instead of blowing the call stack', () => {
-    // GGUF defines no array-of-arrays, but a crafted file can nest one at
-    // twelve bytes per level. The parser used to recurse per level and die with
-    // a raw "Maximum call stack size exceeded" — a message the user can do
-    // nothing with, in front of a model they merely searched for.
+    // A crafted file can nest arrays at 12 bytes a level; recursion would die with a raw stack overflow.
     const head = buildGguf([
       { key: 'general.architecture', type: T.string, value: 'llama' },
       { key: 'llama.block_count', type: T.u32, value: 32 },
@@ -499,10 +468,7 @@ describe('parseGgufHeader — hostile or corrupt bytes never crash the app', () 
 
 describe('parseGgufHeader — the architectures llama.cpp overrides or gates', () => {
   it('phi3 has NO sliding layers even when its file advertises a window and a pattern', () => {
-    // phi3.cpp turns SWA back OFF when it finds a window (swa_type = NONE,
-    // n_swa = 0, set_swa_pattern(1)) — a deliberate upstream workaround for
-    // converters that fill the key in wrongly. Believing the file's pattern of
-    // 4 would say three layers in four slide, under-counting the cache.
+    // phi3.cpp turns SWA off even with a window in the file (converters fill the key wrongly).
     const { header } = parseGgufHeader(buildGguf([
       { key: 'general.architecture', type: T.string, value: 'phi3' },
       { key: 'phi3.block_count', type: T.u32, value: 32 },
@@ -650,10 +616,8 @@ describe('fetchRemoteGgufHeader', () => {
   });
 
   it('refuses the same way when the response has NO content-length at all', async () => {
-    // A chunked 200 advertises no length. The old guard read that as 0, decided
-    // 0 was small, and buffered the whole file into the Electron main process —
-    // a freeze or an OOM kill for any mirror that answers this way, on a repo
-    // the user merely searched for. The body must never be read.
+    // A chunked 200 has no content-length, which must not read as "small": the whole file would be buffered
+    // into the main process. The body must never be read.
     let bodyRead = 0;
     const fetchImpl = async () => ({
       ok: true, status: 200,

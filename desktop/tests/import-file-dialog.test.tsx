@@ -1,22 +1,14 @@
 // @vitest-environment jsdom
-// import-file-dialog.test.tsx
-//
-// Pins Task 6's Move/Copy dialog for "+ Add file": destination naming, the
-// Move/Copy choice (Move hidden on Android), and the once-per-batch collision
-// prompt with Keep both as the default (loses nothing). Assertions verbatim
-// from the task-6 brief.
+// The "+ Add file" Move/Copy dialog: destination naming, the choice (Move hidden on Android), and one collision prompt
+// per batch with Keep both as the default.
 
-// Scaffolding note: the brief's Step 1 draft uses @testing-library/user-event,
-// which is not a dependency of this repo (checked node_modules + package-lock —
-// absent, not just unhoisted) and no existing test imports it; every other
-// renderer test in this repo drives clicks through RTL's own `fireEvent`. Swap
-// is scaffolding only — every assertion below is verbatim from the brief.
+// Clicks use RTL's fireEvent; @testing-library/user-event is not a dependency here.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { ImportFileDialog } from '../src/renderer/components/project-view/ImportFileDialog';
 
-vi.mock('../src/renderer/platform', () => ({ getPlatform: vi.fn(() => 'electron') }));
-import { getPlatform } from '../src/renderer/platform';
+vi.mock('../src/renderer/platform', () => ({ getPlatform: () => 'electron', isAndroid: vi.fn(() => false), isRemoteMode: () => false }));
+import { isAndroid } from '../src/renderer/platform';
 
 const base = {
   sources: ['/home/d/Downloads/budget.xlsx'],
@@ -32,6 +24,19 @@ describe('ImportFileDialog', () => {
   // duplicates.
   afterEach(cleanup);
 
+  it('while the files copy, says so and cannot be pressed again or closed', () => {
+    const onConfirm = vi.fn(); const onCancel = vi.fn();
+    render(<ImportFileDialog {...base} onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+    const pressed = screen.getByRole('button', { name: 'Copying…' }) as HTMLButtonElement;
+    fireEvent.click(pressed);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(pressed.disabled).toBe(true);
+    for (const name of [/^Move$/, /^Cancel$/]) expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('names the destination folder so the target is never a guess', () => {
     render(<ImportFileDialog {...base} />);
     expect(screen.getByText(/docs\//)).toBeTruthy();
@@ -44,17 +49,18 @@ describe('ImportFileDialog', () => {
   });
 
   it('hides Move on Android, where the picker already copied the file', () => {
-    // Android's picker copies the selection into ~/attachments/ before the
-    // renderer ever sees a path, so the "source" is a temp copy. Moving it would
-    // delete the temp and leave the user's original untouched — a lie.
-    // Defensive today: every artifacts:* channel is not-implemented-on-mobile
-    // (mobile Project View is v2), so this tab has no data on Android at all.
-    // The gate exists so the wrong affordance is not waiting when v2 lands.
-    vi.mocked(getPlatform).mockReturnValue('android');
+    // Android's picker hands over a temp copy, so "Move" would delete the copy and leave the original.
+    vi.mocked(isAndroid).mockReturnValue(true);
     render(<ImportFileDialog {...base} />);
     expect(screen.queryByRole('button', { name: /^Move$/ })).toBeNull();
     expect(screen.getByRole('button', { name: /^Copy$/ })).toBeTruthy();
-    vi.mocked(getPlatform).mockReturnValue('electron');
+    vi.mocked(isAndroid).mockReturnValue(false);
+  });
+
+  it('hides Move for a file sent from a phone, which is already a temp copy', () => {
+    render(<ImportFileDialog {...base} sources={['/tmp/claude-desktop-uploads/1797985657741-a.png']} />);
+    expect(screen.queryByRole('button', { name: /^Move$/ })).toBeNull();
+    expect(screen.getByText(/^Copy this file into/)).toBeTruthy();
   });
 
   it('confirms with the chosen mode', async () => {
@@ -65,10 +71,7 @@ describe('ImportFileDialog', () => {
   });
 
   it('NAMES the colliding files, not just a count', () => {
-    // Replace is one choice applied to the whole batch. A bare "2 files already
-    // exist" asks the user to approve overwriting files they cannot see — and
-    // main now refuses to replace anything absent from this list, so what is
-    // shown here is exactly what can be overwritten.
+    // Replace applies to the whole batch and main refuses anything unlisted, so every file to be overwritten is shown.
     render(
       <ImportFileDialog
         {...base}

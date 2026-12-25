@@ -1,24 +1,7 @@
 #!/usr/bin/env node
-// Probe: the router's per-model settings file (`--models-preset`, design §C2)
-// behaves the way model-presets.ts assumes it does. Re-run on EVERY engine bump —
-// this file is the only thing standing between a typo in Advanced settings and an
-// engine that will not start.
-//
-// It proves five things against the pinned binary:
-//   1. the `[*]` global section reaches a model (its `sleep-idle-seconds` lands on
-//      the model's child command line);
-//   2. a per-model section OVERRIDES the global for one key and INHERITS the rest;
-//   3. a model that has a section reports `source: "preset"` in GET /models;
-//   4. an unrecognised key ANYWHERE in the file is fatal — exit 1, no server, with
-//      the message model-presets.ts shows the user verbatim;
-//   5. every key on the reserved denylist is a REAL llama-server option, so the
-//      denylist is refusing things that exist rather than phantoms.
-//
-// Cheap on purpose: GET /models renders each model's full child argument list
-// WITHOUT loading it, so nothing here reads a gigabyte of weights.
-//
-// Usage: node test-engine/probe-presets.mjs --binary <llama-server>
-//        (put a small .gguf — or a symlink to one — in test-engine/cache/ first)
+// Probe: --models-preset behaves as model-presets.ts assumes: [*] applies, a section overrides and
+// reports source "preset", an unknown key is fatal, every denylisted key is real. Re-run on engine bumps.
+//   node test-engine/probe-presets.mjs --binary <llama-server>  (needs a small .gguf in cache/)
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -38,11 +21,7 @@ const gguf = fs.existsSync(cacheDir) && fs.readdirSync(cacheDir).find((f) => f.e
 if (!gguf) { console.error('FAIL: put a small .gguf in test-engine/cache/ first'); process.exit(1); }
 const modelId = gguf.replace(/\.gguf$/i, '');
 
-// Mirrors model-presets.ts's RESERVED list. Kept as a LITERAL, not an import, so
-// a key that is renamed or mistyped there fails here rather than agreeing with
-// itself — and so this probe proves every one of them is a real option on the
-// pinned build. A phantom entry would refuse the user a flag that never existed
-// and, worse, would mean the real option's name moved and is no longer covered.
+// A literal copy of RESERVED, so a mistyped key fails here instead of agreeing with itself.
 const RESERVED_KEYS = [
   'ctx-size', 'n-gpu-layers', 'sleep-idle-seconds', 'host', 'port', 'model', 'models-dir',
   'models-preset', 'models-max', 'mmproj', 'alias', 'cache-type-k', 'cache-type-v',
@@ -150,9 +129,7 @@ for (const [where, body] of [
 
 // --- 5: every reserved key is a real option ---------------------------------
 {
-  // A denylist entry that is NOT a real llama-server option would refuse the user
-  // a flag that never existed, and — worse — would mean the real option's name
-  // has changed under us and is no longer protected at all.
+  // A denylist entry that is not a real option means the real one's name moved and is unprotected.
   const ini = path.join(tmp, 'reserved.ini');
   fs.writeFileSync(ini, ['[probe]', ...RESERVED_KEYS.map((k) => `${k} = 1`), ''].join('\n'));
   const run = await runEngine(ini, emptyDir);

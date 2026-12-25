@@ -1,22 +1,11 @@
-// Placeholder session names — the strings the app shows on a session pill
-// BEFORE a real title exists. They are not titles; they mean "no title yet"
-// rendered as text.
+// Placeholder session names: "no title yet" rendered as text. In shared/ because the renderer plants them and main
+// must recognise them (title feeder, resume re-apply), or a resumed session is never auto-titled.
 //
-// WHY this lives in shared/: the renderer plants these names (App.tsx's resume
-// paths) and the MAIN process has to recognize them (the native title feeder's
-// hasTitle check, and the resume-time re-apply). When they were bare literals
-// in App.tsx only, main had never heard of 'Resuming…', so hasTitle read it as
-// a real title and permanently blocked auto-title generation for every resumed
-// native session. One definition, both processes.
-//
-// NOTE — deliberately NOT the same predicate as store-core.ts's `realTitle`.
-// That one recognizes only '' and 'Untitled', and it governs the cross-device
-// CRDT merge that decides which title wins on sync. Widening it would change
-// sync results. This predicate is about the LIVE session name in one process.
+// Deliberately NOT store-core.ts's `realTitle` ('' and 'Untitled' only), which governs the cross-device sync merge.
 
-export const RESUMING_NATIVE = 'Resuming…';   // U+2026 ellipsis — App.tsx native resume
-export const RESUMING_CLAUDE = 'Resuming...'; // three ASCII periods — App.tsx CC resume
-export const NEW_SESSION = 'New Session';     // fresh-session placeholder
+export const RESUMING_NATIVE = 'Resuming…'; // U+2026 ellipsis: native resume
+export const RESUMING_CLAUDE = 'Resuming...'; // three ASCII periods: Claude Code resume
+export const NEW_SESSION = 'New Session'; // fresh-session placeholder
 const UNTITLED = 'Untitled';                  // legacy placeholder older clients wrote
 
 const PLACEHOLDER_SESSION_NAMES: ReadonlySet<string> = new Set([
@@ -39,10 +28,8 @@ export function isRealSessionName(name: string | undefined | null): boolean {
 }
 
 /**
- * Does this session already have a title worth keeping? Store title wins;
- * the live session name is the fallback for the window between resume and the
- * store's first upsert. Either side counts, but ONLY if it is a real name —
- * a placeholder on either side must read as "still untitled".
+ * Is there a title worth keeping? Store title wins; the live name covers the window before the store's first upsert.
+ * A placeholder on either side reads as untitled.
  */
 export function hasRealTitle(
   storedTitle: string | undefined | null,

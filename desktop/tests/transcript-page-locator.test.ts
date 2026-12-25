@@ -30,17 +30,9 @@ import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { shouldReconcileNativePage, snapshotResumeBoundary } from '../src/main/transcript-page-source';
 
 /**
- * Scroll-back on a just-resumed conversation.
- *
- * The FIRST page request carries a fallback locator (claudeSessionId +
- * projectSlug) because a just-resumed CC session is not watched yet — the
- * watcher starts when CC's SessionStart hook reports the transcript path, a
- * second or two later. Every SUBSEQUENT request (the scroll-up sentinel in
- * ChatView, the buddy floater) carries only a cursor. Until this suite, main
- * answered those with `{events: [], cursor: null, hasMore: false}` — byte-for-byte
- * the answer for "you have reached the beginning of the conversation" — and the
- * reducer permanently dropped the cursor and the sentinel. Destin, 2026-09-07:
- * "the first handful of messages load fine, but then nothing before those loads."
+ * Scroll-back on a just-resumed conversation: only the FIRST page request carries the fallback
+ * locator (claudeSessionId + projectSlug, for a session not yet watched). Cursor-only requests
+ * must not answer like "beginning of the conversation".
  */
 
 function turnLines(i: number): string {
@@ -191,10 +183,8 @@ describe('transcript:page locator memory', () => {
     expect(older.reconcileInterrupted).toBe(true);
   });
 
-  // A7/C3 (2026-10-22 audit): a conversation that is only being VIEWED (no watcher, no process we
-  // spawned) cannot have background work still running — the page says so, and the renderer reads
-  // the page's unreported "running" work as stopped. A just-resumed session is NOT that case: its new
-  // process is live (it has a resume boundary), so the page must not claim otherwise.
+  // A conversation only being VIEWED cannot have running background work, and the page says so.
+  // A just-resumed session has a live process, so it must not.
   it('a page for a conversation with no attached process says its background work cannot be running', async () => {
     writeTranscript(2);
     const page = await pageHandler()(evt, { sessionId: 'viewing-only', beforeCursor: null, claudeSessionId: CC_ID, projectSlug: SLUG });

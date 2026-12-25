@@ -1,0 +1,22 @@
+Open-source parts of the YouCoded iPhone app: where their source is
+====================================================================
+
+The small Linux computer inside the app ("the box") is made of software under the GNU
+General Public License version 2 (GPL-2.0.txt, in this folder): the Linux kernel, BusyBox,
+and several Alpine Linux packages. It also holds software under the Mozilla Public License
+2.0 (MPL-2.0.txt: Pyodide, the CA certificate list) and the Apache License 2.0
+(Apache-2.0.txt: OpenSSL). Other parts are MIT, BSD, ISC or zlib licensed.
+
+The complete corresponding source for every GPL and MPL part, exactly as built into this
+version of the app, with the build scripts and settings, is published for each build as a
+"source bundle" on GitHub:
+
+    https://github.com/itsdestin/youcoded/releases   (release "ios-source-<version>-<build>")
+
+The app's About screen links to the one that matches your version. It is free to download,
+and we keep it available for at least three years after we last distribute that version.
+If you cannot download it, write to support@youcoded.ai and we will send you a copy for no
+more than the cost of sending it.
+
+unkernel's own licence texts (GPL-2.0, MIT) and its list of third-party software are in
+../uk/ (LICENSE, LICENSE-MIT, THIRD-PARTY.md).

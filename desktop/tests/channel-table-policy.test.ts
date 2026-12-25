@@ -1,8 +1,6 @@
-// The last channels to enter the table: document comments, themes and appearance, favourites and the arcade, zoom, the small
-// phone singles, the shell pieces, windows / detach / buddy, integrations, remote-access administration, voice, social and the
-// transcript replays. The generic checks (channel-table-families.test.ts) already prove every entry runs ONE handler for both doors;
-// channel-table-complete.test.ts proves nothing hand-written is left. This file pins what those cannot see: exactly who may call
-// what, the refusals a phone gets (byte for byte), and the places the two doors legitimately differ.
+// The channel table's remaining families. Generic checks live in channel-table-families.test.ts and
+// channel-table-complete.test.ts; this file pins who may call what, the refusals a phone gets (byte
+// for byte), and where the two doors legitimately differ.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,6 +32,7 @@ import { bindWindow } from '../src/main/ipc/window';
 import { bindUi } from '../src/main/ipc/ui';
 import { bindAppearance } from '../src/main/ipc/appearance';
 import { bindBuddy } from '../src/main/ipc/buddy';
+import { bindApp } from '../src/main/ipc/app';
 
 const NEW_FAMILY = /^(docComments|theme|appearance|favorites|game|arcade|zoom|platform|commands|ui|system|terminal|app|performance|attention|shell|dialog|clipboard|window|detach|buddy|integrations|remote|voice|social):|^(session:(detach|drag|drop|replay)|transcript:replay)/;
 const NEW_NAMES = ['ui:action', 'remote:attention-changed'];
@@ -49,26 +48,39 @@ const phone = (name: string, payload: unknown, ctx: any = phoneCtx()) => serveRe
 
 beforeEach(() => { windows.length = 0; });
 
+describe('attention:presence', () => {
+  it('names the screen itself, never what the message claims, and drops anything malformed', async () => {
+    const presence = vi.fn();
+    bindApp({ presence });
+    await phone('attention:presence', { sessionId: 's', front: true, input: true, id: 99 }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: 's', front: true, input: true, hello: false });
+    await phone('attention:presence', { sessionId: 'x'.repeat(300), front: 'yes' }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: null, front: false, input: false, hello: false });
+    await phone('attention:presence', { sessionId: 's', front: true }); // no screen behind it
+    expect(presence).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
-    // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
-    // terminal + app:restart + 2 performance + 3 attention + 5 shell (the fifth is the picture right-click, card #143 a) + 3 dialog + clipboard + 10 window (minimize maximize close
-    // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
-    // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
-    // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
-    expect(entries.length).toBe(130);
+    expect(entries.length).toBe(131);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'appearance:broadcast', 'appearance:get', 'appearance:get-favorite-themes', 'appearance:set',
       'arcade:leaderboard', 'arcade:records', 'arcade:room-ticket', 'arcade:status', 'arcade:submit-score',
+      // A phone says what it shows, so a reply read there is read everywhere.
+      'attention:presence',
       'commands:list',
       'docComments:add', 'docComments:delete', 'docComments:delete-reply', 'docComments:edit', 'docComments:edit-reply', 'docComments:list',
       'docComments:move', 'docComments:reopen', 'docComments:reply', 'docComments:resolve', 'docComments:unwatch', 'docComments:watch',
       'favorites:get', 'favorites:set', 'game:getIncognito', 'game:setIncognito',
+      'integrations:configure', 'integrations:connect', 'integrations:install', 'integrations:list', 'integrations:status', 'integrations:uninstall',
       'platform:get',
-      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-client-list', 'remote:get-config', 'remote:status',
+      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-config', 'remote:status',
+      'social:accept-request', 'social:block', 'social:cancel-request', 'social:decline-request', 'social:list-blocks', 'social:list-friends', 'social:list-requests', 'social:lookup-handle',
+      'social:presence-connect', 'social:presence-disconnect', 'social:presence-send', 'social:send-request', 'social:unblock', 'social:unfriend',
       'theme:list', 'theme:read-file',
       'ui:action',
       'zoom:get', 'zoom:in', 'zoom:out', 'zoom:reset',
@@ -137,18 +149,18 @@ describe('remote administration: the refusals are kept byte for byte, and discon
   });
 });
 
-describe('window, detach, buddy, voice, social and the rest are the computer\'s own', () => {
+describe('window, detach, buddy, voice and the rest are the computer\'s own', () => {
   it('every one is desktop-only except the phone-open list above', () => {
     const computerOnly = entries.filter((d) => !phoneOpen(d) && !d.refusal).map((d) => d.name);
     for (const name of ['window:minimize', 'window:get-id', 'detach:claim-pending', 'session:detach-live', 'session:drop-resolve', 'buddy:show', 'buddy:capture-desktop', 'buddy:install-helper', 'dialog:open-file', 'shell:open-external', 'shell:picture-action', 'clipboard:save-image',
-      'integrations:install', 'voice:start', 'voice:audio', 'social:list-friends', 'social:presence-send', 'performance:set-config', 'app:restart',
-      'attention:report', 'terminal:get-screen-text', 'system:notify-stack-state', 'ui:action:broadcast']) {
+      'voice:start', 'voice:audio', 'performance:set-config', 'app:restart',
+      'attention:report', 'system:notify-stack-state', 'ui:action:broadcast']) {
       expect(computerOnly, name).toContain(name);
     }
   });
 
   it('the on/handle shape of the hot drag and pointer channels is unchanged', () => {
-    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt',
+    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt', 'session:drag-release-stuck',
       'buddy:move-mascot', 'buddy:drag-ended', 'buddy:mascot-hit', 'voice:audio', 'attention:report', 'window:open-detached', 'window:focus-and-switch', 'appearance:broadcast']) {
       expect(findChannel(name)?.kind, name).toBe('on');
     }
@@ -189,7 +201,7 @@ describe('themes and appearance', () => {
 
   it('favourite themes: a phone reads them, only the computer sets one', async () => {
     const set = vi.fn();
-    bindAppearance({ getThemeFavorites: () => ['a'], setThemeFavorite: set });
+    bindAppearance({ getThemeFavorites: () => ['a'], setThemeFavorite: set, offeredThemes: () => new Set<string>(), starThemesOnce: () => false });
     expect(await phone('appearance:get-favorite-themes', undefined)).toEqual({ reply: true, payload: ['a'] });
     expect(await phone('appearance:favorite-theme', { slug: 'a', favorited: true })).toEqual({ reply: true, payload: unsupported('appearance:favorite-theme') });
     expect(set).not.toHaveBeenCalled();
@@ -241,19 +253,21 @@ describe('the small singles', () => {
     expect(await phone('arcade:status', undefined)).toEqual({ reply: true, payload: { ok: false, status: 0, message: 'Game scores are unavailable on this host.' } });
   });
 
-  it('zoom keeps each door\'s own window: the computer zooms its main window, a phone the first open window', async () => {
+  it('zoom keeps each door\'s own window: the computer zooms its main window (or any open one once it closes), a phone the first open window', async () => {
     const mk = (start: number) => { let level = start; return { level: () => level, win: { isDestroyed: () => false, webContents: { getZoomLevel: () => level, setZoomLevel: (l: number) => { level = l; } } } as any }; };
     // No window anywhere: both answer 100.
     bindWindow({ getMainWindow: () => null });
     expect(await phone('zoom:get', undefined)).toEqual({ reply: true, payload: 100 });
     expect(await findChannel('zoom:get')!.handler(undefined, desktopCtx())).toBe(100);
-    // The main window is gone (its last session was torn off) but another window is open: the phone still zooms, the computer's door still answers 100.
+    // The main window is gone (its last session was torn off) but another window is open: the phone still zooms, and so
+    // does the computer's door — it falls back to the open window instead of answering a dead window's 100.
     const survivor = mk(0);
     windows.push({ id: 5, sends: [], isDestroyed: () => false, ...({ webContents: survivor.win.webContents } as any) });
     bindWindow({ getMainWindow: () => ({ isDestroyed: () => true }) as any });
     expect(await phone('zoom:in', undefined)).toEqual({ reply: true, payload: Math.round(Math.pow(1.2, 0.5) * 100) });
     expect(survivor.level()).toBe(0.5);
-    expect(await findChannel('zoom:in')!.handler(undefined, desktopCtx())).toBe(100);
+    expect(await findChannel('zoom:in')!.handler(undefined, desktopCtx())).toBe(Math.round(Math.pow(1.2, 1) * 100));
+    expect(survivor.level()).toBe(1);
     // The main window is alive: the computer's door zooms it (clamped at the top), reset answers 100.
     const main = mk(4.9);
     bindWindow({ getMainWindow: () => main.win });

@@ -1,9 +1,5 @@
-// Pure pieces of the Welcome back renderer state (design §5,
-// docs/archive/specs/2026-09-24-welcome-back-design.md in the workspace): the
-// model-matching rules a batch resume needs, with no IPC involved. The
-// IPC-backed halves (fetchReopenList/forgetReopenList) are exercised through
-// ResumeBrowser-welcome-back.test.tsx and app-welcome-back-gating.test.tsx,
-// which mount real components against a mocked window.claude.session.
+// The pure model-matching rules a batch resume needs. The IPC half is in
+// ResumeBrowser-welcome-back.test.tsx and app-welcome-back-gating.test.tsx.
 import { describe, it, expect } from 'vitest';
 import { resolveNativeBinding } from '../src/renderer/state/welcome-back';
 

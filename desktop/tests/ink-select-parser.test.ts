@@ -69,17 +69,8 @@ press enter to confirm`;
     });
   });
 
-  // Regression (2026-07-26): menuToButtons used to emit
-  // `UP×(n+2) + DOWN×index + \r` in ONE pty write. Measured against the real CC
-  // CLI (2.1.220), that is doubly wrong:
-  //   1. Arrows in a write that ends with `\r` are DISCARDED — CC acts on the
-  //      Enter alone and confirms whatever option is highlighted. On the Resume
-  //      Session menu every button therefore confirmed option 1 ("Resume from
-  //      summary"), which runs /compact: every option compacted the session.
-  //      Clicking "No, exit" on the folder-trust dialog TRUSTED the folder.
-  //   2. The menus WRAP rather than clamp, so the "overshoot UP to anchor at the
-  //      top" premise was false even ignoring (1).
-  // The fix types the option's number, which selects and submits in one byte.
+  // Buttons type the option's number (selects and submits in one byte). Claude Code discards arrows in a write ending
+  // in `\r`, and its menus wrap, so arrow navigation confirms the wrong option.
   describe('menuToButtons', () => {
     const UP = '\u001b[A';
     const DOWN = '\u001b[B';
@@ -162,10 +153,7 @@ press enter to confirm`;
     });
   });
 
-  // Regression (2026-07-26): extractDescription walked 15 lines up and SKIPPED box
-  // borders instead of stopping at them, so on a resumed session the card's body
-  // was the replayed transcript tail — Destin's screenshot showed a Resume Session
-  // card describing itself as "…❄ Churned for 3m 44s ● API Error: ENOTIMP…".
+  // The description stops at box borders, or a resumed session's card shows the replayed transcript tail.
   describe('description is bounded to the prompt box', () => {
     const RESUMED_SCREEN = [
       '● Shipped. feat/artifact-viewer is merged to master and pushed (dd85cdfd), and dev3 is fully shut down.',
@@ -219,10 +207,7 @@ press enter to confirm`;
     });
   });
 
-  // Regression: TITLE_OVERRIDES used a bare 'trust' substring, so ANY menu whose
-  // nearby terminal text contained the word (conversation output, the user's own
-  // prompt echo, the Fable 5 safeguard prompt) was force-labeled
-  // 'Trust This Folder?' and hijacked by TrustGate's full-screen takeover.
+  // TITLE_OVERRIDES must not match a bare "trust" in nearby conversation text, or TrustGate takes over the screen.
   describe('TITLE_OVERRIDES specificity (trust substring collision)', () => {
     it('does not hijack a menu whose nearby conversation text merely contains "trust"', () => {
       const screenText = `You should trust the test suite here rather than manual checks.
@@ -278,13 +263,7 @@ files may pose security risks.
     });
   });
 
-  // Regression (2026-07-26): CC ~2.1.2xx rewrote the folder-trust dialog. The old
-  // body line ("Important: Only use Claude Code with files you trust…") is gone
-  // from it entirely — it now belongs ONLY to the "Allow external CLAUDE.md file
-  // imports?" dialog. So the old anchor both (a) stopped matching the real trust
-  // prompt, which fell through to the generic heuristic ("Security guide") and
-  // was dropped by usePromptDetector's SETUP_PROMPT_TITLES gate, and (b) started
-  // matching the wrong dialog. Verified against the 2.1.220 CLI bundle.
+  // Newer Claude Code folder-trust wording: the old body line now appears only in the external CLAUDE.md imports dialog.
   describe('folder-trust prompt — CC 2.1.2xx "Accessing workspace" wording', () => {
     it('labels the new folder-trust dialog Trust This Folder?', () => {
       const screenText = `Accessing workspace:
@@ -312,10 +291,7 @@ Enter to confirm · Esc to cancel`;
     });
 
     it('labels it even when the pre-approval body pushes the safety-check text out of the lookback window', () => {
-      // The dialog grows extra body lines when the folder ships settings that
-      // pre-approve permissions or add workspace directories. That pushes the
-      // "Quick safety check" line past extractTitle's 10-line lookback, so the
-      // body-text anchor alone is not enough — the option label is.
+      // Extra body lines can push "Quick safety check" past extractTitle's 10-line lookback, so the option label matters.
       const screenText = `Accessing workspace:
 
 /home/destin/some/project

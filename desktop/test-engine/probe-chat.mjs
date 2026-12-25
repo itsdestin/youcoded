@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Probe: streamed /v1/chat/completions with auto-load (harness-session +
-// provider-registry coupling — the exact call path @ai-sdk/openai-compatible
-// makes, minus the SDK). Names an UNLOADED model to prove router auto-load.
+// Probe: a streamed chat completion naming an unloaded model (auto-load), the path the app's provider uses.
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';

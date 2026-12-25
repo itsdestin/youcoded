@@ -1,0 +1,16 @@
+{"type": "user_message", "text": "are the builder and the engineer still working?"}
+{"type": "tool_use", "id": "ag0", "name": "Agent", "elapsedMs": 900000, "input": {"description": "Fresh review: move fixes batch", "subagent_type": "general-purpose", "prompt": "Go."}}
+{"type": "tool_result", "tool_use_id": "ag0", "background_task_id": "t0", "content": "Async agent launched successfully.", "elapsedMs": 899000}
+{"type": "task_notification", "tool_use_id": "ag0", "task_ids": ["t0"], "status": "completed", "summary": "Agent \"Fresh review: move fixes batch\" finished", "result": "Done.", "elapsedMs": 300000}
+{"type": "tool_use", "id": "ag1", "name": "Agent", "elapsedMs": 900000, "input": {"description": "Audit what chat details sync", "subagent_type": "general-purpose", "prompt": "Go."}}
+{"type": "tool_result", "tool_use_id": "ag1", "background_task_id": "t1", "content": "Async agent launched successfully.", "elapsedMs": 899000}
+{"type": "task_notification", "tool_use_id": "ag1", "task_ids": ["t1"], "status": "completed", "summary": "Agent \"Audit what chat details sync\" finished", "result": "Done.", "elapsedMs": 300000}
+{"type": "tool_use", "id": "ag2", "name": "Agent", "elapsedMs": 900000, "input": {"description": "Write the build plan", "subagent_type": "general-purpose", "prompt": "Go."}}
+{"type": "tool_result", "tool_use_id": "ag2", "background_task_id": "t2", "content": "Async agent launched successfully.", "elapsedMs": 899000}
+{"type": "task_notification", "tool_use_id": "ag2", "task_ids": ["t2"], "status": "completed", "summary": "Agent \"Write the build plan\" finished", "result": "Done.", "elapsedMs": 300000}
+{"type": "tool_use", "id": "cmd0", "name": "Bash", "elapsedMs": 800000, "input": {"command": "npm test", "description": "Run the tests", "run_in_background": true}}
+{"type": "tool_result", "tool_use_id": "cmd0", "background_task_id": "c0", "content": "Command running in background with ID: c0.", "elapsedMs": 799000}
+{"type": "task_notification", "tool_use_id": "cmd0", "task_ids": ["c0"], "status": "completed", "summary": "Background command completed (exit code 0)", "exit_code": 0, "elapsedMs": 400000}
+{"type": "assistant_text", "text": "Everything has finished."}
+{"type": "running_work", "items": []}
+{"type": "turn_complete", "stopReason": "end_turn"}

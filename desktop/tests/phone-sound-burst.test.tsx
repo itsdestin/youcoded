@@ -7,7 +7,6 @@ import { renderHook, act } from '@testing-library/react';
 vi.mock('../src/renderer/utils/sounds', () => ({ playSound: vi.fn() }));
 import { playSound } from '../src/renderer/utils/sounds';
 import { useAttentionSound } from '../src/renderer/hooks/useAttentionSound';
-import { useSessionSummaries } from '../src/renderer/hooks/useSessionSummaries';
 import { SOUND_BURST_WINDOW_MS } from '../src/renderer/utils/sound-burst';
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}` }));
@@ -20,7 +19,7 @@ describe('the phone attention sound', () => {
 
   function mount() {
     const sessions = ids(6);
-    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, true), { initialProps: { statuses: colours({}) } });
+    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, true, {}), { initialProps: { statuses: colours({}) } });
     return { set: (e: Record<string, string>) => view.rerender({ statuses: colours(e) }) };
   }
 
@@ -58,32 +57,41 @@ describe('the phone attention sound', () => {
     expect(asks()).toBe(2);
   });
 
-  it('the computer still sounds once per newly waiting conversation', () => {
-    const sessions = ids(3);
-    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, false), { initialProps: { statuses: colours({}) } });
-    view.rerender({ statuses: colours({ s0: 'red', s1: 'red', s2: 'red' }) });
-    expect(asks()).toBe(3);
+  it('sounds once for every card, a second one in a red conversation too, and never for one answered already', () => {
+    const say = (awaitingCount: number, alerts: number) => ({ s0: { working: true, awaitingCount, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, alerts } });
+    const sessions = ids(1);
+    const view = renderHook(({ summaries }) => useAttentionSound(sessions, colours({ s0: 'red' }), false, summaries), { initialProps: { summaries: say(1, 1) } });
+    expect(asks()).toBe(1);
+    view.rerender({ summaries: say(1, 1) });
+    expect(asks()).toBe(1);
+    view.rerender({ summaries: say(2, 2) });
+    expect(asks()).toBe(2);
+    view.rerender({ summaries: say(0, 3) });
+    expect(asks()).toBe(2);
   });
-});
 
-describe('the phone finished chime', () => {
-  const base = { awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, permissionMode: null, model: null };
-  let push: (p: unknown) => void = () => {};
-  beforeEach(() => {
-    vi.useFakeTimers(); (playSound as any).mockClear();
-    (window as any).claude = { on: { sessionSummary: (cb: (p: unknown) => void) => { push = cb; return () => {}; } } };
+  it('an older computer that counts no cards: the colour turning red sounds', () => {
+    const sessions = ids(1);
+    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, false, {}), { initialProps: { statuses: colours({}) } });
+    view.rerender({ statuses: colours({ s0: 'red' }) });
+    expect(asks()).toBe(1);
   });
-  afterEach(() => { vi.runOnlyPendingTimers(); vi.useRealTimers(); delete (window as any).claude; });
 
-  it('several conversations finishing in one push chime once; a later finish chimes again', () => {
-    renderHook(() => useSessionSummaries(true));
-    const working = (w: boolean) => Object.fromEntries(['a', 'b', 'c'].map((k) => [k, { ...base, working: w }]));
-    act(() => push({ summaries: working(true) }));
-    act(() => push({ summaries: working(false) }));
-    expect(playSound).toHaveBeenCalledTimes(1);
-    act(() => { vi.advanceTimersByTime(SOUND_BURST_WINDOW_MS + 1); });
-    act(() => push({ summaries: working(true) }));
-    act(() => push({ summaries: working(false) }));
-    expect(playSound).toHaveBeenCalledTimes(2);
+  it('a computer that sends no summaries: the colour is all there is, and the first count for that same card is no second alert', () => {
+    const sessions = ids(1);
+    const card = { s0: { working: true, awaitingCount: 1, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, alerts: 1 } };
+    const view = renderHook(({ color, summaries }) => useAttentionSound(sessions, colours({ s0: color }), false, summaries), { initialProps: { color: 'green', summaries: null as typeof card | null } });
+    view.rerender({ color: 'red', summaries: null });
+    expect(asks()).toBe(1);
+    view.rerender({ color: 'red', summaries: card });
+    expect(asks()).toBe(1);
+  });
+
+  it('a reply parked on Retry or Stop sounds too', () => {
+    const parked = (attention: string, alerts: number) => ({ s0: { working: true, awaitingCount: 0, attention, hasHistory: true, queuedCount: 0, started: true, alerts } });
+    const sessions = ids(1); const statuses = colours({});
+    const view = renderHook(({ summaries }) => useAttentionSound(sessions, statuses, false, summaries), { initialProps: { summaries: parked('ok', 0) } });
+    view.rerender({ summaries: parked('stalled', 1) });
+    expect(asks()).toBe(1);
   });
 });

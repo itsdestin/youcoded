@@ -1,7 +1,5 @@
-// The Resume list remembers each conversation file's answer across restarts,
-// keyed by the file's size and modified time (scan-cache.ts). These pin the
-// promises that make that safe: a changed file is never served from memory,
-// and a damaged or foreign cache file is ignored rather than trusted.
+// The Resume list remembers each conversation file's answer across restarts, keyed by size and mtime
+// (scan-cache.ts): a changed file is never served from memory, a damaged or foreign cache is ignored.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

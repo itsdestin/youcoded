@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-// Perf cycle 1, N3 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
-//
-// AssistantTurnBubble memoises splitIntoBubbles on `turn.segments`, NOT on
-// `turn`: the reducer mints a new turn object for every change to a turn (a
-// streamed delta, a model capture, the usage/stopReason stamp at turn-complete,
-// a tool routed through it), so keying on `turn` never hit while a turn was
-// live. The memo key is only sound while splitIntoBubbles reads nothing but
-// the segments. This pins that premise from both sides: the same segments
-// under different metadata split identically, and the split is a pure
-// function of the segments array (deep-equal in, deep-equal out).
+// AssistantTurnBubble memoises splitIntoBubbles on `turn.segments`, not `turn` (a new object on every
+// change). Sound only while it reads nothing but the segments.
 import { describe, it, expect, vi } from 'vitest';
 
 // splitIntoBubbles lives in the component module, which pulls the markdown

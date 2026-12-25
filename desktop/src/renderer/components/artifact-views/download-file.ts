@@ -1,22 +1,11 @@
 import { announce } from '../../utils/announce';
+import { getCapabilities, isRemoteMode } from '../../platform';
 
-// Save a copy of a file to THIS device — remote access batch 3 (questions deck
-// 2026-09-10, Q-7 yes). One helper for the three places that offer it (the
-// session drawer's toolbar, the Project View file header, the too-big card), so
-// they cannot drift in wording or in what they do when the host says no.
-//
-// The channel resolves as soon as the host has accepted the request; the bytes
-// then arrive through the browser's own download, which is what shows progress
-// and the finished file. The toast is the acknowledgement the tester missed
-// (2026-09-10, U1/U2): without it a tap on Download looked like nothing.
-/**
- * The host's refusal codes (remote-download.ts, remote-server.ts), in words.
- * Each code is ONE decision the host made, so each sentence says only that —
- * 'not-allowed' covers several and names none (T7 review, finding 8: it used
- * to say "outside the folders" for a private file inside a project). Anything
- * else is shown as the host gave it, never guessed at
- * (docs/error-message-standards.md).
- */
+// Save a copy of a file to THIS device; one helper so the places offering it cannot drift.
+// The channel resolves when the host accepts; the browser's own download shows progress, so
+// the toast is the only acknowledgement of the tap.
+/** The host's refusal codes (remote-download.ts, remote-server.ts) in words. 'not-allowed'
+ *  covers several causes, so it names none; unknown codes are never guessed at. */
 const REFUSALS: Record<string, string> = {
   'busy': 'two downloads are already running on this connection. Wait for one to finish.',
   'sensitive': 'it’s in a private location (like keys, passwords or .env files) that remote access never sends.',
@@ -28,9 +17,30 @@ const REFUSALS: Record<string, string> = {
   'no path': 'the file has no path.',
 };
 
+// Phone-only calls are not part of the shared bridge type.
+const androidApp = () => (window as any).claude?.android as { shareFile?: (path: string) => Promise<{ ok: boolean; reason?: string }> } | undefined;
+
+/** How a file leaves this screen: a computer's file is downloaded to the phone; the phone app's own is shared out. */
+export function fileExit(): 'Download' | 'Share' | null {
+  if (isRemoteMode()) return 'Download';
+  return getCapabilities().shareFiles && androidApp()?.shareFile ? 'Share' : null;
+}
+
+async function shareFile(absolutePath: string, name: string): Promise<void> {
+  try {
+    const res = await androidApp()!.shareFile!(absolutePath);
+    // Success says nothing: the share sheet is on screen.
+    if (!res?.ok) announce(res?.reason ? `Couldn’t share ${name}. ${res.reason}` : `Couldn’t share ${name}.`, { durationMs: 5000 });
+  } catch (err) {
+    console.warn('[share] failed:', err);
+    announce(`Couldn’t share ${name}.`, { durationMs: 5000 });
+  }
+}
+
 export async function downloadFile(absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }): Promise<void> {
-  const name = absolutePath.split('/').pop() ?? absolutePath;
-  const download = (window.claude as any)?.artifacts?.download;
+  const name = absolutePath.split(/[\\/]/).pop() ?? absolutePath; // a Windows computer's path
+  if (fileExit() === 'Share') return shareFile(absolutePath, name);
+  const download = window.claude?.artifacts?.download;
   if (typeof download !== 'function') {
     announce(`Download isn’t available here.`);
     return;
@@ -40,15 +50,14 @@ export async function downloadFile(absolutePath: string, opts?: { projectRoot?: 
     if (res && res.ok) {
       announce(`Saving ${name} to this device…`);
     } else {
-      // The host's own reason when it is one we can put in plain words; never a guess.
-      // WHY (waiting-notice R-words): an unknown host string is technical text, so it goes to the log, not the notice.
+      // An unknown host string is technical text: log it, do not show it.
       const code = typeof res?.error === 'string' ? res.error : null;
       const reason = code ? (REFUSALS[code] ?? null) : null;
       if (code && !reason) console.warn('[download] refused:', code);
       announce(reason ? `Couldn’t download ${name}: ${reason}` : `Couldn’t download ${name}.`, { durationMs: 5000 });
     }
   } catch (err: any) {
-    // WHY (waiting-notice R-words): a thrown error's message is technical text; log it, show the plain sentence.
+    // A thrown error's message is technical text: log it, show the plain sentence.
     console.warn('[download] failed:', err);
     announce(`Couldn’t download ${name}.`, { durationMs: 5000 });
   }

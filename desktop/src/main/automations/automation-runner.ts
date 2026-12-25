@@ -53,12 +53,15 @@ export async function confirmStartOver(run: EngineRun): Promise<void> {
   if (!a.allow) throw new RunStopped('Stopped: YouCoded was closed before it finished.');
 }
 
+/** How the message below begins; "Open conversation" knows the app wrote it by this. */
+export const RESUME_NOTE_START = 'This run was cut off when YouCoded was closed';
+
 /** What a picked-up run is told. WHY here and not in an engine: both engines (the app's own models and Claude
  *  Code) must word the half-done-step question identically, so it lives once beside confirmStartOver.
  *  What a picked-up run is told. The half-done step asks the person first (Destin, 2026-11-14: "okay to
  *  ask"): an email may already have been sent, a file already moved. */
 export async function resumeMessage(run: EngineRun, cutOff: { action: string; detail?: string }[]): Promise<string> {
-  const lines = ['This run was cut off when YouCoded was closed and is now continuing. Carry on from where you stopped. Do not repeat steps that already finished.'];
+  const lines = [`${RESUME_NOTE_START} and is now continuing. Carry on from where you stopped. Do not repeat steps that already finished.`];
   for (const step of cutOff) {
     const what = step.detail ? `${step.action}: ${step.detail}` : step.action;
     const a = await run.ask({ action: 'Run a step again that may have already run', detail: what });
@@ -100,6 +103,9 @@ export class RunStopped extends Error {
   constructor(message: string) { super(message); this.name = 'RunStopped'; }
 }
 
+/** A failure whose message is already a whole sentence for the run list (the screen may offer a fix for it). */
+export class PlainRunFailure extends Error {}
+
 export interface RunnerOpts {
   store: AutomationStore;
   /** The engine for an automation, chosen by its model. */
@@ -135,7 +141,17 @@ export class AutomationRunner {
 
   // ---- starting ----------------------------------------------------------------------------------------------
 
-  async start(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string } = {}): Promise<StartResult> {
+  /** `oneAtATime`: nothing starts while a run is going, whatever the automation's own setting. */
+  start(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string; oneAtATime?: boolean } = {}): Promise<StartResult> {
+    // WHY in turn: the limits and "still going?" are read before the run is recorded, so two starts at once (a
+    // page's button pressed in a loop) both passed them.
+    const next = (this.starting.get(jobId) ?? Promise.resolve()).then(() => this.startNow(jobId, reason, extra));
+    this.starting.set(jobId, next.catch(() => {})); // benign: the caller gets the failure from `next`
+    return next;
+  }
+  private readonly starting = new Map<string, Promise<unknown>>();
+
+  private async startNow(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string; oneAtATime?: boolean }): Promise<StartResult> {
     const { store } = this.opts;
     const job = await store.get(jobId);
     if (!job) return { started: false, why: 'missing', message: 'This automation no longer exists.' };
@@ -156,6 +172,7 @@ export class AutomationRunner {
     }
 
     const going = this.liveFor(jobId);
+    if (going.length > 0 && extra.oneAtATime) return { started: false, why: 'running', message: 'Its last run is still going.' };
     if (going.length > 0) {
       if (job.overlap === 'skip-new') {
         if (reason === 'schedule' || reason === 'missed') await this.note(jobId, 'skipped', 'Skipped: its last run was still going.');
@@ -200,7 +217,7 @@ export class AutomationRunner {
       (r) => this.finish(liveRun, liveRun.skipped.length > 0 ? 'skipped' : r.news ? 'news' : 'done', r.startedOver ? `Started over after YouCoded was closed. ${r.summary}` : r.summary),
       (err) => (err instanceof RunStopped
         ? this.finish(liveRun, 'stopped', err.message)
-        : this.finish(liveRun, 'failed', `Stopped with an error: ${err instanceof Error ? err.message : String(err)}`)),
+        : this.finish(liveRun, 'failed', err instanceof PlainRunFailure ? err.message : `Stopped with an error: ${err instanceof Error ? err.message : String(err)}`)),
     );
     this.opts.onChanged();
   }
@@ -313,7 +330,8 @@ export class AutomationRunner {
     if (allow && fromNowOn && w.toolId) {
       const job = await this.opts.store.get(jobId);
       if (job) {
-        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) });
+        // benign: the store reports a failed write; only "from now on" is lost, and the step must still be answered.
+        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) }).catch(() => {});
         await this.refresh(jobId);
       }
     }
@@ -400,6 +418,8 @@ export class AutomationRunner {
         runsToday: counts.runsToday,
         usage: { dollars: counts.dollars, tokens: counts.tokens },
         ...(runs[0] ? { lastRun: this.wordRun(runs[0], now) } : {}),
+        // WHY not read off lastRun: a "Skipped: still going" line becomes the newest one while the run goes on.
+        ...(this.isRunning(job.id) ? { going: true } : {}),
         ...(job.enabled && job.start.kind === 'schedule' ? { next: wordWhen(nextDue(job.start, now), now) } : {}),
         ...(w && waitingRun ? {
           waiting: {

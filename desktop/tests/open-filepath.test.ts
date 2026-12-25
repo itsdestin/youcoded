@@ -1,28 +1,9 @@
-// openFilepath is the ONE resolve-and-open path shared by FilepathToken clicks
-// and the deliverable auto-open (src/renderer/hooks/useOpenFilepath.ts). This
-// pins two live-tested fixes:
-//
-// 1. `drawerOpensImmediately` (default true = today's exact click behaviour):
-//    a click gets DRAWER_OPENED dispatched up front for instant feedback even
-//    while the lookup is still in flight. An auto-open nobody clicked gets no
-//    such benefit — opening early there just shows an empty/list-only panel
-//    for however long the lookup takes. Passing `{ drawerOpensImmediately:
-//    false }` defers DRAWER_OPENED until a match is actually found (dispatched
-//    right before the ACTIVE_ARTIFACT_SET for that match), and dispatches
-//    NOTHING on a miss — the user didn't ask for this, so a silent no-op beats
-//    a panel popping open onto an error about a file they never clicked.
-// 2. Step 2 (whole-project resolve) now awaits the cheap tracked-list lookup
-//    FIRST and only pays for the full-disk scan (listAllFiles) on a miss —
-//    see the WHY comment at the call site for the measured 4s cost of doing
-//    both in parallel on a large workspace.
-//
-// And, since 2026-09-11, the host lookup (artifacts:resolve-path) that
-// replaced step 2 wherever the bridge has it — see the last describe blocks.
-// A test that installs NO `resolvePath` stub is a bridge without the channel
-// (an older host), so it exercises the older list-based lookup, unchanged.
-// A click now also dispatches PILL_RESOLVE_STARTED after PILL_ERROR_CLEARED
-// (the drawer's "Opening …" note), which is the only change to the expected
-// action lists of the tests above that block.
+// openFilepath is the one resolve-and-open path shared by FilepathToken clicks and the deliverable
+// auto-open.
+// - `drawerOpensImmediately` (default true): a click opens the drawer at once. `false` (auto-open)
+//   dispatches DRAWER_OPENED only on a match and nothing on a miss.
+// - Resolve tries the cheap tracked list first; the full-disk scan is slow, so only on a miss.
+// - With a `resolvePath` stub the host lookup is used; without one (older host), the list lookup.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
 import { isRemoteMode, setConnectionMode } from '../src/renderer/platform';
@@ -68,6 +49,7 @@ function installClaudeArtifacts(stubs: {
   listSession?: (sessionId: string, cwd: string) => Promise<any>;
   appendVersion?: (cwd: string, sessionId: string, args: any) => Promise<any>;
   resolvePath?: (cwd: string, path: string, sessionId?: string) => Promise<any>;
+  olderHost?: boolean;
 }) {
   const listProject = vi.fn(stubs.listProject ?? (async () => ({ ok: true, artifacts: [] })));
   const listAllFiles = vi.fn(stubs.listAllFiles ?? (async () => ({ ok: true, files: [] })));
@@ -77,9 +59,9 @@ function installClaudeArtifacts(stubs: {
   (globalThis as any).window = {
     ...(globalThis as any).window,
     claude: {
-      // The host's answer for this screen: a screen watching a computer may not write (`projectWrites`). Picked by the
+      // The host's answer for this screen; today's hosts let a paired screen write (`projectWrites`). Picked by the
       // connection mode each test sets before installing, so the cases keep naming the screen they are about.
-      capabilities: isRemoteMode() ? REMOTE_SCREEN_CAPABILITIES : DESKTOP_WINDOW_CAPABILITIES,
+      capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, projectWrites: !stubs.olderHost } : DESKTOP_WINDOW_CAPABILITIES,
       artifacts: { listProject, listAllFiles, listSession, appendVersion, ...(resolvePath ? { resolvePath } : {}) },
     },
   };
@@ -114,11 +96,8 @@ describe('openFilepath — default mode (click behaviour) is unchanged', () => {
     const state = makeState({ sessionCwd: { s1: '/proj' } });
     const { ctx, dispatched } = makeCtx(state);
 
-    // buildArtifactifyArgs (filepath-match.ts:80) returns null for ANY path
-    // starting with '~', unconditionally — no cwd or session-list matching
-    // ambiguity involved. So this fixture always takes the early-return branch
-    // at useOpenFilepath.ts's `if (!args) { failed(); return; }`, never the
-    // "artifactify ran but the refreshed list has no match" branch below it.
+    // buildArtifactifyArgs returns null for any '~' path, so this takes the early `!args` branch, not
+    // the "no match after artifactify" one below.
     await openFilepath(ctx, 's1', '~/no-such-file.md');
     expect(dispatched.map((a) => a.type)).toEqual([
       'DRAWER_OPENED',
@@ -132,11 +111,7 @@ describe('openFilepath — default mode (click behaviour) is unchanged', () => {
     installClaudeArtifacts({
       listProject: async () => ({ ok: true, artifacts: [] }),
       listAllFiles: async () => ({ ok: true, files: [] }),
-      // appendVersion succeeds (default stub), but listSession comes back with
-      // nothing findBestMatch can match against the clicked path — the miss
-      // branch at useOpenFilepath.ts's `if (added) {...} else if
-      // (drawerOpensImmediately) { dispatch(SESSION_ARTIFACTS_LOADED) }`,
-      // followed by `if (!selected) failed();`.
+      // appendVersion succeeds but listSession has no match for the clicked path: the miss branch.
       listSession: async () => ({ ok: true, artifacts: [] }),
     });
     const state = makeState({ sessionCwd: { s1: '/proj' } });
@@ -156,10 +131,8 @@ describe('openFilepath — default mode (click behaviour) is unchanged', () => {
     installClaudeArtifacts({
       listProject: async () => ({ ok: true, artifacts: [] }),
       listAllFiles: async () => ({ ok: true, files: [] }),
-      // listSession's refreshed list now contains the just-artifactified file
-      // (stored relative as 'new-doc.md', clicked as the absolute
-      // '/proj/new-doc.md' — with the folder known, findBestMatch compares the
-      // full absolute forms, '/proj' + '/new-doc.md').
+      // The refreshed list has the file stored relative ('new-doc.md'); findBestMatch joins the folder to
+      // compare full paths.
       listSession: async () => ({ ok: true, artifacts: [record('art-5', 'new-doc.md')] }),
     });
     const state = makeState({ sessionCwd: { s1: '/proj' } });
@@ -231,11 +204,8 @@ describe('openFilepath — deferred mode (drawerOpensImmediately: false)', () =>
 
   it('tracked miss: never selects an ephemeral discovered record — listAllFiles is not consulted and the eventual selection is the persisted sidecar id, not the relative-path discovered id', async () => {
     const state = makeState({ sessionCwd: { s1: '/proj' } });
-    // listAllFiles is wired to return a DISCOVERED record whose id is the raw
-    // relative path (project-file-discovery.ts shape) — exactly the ephemeral
-    // record a concurrent tracker refresh would wipe out from under
-    // ACTIVE_ARTIFACT_SET. If deferred mode ever falls back to listAllFiles
-    // like click mode does, this stub is what it would (wrongly) select.
+    // listAllFiles returns a DISCOVERED record (id = raw relative path) that a tracker refresh would wipe
+    // from under ACTIVE_ARTIFACT_SET; deferred mode must not fall back to it.
     const { listAllFiles, listProject, appendVersion } = installClaudeArtifacts({
       listProject: async () => ({ ok: true, artifacts: [] }), // tracked miss
       listAllFiles: async () => ({ ok: true, files: [record('e.md', 'e.md')] }),
@@ -270,11 +240,7 @@ describe('openFilepath — deferred mode (drawerOpensImmediately: false)', () =>
 
     expect(dispatched.length).toBe(0); // nothing before the call
     await openFilepath(ctx, 's1', '/proj/new-doc.md', { drawerOpensImmediately: false });
-    // Deferred mode skips the top-of-function PILL_ERROR_CLEARED entirely (it's
-    // inside `if (drawerOpensImmediately)`), and DRAWER_OPENED is dispatched
-    // only once the artifactify match is found (useOpenFilepath.ts:
-    // `if (!drawerOpensImmediately) dispatch({ type: 'DRAWER_OPENED', ... })`
-    // right before SESSION_ARTIFACTS_LOADED/ACTIVE_ARTIFACT_SET in the added-match branch).
+    // Deferred mode skips PILL_ERROR_CLEARED and dispatches DRAWER_OPENED only once a match is found.
     expect(dispatched.map((a) => a.type)).toEqual([
       'DRAWER_OPENED',
       'SESSION_ARTIFACTS_LOADED',
@@ -314,12 +280,9 @@ describe('openFilepath — step 2 asks the cheap question first (Fix 2)', () => 
   });
 });
 
-// ── The host lookup (artifacts:resolve-path, 2026-09-11) ─────────────────────
-//
-// Found on the owner's phone: a tap on wecoded-themes/CLAUDE.md downloaded the
-// whole project list (3,090 records, ~1 MB) to find one file, then — the file
-// being inside a nested git repo discovery skips — fell through to a WRITE the
-// phone may not make and said "not found". One host question replaces all of it.
+// ── The host lookup (artifacts:resolve-path) ──
+// One host question instead of downloading the whole project list, which is huge on a phone and
+// skips files inside nested git repos.
 describe('openFilepath — one host lookup replaces listing the project', () => {
   const WS = '/home/destin/youcoded-dev';
   const TAPPED = `${WS}/wecoded-themes/CLAUDE.md`;
@@ -350,12 +313,7 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
       ['local', 'not-found', /no file exists at that path/],
       ['local', 'not-a-file', /isn’t a file/],
       ['local', 'protected-path', /protected location/],
-      // Two different gates, two different truths (review 2026-09-11, finding 4):
-      // a folder the computer does not share at all, vs a chat-only folder that
-      // shares only its recorded files.
       ['remote', 'not-allowed', /isn’t available to remote devices/],
-      ['remote', 'not-tracked', /already worked with/],
-      ['remote', 'outside-project', /outside this chat’s project folder/],
       // A code this client does not know is shown as the host said it — never replaced with a guess.
       ['remote', 'EACCES: permission denied', /EACCES: permission denied/],
     ];
@@ -388,9 +346,34 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
     expect((dispatched[dispatched.length - 1] as any)).toMatchObject({ type: 'ACTIVE_ARTIFACT_SET', artifactId: 'art-x' });
   });
 
-  it('over remote access, a file outside the folder gets a note — no write is attempted', async () => {
+  it('a path outside the folder that is not an ordinary file is said to be that, and nothing is listed', async () => {
+    const stubs = installClaudeArtifacts({
+      resolvePath: async () => ({ ok: false, error: 'outside-project' }),
+      appendVersion: async () => ({ ok: false, error: 'not-a-file' }),
+    });
+    const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(ctx, 's1', '/dev/zero');
+    expect(stubs.listSession).not.toHaveBeenCalled();
+    expect(dispatched[dispatched.length - 1]).toMatchObject({ type: 'PILL_RESOLVE_FAILED', message: expect.stringContaining('isn’t a file') });
+  });
+
+  it('over remote access, a file outside the folder opens too; a private one says it stays on the computer', async () => {
     setConnectionMode('remote');
-    const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: false, error: 'outside-project' }) });
+    const outsideFile = { resolvePath: async () => ({ ok: false, error: 'outside-project' }) };
+    installClaudeArtifacts({ ...outsideFile, listSession: async () => ({ ok: true, artifacts: [{ ...record('art-x', 'mid.png'), kind: 'external', absolutePath: '/tmp/out/mid.png' }] }) });
+    const opened = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(opened.ctx, 's1', '/tmp/out/mid.png');
+    expect(opened.dispatched[opened.dispatched.length - 1]).toMatchObject({ type: 'ACTIVE_ARTIFACT_SET', artifactId: 'art-x' });
+
+    installClaudeArtifacts({ ...outsideFile, appendVersion: async () => ({ ok: false, error: 'kept-on-computer' }) });
+    const refused = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(refused.ctx, 's1', '/tmp/out/id_rsa');
+    expect(refused.dispatched[refused.dispatched.length - 1]).toMatchObject({ type: 'PILL_RESOLVE_FAILED', message: expect.stringMatching(/computer/) });
+  });
+
+  it('an older computer that does not allow it gets a note — no write is attempted', async () => {
+    setConnectionMode('remote');
+    const stubs = installClaudeArtifacts({ olderHost: true, resolvePath: async () => ({ ok: false, error: 'outside-project' }) });
     const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
     await openFilepath(ctx, 's1', '/tmp/out/report.xlsx');
     expect(stubs.appendVersion).not.toHaveBeenCalled();
@@ -503,9 +486,9 @@ describe('openFilepath — deferred mode with the host lookup', () => {
     expect(selected).toEqual(['art-9']);
   });
 
-  it('a DISCOVERED answer over remote access (no write possible) is a silent no-op', async () => {
+  it('a DISCOVERED answer from an older computer (no write possible) is a silent no-op', async () => {
     setConnectionMode('remote');
-    const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: true, artifact: discoveredRecord('e.md') }) });
+    const stubs = installClaudeArtifacts({ olderHost: true, resolvePath: async () => ({ ok: true, artifact: discoveredRecord('e.md') }) });
     const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
     await openFilepath(ctx, 's1', '/proj/e.md', { drawerOpensImmediately: false });
     expect(dispatched).toEqual([]);
@@ -520,7 +503,6 @@ describe('openFilepath — deferred mode with the host lookup', () => {
   });
 });
 
-// Review 2026-09-11, findings 3, 5 and 6.
 describe('openFilepath — a tap and an auto-open in the same chat', () => {
   function gatedResolve() {
     const release: Record<string, (v: any) => void> = {};

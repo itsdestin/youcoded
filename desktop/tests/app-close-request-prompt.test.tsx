@@ -1,30 +1,18 @@
 // @vitest-environment jsdom
-// Welcome back — App.tsx's side of the in-app quit warning (design §4). The
-// busy-app harness (tests/helpers/busy-app.tsx) mounts the REAL App.tsx; this
-// swaps in controllable fakes for window.claude.window's three close-request
-// members via its `beforeMount` hook (App subscribes to them once, in a
-// mount-time useEffect, so they must be in place before render).
-//
-// What this pins: a pushed window:close-request renders QuitSessionsPrompt
-// with the count it carried, and a window:close-request-cancelled push for
-// the SAME requestId clears it again — the renderer-side half of design §4
-// step 5 (whole-app quit wins over a pending prompt).
+// App's side of the in-app quit warning, with fake window.claude.window close-request members set in
+// `beforeMount` (App subscribes once at mount): a request shows QuitSessionsPrompt with its count, and a
+// cancel for the same requestId clears it.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-// jsdom has no xterm renderer; mountBusyApp's harness (a real App.tsx mount)
-// needs the same fakes busy-app-render-budget.test.tsx installs, or every
-// session's TerminalView throws into its ErrorBoundary and the mount refuses
-// to hand back an app (crashes() is non-empty).
+// jsdom has no xterm renderer: without these fakes every TerminalView hits its ErrorBoundary and the mount
+// refuses.
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
-// mountBusyApp's final step (switch to sessionIds[0]) reads `lastVisible`,
-// which only the probe wrapper populates — without it visibleId() never
-// resolves and that step throws (busy-app-render-budget.test.tsx does the
-// same wrapping for the same reason).
+// The mount's last step reads `lastVisible`, which only this probe wrapper fills.
 vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
   const real = await importOriginal<any>();
   return { ...real, default: (await import('./helpers/busy-app-probes')).probe(real.default, 'chat') };
@@ -53,22 +41,10 @@ beforeEach(async () => {
   let onCancelledCb: ((payload: Cancelled) => void) | undefined;
   answers = [];
   app = await mountBusyApp({
-    // mountBusyApp always ends by switching to sessionIds[0] through the
-    // strip's All Sessions menu (tests/helpers/busy-app.tsx) — with a single
-    // session that menu has nothing else to offer and the switch fails, so
-    // this uses two sessions purely to keep that final step working; the
-    // prompt itself does not care how many sessions exist.
+    // Two sessions only so the mount's final switch through the All Sessions menu works.
     sessions: 2,
-    // The mock shim's namespaces are wrapped in a caching catch-all Proxy with
-    // no `set` trap (mock-shim.ts's withCatchAll), so mutating an individual
-    // member (`claude.window.onCloseRequest = fn`) silently writes onto the
-    // Proxy's own throwaway target and is never seen again — the `get` trap
-    // always answers from its closed-over `impl` and a memoization cache.
-    // Replacing the WHOLE `window` property works because that assignment
-    // reaches the plain `bridge` object underneath (no proxy in the way at
-    // that level). `getId` is forwarded to the real implementation because
-    // App reads it during boot (App.tsx:2214) — everything else here is fully
-    // owned by the test.
+    // The mock shim's namespaces are a caching Proxy with no `set` trap, so assigning one member is silently
+    // lost. Replace the whole `window` namespace; getId is forwarded because App reads it at boot.
     beforeMount: (claude) => {
       const realGetId = claude.window.getId.bind(claude.window);
       claude.window = {

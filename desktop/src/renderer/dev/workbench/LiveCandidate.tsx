@@ -1,21 +1,8 @@
-// src/renderer/dev/workbench/LiveCandidate.tsx
-//
-// ONE candidate from the compare registry, alone on the page, with no chrome —
-// the thing a review deck embeds as a live pane so Destin can hover, click and
-// drag a design instead of watching a recording of it.
-//
+// One compare-registry candidate alone on the page, with no chrome: the live pane a review deck embeds.
+// 
 //   ?mode=workbench&child=1&view=live&surface=<id>&round=<n>&candidate=<id>&theme=<slug>
-//
-// WHY it exists at all: a 200 ms animation on a small pill is judged by doing it.
-// The 2026-08-31 session-strip review was four before/after recordings and
-// Destin's verdict was "the videos are just rough to compare." CompareView
-// already renders these candidates live; what it has no idea about is the review
-// vocabulary (headline, What changed / You'll notice / Risk, Submit). The deck
-// has all of that and no way to show anything live. This route is the join.
-// Spec: youcoded-dev docs/archive/specs/2026-08-31-live-review-panes-design.md.
-//
-// Dev-only, like the rest of dev/. `child=1` is not optional — without it the
-// workbench renders its toolbar frame instead of this page.
+// 
+// `child=1` is required, or the workbench renders its toolbar frame instead.
 import React from 'react';
 import { COMPARE_SURFACES } from './compare/registry';
 import { CandidateBoundary } from './compare/CandidateBoundary';
@@ -23,16 +10,12 @@ import { Frame, paneWidthRange } from './compare/Frame';
 import { findCandidate } from './compare/lookup';
 import { useTheme } from '../../state/theme-context';
 
-/** Origins allowed to drive this pane. The deck is served on a loopback port
- *  that is not knowable when this code is built, so the check is on the shape of
- *  the origin rather than an exact address. */
+/** The deck's loopback port is unknown at build time, so allowed origins are matched by shape. */
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
 function Problem({ what, asked, available }: { what: string; asked: string; available: string[] }) {
-  // The deck CANNOT check this: the name it asked for is in a JSON file in
-  // another repository, and the thing being named is TypeScript in this one. So
-  // the route is the only place that can say what went wrong, and it says it
-  // with the list of names that would have worked.
+  // The deck cannot check the name it asked for, so only this route can say what went wrong and list
+  // the names that work.
   return (
     <div className="h-screen w-screen bg-canvas text-fg flex items-center justify-center p-8">
       <div className="max-w-lg text-sm">
@@ -48,9 +31,7 @@ function Problem({ what, asked, available }: { what: string; asked: string; avai
 }
 
 function Index() {
-  // No ?surface → browse. This is also the boot-check's route, deliberately:
-  // pointing the guard at a named candidate would make it rot the day that
-  // candidate is renamed, which is exactly the kind of failure it exists to catch.
+  // No ?surface → browse. The boot check uses this route too, so renaming a candidate cannot break it.
   const base = '?mode=workbench&child=1&view=live';
   return (
     <div className="h-screen w-screen bg-canvas text-fg overflow-auto p-8">
@@ -92,41 +73,28 @@ export function LiveCandidate() {
   const wrap = React.useRef<HTMLDivElement>(null);
   const { theme: activeTheme, themeApplied } = useTheme();
   React.useEffect(() => {
-    // WHY: the deck cannot certify a themed preview from the mount/size report:
-    // its first render may still wear the theme baked into the pane URL. This
-    // counter advances AFTER ThemeProvider writes the new theme to the DOM.
+    // The deck cannot certify a themed preview from the size report (the first render may still wear the
+    // URL's theme). This counter advances after ThemeProvider writes the new theme to the DOM.
     if (!found.ok || themeApplied === 0 || window.parent === window
         || document.documentElement.getAttribute('data-theme') !== activeTheme) return;
     window.parent.postMessage({ type: 'youcoded:pane-theme', theme: activeTheme, candidate: found.candidate.id }, '*');
   }, [found, activeTheme, themeApplied]);
 
-  // ── how wide the design is drawn ───────────────────────────────────────────
-  // A fixed surface is its number. A FLUID surface starts at its `min` and is
-  // then told its width by the deck (`youcoded:pane-width`), which knows the
-  // page: it gives each pane the widest width its row allows inside [min, max]
-  // and stacks panes rather than shrinking them. The pane never decides this
-  // itself — it cannot see the page it sits in.
+  // How wide the design is drawn. A fixed surface is its number; a fluid one starts at `min` until the
+  // deck (`youcoded:pane-width`) tells it the width, since the pane cannot see the page it sits in.
   const range = React.useMemo(
     () => paneWidthRange(found.ok ? found.surface.paneWidth : undefined),
     [found],
   );
   const [askedWidth, setAskedWidth] = React.useState<number | null>(null);
-  // The deck sizes the WHOLE pane — the wrapper below, padding included — and
-  // reports/asks in those terms. The design inside is that minus the padding.
-  // (The first cut applied the asked width to the design itself, so the pane
-  // overflowed its frame by the padding and the right edge was cut off.)
-  const PANE_PAD = 2 * 12;   // p-3, both sides
+  // The deck sizes and is told the WHOLE pane, padding included; the design is that minus the padding.
+  const PANE_PAD = 2 * 12;
   const width = askedWidth === null
     ? range.min
     : Math.max(range.min, Math.min(range.max, askedWidth - PANE_PAD));
 
-  // ── the pane reports its own SIZE ──────────────────────────────────────────
-  // WHY measured rather than declared: both numbers live in the registry, in the
-  // OTHER repository, so a deck spec naming them is guessing — and a guess that is
-  // too small clips the design silently. (Measured 2026-08-31: close-prompt-body
-  // is 380 and permissions-mode-control is 420, so a single deck-level width
-  // cannot be right for a review that shows both.) The pane knows exactly, so it
-  // says. `candidate` rides along so a deck showing four panes can tell them apart.
+  // The pane reports its own size: a width guessed in the deck spec clips the design silently.
+  // `candidate` rides along so a deck with four panes can tell them apart.
   React.useEffect(() => {
     const el = wrap.current;
     if (!el || window.parent === window) return;
@@ -134,13 +102,11 @@ export function LiveCandidate() {
       { type: 'youcoded:pane-height',
         height: Math.ceil(el.getBoundingClientRect().height),
         width: Math.ceil(el.getBoundingClientRect().width),
-        // The range, so the deck can fit a fluid pane to its row. Equal for a
-        // fixed surface — the deck then has nothing to decide.
+        // Equal for a fixed surface.
         minWidth: range.min + PANE_PAD,
         maxWidth: range.max + PANE_PAD,
         candidate: q.get('candidate') },
-      // '*' is correct here and carries no secret: the height of a design mock-up
-      // is not information, and the deck's port is not knowable at build time.
+      // '*' carries no secret: a mock-up's size is not information, and the deck's port is unknown.
       '*',
     );
     report();
@@ -149,7 +115,7 @@ export function LiveCandidate() {
     return () => ro.disconnect();
   }, [found, range]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── the deck sets a fluid pane's width by message ──────────────────────────
+  // The deck sets a fluid pane's width by message.
   React.useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!LOOPBACK.test(e.origin)) return;
@@ -161,27 +127,22 @@ export function LiveCandidate() {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // ── the deck changes theme by message, never by reloading us ───────────────
+  // The deck changes theme by message, never by reloading.
   React.useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!LOOPBACK.test(e.origin)) return;
       const d = e.data as { type?: string; theme?: string } | null;
       if (!d || d.type !== 'youcoded:theme' || typeof d.theme !== 'string') return;
-      // WHY not re-point our address: a reload restarts the animation and throws
-      // away whatever the reviewer had set up mid-drag. __workbenchAppearanceSync
-      // is the app's own cross-window theme sync — the same live-swap path the
-      // landing page's embed uses (mock-shim.ts).
+      // Not a new address: a reload restarts the animation and loses what the reviewer set up.
+      // Same live-swap path as the landing page's embed.
       (window as any).__workbenchAppearanceSync?.({ theme: d.theme });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // Paint the page itself, not just the wrapper. The wrapper has to HUG its content — its
-  // height is what gets reported — so it cannot also cover the viewport, which leaves the
-  // body transparent. Inside a deck that is invisible (the deck paints the iframe in the same
-  // theme), but "open on its own" is a bare tab: a dark candidate would sit on browser-default
-  // white. Set on <html> so it covers the whole page in both places.
+  // Paint <html>, not only the wrapper: the wrapper hugs its content, so opened on its own tab a dark
+  // candidate would sit on browser-default white.
   React.useEffect(() => {
     const el = document.documentElement;
     const before = el.style.background;
@@ -193,14 +154,8 @@ export function LiveCandidate() {
   if (!found.ok) return <Problem what={found.level} asked={found.asked} available={found.available} />;
 
   const { surface, candidate } = found;
-  // Nothing else on the page: no header, no label, no border. The deck draws the
-  // caption beside the pane; the pane is only the thing being judged.
-  //
-  // p-3: the design sits on a field of canvas rather than flush against the pane's edge.
-  // Flush, a rounded panel's corners are sliced by the pane's square boundary and every
-  // corner shows a notch (Destin, 2026-09-01) — and its own border doubles up with the
-  // pane's. CompareView has always padded for the same reason. The padding is inside the
-  // measured wrapper, so the pane sizes itself to include it.
+  // No header, label or border: the deck draws the caption. p-3 keeps a rounded panel's corners from
+  // being sliced by the pane's square edge; it is inside the measured wrapper.
   const pane = (
     <div ref={wrap} className="inline-block bg-canvas text-fg p-3">
       <CandidateBoundary label={`${surface.id} · ${candidate.id}`}>
@@ -208,10 +163,7 @@ export function LiveCandidate() {
       </CandidateBoundary>
     </div>
   );
-  // Embedded, the wrapper must shrink-wrap its content — its size IS what the deck sizes the
-  // pane to. Opened on its own it is a whole browser window, and a 380px design pinned to the
-  // top-left corner of a 2560px tab looks abandoned rather than presented (Destin, 2026-09-01),
-  // so centre it there. Centring only when NOT embedded keeps the measurement honest.
+  // Embedded, the wrapper must shrink-wrap (its size is the pane's size). On its own tab, centre it.
   if (window.parent !== window) return pane;
   return <div className="min-h-screen w-full bg-canvas flex items-center justify-center p-6">{pane}</div>;
 }

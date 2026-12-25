@@ -1,31 +1,25 @@
-// The four built-in specialist definitions (explorer/researcher/reviewer/worker).
-// Pure data — no file-on-disk loading yet (that's a later task; see registry.ts
-// for the lookup surface). Each definition pairs a native tool allowlist with a
-// system prompt tuned for that one job, so a child session launched via the Task
-// tool inherits a narrow, predictable capability set instead of the
-// parent's full toolbox.
+// The four built-in specialists, pure data: each pairs a narrow tool allowlist with
+// a prompt for one job.
 import { type SpecialistDefinition } from './registry';
+import { BUILTIN_SPECIALIST_SUMMARIES } from '../../../shared/specialist-summaries';
 
-// WHY: probe 2 found that starting every specialist prompt with the
-// SAME literal text lets the provider's KV cache reuse that prefix across
-// specialist launches in the same session, instead of re-paying prefill for
-// near-identical boilerplate each time. Any wording change here must be copied
-// into every specialist prompt verbatim, or the shared prefix stops being shared.
+// Every specialist prompt starts with the SAME literal text so the provider's KV
+// cache reuses the prefix.
 const SHARED_PREFIX = `You are a specialist subagent, spawned by a parent Claude session inside YouCoded to handle one focused piece of work end-to-end. You have no direct access to the user who started this conversation — the parent will read only your final message, so gather everything you need yourself, use your best judgment where the request is ambiguous, and never pause expecting a clarifying answer that cannot reach you.`;
 
-// WHY: the parent only sees the child's LAST message (Task 7's report-budget
-// truncation assumes this), so every specialist prompt ends on the same explicit
-// instruction to make that message the whole deliverable.
+// The parent only sees the child's LAST message, so every prompt says to put the
+// whole deliverable there.
 const SHARED_SUFFIX = `Your last message is your report to the requester — make it self-contained; include file paths for anything you produced or found.`;
 
-// Task 2: file-defined specialists (definition-files.ts) need the
-// same shared prefix/suffix wrapping the built-ins already do by hand below,
-// so their prompts also get the KV-cache prefix reuse described above. This
-// is the one seam exported out of an otherwise-private module — SHARED_PREFIX
-// and SHARED_SUFFIX themselves stay private so nothing outside this file can
-// drift from the literal wording the built-ins use.
+// The same prefix/suffix for file-defined specialists; the constants stay private
+// so wording cannot drift.
 export function wrapSpecialistPrompt(body: string): string {
   return `${SHARED_PREFIX}\n\n${body.trim()}\n\n${SHARED_SUFFIX}`;
+}
+
+// For "Make a copy": the copy's file is wrapped again when it loads.
+export function unwrapSpecialistPrompt(prompt: string): string {
+  return prompt.replace(SHARED_PREFIX, '').replace(SHARED_SUFFIX, '').trim();
 }
 
 const EXPLORER_PROMPT = `${SHARED_PREFIX}
@@ -108,15 +102,10 @@ Boundaries:
 
 ${SHARED_SUFFIX}`;
 
-// reportBudgetTokens is static in plan 1a. Task 7 wires it into headroom-aware
-// truncation of the child's final message. Values are hand-picked per role:
-// researcher's report budget is largest among the read-only roles because citing
-// sources takes more words than a file path list.
-// Not individually exported (YAGNI) — registry.ts is the only intended consumer,
-// via BUILTIN_SPECIALISTS below; a per-role export would just be more unused
-// surface for knip to flag until a later task actually needs one by name.
+// Researcher's report budget is largest of the read-only roles: citations take words.
 const EXPLORER: SpecialistDefinition = {
   id: 'explorer',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.explorer,
   displayName: 'Explorer',
   description: 'Use when the answer needs a sweep of many files and you only want the conclusion — never for one symbol or file you already know.',
   systemPrompt: EXPLORER_PROMPT,
@@ -129,6 +118,7 @@ const EXPLORER: SpecialistDefinition = {
 
 const RESEARCHER: SpecialistDefinition = {
   id: 'researcher',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.researcher,
   displayName: 'Researcher',
   description: 'Use for outside facts that need sources and citations — not for something one WebSearch would answer.',
   systemPrompt: RESEARCHER_PROMPT,
@@ -141,6 +131,7 @@ const RESEARCHER: SpecialistDefinition = {
 
 const REVIEWER: SpecialistDefinition = {
   id: 'reviewer',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.reviewer,
   displayName: 'Reviewer',
   description: 'Use for a fresh-eyes check of a change before you call it done; findings come back as file:line. It cannot run tests.',
   systemPrompt: REVIEWER_PROMPT,
@@ -153,6 +144,7 @@ const REVIEWER: SpecialistDefinition = {
 
 const WORKER: SpecialistDefinition = {
   id: 'worker',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.worker,
   displayName: 'Worker',
   description: 'Use for one bounded change you have already scoped and are not blocked on; it edits code and runs the relevant tests. You stay responsible for checking its report.',
   systemPrompt: WORKER_PROMPT,

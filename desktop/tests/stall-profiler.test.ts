@@ -1,12 +1,10 @@
-// The stall profiler keeps rolling CPU profiles in memory and writes them only when a 2 s+ stall is reported
-// (2026-10-22 freeze hunt). Pins: nothing written without a stall, the file carries the stall's timestamp,
-// the file cap, and the off switch.
+// The stall profiler writes its rolling CPU profiles only when a 2 s+ stall is reported.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import inspector from 'node:inspector';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { StallProfiler, startStallProfiler, stallProfilerDisabled, sliceProfile } from '../src/main/stall-profiler';
+import { StallProfiler, createStallProfiler, stallProfilerDisabled, sliceProfile } from '../src/main/stall-profiler';
 
 const spin = (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { /* busy */ } };
 let dirs: string[] = [];
@@ -22,6 +20,16 @@ describe('StallProfiler', () => {
     await p.onStall(Date.now(), 1500);
     await p.stop();
     expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it('by default samples at most 20 times a second (each sample wakes an idle computer)', async () => {
+    const post = vi.spyOn(inspector.Session.prototype, 'post');
+    const p = new StallProfiler({ dir: tmp() });
+    p.start();
+    const set = post.mock.calls.find((c) => String(c[0]) === 'Profiler.setSamplingInterval');
+    post.mockRestore();
+    await p.stop();
+    expect((set![1] as unknown as { interval: number }).interval).toBeGreaterThanOrEqual(50_000);
   });
 
   it('a 2 s+ stall saves a loadable .cpuprofile named with the stall timestamp and length', async () => {
@@ -59,9 +67,25 @@ describe('StallProfiler', () => {
     expect(files.some((f) => f.includes('T10-06-00'))).toBe(true);
   });
 
+  // Stopping V8's only profile throws its profiler away, and the next start froze the app for 0.2-0.35 s.
+  it('keeps a second profile running across a rotation', async () => {
+    const calls: string[] = [];
+    const post = inspector.Session.prototype.post;
+    vi.spyOn(inspector.Session.prototype, 'post').mockImplementation(function (this: inspector.Session, ...a: any[]) { calls.push(String(a[0])); return (post as any).apply(this, a); });
+    vi.spyOn(inspector.console, 'profile').mockImplementation(() => { calls.push('bridge on'); });
+    vi.spyOn(inspector.console, 'profileEnd').mockImplementation(() => { calls.push('bridge off'); });
+    const p = new StallProfiler({ dir: tmp() });
+    expect(p.start()).toBe(true);
+    calls.length = 0;
+    await p.onStall(Date.now(), 3000);
+    expect(calls).toEqual(['bridge on', 'Profiler.stop', 'Profiler.start', 'bridge off']);
+    await p.stop();
+    vi.restoreAllMocks();
+  });
+
   it('YOUCODED_STALL_PROFILER=0 turns it off entirely', () => {
     expect(stallProfilerDisabled({ YOUCODED_STALL_PROFILER: '0' })).toBe(true);
-    expect(startStallProfiler({ dir: tmp() }, { YOUCODED_STALL_PROFILER: '0' })).toBeNull();
+    expect(createStallProfiler({ dir: tmp() }, { YOUCODED_STALL_PROFILER: '0' })).toBeNull();
   });
 
   it('a burst of stalls shares one saved profile and never writes the same window twice', async () => {

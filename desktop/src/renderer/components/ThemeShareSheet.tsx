@@ -3,6 +3,9 @@ import { useTheme } from '../state/theme-context';
 import type { PublishState } from '../../shared/theme-marketplace-types';
 import { Button, CARD_LEVEL_1, Dialog, FieldError, LoadingState } from './ui';
 import { Tooltip } from './ui';
+import ConnectGithubModal from './ConnectGithubModal';
+import { plainMessage } from '../utils/ipc-error';
+import { GITHUB_SIGN_IN_EXPIRED } from '../../shared/github-messages';
 
 interface ThemeShareSheetProps {
   themeSlug: string;
@@ -17,12 +20,25 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
   const [previewLoading, setPreviewLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
-  // null = still resolving (shows neutral placeholder). Set on mount via IPC.
   const [publishState, setPublishState] = useState<PublishState | null>(null);
+  // Null until asked (or where it cannot be): Publish is offered and says what went wrong itself.
+  const [githubAuthed, setGithubAuthed] = useState<boolean | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  // Publishing was refused: github:status still reads the dead sign-in as connected.
+  const [expired, setExpired] = useState(false);
+  // Bumped after connecting, so both reads run again.
+  const [attempt, setAttempt] = useState(0);
 
-  // Generate preview on mount
   useEffect(() => {
-    const claude = (window as any).claude;
+    let cancelled = false;
+    void Promise.resolve(window.claude?.github?.status?.())
+      .then((s) => { if (!cancelled && s) setGithubAuthed(!!s.authed); })
+      .catch((e) => console.warn('[ThemeShareSheet] GitHub status read failed:', e));
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  useEffect(() => {
+    const claude = window.claude;
     if (!claude?.theme?.marketplace?.generatePreview) {
       setPreviewLoading(false);
       return;
@@ -40,11 +56,9 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
       });
   }, [themeSlug]);
 
-  // Resolve publish state on mount — drives the publish button appearance.
-  // Null means "still resolving" (shows a neutral placeholder).
   useEffect(() => {
     let cancelled = false;
-    const claude = (window as any).claude;
+    const claude = window.claude;
     claude?.theme?.marketplace?.resolvePublishState?.(themeSlug)
       .then((state: PublishState | null) => {
         if (!cancelled && state) setPublishState(state);
@@ -53,24 +67,27 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         if (!cancelled) setPublishState({ kind: 'unknown', reason: 'IPC failed' });
       });
     return () => { cancelled = true; };
-  }, [themeSlug]);
+  }, [themeSlug, attempt]);
 
-  // Escape is the shared popup's own (it registers one closer; a second here made two).
+  // The shared popup registers Escape; a second closer here would double it.
 
   const handlePublish = useCallback(async () => {
     setPublishing(true);
     setPublishError(null);
     try {
-      const claude = (window as any).claude;
+      const claude = window.claude;
       const result = await claude?.theme?.marketplace?.publish(themeSlug);
       if (result?.prUrl && result?.prNumber) {
-        // Optimistic flip — don't wait for re-resolve
         setPublishState({ kind: 'in-review', prNumber: result.prNumber, prUrl: result.prUrl });
       } else {
-        setPublishError('Publish completed but no PR info returned. Check GitHub.');
+        setPublishError('Your theme was sent, but GitHub didn’t return a link. Check GitHub.');
       }
     } catch (err: any) {
-      setPublishError(err?.message || 'Failed to publish');
+      const message = plainMessage(err, 'Failed to publish');
+      // The main-process sentence points at Sync settings; here the button is right above.
+      const signInExpired = message.includes(GITHUB_SIGN_IN_EXPIRED);
+      setExpired(signInExpired);
+      setPublishError(signInExpired ? 'GitHub sign-in expired.' : message);
     } finally {
       setPublishing(false);
     }
@@ -79,21 +96,15 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
   if (!theme) return null;
 
   return (
-    // Overlay layer L2 — theme-driven via Scrim/OverlayPanel.
     <>
       <Dialog
         open
         onClose={onClose}
         size="panel"
-        // WHY the shared popup's title (final-review#ST-21/#PR-7 sweep; guide "Popups": the 16px
-        // title, the drawn ✕ — never a × letter — and the tapered line): this drew its own 14px
-        // bold heading and a "×" character.
         title={`Publish: ${theme.name}`}
-        // Marked once the preview image settles — never mid-spinner (the
-        // publish-status placeholder above it is deliberately spinner-free).
+        // Marked once the preview settles.
         screen={previewLoading ? undefined : 'marketplace/theme-share'}
       >
-        {/* Preview image — a picture of the item, so it needs no label (guide "Spacing"). */}
         <div className="rounded-lg overflow-hidden border border-edge-card">
           {previewLoading ? (
             <div className="w-full h-40 bg-well flex items-center justify-center">
@@ -101,23 +112,16 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
             </div>
           ) : previewPath ? (
             <img
-              // Windows absolute paths need file:///C:/... (triple slash). The old
-              // file://C:/... form renders as a broken-image icon in Chromium's
-              // stricter path parsing. Cache-bust by mtime so re-generated previews
-              // don't show stale PNG from the browser's image cache.
+              // Windows paths need the file:/// triple slash; cache-bust regenerated previews.
               src={`file:///${previewPath.replace(/\\/g, '/').replace(/^\/+/, '')}?t=${Date.now()}`}
               alt={`${theme.name} preview`}
               className="w-full h-auto"
               onError={() => {
-                // If the PNG fails to load (bad path, corrupt file, missing),
-                // clear previewPath so the swatch fallback renders instead of
-                // a broken-image icon.
                 console.warn(`[ThemeShareSheet] <img> failed to load for slug=${themeSlug} path=${previewPath} — falling back to swatch`);
                 setPreviewPath(null);
               }}
             />
           ) : (
-            /* Fallback: color swatch card */
             <div>
               <div style={{ height: 6, background: `linear-gradient(90deg, ${theme.tokens.canvas}, ${theme.tokens.accent})` }} />
               <div className="px-3 py-2.5" style={{ background: theme.tokens.canvas }}>
@@ -132,37 +136,35 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
           )}
         </div>
 
-        {/* WHY one card for what publishing does (the one popup rule): these two lines sat bare on
-            the popup, and a full-width line cut above the button (guide: no line crosses a popup). */}
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
         <p className="text-2xs text-fg-2 leading-relaxed">
-          This will create a pull request to the{' '}
-          <span className="text-fg-2 font-medium">wecoded-themes</span>{' '}
-          repository on GitHub. Your theme will be reviewed and, if approved, added to the marketplace for all users.
-          {previewPath && ' A preview image will be included in the submission.'}
+          Publishing uploads your theme’s settings, every picture and other file in it (wallpaper included) and a preview
+          to GitHub, under your GitHub name. <span className="font-medium">Anyone can see them there as soon as you
+          publish.</span> The theme appears in the marketplace only if it passes review. Once published, you can’t take it down from inside the app.
         </p>
+        {githubAuthed === false && (
+          <p className="text-2xs text-fg-2 leading-relaxed">
+            Publishing needs a free GitHub account. Signing in to YouCoded only shares your public profile. Publishing adds files to your GitHub account, so GitHub asks you to approve that separately.
+          </p>
+        )}
 
-        <p className="text-3xs text-fg-muted">
-          Requires the <span className="font-mono">gh</span> CLI to be installed and authenticated.
-        </p>
-
-        {/* Publish section — state-driven. WHY inside the card (popup-cards-1#PC-1): a one-job
-            popup is one card holding everything, its button included; the preview above stays
-            outside it, a picture of the item. */}
         <div className="pt-1">
           {renderPublishButton({
             state: publishState,
             publishing,
             previewLoading,
             onPublish: handlePublish,
+            githubAuthed: expired ? false : githubAuthed,
+            onConnect: () => setConnecting(true),
           })}
-          {/* FieldError: the design guide's error line */}
           {publishError && (
             <FieldError as="p" className="text-center mt-2">{publishError}</FieldError>
           )}
         </div>
         </div>
       </Dialog>
+      {connecting && <ConnectGithubModal signInAgain={expired} onClose={() => setConnecting(false)}
+        onConnected={() => { setExpired(false); setPublishError(null); setAttempt((n) => n + 1); }} />}
     </>
   );
 }
@@ -172,11 +174,12 @@ function renderPublishButton(args: {
   publishing: boolean;
   previewLoading: boolean;
   onPublish: () => void;
+  githubAuthed: boolean | null;
+  onConnect: () => void;
 }): React.ReactNode {
-  const { state, publishing, previewLoading, onPublish } = args;
+  const { state, publishing, previewLoading, onPublish, githubAuthed, onConnect } = args;
 
-  // Pre-resolution — state still loading. No spinner to avoid flicker on the
-  // common fast path (<200ms).
+  // No spinner: it would flicker on the usual fast path.
   if (!state) {
     return (
       <div className="w-full py-2.5 text-xs rounded-lg border border-edge-dim text-fg-muted text-center">
@@ -186,12 +189,12 @@ function renderPublishButton(args: {
   }
 
   const openExternal = (url: string) => {
-    (window as any).claude?.shell?.openExternal?.(url);
+    window.claude?.shell?.openExternal?.(url);
   };
 
   if (state.kind === 'in-review') {
     return (
-      <Tooltip text="Your submission is awaiting review. You'll see ✓ Published here once it's merged.">
+      <Tooltip text="Your submission is awaiting review. You'll see ✓ Published here once it's approved.">
         <a
           href={state.prUrl}
           target="_blank"
@@ -199,7 +202,7 @@ function renderPublishButton(args: {
           onClick={(e) => { e.preventDefault(); openExternal(state.prUrl); }}
           className="block w-full py-2.5 text-xs font-medium rounded-lg border border-edge text-fg-muted text-center cursor-pointer hover:text-fg hover:border-edge-bright transition-colors"
         >
-          Pull request open · #{state.prNumber} ↗
+          Waiting for review · #{state.prNumber} ↗
         </a>
       </Tooltip>
     );
@@ -217,6 +220,11 @@ function renderPublishButton(args: {
         ✓ Published ↗
       </a>
     );
+  }
+
+  // Publishing needs GitHub: the way to connect it stands where Publish would.
+  if (githubAuthed === false) {
+    return <Button onClick={onConnect} className="w-full py-2.5">Connect GitHub</Button>;
   }
 
   if (state.kind === 'published-drift') {
@@ -243,18 +251,16 @@ function renderPublishButton(args: {
           onClick={onPublish}
           disabled={publishing || previewLoading}
           className="w-full py-2.5"
-          title={`Couldn't verify publish status — proceed at your own risk (${state.reason})`}
         >
           {publishing ? 'Publishing…' : previewLoading ? 'Generating preview…' : '⚠ Publish to Marketplace'}
         </Button>
         <p className="text-3xs text-fg-muted text-center mt-1.5">
-          Could not verify status: {state.reason}
+          Couldn't check whether this is already published.
         </p>
       </>
     );
   }
 
-  // draft — the default happy path.
   return (
     <Button
       onClick={onPublish}

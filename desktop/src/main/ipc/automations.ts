@@ -29,6 +29,7 @@ export const automationsChannels: MainChannelDef[] = [
   }),
   defineChannel({ name: IPC.AUTOMATIONS_SET_ENABLED, kind: 'handle', handler: async (p) => (await getAutomationsService()?.setEnabled(str(p?.id), p?.enabled === true)) ?? [] }),
   defineChannel({ name: IPC.AUTOMATIONS_RUN_NOW, kind: 'handle', handler: async (p) => (await getAutomationsService()?.runNow(str(p?.id)))?.jobs ?? [] }),
+  defineChannel({ name: IPC.AUTOMATIONS_STOP, kind: 'handle', handler: async (p) => (await getAutomationsService()?.stopRuns(str(p?.id))) ?? [] }),
   defineChannel({
     name: IPC.AUTOMATIONS_ANSWER, kind: 'handle',
     handler: async (p) => (await getAutomationsService()?.answer(str(p?.id), p?.allow === true, typeof p?.note === 'string' ? p.note : undefined, p?.fromNowOn === true)) ?? [],
@@ -48,6 +49,11 @@ export const automationsChannels: MainChannelDef[] = [
       const r = await svc.startFromPage(pageId, str(p?.job), { kind: 'button' });
       return r.started ? { ok: true } : { ok: false, message: r.message };
     },
+  }),
+  defineChannel({
+    name: IPC.AUTOMATIONS_TRANSCRIPT, kind: 'handle',
+    handler: async (p) => (await getAutomationsService()?.transcript(str(p?.id), str(p?.runId), typeof p?.before === 'number' ? p.before : undefined))
+      ?? { ok: false as const, error: 'Automations are not available here.' },
   }),
   defineChannel({ name: IPC.AUTOMATIONS_REMOVE, kind: 'handle', handler: async (p) => (await getAutomationsService()?.remove(str(p?.id))) ?? [] }),
 ];

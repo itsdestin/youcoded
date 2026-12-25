@@ -14,10 +14,8 @@ describe('cacheControlFor', () => {
     expect(cacheControlFor('/assets/index-BQcWDdsc.css')).toContain('immutable');
   });
 
-  // The bug this prevents: index.html is the ONE unhashed URL. Marking it
-  // immutable strands every client on a stale build with no recovery path.
-  // It is kept a week instead (no round trip per open); the page checks its
-  // own version after loading (index-html-version-check.test.ts).
+  // index.html is the ONE unhashed URL: immutable would strand every client on a stale build. It is kept a
+  // week, and the page checks its version after loading.
   it('never marks index.html immutable, and keeps it a week', () => {
     for (const url of ['/index.html', '/']) {
       expect(cacheControlFor(url)).not.toContain('immutable');
@@ -47,6 +45,10 @@ describe('negotiateEncoding', () => {
 });
 
 describe('staticAssetPolicy', () => {
+  it('names WebP pictures as pictures and does not re-compress them', () => {
+    expect(staticAssetPolicy('/assets/wall-abc.webp', '.webp', 'br, gzip', 50_000)).toMatchObject({ contentType: 'image/webp', encoding: null });
+  });
+
   const big = 2_000_000;
 
   it('compresses the entry chunk — the whole point of the change', () => {

@@ -4,35 +4,34 @@ import {
   CentralIndex, CentralIndexProject, INDEX_SCHEMA_VERSION,
 } from '../../shared/artifacts/types';
 import { mutateFileUnderLock } from './cas-write';
+import { isRecord, parseStoreText } from '../store-file';
 
 const INDEX_FILE = 'youcoded-projects-index.json';
 
 const MAX_RETRIES = 5;
 
-function parseIndex(raw: string | null): CentralIndex {
-  if (raw === null) return { $schema: INDEX_SCHEMA_VERSION, projects: [] };
-  return JSON.parse(raw) as CentralIndex;
+const isIndex = (v: unknown): boolean => isRecord(v) && Array.isArray(v.projects);
+
+// A damaged index is kept aside (the usual notice says so) and started fresh: it only lists projects, and rethrowing
+// would break Projects and file tracking on every later open.
+function parseIndex(path: string, raw: string | null): CentralIndex {
+  return parseStoreText<CentralIndex>(path, raw, isIndex) ?? { $schema: INDEX_SCHEMA_VERSION, projects: [] };
 }
 
 export async function readIndex(claudeDir: string): Promise<CentralIndex> {
   const path = join(claudeDir, INDEX_FILE);
   try {
     const raw = await fs.readFile(path, 'utf8');
-    return parseIndex(raw);
+    return parseIndex(path, raw);
   } catch (e: any) {
     if (e.code === 'ENOENT') {
-      return { $schema: INDEX_SCHEMA_VERSION, projects: [] };
+      return parseIndex(path, null);
     }
     throw e;
   }
 }
 
-// The index has no per-entry version field, so the lost-update guard is a
-// read-modify-write performed entirely INSIDE the file lock (mutateFileUnderLock).
-// The previous shape — read outside the lock, then a CAS-less casWrite — let two
-// interleaved writers (two async tasks, or the dev + built app sharing
-// ~/.claude) both read v0 and have the second write clobber the first's project
-// entry. Retries only cover lock-acquisition timeouts now.
+// The index has no version field, so the whole read-modify-write runs inside the file lock.
 async function mutateIndex(
   claudeDir: string,
   mutate: (idx: CentralIndex) => void
@@ -40,7 +39,7 @@ async function mutateIndex(
   const path = join(claudeDir, INDEX_FILE);
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const ok = await mutateFileUnderLock(path, (raw) => {
-      const idx = parseIndex(raw);
+      const idx = parseIndex(path, raw);
       mutate(idx);
       return JSON.stringify(idx, null, 2);
     });
@@ -71,11 +70,7 @@ export async function listProjects(claudeDir: string): Promise<CentralIndexProje
   return idx.projects;
 }
 
-/** Rewrite a project entry's path (and optionally name) when its folder is
- *  MOVED on disk (the sync-spaces import flow). Matching is by canonical path
- *  — the store key — so the entry keeps its ULID id and stats, which is what
- *  keeps artifact history attached to the project across the move. No-op when
- *  no entry matches (a never-indexed folder has nothing to remap). */
+/** For a MOVED project folder: keeps the entry's id and stats so artifact history follows it. */
 export async function remapProjectPath(
   claudeDir: string,
   oldCanonicalPath: string,
@@ -85,8 +80,7 @@ export async function remapProjectPath(
   await mutateIndex(claudeDir, (idx) => {
     const p = idx.projects.find((x) => x.path === oldCanonicalPath);
     if (!p) return;
-    // Fix: don't create two entries sharing a path — drop any stale entry
-    // already sitting at the destination before we move this one onto it.
+    // Never two entries on one path.
     idx.projects = idx.projects.filter((x) => x === p || x.path !== newCanonicalPath);
     p.path = newCanonicalPath;
     if (newName) p.name = newName;

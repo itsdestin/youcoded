@@ -1,9 +1,5 @@
-// Tests for the IO SHELL of the Conversation Store (Phase 2a design §1).
-// Uses REAL temp dirs (fs.mkdtempSync) — no memfs, no fs mocking — because the
-// whole point of this module is real disk behavior: on-demand dir creation,
-// locked read-modify-write, and heal-on-read that deletes only folded copies.
-// The pure record logic it sits on top of is tested separately in
-// conversation-store-core.test.ts.
+// The IO shell of the Conversation Store, on REAL temp dirs: on-demand dir creation, locked read-modify-write,
+// heal-on-read that deletes only folded copies. Pure logic: conversation-store-core.test.ts.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -39,9 +35,7 @@ function recJson(over: Partial<ConversationRecord> = {}): string {
   return JSON.stringify(base, null, 2);
 }
 
-// Write a raw file directly into a provider dir, bypassing the store — used to
-// stage on-disk state (canonical records, conflict copies, garbage) before a
-// read/heal path runs.
+// Writes a raw file into a provider dir, bypassing the store, to stage on-disk state.
 function stage(root: string, provider: string, fileName: string, content: string): void {
   const dir = path.join(root, provider);
   fs.mkdirSync(dir, { recursive: true });
@@ -245,46 +239,6 @@ describe('createConversationStore', () => {
     expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1 (from Laptop, 2026-07-03).json'))).toBe(false);
     // ...and the quarantine mechanism left zero .healing- files behind.
     expect(noHealingLeftovers(path.join(tmp, 'claude'))).toBe(true);
-  });
-
-  // Contract 5b: remove() — the store's ONLY destructive operation (added
-  // 2026-07-18 for the native phantom-record cleanup).
-  //
-  // The load-bearing part is that it sweeps CONFLICT COPIES too, not just the
-  // canonical. heal() seeds a canonical FROM a copy when none exists, so a
-  // remove that deleted only `<id>.json` would be silently undone by the very
-  // next get()/list() — the delete would report success and the record would
-  // reappear (and re-sync) moments later.
-  it('remove deletes the canonical AND its conflict copies, so heal cannot resurrect it', async () => {
-    stage(tmp, 'claude', 'sess-1.json', recJson({ id: 'sess-1' }));
-    stage(tmp, 'claude', 'sess-1 (from Laptop, 2026-07-03).json', recJson({ id: 'sess-1' }));
-    stage(tmp, 'claude', 'sess-1 (from Desktop, 2026-07-04).json', recJson({ id: 'sess-1' }));
-    // A DIFFERENT record and its copy must survive untouched.
-    stage(tmp, 'claude', 'sess-2.json', recJson({ id: 'sess-2' }));
-    stage(tmp, 'claude', 'sess-2 (from Laptop, 2026-07-03).json', recJson({ id: 'sess-2' }));
-
-    expect(await store.remove('claude', 'sess-1')).toBe(true);
-
-    // Gone from disk — canonical and both copies.
-    expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1.json'))).toBe(false);
-    expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1 (from Laptop, 2026-07-03).json'))).toBe(false);
-    expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1 (from Desktop, 2026-07-04).json'))).toBe(false);
-    // THE POINT: a read runs heal first — it must not rebuild the record.
-    expect(await store.get('claude', 'sess-1')).toBeNull();
-    expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1.json'))).toBe(false);
-
-    // The neighbour is intact and still heals normally.
-    expect(await store.get('claude', 'sess-2')).not.toBeNull();
-  });
-
-  it('remove reports false for an unknown id and refuses unsafe segments', async () => {
-    stage(tmp, 'claude', 'sess-1.json', recJson({ id: 'sess-1' }));
-    expect(await store.remove('claude', 'nope')).toBe(false);
-    // Path-escape attempts are refused, not resolved — same guard as get/list.
-    expect(await store.remove('claude', '../../etc/passwd')).toBe(false);
-    expect(await store.remove('..', 'sess-1')).toBe(false);
-    // The real record is untouched by any of the above.
-    expect(fs.existsSync(path.join(tmp, 'claude', 'sess-1.json'))).toBe(true);
   });
 
   // Contract 6: the healer only touches RECORD conflict copies (.json), never a
@@ -521,7 +475,7 @@ describe('createConversationStore', () => {
     expect(noHealingLeftovers(dir)).toBe(true);
   });
 
-  it('remove while heal waits for canonical lock does not resurrect a deleted record', async () => {
+  it('a healer that lost the race writes nothing from the copies it read before the lock', async () => {
     stage(tmp, 'claude', 'sess-1 (from A, 2026-07-03).json', recJson());
     const mkdir = fs.promises.mkdir;
     let entered!: () => void;
@@ -529,7 +483,7 @@ describe('createConversationStore', () => {
     const reached = new Promise<void>(resolve => { entered = resolve; });
     const barrier = new Promise<void>(resolve => { release = resolve; });
     let paused = false;
-    // WHY: hold the healer after claim validation but before its canonical lock.
+    // WHY: hold the first healer after claim validation but before its canonical lock.
     vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (...args) => {
       if (!paused && String(args[0]).endsWith('sess-1.json.lock')) {
         paused = true;
@@ -538,12 +492,14 @@ describe('createConversationStore', () => {
       }
       return mkdir(...args);
     });
-    const healing = store.get('claude', 'sess-1');
+    const first = store.get('claude', 'sess-1');
     await reached;
-    try { expect(await store.remove('claude', 'sess-1')).toBe(true); }
-    finally { release(); await healing; }
-    expect(await store.get('claude', 'sess-1')).toBeNull();
-    expect(fs.readdirSync(path.join(tmp, 'claude'))).toEqual([]);
+    const canonical = path.join(tmp, 'claude', 'sess-1.json');
+    try {
+      expect(await createConversationStore(tmp).get('claude', 'sess-1')).not.toBeNull();
+      fs.unlinkSync(canonical); // a sync delete arriving while the first healer still waits
+    } finally { release(); await first; }
+    expect(fs.existsSync(canonical)).toBe(false);
   });
 
   // Review fix 5b: a conflict copy that parses to a VALID record with a
@@ -596,10 +552,8 @@ describe('createConversationStore', () => {
     expect(rec!.title).toBe('Canonical');
   });
 
-  // Review fix 4: heal failure (a live/contended lock on the canonical) must
-  // NOT reject reads — get/list serve the un-healed canonical and the next read
-  // retries healing. A fresh lock dir makes mutateFileUnderLock wait its 3s max
-  // and give up, hence the long test timeout.
+  // A heal that cannot get the canonical's lock must not reject reads. A fresh lock dir makes
+  // mutateFileUnderLock wait its 3 s max, hence the long timeout.
   it('get and list still return data when heal cannot acquire the lock', async () => {
     stage(tmp, 'claude', 'sess-1.json', recJson({ id: 'sess-1', title: 'Survivor' }));
     stage(tmp, 'claude', 'sess-1 (from Laptop, 2026-07-03).json', recJson({ id: 'sess-1' }));
@@ -674,10 +628,7 @@ describe('createConversationStore', () => {
     expect(rec!.device).toBe('Laptop');                       // untouched
   });
 
-  // Contract 8: two concurrent upserts to the SAME id both land — the final
-  // record contains the union of both. Without the lock, both would read a
-  // missing file, both create, and the second rename would clobber the first
-  // (lost update). The union proves mutateFileUnderLock serialized them.
+  // Without the lock both would create the file and the second rename would clobber the first.
   it('concurrent upserts to the same id both land (no lost update)', async () => {
     await Promise.all([
       store.upsert({
@@ -703,10 +654,8 @@ describe('createConversationStore', () => {
   });
 });
 
-// Review fix 1 (CRITICAL): id/provider become path segments — traversal
-// attempts must never escape the store root. Writes throw; reads fail soft
-// (null / []). Uses a NESTED store root so "escaped outside the root" is
-// observable inside the test's own temp dir.
+// id/provider become path segments: traversal must never escape the store root (writes throw, reads fail
+// soft). The NESTED store root makes an escape observable inside the temp dir.
 describe('path traversal guard', () => {
   let base: string;
   let root: string;

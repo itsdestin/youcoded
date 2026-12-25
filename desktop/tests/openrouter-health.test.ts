@@ -1,8 +1,5 @@
-// Connection trust (docs/archive/specs/2026-08-31-openrouter-connection-trust-design.md).
-// Pins the fix for "Settings said Connected while every turn was refused": the
-// OpenRouter Test asks OpenRouter about the KEY (GET /key, which refuses a bad
-// one) instead of the public model list (which answers any key and none), the
-// answer is remembered per key, and a refused chat turn updates it.
+// The OpenRouter Test asks about the KEY (GET /key refuses a bad one), not the public model list,
+// which answers any key. The answer is remembered per key, and a refused chat turn updates it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';
@@ -105,6 +102,14 @@ describe('openRouterTurnFetch (a refused chat turn)', () => {
     // must not grow a "(provider error 401)" suffix.
     expect(err.statusCode ?? err.status ?? err.code).toBeUndefined();
     expect(describeProviderError(err)).toBe("OpenRouter didn't accept your API key.");
+  });
+
+  it('402 for credit held by requests still running is a busy 429, so the turn waits and retries', async () => {
+    const onRejected = vi.fn(() => 'openrouter-key-rejected' as const);
+    const body = { error: { code: 402, message: 'Too many requests in flight.', metadata: { limit_source: 'openrouter_in_flight_budget' } } };
+    const res = await openRouterTurnFetch(base(json(402, body)), onRejected)('u');
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual(body);
   });
 
   it('402 and 403 are about this request — they never mark the key rejected', async () => {

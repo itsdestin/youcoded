@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { DetectedEndpoint } from '../../../shared/model-manager-types';
-import { Button, FieldError, LoadingState, SectionLabel, TextInput } from '../ui';
+import { Button, ErrorState, FieldError, LoadingState, SectionLabel, TextInput } from '../ui';
 import { StatusStrip } from '../ui/StatusStrip';
 
 /**
- * "Connect to an app on this computer" inside first-run local setup (Destin,
- * 2026-09-14): someone already running Ollama, LM Studio or another local
- * server gets YouCoded pointed at it instead of downloading a second copy.
- *
- * Reuses what Local Models settings already has: `models.detectEndpoints` finds
- * the servers it knows (Ollama, LM Studio today), and any other app is reached
- * through its OpenAI-compatible address — the same custom endpoint Settings adds.
+ * Point YouCoded at a local model app already running: detected ones (Ollama, LM Studio) or
+ * any OpenAI-compatible address.
  */
 
-// WHY every action is the card's outlined pill: first-run rule, Destin 2026-09-14.
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
+
+/** Long enough to see that Check again looked: a local search can answer in a few milliseconds. */
+const LOOK_MS = 600;
 
 const APP_NAME: Record<DetectedEndpoint['kind'], string> = { ollama: 'Ollama', lmstudio: 'LM Studio' };
 
@@ -24,21 +21,34 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
   const [addressError, setAddressError] = useState<string | null>(null);
   const [connectingTo, setConnectingTo] = useState<string | null>(null);
 
-  const detect = async () => {
-    setHits(null);
-    try { setHits(await (window as any).claude.models.detectEndpoints() as DetectedEndpoint[]); }
-    catch { setHits([]); }
+  const [looking, setLooking] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const detect = async (atLeastMs = 0) => {
+    setLooking(true);
+    // Retrying a failed search: "none found" would be a claim nothing has checked.
+    if (searchFailed) setHits(null);
+    setSearchFailed(false);
+    const shown = atLeastMs ? new Promise((r) => setTimeout(r, atLeastMs)) : null;
+    try {
+      const found = await window.claude.models.detectEndpoints() as DetectedEndpoint[];
+      await shown;
+      setHits(found);
+    } catch (e) {
+      console.warn('[first-run] local app search failed:', e);
+      await shown;
+      setHits([]);
+      setSearchFailed(true);
+    }
+    setLooking(false);
   };
   useEffect(() => { void detect(); }, []);
 
-  // WHY the answer is read: main checks the app actually answers before finishing
-  // setup, and a failure has to bring the screen back with main's own words
-  // rather than leave "Connecting…" on screen forever.
+  // Main checks the app answers; a failure brings the screen back with main's words.
   const connect = async (baseUrl: string, name: string) => {
     setConnectingTo(name);
     setAddressError(null);
     try {
-      const result = await (window as any).claude?.firstRun?.connectLocalApp?.(baseUrl, name);
+      const result = await window.claude?.firstRun?.connectLocalApp?.(baseUrl, name);
       if (result && result.ok === false) {
         setConnectingTo(null);
         setAddressError(result.message ?? `Couldn’t connect to ${name}.`);
@@ -51,7 +61,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
 
   const connectAddress = () => {
     const url = address.trim();
-    // A shape check only — whether anything answers there is the backend's to report.
+    // Shape check only.
     if (!/^https?:\/\/\S+$/i.test(url)) {
       setAddressError('Enter an address that starts with http://, like http://localhost:8080/v1');
       return;
@@ -80,9 +90,12 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
 
       {hits === null ? (
         <LoadingState what="model apps on this computer" verb="Looking for" />
-      ) : hits.length === 0 ? null : (
+      ) : searchFailed ? (
+        <ErrorState variant="inline" message="Couldn’t look for model apps." onRetry={() => void detect(LOOK_MS)} />
+      ) : hits.length === 0 ? (
+        <p className="text-sm text-fg-dim text-center">No Ollama or LM Studio found running.</p>
+      ) : (
         <div className="flex flex-col items-stretch gap-3 w-full">
-          {/* SectionLabel: the design guide's section heading. */}
           <SectionLabel className="text-center">Found on this computer</SectionLabel>
           {hits.map((hit) => (
             <Button key={hit.baseUrl} variant="secondary" className={PILL} onClick={() => void connect(hit.baseUrl, APP_NAME[hit.kind])}>
@@ -93,10 +106,8 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
       )}
 
       <div className="w-full flex flex-col gap-1.5">
-        {/* Round 3 review (C-13): with nothing found, no "none found, or enter"
-            framing — the box simply asks for the address. */}
         <label htmlFor="first-run-local-app-address" className="text-xs text-fg-dim">
-          {hits !== null && hits.length === 0 ? 'Enter the address for your local endpoint' : 'Or enter its address'}
+          {hits !== null && hits.length === 0 ? 'Enter the app’s address' : 'Or enter its address'}
         </label>
         <TextInput
           id="first-run-local-app-address"
@@ -105,6 +116,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
           placeholder="http://localhost:8080/v1"
           value={address}
           onChange={(e) => { setAddress(e.target.value); setAddressError(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && address.trim()) connectAddress(); }}
         />
         {addressError && <FieldError as="p">{addressError}</FieldError>}
         <p className="text-2xs text-fg-muted">
@@ -116,9 +128,9 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
         <Button variant="secondary" className={PILL} onClick={connectAddress} disabled={!address.trim()}>
           Connect to this address
         </Button>
-        {hits !== null && hits.length === 0 && (
-          <Button variant="secondary" className={PILL} onClick={() => void detect()}>
-            Check again
+        {hits !== null && hits.length === 0 && !searchFailed && (
+          <Button variant="secondary" className={PILL} onClick={() => void detect(LOOK_MS)} disabled={looking}>
+            {looking ? 'Looking…' : 'Check again'}
           </Button>
         )}
         <Button variant="secondary" className={PILL} onClick={onBack}>

@@ -1,5 +1,5 @@
-// The parts of the session record a screen is FILLED from (one-core R5-2): the merged tail, the terminal stream, and the
-// asks as replayable events. The ring and the resume rule have their own file (session-record.test.ts).
+// The parts of the session record a screen is FILLED from: the merged tail, the terminal stream and the
+// asks as replayable events. Ring and resume rule: session-record.test.ts.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords, TAIL_MAX_ENTRIES, PTY_STREAM_UNITS } from '../src/main/session-record';
 
@@ -55,8 +55,7 @@ describe('the fill tail', () => {
     r.note(S, 'transcript:event', user(1));
     r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a' }, timestamp: 1 });
     r.note(S, 'native:permission-mode', { sessionId: S, mode: 'ask' });
-    r.note(S, 'transcript:shrink', { sessionId: S });
-    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event', 'transcript:shrink']);
+    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event']);
   });
 
   it('stays inside its bounds and, when it trims, starts again at a user message', () => {
@@ -122,6 +121,23 @@ describe('the terminal stream', () => {
     r.notePty(S, 'abc');
     expect(r.ptyFrom(S, { epoch: 'someone-elses', units: 3 })).toMatchObject({ reset: true, offset: 0, data: 'abc' });
     expect(r.ptyFrom(S, { epoch: r.epochOf(S)!, units: 999 })).toMatchObject({ reset: true, data: 'abc' });
+  });
+
+  // #99/#120: trimming can leave the window starting inside a colour code, which a late phone printed as text.
+  it('once trimmed, a fresh replay starts at a line or a code, not in the middle of one, and says where', () => {
+    const r = new SessionRecords();
+    r.notePty(S, '8;5;196mred tail\n'.padEnd(100_000, 'a'));   // stands for the cut half of "ESC[3..."
+    for (let i = 0; i < 41; i++) r.notePty(S, '8;5;196mred tail\n'.padEnd(100_000, 'b'));
+    r.notePty(S, '\x1b[1mlast');
+    const got = r.ptyFrom(S)!;
+    expect(got.data.startsWith('b')).toBe(true);
+    // Positions stay positions in the whole stream: the next live chunk still follows on.
+    expect(got.offset + got.data.length).toBe(r.notePty(S, '!')!.offset);
+    // A phone that already drew up to the window's start gets every unit: for it, nothing is cut in half.
+    const base = got.offset - '8;5;196mred tail\n'.length;
+    const going = r.ptyFrom(S, { epoch: r.epochOf(S)!, units: base })!;
+    expect(going.offset).toBe(base);
+    expect(going.data.startsWith('8;5;196m')).toBe(true);
   });
 
   it('holds about 4M units and moves its start forward as it trims, so an old position resets', () => {

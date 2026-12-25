@@ -1,6 +1,6 @@
 // desktop/tests/native-model-label.test.ts
 import { describe, it, expect } from 'vitest';
-import { nativeModelLabel } from '../src/renderer/components/native-model-label';
+import { nativeModelLabel } from '../src/shared/native-model-label';
 
 describe('nativeModelLabel', () => {
   it('strips the vendor prefix and the redundant leading "claude"', () => {

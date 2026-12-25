@@ -1,7 +1,5 @@
-// One rule for "how did this card's work end", shared by the collapsed group
-// header, the headline text and the Subagents chip (2026-10-22 audit A3/B9):
-// the launch receipt (`status: 'complete'`) says nothing about whether
-// background work failed or was stopped afterwards.
+// One rule for how a card's work ended: a launch receipt (`status: 'complete'`) says nothing
+// about whether background work later failed or was stopped.
 import { describe, it, expect } from 'vitest';
 import { toolOutcome } from '../src/renderer/utils/tool-outcome';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
@@ -48,12 +46,12 @@ describe('toolOutcome', () => {
 });
 
 describe('group headline counts the same outcomes', () => {
-  it('a helper that failed after launch is "failed", not completed', () => {
+  it('a helper that failed after launch is not counted as completed, and the line leaves failures to the icon and the list', () => {
     const tools = [
       card({ toolUseId: 'a', ccBackground: { taskId: 'a', status: 'running' } }),
       card({ toolUseId: 'b', ccBackground: { taskId: 'b', status: 'failed' } }),
       card({ toolUseId: 'c', ccBackground: { taskId: 'c', status: 'completed' } }),
     ];
-    expect(buildToolGroupHeadline(tools)).toContain('1 completed, 1 failed');
+    expect(buildToolGroupHeadline(tools)).toBe('Running a specialist (+1 completed)');
   });
 });

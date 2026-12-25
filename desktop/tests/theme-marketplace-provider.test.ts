@@ -1,14 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import crypto from 'crypto';
 
 // We test the provider's public interface.
 // The provider uses dynamic import for validateCommunityTheme (renderer code),
 // so we test the provider logic in isolation with mocked fetch.
-
-const THEMES_DIR = path.join(os.homedir(), '.claude', 'wecoded-themes');
 
 describe('ThemeMarketplaceProvider', () => {
   // We test slug validation and filter logic without the full provider
@@ -179,6 +176,20 @@ describe('installTheme checks every file before writing any', () => {
     expect(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).toBe('OLD-MANIFEST');
   });
 
+  it('reads the list again when a file does not match, so a theme just updated in the store installs', async () => {
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg },
+      { 'manifest.json': sha(manifest), 'assets/a.svg': sha('the old picture') });
+    const stale = (p as any).fetchRegistry;
+    let dropped = false;
+    p.invalidateRegistryCache = () => { dropped = true; };
+    (p as any).fetchRegistry = async () => {
+      const index = await stale();
+      if (dropped) index.themes[0].fileHashes = { 'manifest.json': sha(manifest), 'assets/a.svg': sha(svg) };
+      return index;
+    };
+    expect((await p.installTheme('check-me')).status).toBe('installed');
+  });
+
   it('refuses a file hosted anywhere but the theme repo', async () => {
     const evil = 'https://example.com/manifest.json';
     const p = await setup({ [evil]: manifest }, undefined, evil);
@@ -242,5 +253,40 @@ describe('installTheme checks every file before writing any', () => {
     expect((await p.installTheme('check-me')).status).toBe('failed');
     expect((await p.updateTheme('check-me')).ok).toBe(false);
     expect(recorded).toHaveLength(0);
+  });
+
+  // Plugin uninstall keeps edited work as a copy; themes must too.
+  it('keeps a copy of a theme edited here when it is uninstalled, and none of an untouched one', async () => {
+    const records: Record<string, any> = {};
+    const store = {
+      recordPackageInstall: (id: string, pkg: any) => { records[id] = pkg; },
+      getPackage: (id: string) => records[id],
+      removePackage: (id: string) => { delete records[id]; },
+    };
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg });
+    const { marketplaceHome } = await import('../src/main/plugin-files');
+    const kept = () => {
+      const at = path.join(marketplaceHome(), 'previous');
+      return fs.existsSync(at) ? fs.readdirSync(at).filter((n) => n.startsWith('theme-check-me-')).map((n) => path.join(at, n)) : [];
+    };
+    for (const old of kept()) fs.rmSync(old, { recursive: true, force: true });
+    (p as any).configStore = store;
+    await p.installTheme('check-me');
+    expect((await p.uninstallTheme('check-me')).status).toBe('uninstalled');
+    expect(kept()).toHaveLength(0);
+
+    await p.installTheme('check-me');
+    fs.writeFileSync(path.join(dir, 'assets', 'a.svg'), 'MINE');
+    expect((await p.uninstallTheme('check-me')).status).toBe('uninstalled');
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(kept()).toHaveLength(1);
+    expect(fs.readFileSync(path.join(kept()[0], 'assets', 'a.svg'), 'utf8')).toBe('MINE');
+    fs.rmSync(kept()[0], { recursive: true, force: true });
+  });
+
+  it('asks about an edited theme by its name, not its folder name', async () => {
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg });
+    (p as any).configStore = { getPackage: () => ({ filesHash: 'something else' }), recordPackageInstall: () => {} };
+    expect(await p.updateTheme('check-me')).toMatchObject({ ok: false, needsOk: { id: 'check-me', name: 'Check Me' } });
   });
 });

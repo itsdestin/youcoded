@@ -1,25 +1,8 @@
-// Which engine slot each local chat uses.
-//
-// WHY (2026-11-07): llama.cpp keeps what each of its slots last read, and a
-// chat's next message reuses its slot's reading — the difference between a
-// reply in seconds and a 20k-token re-read that takes minutes on a laptop
-// chip. Left to choose, the engine sends a request to whichever slot's
-// reading looks most like it, and every chat's opening shares the same
-// instructions — so chats took each other's slots. Measured on the Z13 with
-// three chats open: the model-loading "hi" landed on chat 2's warmed slot,
-// chat 2's next message then took chat 3's, and re-read 22,225 tokens (193 s)
-// instead of ~11. The app now names the slot itself (`id_slot`):
-//   - each chat or helper (its session id) keeps one slot, most recently used
-//     kept longest, so up to (slots − 1) chats keep their reading;
-//   - everything that is not a chat — the model-loading request, the model
-//     check, conversation titles — shares the LAST slot, so it never lands on
-//     a chat's reading.
-// Verified on b10665: `id_slot` is honoured ("selected slot by id"), and a
-// number past the last slot is ignored rather than refused, so a wrong guess
-// at the slot count costs only the pinning, never the request.
+// Which engine slot each local chat uses. A chat reusing its slot skips re-reading its history, but left to
+// choose, the engine picks by similarity and chats sharing instructions take each other's. So chats pin an
+// `id_slot` (LRU); non-chat requests share the LAST slot. A slot number past the end is ignored, not refused.
 
-/** Before the engine has told us (it answers only once the model is loaded):
- *  what b10665's automatic `--parallel` gives. */
+/** Until the engine reports (only once the model is loaded): llama.cpp's automatic `--parallel`. */
 const DEFAULT_SLOTS = 4;
 
 export class SlotPins {
@@ -42,17 +25,9 @@ export class SlotPins {
    *  the user opened. */
   private helpers = new Set<string>();
 
-  /** The slot a request should use, or undefined to let the engine choose
-   *  (a single-slot engine has nothing to protect). No key = not a chat.
-   *
-   *  WHY `helper` (2026-11-12, review deck Q-8): a helper agent has its own
-   *  session id, so it used to count as a chat — one chat that started two
-   *  helpers pushed the user's other two chats off their slots, and going back
-   *  to either re-read everything for no reason the user could see. A helper
-   *  may use a FREE slot or take another helper's, but never a chat's: with
-   *  every slot held by chats it uses the shared spare instead (unpinned, so
-   *  it re-reads more — the helper is slower, the user's chats are not). A
-   *  chat that needs a slot takes a helper's before another chat's. */
+  /** The slot to use, or undefined to let the engine choose (single slot). No key = not a chat.
+   *  A helper agent takes only a free or helper slot, else the shared spare, so helpers never push the
+   *  user's chats off theirs; a chat takes a helper's slot before another chat's. */
   slotFor(modelId: string, key?: string, helper = false): number | undefined {
     const n = this.counts.get(modelId) ?? DEFAULT_SLOTS;
     if (n < 2) return undefined;

@@ -6,18 +6,13 @@ import { ReadTool } from '../src/main/harness/tools/read';
 import { parsePagesArg, MAX_PDF_PAGES_PER_CALL, DEFAULT_PDF_PAGES } from '../src/main/harness/pdf-text';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Ledger G-6: Read extracts a PDF's text layer page by page. These cases pin the
-// honesty rules (scanned pages are NAMED, never silently dropped; pdf.js's own
-// error wording surfaces; the "binary file" refusal never fires for a PDF) and
-// the paging contract (10 pages by default, 20 max per call, `pages` param).
+// Read extracts a PDF's text layer page by page: scanned pages are NAMED, pdf.js's error wording
+// surfaces, the "binary file" refusal never fires, and paging is 10 by default, 20 max (`pages`).
 
-/** Hand-written PDF writer — one page per entry; an empty string yields a page
- *  with NO text (what a scanned page looks like to a text extractor). Kept
- *  deliberately tiny: Helvetica, no parentheses in the text. Every text page
- *  also carries a line of body filler so it clears the "no text layer"
- *  threshold the way a real page does (a bare heading alone would not). */
+/** Hand-written PDF writer, one page per entry; '' yields a page with NO text (a scanned page). Text
+*  pages carry filler so they clear the "no text layer" threshold. No parentheses in the text. */
 const FILLER = 'Body text follows the heading, as it does on any real page of a document.';
-function makePdf(pageTexts: string[]): string {
+function makePdf(pageTexts: string[], filler = true): string {
   const objs: string[] = [];
   const add = (s: string) => {
     objs.push(s);
@@ -27,7 +22,7 @@ function makePdf(pageTexts: string[]): string {
   const pagesRef = 1 + pageTexts.length * 2 + 1; // font + (stream+page)*N + this /Pages object
   const pageIds: number[] = [];
   for (const text of pageTexts) {
-    const content = text ? `BT /F1 10 Tf 72 700 Td (${text}) Tj 0 -30 Td (${FILLER}) Tj ET` : '';
+    const content = text ? `BT /F1 10 Tf 72 700 Td (${text}) Tj${filler ? ` 0 -30 Td (${FILLER}) Tj` : ''} ET` : '';
     const stream = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
     pageIds.push(add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 612 792] /Contents ${stream} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`));
   }
@@ -59,18 +54,13 @@ function makeCtx(cwd: string, supportsVision = false): ToolContext {
   };
 }
 
-function writePdf(name: string, pageTexts: string[]): string {
+function writePdf(name: string, pageTexts: string[], filler = true): string {
   const p = path.join(dir, name);
-  fs.writeFileSync(p, makePdf(pageTexts), 'latin1');
+  fs.writeFileSync(p, makePdf(pageTexts, filler), 'latin1');
   return p;
 }
 
-// WHY warm pdf.js here: the app loads it lazily on the first PDF read, so the
-// first extraction test used to pay the whole cold import inside its own 30s
-// budget — ~3s normally, but past 30s on a loaded Windows runner (beta.85
-// build, 2026-09-19). The module cache is shared, so the tool's own
-// import() resolves instantly after this. The hook gets its own budget,
-// measured from that ~3s norm with room for a 10x-slow runner.
+// Warm the lazy pdf.js import under its own budget: cold load can pass 30s on a loaded Windows runner.
 const PDFJS_COLD_LOAD_BUDGET_MS = 90_000;
 beforeAll(async () => {
   await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -120,11 +110,25 @@ describe('Read: PDF text layer (ledger G-6)', () => {
     expect(r.bounds).toBeUndefined();
   });
 
+  it('returns short real text instead of calling the page a scan', async () => {
+    writePdf('short.pdf', ['Meeting at 3pm'], false);
+    const r = await ReadTool.execute({ file_path: 'short.pdf' }, ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('Meeting at 3pm');
+    expect(r.text).not.toContain('scanned');
+  });
+
+  it('still treats a lone page number as no text layer', async () => {
+    writePdf('num.pdf', ['3'], false);
+    const r = await ReadTool.execute({ file_path: 'num.pdf' }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('no text layer');
+  });
+
   it('records the read in readRegistry exactly as a text read does', async () => {
     const p = writePdf('notes.pdf', ['Some notes text here']);
     await ReadTool.execute({ file_path: 'notes.pdf' }, ctx);
-    // Since 2026-09-16 the registry holds a content fingerprint, not an mtime —
-    // the same one a text Read of the same bytes would record.
+    // The registry holds a content fingerprint, the one a text Read of the same bytes records.
     const { fingerprintFile } = await import('../src/main/harness/tools/file-fingerprint');
     expect([...ctx.readRegistry.values()]).toContain(await fingerprintFile(p)); // async since 2026-09-16 (C4)
   });
@@ -211,9 +215,8 @@ describe('Read: PDF text layer (ledger G-6)', () => {
   });
 
   it('serializes concurrent extractions instead of parsing several files at once', async () => {
-    // The 2026-08-27 OOM was N simultaneous parses; two Reads fired together
-    // must both succeed AND never overlap. We can only observe the outcome here
-    // (both correct), the ordering pin lives in pdf-text's module chain.
+    // Two Reads fired together must both succeed and never overlap (parallel parses ran out of memory); only
+    // the outcome is observable here, the ordering lives in pdf-text's module chain.
     writePdf('a.pdf', ['Alpha document text']);
     writePdf('b.pdf', ['Bravo document text']);
     const [a, b] = await Promise.all([
@@ -238,22 +241,26 @@ describe('Read: PDF text layer (ledger G-6)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// pdf.js "factory url" contract (Windows regression, 2026-08-28)
-// ---------------------------------------------------------------------------
+// ── pdf.js "factory url" contract (a Windows break) ──
 describe('pdfjsAssetDirs — pdf.js factory-url contract', () => {
   it('ends both asset dirs with a FORWARD slash, on every platform', async () => {
-    // pdf.js validates these inside getDocument():
-    //   if (val.endsWith("/")) return val;
-    //   throw new Error(`Invalid factory url: "${val}" must include trailing slash.`)
-    // so a backslash tail makes EVERY PDF read throw before any parsing.
+    // pdf.js getDocument() throws unless a factory url ends with "/", so a backslash tail breaks EVERY read.
     const { pdfjsAssetDirs } = await import('../src/main/harness/pdf-text');
     const dirs = pdfjsAssetDirs();
     expect(dirs.standardFontDataUrl?.endsWith('/')).toBe(true);
     expect(dirs.cMapUrl?.endsWith('/')).toBe(true);
   });
-  // WHY no source scan here any more: on Linux and macOS `path.sep` IS '/', so the
-  // case above passes whether the bug is present or not. The "never path.sep"
-  // half is the ast-grep rule pdfjs-asset-dirs-no-path-sep (youcoded-dev
-  // scripts/ast-grep/), which fails on the developer's own machine (Plan B, 2026-09-16).
+  // On Linux and macOS `path.sep` IS '/', so this passes either way; the ast-grep rule
+  // pdfjs-asset-dirs-no-path-sep is the other half.
+});
+
+describe('a small context window', () => {
+  it('stops at a page boundary and says which pages come next, instead of cutting the middle out', async () => {
+    writePdf('long.pdf', Array.from({ length: 10 }, (_, i) => `Page ${i + 1} heading`));
+    const r = await ReadTool.execute({ file_path: 'long.pdf' }, { ...ctx, outputScale: 0.015 });
+    expect(r.text).toContain('--- page 1 ---');
+    expect(r.text).not.toContain('--- page 10 ---');
+    expect(r.text).not.toContain('[...]');
+    expect(r.text).toMatch(/of 10 pages — pass pages="\d+-10" for the next range/);
+  });
 });

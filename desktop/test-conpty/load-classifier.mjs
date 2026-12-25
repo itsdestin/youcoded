@@ -1,9 +1,5 @@
-// Loads the PRODUCTION attention classifier (src/shared/attention-classifier.ts) for the
-// probe scripts in this folder.
-// WHY (2026-12 hygiene): the probes used to keep hand copies of the spinner regex and
-// classifier, and the copies drifted from production. desktop/package.json is "commonjs", so
-// Node cannot load the ES-module .ts file directly; the TypeScript compiler (a devDependency)
-// strips the types in memory and we import the result.
+// Loads the production attention classifier for these probes by compiling the .ts in memory (the
+// package is commonjs), so there is no copy to drift.
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';

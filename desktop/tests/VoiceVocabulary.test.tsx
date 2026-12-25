@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { VoiceButton } from '../src/renderer/components/VoiceButton';
@@ -19,7 +18,7 @@ function install(query = '/', scenario: 'default' | 'empty' | 'stress' = 'defaul
   return window.claude as Window['claude'] & { voiceVocabulary: { get: () => Promise<string[]>; save: (phrases: string[]) => Promise<void> } };
 }
 function mount(phase: 'idle' | 'listening' = 'idle') {
-  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
+  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onCancelDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase={phase} readiness={{ state: 'ready', engine: 'Parakeet' }} level={0} seconds={0} error={null} {...handlers} /></EscCloseProvider>);
   return handlers;
 }
@@ -66,10 +65,10 @@ describe('Voice vocabulary preview', () => {
     const field = await open();
     expect((field as HTMLInputElement).value).toBe('');
     expect(screen.getByRole('button', { name: 'Remove YouCoded' })).toBeTruthy();
-    expect(screen.getByText(/hints for Parakeet, not text replacements/)).toBeTruthy();
+    expect(screen.getByText(/hints for voice typing, not text replacements/)).toBeTruthy();
     expect(screen.getByText(/stay on this computer/)).toBeTruthy();
     expect(screen.getByText(/next recording/)).toBeTruthy();
-    // WHY: fidelity notes belong in the review deck, never painted into the app UI.
+    // Fidelity notes never appear in the app UI.
     expect(screen.queryByText(/UI preview only|Speech recognition is not connected/)).toBeNull();
     // vocab-chips-2#D-1/#D-2: saves as you go and adds on Enter — no Save, no Add button.
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -166,8 +165,7 @@ describe('Voice vocabulary preview', () => {
     await waitFor(() => expect(field).toHaveProperty('disabled', false));
   });
 
-  // WHY (final review, guide "Status and notices"): the bridge's raw words are for a bug report,
-  // so the notice says one fixed sentence and the raw text waits under a Details fold.
+  // The notice says one fixed sentence; the bridge's raw words wait under Details.
   it('a failed save says a plain sentence with Try again and keeps the raw words under Details', async () => {
     const bridge = install().voiceVocabulary;
     vi.spyOn(bridge, 'save').mockRejectedValueOnce(new Error('EACCES: permission denied, open vocab.json'));
@@ -194,5 +192,20 @@ describe('Voice vocabulary preview', () => {
     mount();
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Speak your message' }));
     expect(screen.queryByRole('dialog', { name: 'Voice vocabulary' })).toBeNull();
+  });
+});
+
+describe('a word the recogniser cannot take', () => {
+  it.each(['AC/DC', 'note: later', 'x'.repeat(257)])('%s stays in the box with the rule, and is never saved', async (bad) => {
+    const claude = install('/', 'empty');
+    const save = vi.spyOn(claude.voiceVocabulary, 'save');
+    const field = await open();
+    add(field, bad);
+    expect((field as HTMLInputElement).value).toBe(bad);
+    expect(screen.getByText('A word can’t contain / or : and can be up to 256 characters.')).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    add(field, 'Parakeet');
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.arrayContaining(['Parakeet'])));
+    expect(save.mock.calls[0][0]).not.toContain(bad);
   });
 });

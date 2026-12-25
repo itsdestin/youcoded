@@ -1,6 +1,4 @@
-// Model folders outside the app's own (card #333): the scan, the in-memory index, "first folder wins",
-// and which folders may be added. Real temp folders throughout - the behaviour under test is what a scan
-// does to real directories, links and odd names.
+// Model folders outside the app's own: scan, index, "first folder wins", which may be added. Real temp folders.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

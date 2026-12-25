@@ -1,88 +1,38 @@
-// Chokidar-backed relay for docComments:watch/:unwatch — T3 of the doc-comments
-// build (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5
-// "Watching"/"Broadcast scope", §1.6). Refcounted per (project's comments
-// directory | fallback file), mirroring git-watcher.ts's simple immediate-
-// close model rather than project-watcher.ts's grace-period one: unlike a
-// full project-tree walk, watching `.youcoded/comments/` (or a single
-// fallback sidecar file) costs nothing worth keeping warm, so a watcher
-// closes the instant its last subscriber leaves.
-//
-// WHY the broadcast is UN-filtered here (unlike project-watcher.ts's
-// per-subscriber emit list): §1.5 "Broadcast scope" is explicit that
-// comments follow `pages:changed`'s simpler pattern — every window/remote
-// client gets `docComments:changed`, and a window not showing that path
-// ignores it cheaply (performance.md rule 4 is satisfied by the debounce
-// below, not by filtering who hears it). This module only decides WHEN to
-// fire, coalesced per changed source path; ipc-handlers.ts/remote-server.ts
-// decide WHO hears it.
+// Watchers behind docComments:watch/:unwatch, one per comments folder, loose sidecar or native file,
+// refcounted and closed as soon as the last subscriber leaves. The push goes to every client
+// unfiltered; this module only decides when to fire.
 import chokidar, { FSWatcher } from 'chokidar';
 import { promises as fs } from 'fs';
 import path from 'path';
 import type { CommentsWatchTarget } from './doc-comments-store';
 
-// Matches pages-service.ts's own DEBOUNCE_MS (git-watcher.ts precedent, per
-// design §1.5) — chokidar's own awaitWriteFinish and this debounce exist for
-// two DIFFERENT reasons at two layers: one absorbs a half-written file, the
-// other absorbs several fs events (a sidecar's read-modify-write touches the
-// file once, but a burst of replies can still land close together) into one
-// push instead of one per event (performance.md rule 4).
+// Coalesces several file events (a burst of replies) into one push.
 const DEBOUNCE_MS = 300;
 
 interface Entry {
   watcher: FSWatcher | null;
   refs: Map<number, number>; // subscriberId -> refcount
-  // F3 fix (T5 review): the target's own realpathed project root (undefined
-  // for a 'fallback' entry) — carried on every `docComments:changed` push for
-  // this entry so the renderer can key it the same way its own store does.
+  // The realpathed project root, sent on every push; undefined for a loose sidecar.
   projectRoot: string | undefined;
-  // Debounced PER SOURCE PATH, not one timer for the whole entry: rapid
-  // writes to the SAME file's sidecar coalesce into one push, but two
-  // DIFFERENT files changing inside the same project in the same window each
-  // still get their own eventual `docComments:changed` instead of one
-  // clobbering the other.
+  // Per source path, so one file's change never swallows another's.
   timers: Map<string, ReturnType<typeof setTimeout>>;
-  // Set once this entry has been torn down while its watcher was still
-  // starting (a watchComments/unwatchComments race) — mirrors
-  // project-watcher.ts's `entry.stopped`, so the async 'ready' continuation
-  // below can tell "torn down" apart from "replaced by a new entry for the
-  // same key", which a bare `!entries.has(key)` check cannot.
+  // Set when torn down while still starting; a replacement entry under the same key is not this one.
   stopped: boolean;
   /** A 'document' entry's source path as its subscribers named it (nudgeDocumentComments). */
   documentSourcePath?: string;
-  // macOS start-gap reconcile (see reconcileMissedChanges): its pending
-  // timers, and the mtime each sidecar had when reconcile last pushed it.
+  // macOS start-gap reconcile: pending timers, and each sidecar's mtime when it was last pushed by it.
   reconcileTimers: ReturnType<typeof setTimeout>[];
   reconciledMtimes: Map<string, number>;
   // Source paths chokidar itself has reported — never re-pushed by reconcile.
   delivered: Set<string>;
 }
 
-// F3 fix (T5 review): `projectRoot` rides along on every push so a renderer
-// watching TWO projects that happen to share a relative path (both have a
-// `README.md`) can tell which project's copy actually changed, instead of
-// re-listing whichever one it last registered for that bare path.
+// `projectRoot` distinguishes two watched projects that share a relative path.
 let emit: ((sourcePath: string, projectRoot: string | undefined) => void) | null = null;
 const entries = new Map<string, Entry>(); // canonical watch key -> entry
 
-// Live-refresh review (2026-09-27, finding 1 — high): a 'document' target (a
-// .docx/.xlsx's own bytes, §1.5) has no root-scoping the way 'project' does —
-// a 'project' entry is at least bounded by "a root the app already
-// recognizes" (doc-comments-gate.ts's `refuseUnknownProjectRoot`), but a
-// 'document' target can be named by an arbitrary absolute path (now ALSO
-// gated by `authorizeBytesRead` when there's no `projectRoot` — see
-// doc-comments-store.ts's `resolveWatchTarget` — but a caller can still open
-// many DIFFERENT tracked files). With no cap, that could accumulate an
-// unbounded number of live OS file-watch handles (inotify on Linux, capped
-// per user — project-watcher.ts's own `MAX_GRACE_ENTRIES` comment cites the
-// same constraint). 32 comfortably covers every docx/xlsx pane open at once
-// across every window and remote client in ordinary use (§1.5's own "one
-// subscription per key for as long as the file is open" model), while still
-// bounding the resource against a caller naming many distinct paths. A NEW
-// document watch beyond the cap degrades the SAME way any other watch-start
-// failure already does below (`{ok:false}`; list()/add() still work via
-// re-`list()`, only the unprompted push is lost) — never a hard user-facing
-// error, and never counted against an ALREADY-watched key's own resubscribe
-// (the `if (entry) {...}` branch above returns before this check is reached).
+// A 'document' watch can name any tracked file, so their count is capped (inotify handles are limited
+// per user). Past the cap a new one gets `{ok:false}`: list and add still work, only the push is lost.
 const MAX_DOCUMENT_WATCHERS = 32;
 
 function documentWatcherCount(): number {
@@ -91,34 +41,23 @@ function documentWatcherCount(): number {
   return n;
 }
 
-/** Wire the broadcast sink once at startup (ipc-handlers.ts owns webContents
- *  + the remote broadcast, same shape as initProjectWatchers/initGitWatchers). */
+/** Set once at startup; ipc-handlers owns who hears it. */
 export function initDocCommentsWatcher(onChange: (sourcePath: string, projectRoot: string | undefined) => void): void {
   emit = onChange;
 }
 
 function keyFor(target: CommentsWatchTarget): string {
   if (target.kind === 'project') return `project:${target.commentsDir}`;
-  // T3 follow-up: a 'document' target (a .docx/.xlsx's own bytes, §1.5) is
-  // keyed by its own absolute path — distinct from a 'fallback' sidecar path
-  // at the SAME location, so the two schemes can never collide even though
-  // neither is possible for the same source file in practice.
+  // Keyed apart from a sidecar watch so the two can never collide.
   if (target.kind === 'document') return `document:${target.absolutePath}`;
   return `fallback:${target.sidecarPath}`;
 }
 
-/** Inverse of doc-comments-store's own `<rel>.json` join (§1.3): converts an
- *  absolute path changed under a project's watched comments directory back
- *  into the SOURCE file's project-relative path. Null for anything the
- *  scheme cannot invert — defensive; chokidar's own watch root already
- *  scopes every event to `commentsDir`. */
+/** `<commentsDir>/<rel>.json` back to the source's project-relative path; null if it is not one. */
 function sourcePathFor(commentsDir: string, absPath: string): string | null {
   const rel = path.relative(commentsDir, absPath);
   if (rel.startsWith('..') || path.isAbsolute(rel) || !rel.endsWith('.json')) return null;
-  // WHY forward slashes: on Windows path.relative() returns `docs\live.md`,
-  // while every subscriber (desktop renderer, remote browser, Android) names
-  // the file `docs/live.md` — so a comment change in any subfolder never
-  // matched an open pane and its live refresh silently never happened.
+  // Forward slashes: every subscriber names `docs/live.md`, and Windows would give `docs\live.md`.
   return rel.slice(0, -'.json'.length).split(path.sep).join('/');
 }
 
@@ -133,13 +72,8 @@ function scheduleChange(entry: Entry, sourcePath: string): void {
   entry.timers.set(sourcePath, timer);
 }
 
-/**
- * Subscribe `subscriberId` to comment changes for `target`. First subscriber
- * for a key starts the watcher; a start failure degrades to "no live
- * refresh" rather than throwing (theme-watcher/project-watcher precedent) —
- * the comments pane still works via its own re-`list()` on mount and after
- * every local mutation (§1.6), a watch failure only costs the unprompted push.
- */
+/** First subscriber starts the watcher. A start failure only costs the push (the pane still re-lists),
+ *  so it never throws. */
 export async function watchComments(target: CommentsWatchTarget, subscriberId: number): Promise<{ ok: boolean }> {
   const key = keyFor(target);
   let entry = entries.get(key);
@@ -147,8 +81,7 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
     entry.refs.set(subscriberId, (entry.refs.get(subscriberId) ?? 0) + 1);
     return { ok: entry.watcher !== null };
   }
-  // Cap check (live-refresh review, finding 1): only a BRAND NEW 'document'
-  // key can hit this — an existing one already returned above.
+  // Only a new 'document' key counts against the cap.
   if (target.kind === 'document' && documentWatcherCount() >= MAX_DOCUMENT_WATCHERS) {
     return { ok: false };
   }
@@ -160,32 +93,15 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
     reconcileTimers: [],
     reconciledMtimes: new Map(),
     delivered: new Set(),
-    // T3 follow-up: a 'document' target's own `projectRoot` rides along too
-    // (F3, T5 review's reasoning applies identically — two projects can share
-    // a `report.docx`), not just 'project's.
     projectRoot: target.kind === 'project' || target.kind === 'document' ? target.projectRoot : undefined,
     documentSourcePath: target.kind === 'document' ? target.sourcePath : undefined,
   };
-  // Register BEFORE the async watcher start so a concurrent watchComments for
-  // the same key refcounts THIS entry instead of starting a second watcher
-  // (project-watcher.ts's own registration-order comment applies here too).
+  // Registered before the async start, so a concurrent call refcounts this entry.
   entries.set(key, entry);
-  // T3 follow-up: a 'document' target watches the SOURCE FILE'S OWN absolute
-  // path directly (§1.5) — there is no sidecar for a native-format target at
-  // all (§1.1), so this is neither the project's comments directory nor a
-  // fallback sidecar file.
+  // A Word/Excel target watches the file itself.
   const watchPath = target.kind === 'project' ? target.commentsDir : target.kind === 'document' ? target.absolutePath : target.sidecarPath;
-  // Ensure the watched DIRECTORY exists before chokidar starts (project case
-  // only — a fallback/document watch targets one file, and chokidar handles a
-  // single not-yet-existing file's future creation robustly). Without this, a brand
-  // new project's very FIRST comment lands via addComment's own recursive
-  // mkdir (doc-comments-store.ts's F2 note) creating `.youcoded/comments/`
-  // AND a nested subdirectory AND the sidecar file all in one burst — deeper
-  // and faster than chokidar reliably re-arms a watch on a root that did not
-  // exist yet when watching began. Pre-creating the (empty) directory here
-  // means chokidar is always watching something real from the start, so this
-  // whole class of "first comment on a project never pushed to another
-  // window already watching it" never arises in the first place.
+  // The comments folder is created first: a first comment makes several folders at once, faster than
+  // chokidar can arm a watch on a root that did not exist.
   if (target.kind === 'project') {
     try { await fs.mkdir(target.commentsDir, { recursive: true }); }
     catch { /* best-effort — a failed mkdir here still lets list()/add() work; only the push degrades */ }
@@ -194,15 +110,9 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
     const watcher = chokidar.watch(watchPath, {
       ignoreInitial: true,
       followSymlinks: false,
-      // The MCP pending-mutation queue's own request/result files live under
-      // .pending/ inside this SAME tree (§9.2, T9a) — without this, every
-      // assistant mutation's create-then-delete cycle would fire a needless
-      // docComments:changed for every open pane (review 2, F20). Only the
-      // project case has subdirectories at all; a fallback watch is one file.
+      // The request queue's `.pending/` files live in this tree and are not comment changes.
       ignored: target.kind === 'project' ? '**/.pending/**' : undefined,
-      // Non-default 500ms, not chokidar's own 2000ms default (review 2, F13)
-      // — the default alone would already eat most of the pending-mutation
-      // queue's response-time budget before any docx/xlsx work starts (§9.2).
+      // Well under chokidar's 2000ms default: the request queue's response time pays for it.
       awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 },
     });
     await new Promise<void>((resolve) => {
@@ -238,9 +148,7 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
     }
     return { ok: true };
   } catch {
-    // The watch path doesn't exist yet (a project with zero comments so far)
-    // or chokidar is otherwise unavailable — subscribers stay registered so
-    // list()/add() still work, there is just no unprompted push.
+    // Subscribers stay registered; there is just no push.
     return { ok: false };
   }
 }
@@ -255,9 +163,8 @@ function closeEntry(key: string, entry: Entry): void {
   void entry.watcher?.close().catch(() => { /* already dead */ });
 }
 
-/** A comment changed inside an Office editor holding this (real) path (finish plan Task 6,
- *  main/office/office-comments.ts): the reading views of the file re-read it now — from that
- *  editor — rather than after its autosave reaches the file. Debounced like a file change. */
+/** A comment changed inside an Office editor holding this (real) path: reading views re-read it now
+ *  rather than after its autosave. */
 export function nudgeDocumentComments(absolutePath: string): void {
   const entry = entries.get(`document:${absolutePath}`);
   if (entry?.documentSourcePath !== undefined) scheduleChange(entry, entry.documentSourcePath);
@@ -274,9 +181,7 @@ export function unwatchComments(target: CommentsWatchTarget, subscriberId: numbe
   if (entry.refs.size === 0) closeEntry(key, entry);
 }
 
-/** A renderer window or remote socket died without sending unwatch — drop
- *  ALL its refs everywhere, same as project-watcher.ts's dropSubscriber /
- *  git-watcher.ts's dropGitSubscriber. */
+/** A window or socket died without unwatching. */
 export function dropDocCommentsSubscriber(subscriberId: number): void {
   for (const [key, entry] of entries) {
     if (entry.refs.delete(subscriberId) && entry.refs.size === 0) closeEntry(key, entry);
@@ -284,25 +189,13 @@ export function dropDocCommentsSubscriber(subscriberId: number): void {
 }
 
 // --- macOS start gap ---------------------------------------------------------
-// WHY (2026-10-01, CI on macos-latest): on macOS, chokidar's per-directory
-// fs.watch is backed by FSEvents, whose stream only starts delivering a
-// moment AFTER chokidar reports 'ready'. A sub-folder created in that window
-// — exactly what a project's very first comment on `docs/x.md` does
-// (`.youcoded/comments/docs/` plus its sidecar, in one burst) — is never seen,
-// so chokidar never attaches a watch to it, and EVERY later comment on any
-// file in that folder silently never refreshed other open windows until the
-// pane was reopened. Linux (inotify) and Windows deliver from the moment the
-// watch exists, so this runs on macOS only and leaves them untouched.
-//
-// The fix re-checks the tree a few times across the gap: any folder chokidar
-// is not watching is added to the watcher, and any sidecar written since the
-// watch began whose change may have been dropped is pushed once.
+// FSEvents starts delivering a moment after chokidar says 'ready', so a sub-folder made in that gap (a
+// project's first comment on `docs/x.md`) is never watched, and nothing in it refreshes again. The tree
+// is re-checked a few times: unwatched folders are added and missed changes pushed once.
 const RECONCILE_DELAYS_MS = [250, 1_000, 3_000, 8_000];
-// File-system mtimes can trail Date.now() slightly; anything written this
-// close before the watch started may still have been missed.
+// mtimes can trail Date.now() slightly.
 const RECONCILE_MTIME_SLACK_MS = 2_000;
-// A file must have been still this long before reconcile treats its change as
-// missed: comfortably past chokidar's 500 ms awaitWriteFinish window.
+// Still this long before a change counts as missed: past chokidar's 500ms awaitWriteFinish.
 const RECONCILE_STABLE_MS = 1_500;
 const reconcilePlatform: NodeJS.Platform = process.platform;
 
@@ -311,8 +204,7 @@ interface ReconcilableWatcher {
   add(paths: string | string[]): unknown;
 }
 
-/** One reconcile pass over a project's comments tree (see the WHY above).
- *  Exported for its deterministic test; the watcher schedules it on macOS. */
+/** One reconcile pass. Exported for its test; scheduled on macOS only. */
 export async function reconcileMissedChanges(
   watcher: ReconcilableWatcher,
   commentsDir: string,
@@ -336,10 +228,7 @@ export async function reconcileMissedChanges(
         let mtimeMs: number;
         try { mtimeMs = (await fs.stat(abs)).mtimeMs; } catch { continue; }
         if (mtimeMs < startedAtMs || reconciledMtimes.get(abs) === mtimeMs) continue;
-        // WHY these two skips: a write chokidar is still holding (its 500 ms
-        // awaitWriteFinish) or has already delivered is NOT missed — pushing it
-        // here too sent a second refresh for one change (macOS CI: the
-        // burst-coalescing and .pending tests saw 2 pushes, not 1).
+        // A write chokidar is still holding or already delivered is not missed (it would push twice).
         if (nowMs - mtimeMs < RECONCILE_STABLE_MS) continue;
         const sourcePath = sourcePathFor(commentsDir, abs);
         if (sourcePath === null || delivered.has(sourcePath)) continue;

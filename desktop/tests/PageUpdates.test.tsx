@@ -2,7 +2,6 @@
 // Page updates (pages sharing slice 5): the banner, its popup, Later, and keep-my-changes, on stand-in channels. Pins what a person sees:
 // an unchanged copy gets one Update button, a changed copy gets Review update with the three choices, Later hides the banner but not the
 // dot, a failed Update says why with Try again, and keep-my-changes hands the chat's opening message back to the screen.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';

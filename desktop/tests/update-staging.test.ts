@@ -239,6 +239,8 @@ describe('the Mac helper arguments', () => {
     const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
     expect(script).toContain('quoted form of');
     expect(script).toContain('with administrator privileges');
+    // The administrator's shell starts from an empty environment, so it finds its tools in system folders only.
+    expect(script).toContain('"/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c "');
     expect(script).not.toContain("It's"); // no path is ever written into the AppleScript text
     const rest = args.slice(args.lastIndexOf('-e') + 2);
     expect(rest[0]).toBe(MAC_HELPER_SCRIPT);
@@ -248,7 +250,7 @@ describe('the Mac helper arguments', () => {
 });
 
 // The helper script itself, run for real with /bin/sh against temp folders (a Linux runner has no
-// codesign/open/launchctl, so the YC_* seams stand in for them).
+// codesign/open/launchctl/sudo, so the YC_* seams stand in for them).
 describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () => {
   let bin: string; let log: string; let rootTmp: string;
   const me = process.getuid?.() ?? 0; // the root helper insists the private folder belongs to the user who started it
@@ -258,6 +260,7 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     const stub = (name: string, body: string) => { const f = path.join(bin, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f; };
     stub('open', `echo "open $*" >> "${log}"`);
     stub('launchctl', `echo "launchctl $*" >> "${log}"; shift; shift; "$@"`);
+    stub('sudo', `echo "sudo $*" >> "${log}"; shift; shift; "$@"`);
     stub('chown', `echo "chown $*" >> "${log}"`);
     stub('codesign-ok', `echo "codesign $*" >> "${log}"`);
     stub('copy', `cp -R "$1" "$2"`);
@@ -267,7 +270,7 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     // mv that fails when the destination is the installed bundle (the second move of a swap)
     stub('mv-fail-second', `case "$2" in *.bak) /bin/mv "$@";; *) exit 1;; esac`);
   });
-  const env = (extra: Record<string, string> = {}) => ({ ...process.env, YC_SLEEP: '0.05', YC_OPEN: path.join(bin, 'open'), YC_LAUNCHCTL: path.join(bin, 'launchctl'), YC_CHOWN: path.join(bin, 'chown'), YC_CODESIGN: path.join(bin, 'codesign-ok'), YC_COPY: path.join(bin, 'copy'), YC_ROOT_TMP: rootTmp, ...extra });
+  const env = (extra: Record<string, string> = {}) => ({ ...process.env, YC_SLEEP: '0.05', YC_OPEN: path.join(bin, 'open'), YC_LAUNCHCTL: path.join(bin, 'launchctl'), YC_SUDO: path.join(bin, 'sudo'), YC_CHOWN: path.join(bin, 'chown'), YC_CODESIGN: path.join(bin, 'codesign-ok'), YC_COPY: path.join(bin, 'copy'), YC_ROOT_TMP: rootTmp, ...extra });
   function layout(base: string) {
     const parent = path.join(root, base); fs.mkdirSync(parent, { recursive: true });
     const old = path.join(parent, 'YouCoded.app'); fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'v'), 'old');
@@ -338,12 +341,13 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     expect(r.status).toBe(0);
     const calls = fs.readFileSync(log, 'utf8');
     expect(calls).toContain('chown -R -h root:wheel'); // the root-owned copy; links are never followed
-    // The signature is checked on the root-owned COPY, not on the user's folder (review F2).
+    // The signature is checked on the root-owned COPY, not in the user's folder.
     expect(calls).toContain(`codesign --verify --deep --strict -R=identifier "x" ${rootTmp}/`);
     expect(calls).not.toContain(`-R=identifier "x" ${staged}`);
     expect(fs.readdirSync(rootTmp)).toEqual([]); // and its working folder is gone afterwards
     expect(calls).toMatch(/chown -R -h \d+:\d+ /); // the original owner restored after the swap
-    expect(calls).toContain(`launchctl asuser ${me} ${path.join(bin, 'open')} ${old}`);
+    expect(calls).toContain(`launchctl asuser ${me} ${path.join(bin, 'sudo')} -u #${me} ${path.join(bin, 'open')} ${old}`);
+    expect(calls).toContain(`sudo -u #${me} ${path.join(bin, 'open')} ${old}`);
     expect(fs.readFileSync(path.join(old, 'v'), 'utf8')).toBe('new');
   });
 
@@ -368,6 +372,16 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
   }
   const runRoot = (l: { old: string; staged: string }, uid = me) =>
     spawnSync('/bin/sh', macHelperArgv({ pid: Number(dead()), oldBundle: l.old, staged: l.staged, mode: 'root', requirement: 'req', uid }), { env: env(), encoding: 'utf8' });
+
+  it('root mode: a leftover backup is put back only when its signature checks out', () => {
+    for (const [name, codesign, restored] of [['r7', 'codesign-ok', true], ['r8', 'codesign-bad', false]] as const) {
+      const l = rootLayout(name); fs.renameSync(l.old, l.old + '.bak'); fs.rmSync(path.join(l.folder, 'go'));
+      spawnSync('/bin/sh', macHelperArgv({ pid: Number(dead()), oldBundle: l.old, staged: l.staged, mode: 'root', requirement: 'req', uid: me }),
+        { env: env({ YC_CODESIGN: path.join(bin, codesign) }), encoding: 'utf8' });
+      expect(fs.existsSync(l.old)).toBe(restored);
+      expect(fs.existsSync(l.old + '.bak')).toBe(!restored);
+    }
+  });
 
   it('root mode: refuses a staged app that is a symlink, before changing any owner', () => {
     const l = rootLayout('r3'); const real = path.join(root, 'elsewhere'); fs.mkdirSync(real); fs.writeFileSync(path.join(real, 'v'), 'evil');
@@ -431,5 +445,36 @@ describe('stale go files at startup (code review F10)', () => {
     expect(fs.existsSync(path.join(tmp, 'youcoded-update-2.0.0', 'go'))).toBe(false);
     expect(fs.existsSync(path.join(apps, '.YouCoded-update-2.0.0.app'))).toBe(true);
     expect(fs.existsSync(path.join(tmp, 'youcoded-update-2.0.0', 'YouCoded.app'))).toBe(true);
+  });
+});
+
+// The same AppleScript on a real Mac, with the administrator words taken out: no password box can appear.
+describe.skipIf(process.platform !== 'darwin')('the Mac password case, run by the real osascript without asking', () => {
+  it('hands the shell every argument unchanged, with none of this account\'s environment', async () => {
+    const out = path.join(root, 'args'), envOut = path.join(root, 'env');
+    const oldBundle = "/Applications/It's \"Your\" $(app) `here`.app";
+    const args = macRootStartArgs({ pid: 7, oldBundle, staged: '/var/tmp/youcoded-update-2.0.0/YouCoded.app', mode: 'root', requirement: 'identifier "x" and anchor apple', uid: 501 });
+    const probe = `/usr/bin/env > '${envOut}'; printf '%s\\n' "$@" > '${out}.part'; mv '${out}.part' '${out}'`;
+    const safe = args.map((a) => (a === MAC_HELPER_SCRIPT ? probe : a.replace(' with administrator privileges', '')));
+    expect(safe.join('\n')).not.toContain('administrator privileges'); // checked before anything runs
+    const run = spawnSync('/usr/bin/osascript', safe, { env: { ...process.env, YC_PLANTED: '1' }, timeout: 30_000 });
+    expect(String(run.stderr)).toBe('');
+    await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true), { timeout: 10_000 });
+    expect(fs.readFileSync(out, 'utf8').trim().split('\n')).toEqual(safe.slice(safe.indexOf(probe) + 1)); // "sh" is written into the command itself
+    expect(fs.readFileSync(out, 'utf8')).toContain(oldBundle);
+    const env = fs.readFileSync(envOut, 'utf8');
+    expect(env).toContain('PATH=/usr/bin:/bin:/usr/sbin:/sbin\n');
+    expect(env).not.toContain('YC_PLANTED');
+  });
+
+  it('every program the root helper names is in the folders it searches', () => {
+    for (const name of ['kill', 'head', 'rm', 'ls', 'awk', 'mktemp', 'chmod', 'ditto', 'chown', 'codesign', 'mv', 'sleep', 'launchctl', 'sudo', 'open']) {
+      expect(['/usr/bin', '/bin', '/usr/sbin', '/sbin'].some((d) => fs.existsSync(path.join(d, name))), name).toBe(true);
+    }
+  });
+
+  it('reads the signing rule from what the real codesign prints', () => {
+    const r = spawnSync('/usr/bin/codesign', ['-d', '-r-', '/bin/ls']);
+    expect(parseDesignatedRequirement(`${r.stdout}\n${r.stderr}`)).toContain('com.apple.ls');
   });
 });

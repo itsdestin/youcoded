@@ -1,7 +1,5 @@
-// The page kit's dropdown (page-kit.ts PAGE_KIT_JS): a Page's plain <select> opens the app's own
-// menu look, never the browser's white list (design guide, "Building a Page"; Destin: "these bare
-// native browser dropdowns"). Runs the REAL hosted document — prepareHostedDocument's output, with
-// the bootstrap and the kit script — in jsdom, so a kit that stopped being injected fails here too.
+// The page kit's dropdown: a plain <select> opens the app's own menu, not the browser's list. Runs the
+// REAL hosted document (prepareHostedDocument output) in jsdom, so an uninjected kit fails too.
 // @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'fs';
@@ -145,10 +143,8 @@ describe('the page kit dropdown', () => {
   });
 });
 
-// The kit's own pieces that act (Destin's picks, pages-kit-questions 2026-10-16): the switch is the
-// app's Toggle (role=switch, aria-checked, keyboard); a notice's Details fold opens INSIDE the box and
-// its buttons sit after the fold; the fold row opens inside itself; and every scroller a page makes
-// gets the app's one scroll fade without the page asking.
+// The kit's acting pieces: switch, notice Details fold (opens inside the box, buttons after it), fold
+// row, and every scroller getting the app's scroll fade unasked.
 const PIECES = `<!doctype html><html><head><title>t</title></head><body>
   <button class="yc-switch" role="switch" aria-checked="false" aria-label="Wi-Fi" id="wifi"></button>
   <button class="yc-switch" aria-label="Bare" id="bare"></button>

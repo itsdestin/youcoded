@@ -1,12 +1,6 @@
-// Destin, 2026-09-18: "ensure all clickable surfaces are properly hover sensitive.
-// for example, the minimize/maximize/exit/games/files buttons all lack good hover
-// sensitivity, but projects view and settings look good."
-//
-// The ladder: a control's fill moves one step along the theme's depth ladder on
-// hover and one more on press, from wherever it sits (styles/motion.css). This
-// file pins the CSS half — a stylesheet is not an ast-grep language here — and
-// the Button primitive's half. The TSX half (no header control may fall back to
-// the invisible glyph nudge) is ast-grep `chrome-control-no-glyph-nudge-hover`.
+// Every clickable surface steps one rung up the theme's depth ladder on hover and one more on press
+// (styles/motion.css). Pins the CSS half and Button; the header-control half is ast-grep
+// `chrome-control-no-glyph-nudge-hover`.
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { RENDERER, readSource } from './helpers/guard-scope';
@@ -78,7 +72,7 @@ describe('the shared chrome definitions carry all three states', () => {
 });
 
 describe('the Button primitive presses', () => {
-  const pressable: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-outline', 'on-accent', 'on-accent-outline', 'on-accent-solid'];
+  const pressable: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-outline', 'on-accent', 'on-accent-outline', 'on-accent-solid', 'ghost-remove'];
   it.each(pressable)('%s has an active: fill', (variant) => {
     expect(buttonClasses(variant)).toMatch(/(^|\s)active:bg-/);
   });

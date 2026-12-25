@@ -4,27 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { assertPatternMatches, assertScopeIsPopulated, stripComments } from './helpers/guard-scope';
 
 /**
- * The harness evaluator (src/main/harness/eval/) does not ship.
- *
- * It is developer tooling: a matrix runner driven by test-engine/harness-eval.mjs
- * that spends real money against OpenRouter. It lives under src/main so that each
- * evaluated build's `npm run build:main` compiles it beside the code it evaluates,
- * and that is the trap — tsc emits it into dist/, and electron-builder packages
- * `dist/**`. Until 2026-09-16 every installer carried it (~4,200 lines, 14 files,
- * its own OpenRouter factory and fixture manifest) with no IPC channel, npm
- * script or screen reaching any of it.
- *
- * Two things keep it out, and each is worthless without the other:
- *
- *  1. electron-builder.yml excludes dist/main/harness/eval/** from `files`.
- *  2. Nothing under src/ outside that directory imports from it. If something
- *     did, the exclusion would ship a broken require() instead of a smaller app.
- *
- * Source-text on purpose: the failure guarded against is a future import added
- * on a path no test drives, and a behaviour test only covers what it thought to
- * try. Relative specifiers are RESOLVED (a `./eval/...` from harness/ and a
- * `../harness/eval/...` from providers/ are the same edge), which is why this is
- * a test and not an ast-grep regex over specifier text.
+ * The harness evaluator (src/main/harness/eval/) does not ship: developer tooling that spends real money, under
+ * src/main only so each build compiles it, which puts it in dist/.
+ * Two things keep it out, each useless alone: electron-builder.yml excludes dist/main/harness/eval/**, and
+ * nothing outside that directory imports it (or the package would ship a broken require()).
+ * A source scan with specifiers RESOLVED, since the risk is an import on a path no test drives.
  */
 
 const DESKTOP = join(__dirname, '..');
@@ -78,6 +62,11 @@ describe('the harness evaluator does not ship', () => {
       entries,
       'dist/main/harness/eval/** is no longer excluded — the evaluator would ship in every installer',
     ).toContain('!dist/main/harness/eval/**');
+  });
+
+  it('the phone backend leaves it out too', () => {
+    const script = readFileSync(join(DESKTOP, '..', 'app', 'runtime', 'build-backend.sh'), 'utf8');
+    expect(script).toContain('rm -rf "$STAGE/dist/main/harness/eval"');
   });
 
   it('nothing under src/ outside harness/eval imports from it', () => {

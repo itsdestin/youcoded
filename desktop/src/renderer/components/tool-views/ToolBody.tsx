@@ -1,19 +1,22 @@
-import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
-import { announceFailed } from '../../utils/announce';
-import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
-import { ToolCallState, type ShellRunView } from '../../../shared/types';
+import { useCompactSurface } from '../../state/compact-surface-context';
+import { isAgyAsk } from './AgyAskDetails';
+import React, { useContext, useMemo, useState, useRef, useEffect } from 'react';
+import { ToolCallState } from '../../../shared/types';
 import { UnifiedDiff, FILE_BOX_CHUNK } from '../diff/UnifiedDiff';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import MarkdownContent from '../MarkdownContent';
 import { useSessionToolCalls } from '../../state/chat-context';
 import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../../state/task-state';
 import { SubagentTimeline } from './SubagentTimeline';
+import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
+import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
+import { notRunKind, withoutToolList } from '../../../shared/tool-result-words';
+import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
 import { ArtifactThumbnail } from '../ArtifactThumbnail';
 import { matchSessionArtifact } from '../filepath-match';
-import { useSecondsTick } from '../../hooks/useSecondsTick';
 import { DeliverablesCard } from '../DeliverablesCard';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 // Chatsearch session cards: same parser ToolCard uses for the header label,
@@ -21,28 +24,31 @@ import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import ChatsearchFindCard from './ChatsearchFindCard';
 import ChatsearchShowCard from './ChatsearchShowCard';
-// Fix: tool inputs are unknown-typed JSON from the model/provider. Every
-// `input.x as string` below was a lie-cast guarded only by truthiness — an
-// object survives `|| ''` (objects are truthy) and then crashes basename() /
-// string methods / React child rendering, or renders "[object Object]".
-// asString (from the PR #295 ToolCard fix) treats non-strings as absent.
+// Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
+// crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { appToolOf } from '../../utils/app-tool-words';
+import { documentOutline } from '../../utils/document-outline';
+import { CommandView } from './CommandView';
+import { isCommand } from '../tool-card/step-words';
+import { NamedFields } from './NamedFields';
+import { declinedNote } from '../../../shared/declined-result';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
-// G-1: the running-in-the-background strip and its Stop button.
-import { StatusStrip, Button, Tooltip } from '../ui';
+import { Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
 import { useSpecialistRunByChild, useSpecialistDefinition } from '../../hooks/useSpecialists';
 import { hasNestedAsk } from '../../utils/specialist-cards';
+import { HelperAsksBelowContext } from '../../state/helper-asks-below-context';
 import { SpecialistActions } from '../specialists/SpecialistActions';
 import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
-import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
+import { specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
+import { writeOutcome } from '../../utils/tool-group-summary';
 
-// Parsed views for expanded tool cards. One dispatcher + inline view functions;
-// splitting per-file only becomes worthwhile if a single view grows past ~80
-// lines. Falls back to a polished raw view for anything we haven't specialized.
+// Parsed views for expanded tool cards: one dispatcher and inline view functions.
+// Falls back to a polished raw view for anything we haven't specialized.
 
 // --- Shared helpers ---
 
@@ -52,8 +58,10 @@ function basename(fp: string): string {
 }
 
 function parentDir(fp: string): string {
-  const parts = fp.replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.slice(0, -1).join('/');
+  const norm = fp.replace(/\\/g, '/');
+  const dir = norm.split('/').filter(Boolean).slice(0, -1).join('/');
+  // Keep the leading slash, or a file outside the project reads as a folder inside it.
+  return norm.startsWith('/') && dir ? `/${dir}` : dir;
 }
 
 // Reveal literal \n / \" that JSON.stringify would otherwise hide, and collapse
@@ -62,36 +70,21 @@ function unescapeForDisplay(s: string): string {
   return s.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\t/g, '\t');
 }
 
-// Strip CR-prefixed progress lines ("\rUpdating files: 42%…\rUpdating files: 91%…")
-// and keep just the final state of each line group. Common in git / npm output.
-function stripCarriageReturns(s: string): string {
-  return s.split('\n').map(line => {
-    const parts = line.split('\r');
-    return parts[parts.length - 1];
-  }).join('\n');
-}
-
 function CollapsibleBlock({ children, maxLines = 20, className = '' }: { children: string; maxLines?: number; className?: string }) {
   const [open, setOpen] = useState(() => getInitialExpanded());
   useExpandAllToggle(() => setOpen(true), () => setOpen(false));
-  // WHY memoised (perf, 2026-10-22): the split (and the slice+join of the collapsed preview) was redone
-  // on every render of every card — each streamed word re-renders the open ones — and on a
-  // multi-thousand-line output that is a whole-string pass per render. Same strings, computed once
-  // per output.
+  // Memoised: every streamed word re-renders open cards, and this is a whole-string pass over long output.
   const lines = useMemo(() => children.split('\n'), [children]);
   const overflow = lines.length > maxLines;
   const preview = useMemo(() => (lines.length > maxLines ? lines.slice(0, maxLines).join('\n') : children), [lines, maxLines, children]);
   const shown = open || !overflow ? children : preview;
-  // WHY the 45vh cap when expanded: expanded is ONE <pre> (cheap to draw, so no
-  // chunked reveal), but uncapped a 5,000-line command output pushed the chat
-  // down by 5,000 lines — what D1 (Destin, 2026-09-18) says he doesn't want.
-  // Same cap as the expanded file-change / file-read boxes and the git timeline.
+  // Expanded is ONE <pre> (cheap, no chunked reveal) but capped at 45vh, or a long output pushes the chat down by
+  // its whole length. Same cap as the file boxes and git timeline.
   const cap = open && overflow ? 'scroll-box-cap' : '';
   return (
     <div className="relative">
-      {/* WHY a frame around the scroller (2026-10-15, the one scroll fade): the fade is a mask, so
-          on the box itself it would fade its fill and border too. The frame keeps them whole; only
-          the text fades, at an edge with more. CSS-only, so no listener per tool card. */}
+      {/* A frame around the scroller: the scroll fade is a mask and on the box itself would fade its fill and
+          border too. CSS-only, so no listener per card. */}
       <div className="bg-panel rounded-sm overflow-hidden">
         <pre className={`scroll-mask-y text-xs text-fg-dim p-2 overflow-auto whitespace-pre-wrap font-mono ${cap} ${className}`}>
           {shown}
@@ -148,16 +141,17 @@ function deriveProjectRoot(absPath: string, artifact: ArtifactRecord): string {
 // file): only tracked artifacts can be opened in the drawer, so we don't show a
 // misleading Open affordance otherwise.
 function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: string; chips?: React.ReactNode }) {
-  // Optional: the buddy window / sandbox / tests render ToolCard without
-  // ArtifactProvider. When absent, sessionArts is undefined → no match → we
-  // fall back to the plain PathHeader below (no crash).
-  // WHY a per-session selector (perf, 2026-09-23): this card now redraws only
-  // when ITS session's file list changes, not when any session writes a file.
+  // Optional: the buddy window, sandbox and tests render ToolCard without ArtifactProvider; then there is no
+  // match and the plain PathHeader below is used. A per-session selector, so another session's file write does
+  // not redraw this card.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  const onOpenFile = useCompactSurface()?.onOpenFile;
+  // WHY: the session folder lets the matcher reject same-named files elsewhere.
+  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], fp),
-    [sessionArts, fp],
+    () => matchSessionArtifact(sessionArts ?? [], fp, cwd),
+    [sessionArts, fp, cwd],
   );
 
   if (!artifact) {
@@ -175,10 +169,13 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);
   const dir = parentDir(labelPath);
-  const projectRoot = deriveProjectRoot(fp, artifact);
+  // WHY the chat's folder for a file outside it: that is where the record of it is kept, and the thumbnail's read needs it. With '' the
+  // read found nothing and the square stayed blank.
+  const projectRoot = artifact.kind === 'internal' ? deriveProjectRoot(fp, artifact) : (cwd ?? '');
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
+    onOpenFile?.();
     artifactDispatch?.({ type: 'DRAWER_OPENED', sessionId });
     // An Office edit open in the panel saves first, so switching never drops its newest typing.
     whenEditsSaved(() => artifactDispatch?.({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: artifact.id }));
@@ -240,38 +237,29 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
   );
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const handle = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard may be blocked — silently ignore */ }
-  };
-  return (
-    <Tooltip text="Copy">
-    <button
-      onClick={handle}
-      className="text-3xs text-fg-muted tracking-wider uppercase hover:text-fg-2 px-1 rounded-sm"
-    >
-      {copied ? 'Copied' : 'Copy'}
-    </button>
-    </Tooltip>
-  );
-}
-
 function ErrorBlock({ error }: { error: string }) {
+  // A Stop or a No is not an error: one quiet line, plus anything the person typed with their No.
+  const notRun = notRunKind(error);
+  if (notRun) {
+    const wrote = notRun === 'refused' ? declinedNote(error) : null;
+    // After a Stop: whatever was printed first, or whether anything was charged.
+    const said = /^Canceled: the user [^.\n]*\./.test(error)
+      ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim() : '';
+    return (
+      <div className="text-xs text-fg-2">
+        {notRun === 'checked' ? 'Full auto blocked this, so it didn’t run.' : notRun === 'stopped' ? 'You stopped this.' : wrote ? `You wrote: “${wrote}”` : 'You said no, so this did not run.'}
+        {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
+      </div>
+    );
+  }
   return (
     <div>
       {/* Words in the text colour; the red is the box's tint and outline (small-fixes-3#SF3-10). */}
       <div className="text-3xs uppercase tracking-wider text-fg-2 mb-1">Error</div>
-      {/* WHY a frame around the scroller (2026-10-15, the one scroll fade): the fade is a mask, so
-          on the box itself it would fade its fill and border too. The frame keeps them whole; only
-          the text fades, at an edge with more. CSS-only, so no listener per tool card. */}
+      {/* A frame around the scroller, as above: the fade mask must not fade the fill and border. */}
       <div className="bg-destructive/10 border border-destructive/30 rounded-sm overflow-hidden">
         <pre className="scroll-mask-y text-xs text-fg-2 p-2 overflow-auto max-h-48 whitespace-pre-wrap">
-          {error}
+          {withoutToolList(error)}
         </pre>
       </div>
     </div>
@@ -280,9 +268,12 @@ function ErrorBlock({ error }: { error: string }) {
 
 // --- Edit / Write ---
 
-// The unified diff renderer (rows, gutter, hunk separators, preview cap) moved
-// to components/diff/UnifiedDiff so the artifact-pane conflict view renders the
-// SAME diff (spec 2026-07-20 §6); the old hand-rolled LCS fallback is now jsdiff.
+// The unified diff renderer is components/diff/UnifiedDiff, shared with the artifact-pane conflict view.
+
+/** Over a change the app did not compare because of its size (LARGE_CHANGE in harness/tools/edit.ts): below it is the call's own text, and no number. */
+function LargeChangeNote({ tool }: { tool: ToolCallState }) {
+  return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — added and removed lines are not counted.</div> : null;
+}
 
 function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   // Fix: an object file_path crashed basename() in PathHeader; object old/new
@@ -291,6 +282,10 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const oldStr = asString(tool.input.old_string);
   const newStr = asString(tool.input.new_string);
   const replaceAll = tool.input.replace_all as boolean | undefined;
+  // One call with several changes to the file, in the shape of Claude Code's MultiEdit (Antigravity: agy/acp-translator.ts severalEdits).
+  // WHY without one that only says "too large": it has no lines, so the diff is drawn from the call's own text, as while the edit runs.
+  const patch = tool.structuredPatch?.some((h) => h.tooLarge) ? undefined : tool.structuredPatch;
+  const changes = Array.isArray(tool.input.edits) ? tool.input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];
 
   return (
     <div className="space-y-2">
@@ -299,29 +294,20 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
         sessionId={sessionId}
         chips={replaceAll ? <Chip tone="warn">Replace all</Chip> : null}
       />
+      <LargeChangeNote tool={tool} />
       {(oldStr || newStr) ? (
-        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={tool.structuredPatch} />
+        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={patch} />
+      ) : changes.length && patch?.length ? (
+        <UnifiedDiff oldStr="" newStr="" structuredPatch={patch} />
+      ) : changes.length ? (
+        // WHY one box each: where each change sits in the file is known only once the edit is done.
+        changes.map((c, i) => <UnifiedDiff key={i} oldStr={asString(c?.old_string)} newStr={asString(c?.new_string)} />)
       ) : (
         <div className="text-xs text-fg-muted italic">No change content.</div>
       )}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
-}
-
-/** Whether a finished Write made a new file or replaced one, read from the tool's own result
- *  — or null when the result does not say (still running, failed, or wording we don't know).
- *
- *  WHY (small-fixes-1): the card said "New file" on EVERY Write, including one that replaced an
- *  existing file. The tool's input never says which; only its result does. Claude Code answers
- *  "File created successfully at: …" or "The file … has been updated successfully."; the
- *  native Write tool (harness/tools/write.ts) answers "Created …" or "Overwrote …". Unknown is
- *  shown as no chip, never guessed as new (error-message-standards: unknown is not "none"). */
-export function writeOutcome(response: string | undefined): 'created' | 'replaced' | null {
-  const r = (response ?? '').trimStart();
-  if (/^File created successfully\b/.test(r) || /^Created\s/.test(r)) return 'created';
-  if (/^The file .* has been (?:updated|overwritten)\b/s.test(r) || /^Overwrote\s/.test(r)) return 'replaced';
-  return null;
 }
 
 function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
@@ -344,6 +330,7 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           </>
         }
       />
+      <LargeChangeNote tool={tool} />
       {content ? (
         <div className="rounded-sm overflow-hidden border border-green-400/30 bg-green-400/10">
           <CollapsibleBlock maxLines={20}>{content}</CollapsibleBlock>
@@ -356,143 +343,31 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   );
 }
 
-// --- Bash / PowerShell ---
-
-// Shared renderer for shell-like tools (Bash, MCP PowerShell, etc.). Shows the
-// command prominently, routes output through CR-strip + collapse, and promotes
-// error state to a pill at the top.
-// G-1 (background Bash): a ticking "2m 14s" for a running command, frozen at
-// its end time once it exits or is stopped. Rides the shared seconds clock
-// (useSecondsTick) only while running, so a finished card costs nothing.
-export function useElapsed(startedAt: number | undefined, endedAt: number | undefined): string {
-  const now = useSecondsTick(startedAt != null && endedAt == null);
-  if (startedAt == null) return '';
-  const ms = Math.max(0, (endedAt ?? now) - startedAt);
-  const s = Math.floor(ms / 1000);
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  // Whole minutes read as "40m", not "40m 0s".
-  return h > 0 ? `${h}h ${m}m` : m > 0 ? (sec ? `${m}m ${sec}s` : `${m}m`) : `${sec}s`;
-}
-
-// Why a background command stopped, in the user's words. 'assistant' is the
-// model calling KillShell; 'user' is the card's own Stop button.
-// Exported for the Background commands popup (BackgroundCommandsChip.tsx), so a
-// stopped command reads the same words on its card and in the popup.
-export const STOP_REASON: Record<NonNullable<ShellRunView['stopReason']>, string> = {
-  user: 'Stopped by you',
-  assistant: 'Stopped by the assistant',
-  'conversation-closed': 'Stopped when the conversation closed',
-  'app-quit': 'Stopped when the app quit',
-};
-
-function ShellView({ tool, commandField, sessionId }: {
-  tool: ToolCallState;
-  commandField: string;
-  sessionId?: string;
-}) {
-  // Fix: an object command rendered as a React child crashed the card.
-  const cmd = asString(tool.input[commandField]);
-  // G-1: the run record is the truth for a background command — the tool
-  // result of a background start is only the launch acknowledgment.
-  const run = tool.shellRun;
-  const bg = run != null || (tool.input.run_in_background as boolean | undefined);
-  // WHY memoised (perf, 2026-10-22): a split/map/join over the whole output on every render of the card.
-  const response = useMemo(() => (tool.response ? stripCarriageReturns(tool.response) : ''), [tool.response]);
-  const kind = run ? shellEndKind(run) : undefined;
-  // A signal kill or an unknown exit is not a failure (native-run-facts.ts).
-  const failed = tool.status === 'failed' || kind === 'failed';
-  // A rebuilt record (app quit) has no start time — show no timer rather than "0s".
-  const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
-  const [stopping, setStopping] = useState(false);
-  const stop = useCallback(async () => {
-    if (!run || !sessionId) return;
-    setStopping(true);
-    try {
-      const r = await window.claude.native.killShell(sessionId, run.shellId);
-      // A refusal (already ended, unknown id) must not leave "Stopping…" up forever.
-      if (!r.ok) setStopping(false);
-    } catch (err) {
-      // Card #134 round 4: a request that itself failed used to leave only a console line. A host REFUSAL (not-running, unknown,
-      // not-live) is deliberately still quiet: those mean the task is already over, so "Couldn't stop" would be false.
-      announceFailed('stop this task', err); setStopping(false);
-    }
-  }, [run, sessionId]);
-
-  // Description is already shown as the collapsed-header label (see
-  // friendlyToolDisplay in ToolCard.tsx); don't repeat it in the expanded body.
-  // Status chips (Background / Failed) sit above the command so they don't
-  // squeeze the code block horizontally. "Done" was dropped — the header
-  // status icon already covers success. Copy button is absolutely positioned
-  // inside the code block's top-right corner (visible on hover).
-  const chips: React.ReactNode[] = [];
-  // G-1: while the command runs, the status strip below carries the state, so
-  // the chip row only speaks once it has ended. "Exit N · 3m 12s" says how it
-  // ended; a stopped run names who stopped it.
-  if (bg && run?.status !== 'running') chips.push(<Chip key="bg" tone="info">{run?.detached ? 'Moved to background at its time limit' : 'Background'}</Chip>);
-  const facts = run ? shellFacts(run) : undefined;
-  if (run && facts?.maybeStillRunning) {
-    chips.push(<Chip key="maybe" tone="warn">May still be running — it ended while the app was closed</Chip>);
-  } else if (run?.status === 'exited' && facts?.signal) {
-    chips.push(<Chip key="signal" tone="warn">Ended by {facts.signal}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (run?.status === 'exited' && facts?.exitUnknown) {
-    chips.push(<Chip key="unknown" tone="warn">Ended · exit code unknown</Chip>);
-  } else if (run?.status === 'exited') {
-    chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
-  } else if (run?.status === 'stopped') {
-    chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
-  // The output shown is the run's own tail once a run record exists (it keeps
-  // growing while the command runs); the tool result only for foreground calls.
-  const output = run ? run.tail : response;
-
+// What a MakeDocument call will put in the file, so an approval is never a wall of raw arguments.
+function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const outline = documentOutline(tool.input);
   return (
     <div className="space-y-2">
-      {chips.length > 0 && <div className="flex items-center gap-1.5">{chips}</div>}
-      {/* Inside the details like any failed command's output — not pinned (Destin, review 5). */}
-      <AdminRefusedNote tool={tool} />
-      <div className="relative group">
-        {/* WHY no overflow-auto (2026-10-15, the one scroll fade): break-all + pre-wrap wrap every
-            line and the box has no height cap, so it can never scroll — the class only made it
-            look like a scroll area to the fade guard. */}
-        <pre className="text-xs font-mono bg-canvas border border-edge rounded-sm px-2 py-1 pr-14 whitespace-pre-wrap break-all text-fg">
-          {cmd || <span className="text-fg-muted italic">(no command)</span>}
-        </pre>
-        {cmd && (
-          <div className="absolute top-1 right-1 opacity-70 group-hover:opacity-100 transition-opacity">
-            <CopyButton text={cmd} />
-          </div>
-        )}
-      </div>
-      {/* An admin run's strip lives on the card itself (AdminRunStrip), outside
-          this body, so it is not drawn twice. */}
-      {run?.status === 'running' && !run.admin && (
-        // G-1: the state in motion and the one action that resolves it. Stop
-        // ends the command AND everything it launched (process family), so a
-        // stopped `npm run dev` never leaves the real server behind.
-        <StatusStrip
-          tone="busy"
-          detail={run.detached ? 'Hit its time limit and kept running in the background — you\'ll be told when it finishes.' : 'The assistant carries on meanwhile and is told when it finishes.'}
-          // No Stop for a record shown from disk while its conversation is not live here: the
-          // host would refuse it (review F1). Reopening the conversation brings Stop back.
-          action={run.viewOnly ? undefined : <Button size="sm" variant="danger-outline" disabled={stopping} onClick={stop}>{stopping ? 'Stopping…' : 'Stop'}</Button>}
-        >
-          Running in the background{elapsed ? ` · ${elapsed}` : ''}
-        </StatusStrip>
-      )}
-      {output && (
-        <div>
-          <div className="text-3xs font-medium text-fg-muted tracking-wider uppercase mb-1">{run?.status === 'running' ? 'Live output' : 'Output'}</div>
-          <CollapsibleBlock maxLines={20} className="bg-canvas">{output}</CollapsibleBlock>
-        </div>
-      )}
-      {run?.logPath && (
-        // The full log outlives the card's tail; the path is the model's and the
-        // user's way back to all of it. Empty on a record rebuilt after a
-        // restart — nothing honest to show, so the line is dropped.
-        <Tooltip text={run.logPath}>
-          <div className="text-3xs text-fg-muted font-mono truncate">Full log: {run.logPath}</div>
-        </Tooltip>
-      )}
+      <ToolFilePreview fp={asString(tool.input.file_path)} sessionId={sessionId} />
+      {outline && <CollapsibleBlock maxLines={20}>{outline}</CollapsibleBlock>}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said.
+ *  Never the tool's answer: it is written for the model (ids, or JSON under Claude Code). */
+function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
+  const quote = asString(place?.selector?.exact);
+  const cell = [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
+  const said = asString(tool.input.text);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.path)} sessionId={sessionId} />
+      {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
+      {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
+      {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -672,8 +547,7 @@ function parseCatN(resp: string): { lineNo: number; text: string }[] {
 
 const READ_PREVIEW_LINES = 15;
 
-// Shared base for the read box's collapsed/expanded class strings (review
-// round 1, 2026-09-18) — see UnifiedDiff's DIFF_BOX_BASE for the same fix.
+// Shared base for the read box's collapsed/expanded class strings (as UnifiedDiff's DIFF_BOX_BASE).
 const READ_BOX_BASE = 'text-xs font-mono rounded-sm border border-edge bg-panel';
 
 function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
@@ -691,14 +565,9 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const overflow = rows.length > READ_PREVIEW_LINES;
   const expanded = overflow && open;
   const boxRef = useRef<HTMLDivElement>(null);
-  // WHY (D1, Destin 2026-09-18) — the same three states as UnifiedDiff; see the
-  // longer note there. Collapsed = a real 15-line slice (it used to draw EVERY
-  // line and hide most behind a max-height). Expanded = a 45vh scroller filled
-  // FILE_BOX_CHUNK (200) lines at a time, so Ctrl+O expand-all costs 200 lines a
-  // box, not whole files. Unloaded = "Show less" (the resetKey flips, releasing
-  // the revealed lines), or the chat's entry folding dropping the whole card
-  // when it is far off screen — it remounts collapsed via getInitialExpanded().
-  // That fold is the off-screen unload path: do not add a second one here.
+  // The same three states as UnifiedDiff: collapsed is a real 15-line slice; expanded a 45vh scroller filled
+  // FILE_BOX_CHUNK lines at a time, so expand-all stays cheap; unloaded by "Show less" (resetKey flips) or by the
+  // chat's entry folding dropping the card far off screen. That fold is the off-screen unload path: add no other.
   const reveal = useChunkedReveal(rows, {
     resetKey: expanded ? 'expanded' : 'collapsed',
     rootRef: boxRef,
@@ -711,7 +580,7 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   if (rows.length > 0) {
     rangeLabel = `lines ${rows[0].lineNo}–${rows[rows.length - 1].lineNo}`;
   } else if (offset != null && limit != null) {
-    rangeLabel = `lines ${offset}–${offset + limit}`;
+    rangeLabel = `lines ${offset}–${offset + limit - 1}`; // WHY - 1: see ToolCard's Read heading
   }
 
   return (
@@ -723,17 +592,12 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
       />
       {rows.length > 0 ? (
         <>
-          {/* WHY the frame is its own box (2026-10-15, the one scroll fade): the expanded box
-              fades its rows at a scrolled edge, and the fade is a mask — on the framed box it
-              would fade the border and fill too. */}
+          {/* The frame is its own box: the expanded box's fade mask would fade a border and fill too. */}
           <div className={`${READ_BOX_BASE} overflow-hidden`}>
           <div
             ref={boxRef}
             data-testid="read-box"
-            // WHY one base string: collapsed draws a real 15-row slice, so
-            // there is nothing to scroll inside THIS box until expanded —
-            // only the expanded scroller needs overflow-auto + the cap
-            // (review round 1, 2026-09-18).
+            // Collapsed draws a real 15-row slice, so only the expanded scroller needs overflow-auto and the cap.
             className={expanded ? 'scroll-mask-y overflow-auto scroll-box-cap' : undefined}
           >
             {drawn.map(r => (
@@ -782,7 +646,9 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // 'Agent'/'Task' cases below), so read whichever this call carries — without
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
-  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || 'general-purpose';
+  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
+  // An outside agent: the chip is its product name, and a failure carries its own words.
+  const linked = tool.toolName === 'AskAgent';
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -793,10 +659,8 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const target = useSpecialistRunByChild(sessionId, taskId || undefined);
-  // Task 10: same per-cwd lookup ToolCard/TaskConsentBlock use — a project's
-  // OWN specialists only resolve here if this card's session cwd is passed.
-  // Narrow selector: only this session's cwd, so other sessions' file writes
-  // don't redraw this card.
+  // The same per-cwd lookup as ToolAskCard: a project's OWN specialists resolve only with this
+  // session's cwd. Narrow selector, so other sessions' file writes don't redraw this card.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const definition = useSpecialistDefinition(cwd, isNative ? subagent : undefined);
   const title = run?.title;
@@ -810,12 +674,12 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        <Chip tone={tone}>{subagent}</Chip>
+        {subagent && <Chip tone={tone}>{linked ? linkedAgentName(subagent) : subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
           <Chip tone={charter === 'read-write' ? 'warn' : 'info'}>
-            {charter === 'read-write' ? 'can edit & run commands' : 'read-only'}
+            {charter === 'read-write' ? (definition.allowedTools.includes('Bash') ? 'can edit & run commands' : 'can edit files') : 'read-only'}
           </Chip>
         )}
         {run?.model && (
@@ -843,19 +707,15 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           prompt={asString(tool.input.prompt)}
           workDir={asString(tool.input.work_dir)}
         />
-      ) : tool.error ? <ErrorBlock error={tool.error} /> : null}
+      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={specialistFailureText(tool.error)} />) : null}
     </div>
   );
 }
 
 /**
- * The three collapsible sections of an Agent/Task card — Briefing, Activity,
- * Report — as ONE component, so the specialists popup (SpecialistsChip) shows
- * a helper's work with exactly the chat card's rendering instead of a second
- * summary of it that could drift (Destin, 1c round 9). `children` slots
- * between Activity and Report (the chat card puts Send-a-note / Stop there).
- * `suppressAsk` hides the Yes/No buttons inside Activity where the host
- * already shows the ask elsewhere (the popup's amber band).
+ * The three collapsible sections of an Agent/Task card (Briefing, Activity, Report) as ONE component, so the
+ * specialists popup shows a helper's work exactly as the chat card does. `children` slot between Activity and
+ * Report. `suppressAsk` hides the Yes/No buttons where the host already shows the ask.
  */
 export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = false, accordion = false, children }: {
   tool: ToolCallState;
@@ -863,26 +723,24 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   /** For a task_id call: the other child's title (first name feeds the ask/note copy). */
   targetTitle?: string;
   suppressAsk?: boolean;
-  /** Popup mode (Destin, round 10): every section starts COLLAPSED and at most
-   *  one is open at a time. The chat card keeps its own behaviour (Activity
-   *  open while running, Report open when it lands, Ctrl+O expand-all). */
+  /** Popup mode: every section starts COLLAPSED and at most one is open. */
   accordion?: boolean;
   children?: React.ReactNode;
 }) {
   const prompt = asString(tool.input.prompt);
+  const agyAsk = isAgyAsk(tool);
   const segments = tool.subagentSegments || [];
   const isNative = tool.toolName === 'Task';
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const title = run?.title;
-  const firstName = title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
-  // "Settled" is what auto-collapses Activity. For a background hire the tool
-  // result is only the launch ack, so keying on `response` collapsed a card
-  // whose child was still streaming (Test 4) — the run record is the truth.
-  // Claude Code helpers run in the background too (2026-09-24): their tool
-  // result is the launch receipt, so the run record decides here as well.
+  const linked = tool.toolName === 'AskAgent';
+  const firstName = linked ? linkedAgentName(asString(tool.input.agent))
+    : title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
+  // "Settled" auto-collapses Activity. For a background helper (native or Claude Code) the tool result is only
+  // the launch receipt, so the run record decides, not `response`.
   const ccBg = isNative ? undefined : tool.ccBackground;
-  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response;
+  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response || (linked && !!tool.error);
 
   // Auto-expand the activity section while running; auto-collapse once
   // settled. User toggles stick for the rest of the session.
@@ -902,6 +760,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // the host shows the ask itself (suppressAsk): then Activity is just history.
   const nestedAsk = hasNestedAsk(tool);
   useEffect(() => { if (nestedAsk && !suppressAsk) setShowTimeline(true); }, [nestedAsk, suppressAsk]);
+  const askedBelow = useContext(HelperAsksBelowContext);
   // Ctrl+O: mark userToggled so the auto-collapse effect doesn't fight the
   // shortcut back closed as soon as the subagent completes.
   useExpandAllToggle(
@@ -915,14 +774,15 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // A CC background helper's report is the <result> of its end notice; until
   // then there is none — the receipt ("Async agent launched… internal ID, do
   // not mention to user") is Claude Code's note to the model, never a report.
-  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' ? undefined : ccBg.summary)) : undefined;
+  // Why an Antigravity sub-agent is not called finished is the app's own line (`ending`), never its report.
+  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' || ccBg.ending ? undefined : ccBg.summary)) : undefined;
   // A report the host marks as an earlier run's is shown as such, not as this run's outcome.
   const stale = !!run && specialistFacts(run).reportStale;
   const report = tool.specialistReport
     ? { title: stale ? 'Earlier report' : tool.specialistReport.status === 'failed' ? 'Report — failed' : 'Report', text: displayReport(tool.specialistReport.text) }
     : ccBg
       ? (ccReport ? { title: ccBg.status === 'failed' ? 'Report — failed' : 'Report', text: ccReport } : null)
-      : tool.response && !taskId && (run ? run.background === false : isNative)
+      : tool.response && !taskId && (run ? run.background === false : isNative || linked)
       ? { title: 'Report', text: displayReport(tool.response) }
       : tool.response
         ? { title: 'Response', text: tool.response }
@@ -942,10 +802,14 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   return (
     <>
       {prompt && (
-        <AgentSection title={taskId ? 'Message' : 'Briefing'} defaultOpen={false} {...acc('briefing')}>
-          <div className="text-sm text-fg-dim">
-            <MarkdownContent content={prompt} />
-          </div>
+        // WHY open, and as plain text, while Antigravity asks: these instructions are what is being approved, and formatting would drop parts
+        // of them (a hidden comment, the address behind a link). The key folds it again once answered.
+        <AgentSection key={agyAsk ? 'ask' : 'briefing'} title={taskId ? 'Message' : 'Briefing'} defaultOpen={agyAsk} {...acc('briefing')}>
+          {agyAsk ? <CollapsibleBlock maxLines={20}>{prompt}</CollapsibleBlock> : (
+            <div className="text-sm text-fg-dim">
+              <MarkdownContent content={prompt} />
+            </div>
+          )}
         </AgentSection>
       )}
       {segments.length > 0 && (
@@ -955,10 +819,11 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
             ? acc('activity')
             : { open: showTimeline, onToggle: () => { setShowTimeline(s => !s); setUserToggled(true); } })}
         >
-          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk} />
+          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk || askedBelow} />
         </AgentSection>
       )}
       {children}
+      {ccBg?.ending && <div className="text-xs text-fg-muted">{ccBg.summary}</div>}
       {report && !hideLaunchAck && (
         <AgentSection title={report.title} defaultOpen={true} {...acc('report')}>
           <div className="text-sm text-fg-dim">
@@ -977,7 +842,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
 // the section starts at the report body itself. Display-only: the model's
 // copy is untouched.
 function displayReport(text: string): string {
-  let t = text;
+  let t = specialistFailureText(stripAgentFrame(text));
   if (/^\[Background specialist/.test(t)) {
     const idx = t.indexOf('\n\n');
     t = idx === -1 ? t : t.slice(idx + 2);
@@ -1025,9 +890,7 @@ function AgentSection({
         <ChevronIcon className="w-3.5 h-3.5 shrink-0 text-fg-muted ml-auto" expanded={isOpen} />
       </button>
       {isOpen && (
-        <div className="px-3 py-2 border-t border-edge">
-          {children}
-        </div>
+        <><div className="tapered-rule" /><div className="px-3 py-2">{children}</div></>
       )}
     </div>
   );
@@ -1043,9 +906,7 @@ function GrepView({ tool }: { tool: ToolCallState }) {
   const glob = asString(tool.input.glob);
   const path = asString(tool.input.path);
   const resp = tool.response || '';
-  // WHY memoised (perf, 2026-10-22): splitting, filtering and regex-grouping the WHOLE response ran on
-  // every render of the card, though only 30 rows are drawn. Derived from the response alone, so
-  // computed once per response.
+  // Memoised: split, filter and regex-grouping of the WHOLE response, though only 30 rows are drawn.
   const lines = useMemo(() => (resp ? resp.split('\n').filter(l => l.trim()) : []), [resp]);
   const byFile = useMemo(() => {
     const out = new Map<string, { line: string; text: string }[]>();
@@ -1171,9 +1032,7 @@ function WebFetchView({ tool }: { tool: ToolCallState }) {
       </div>
       {prompt && <div className="text-xs text-fg-dim italic">“{prompt}”</div>}
       {tool.response && (
-        <div className="text-sm text-fg-dim border-t border-edge/60 pt-2">
-          <MarkdownContent content={tool.response} />
-        </div>
+        <div className="text-sm text-fg-dim"><MarkdownContent content={tool.response} /></div>
       )}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
@@ -1189,9 +1048,7 @@ function WebSearchView({ tool }: { tool: ToolCallState }) {
     <div className="space-y-2">
       {query && <div className="text-xs text-fg-dim italic">“{query}”</div>}
       {tool.response && (
-        <div className="text-sm text-fg-dim border-t border-edge/60 pt-2">
-          <MarkdownContent content={tool.response} />
-        </div>
+        <div className="text-sm text-fg-dim"><MarkdownContent content={tool.response} /></div>
       )}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
@@ -1221,11 +1078,8 @@ function workflowResultText(raw: string): string {
 }
 
 /**
- * WHY (Destin, 2026-12-04: "youcoded doesn't really know how to handle claudes workflows"): a Workflow card fell to
- * RawFallbackView — the whole script dumped as JSON, then Claude Code's launch receipt ("Workflow launched in
- * background. Task ID … Transcript dir …", a note to the model), and the workflow's actual result, which arrives
- * later in its <task-notification> (ccBackground.result), was never shown. This shows the result, or how it ended,
- * and keeps the script one click away. Live per-step progress is a separate, designed surface.
+ * A Workflow card: the result (which arrives later in <task-notification>, ccBackground.result) or how it ended,
+ * with the script one click away, instead of the script dumped as JSON plus the launch receipt.
  */
 function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   const progress = useWorkflowProgress(sessionId, tool.toolUseId);
@@ -1239,12 +1093,12 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
       <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
     </AgentSection>
   );
-  // Waiting for approval (deck W-2 "Full list", C-7): every step and helper the script names, showing at once.
+  // Waiting for approval: every step and helper the script names, showing at once.
   if (tool.status === 'awaiting-approval') {
     return (
       <div className="space-y-2">
         <div className="text-sm text-fg-2">
-          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'specialist' : 'specialists'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
         </div>
         {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
         {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
@@ -1273,7 +1127,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
         // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
         // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
         // the approved card says what happened to the helpers' work instead.
-        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Specialists that had finished kept their results.</div>
         : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
         : null)}
       {/* After the end, the steps stay one click away (only when this screen saw them run). */}
@@ -1291,33 +1145,17 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
 // --- Raw fallback ---
 
 
-function RawFallbackView({ tool }: { tool: ToolCallState }) {
-  // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
+function RawFallbackView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  // ExitPlanMode renders its plan in a separate bubble; strip it to avoid a duplicate.
   const input = tool.toolName === 'ExitPlanMode'
-    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan'))
+    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan' && k !== 'answerInChat')) // the second is the card's own heading marker
     : tool.input;
-
-  const formatted = Object.entries(input).length
-    ? JSON.stringify(input, null, 2).replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/g, (match, str) => {
-        if (!str.includes('\\n') && !str.includes('\\"')) return match;
-        return '"' + unescapeForDisplay(str) + '"';
-      })
-    : '';
 
   return (
     <div className="space-y-2">
-      {formatted && (
-        <div>
-          <div className="text-3xs font-medium text-fg-muted tracking-wider uppercase mb-1">Input</div>
-          <CollapsibleBlock maxLines={15}>{formatted}</CollapsibleBlock>
-        </div>
-      )}
-      {tool.response && (
-        <div>
-          <div className="text-3xs font-medium text-fg-muted tracking-wider uppercase mb-1">Response</div>
-          <CollapsibleBlock maxLines={20}>{tool.response}</CollapsibleBlock>
-        </div>
-      )}
+      <NamedFields tool={tool} input={input} sessionId={sessionId}
+        sentText={(text) => <CollapsibleBlock maxLines={15}>{unescapeForDisplay(text)}</CollapsibleBlock>}
+        resultText={(text) => <CollapsibleBlock maxLines={20}>{text}</CollapsibleBlock>} />
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -1326,16 +1164,10 @@ function RawFallbackView({ tool }: { tool: ToolCallState }) {
 // --- Dispatcher ---
 
 export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
-  // Look up the per-session task map once per render — memoized on the
-  // toolCalls Map reference (preserved across text streaming). Only
-  // TaskUpdate consumes this right now, but TaskGet/Stop could later.
-  // `Task` (capital T) is the sub-agent launcher and is UNRELATED to the
-  // TaskCreate/TaskUpdate agent-lifecycle tools despite the name overlap.
-  // WHY the selector, not useChatState (2026-09-16 A6): ToolCard is memoised
-  // with a comparator written to keep a card still while text streams, and a
-  // whole-session subscription down here routed around it — every EXPANDED
-  // card re-rendered per streamed word. The toolCalls Map's identity survives
-  // text deltas, so this re-renders on tool events only.
+  // The per-session task map, memoised on the toolCalls Map (preserved across text streaming). Only TaskUpdate
+  // uses it. `Task` (capital T), the sub-agent launcher, is unrelated to TaskCreate/TaskUpdate.
+  // The selector, not useChatState: a whole-session subscription would route around ToolCard's memo and re-render
+  // every expanded card per streamed word.
   const toolCalls = useSessionToolCalls(sessionId || '');
   const tasksById = useMemo(
     () => buildTasksByIdShared(toolCalls),
@@ -1352,15 +1184,21 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     if (tool.preparing) {
       return (
         <div className="px-3 py-2 text-xs text-fg-muted">
-          {`Still preparing tool call… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
+          {`Still getting this step ready… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
         </div>
       );
     }
+    // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
+    if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} sessionId={sessionId} />;
+    // Every spelling of the comment tools (native bare, Claude Code and Antigravity `mcp__…`).
+    if (appToolOf(tool.toolName)?.kind === 'comments') return <CommentView tool={tool} sessionId={sessionId} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;
       case 'Write':
         return <WriteView tool={tool} sessionId={sessionId} />;
+      case 'MakeDocument':
+        return <DocumentView tool={tool} sessionId={sessionId} />;
       case 'Bash': {
         // chatsearch calls render as session cards; anything else — and any
         // chatsearch call whose output can't be parsed, was piped, or was
@@ -1373,18 +1211,15 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
               {cs.cmd === 'find'
                 ? <ChatsearchFindCard shortIds={cs.shortIds} onUnavailable={() => setChatsearchUnavailable(true)} />
                 : <ChatsearchShowCard id={cs.id} provider={cs.provider} onUnavailable={() => setChatsearchUnavailable(true)} />}
-              {/* Destin (2026-08-27 gate, M-row): the "Raw output" disclosure is
-                  gone — it hid the CLI's own text behind a click nobody made.
-                  In its place, one quiet line saying what Claude actually asked
-                  for. A find whose query cannot be read prints nothing at all
-                  rather than inventing a search term. */}
+              {/* One quiet line saying what Claude asked for (no "Raw output" disclosure). A find whose query
+                  cannot be read prints nothing rather than inventing a search term. */}
               {cs.cmd === 'find'
                 ? cs.query ? <div className="px-1 text-3xs text-fg-muted">{COPY.searchedFor(cs.query)}</div> : null
                 : <div className="px-1 text-3xs text-fg-muted">{COPY.readConversation}</div>}
             </div>
           );
         }
-        return <ShellView tool={tool} commandField="command" sessionId={sessionId} />;
+        return <CommandView tool={tool} sessionId={sessionId} />;
       }
       case 'TodoWrite':
         return <TodoWriteView tool={tool} />;
@@ -1403,6 +1238,9 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       // reducer state (applySubagentEvent fills subagentSegments regardless) and
       // the timeline would still show a raw JSON card. Pinned by
       // tests/task-subagent-card.test.tsx.
+      case 'AgentStep':
+        return <AgentStepDetails tool={tool} />;
+      case 'AskAgent':
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
@@ -1426,15 +1264,14 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case CLAUDE_CODE_LINK_TOOL:
         return <DeliverablesCard tools={[tool]} sessionId={sessionId ?? ''} />;
       default: {
-        // MCP PowerShell is shell-like — reuse ShellView. Other MCP tools fall
-        // through to the raw view.
-        if (tool.toolName === 'mcp__windows-control__PowerShell') {
-          return <ShellView tool={tool} commandField="command" sessionId={sessionId} />;
+        // PowerShell, Claude Code's own or a connected service's, reads like any command.
+        if (tool.toolName.endsWith('PowerShell')) {
+          return <CommandView tool={tool} sessionId={sessionId} />;
         }
-        return <RawFallbackView tool={tool} />;
+        return <RawFallbackView tool={tool} sessionId={sessionId} />;
       }
     }
   })();
 
-  return <div className="px-3 pb-3 border-t border-edge pt-2">{inner}</div>;
+  return <><div className={`tapered-rule ${isCommand(tool) ? 'command-rule' : ''}`} /><div className="step-body scroll-mask-y overflow-y-auto px-2.5 py-2">{inner}</div></>;
 }

@@ -1,24 +1,15 @@
-// src/renderer/components/guide/GuideRing.tsx
-//
-// An accent ring around the control a tour stop is talking about. The target
-// is whatever carries `data-guide-anchor="<id>"`, so a control can move between
-// layouts and platforms without the tour knowing — the same idea as the
-// chat/terminal hint's `data-view-toggle`. Nothing is rendered when the anchor
-// is not on screen (a stop can outlive its control, e.g. a settings page that
-// is still sliding open), and the ring re-measures on a short interval for
-// exactly that reason: screens animate open, and there is no event for
-// "the dialog finished its transition".
-import React, { useEffect, useState } from 'react';
+// An accent ring around the control carrying `data-guide-anchor`. Nothing when it is off
+// screen; re-measured on an interval, since no event says a dialog finished opening.
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CONTENT_Z } from '../overlays/Overlay';
 
-export const GUIDE_ANCHOR_ATTR = 'data-guide-anchor';
+const GUIDE_ANCHOR_ATTR = 'data-guide-anchor';
 const PAD_PX = 6;
 const POLL_MS = 250;
 
 type Box = { top: number; left: number; width: number; height: number };
 
-/** The first anchor of the list that is on screen. */
 export function findGuideAnchor(id: string | string[]): HTMLElement | null {
   for (const one of Array.isArray(id) ? id : [id]) {
     const el = document.querySelector<HTMLElement>(`[${GUIDE_ANCHOR_ATTR}="${one}"]`);
@@ -68,9 +59,6 @@ export default function GuideRing({ anchor }: { anchor: string | string[] }) {
         height: box.height,
         zIndex: CONTENT_Z[4],
         borderRadius: 'var(--radius-md)',
-        // Accent at two strengths, like the bubble's fill and edge: a solid
-        // rim and a soft halo, so it reads on a busy wallpaper without a
-        // second colour.
         border: '2px solid var(--accent)',
         boxShadow: '0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent)',
       }}

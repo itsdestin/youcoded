@@ -1,18 +1,10 @@
 // @vitest-environment jsdom
-//
-// Focused unit test for the hook InputBar's stop-button gate now reads
-// (review finding, 2026-07-22, Task 10 follow-up) instead of the full
-// useChatState(sessionId) snapshot. Mirrors useSessionAttention.test.tsx's
-// renderHook + dispatch idiom. Re-render-skip itself isn't asserted here
-// (would need a commit counter, see selector-rerender.test.tsx) — the boolean
-// primitive return already gets that behavior for free from
-// useSyncExternalStore's Object.is check, and the review only asked for
-// correctness coverage across the transitions InputBar's own tests drive.
+// The boolean InputBar's stop button reads, across the transitions InputBar's tests drive.
 import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch } from '../state/chat-context';
-import { useStreamingGate } from './useStreamingGate';
+import { useStreamingGate, isStoppableCompaction } from './useStreamingGate';
 
 function Providers({ children }: { children: React.ReactNode }) {
   return <ChatProvider>{children}</ChatProvider>;
@@ -45,11 +37,7 @@ describe('useStreamingGate', () => {
     expect(result.current.gate).toBe(true);
   });
 
-  // Fix (I2, whole-branch review 2026-08-16). This case used to assert the
-  // OPPOSITE — that any non-'ok' state hid the Stop button. That was only ever
-  // right because 'stuck' was unreachable for a native session; the stall work
-  // made it the stage-1 warning state, so the assertion started describing a
-  // regression instead of a rule. A warned turn is still generating.
+  // 'stuck' is the stall warning: the turn is still generating, so the gate stays true.
   it('STAYS true through the stall warning (stuck) — the turn is still running', () => {
     const { result } = renderHook(useHarness, { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
@@ -82,17 +70,8 @@ describe('useStreamingGate', () => {
     expect(result.current.gate).toBe(true);
   });
 
-  // The CLAUDE CODE input path (F2, 2026-08-16). The two cases above drive
-  // 'stuck' through the native harness heartbeat; this one drives it the way
-  // the PTY buffer classifier does — a bare ATTENTION_STATE_CHANGED, which is
-  // the ONLY way a Claude Code session reaches 'stuck'. Master asserted the
-  // opposite here (button hidden) and this branch replaced the case rather
-  // than re-pointing it, which left CC behaviour pinned in neither direction.
-  //
-  // This pins the NEW intended behaviour: a stuck CC turn KEEPS the Stop
-  // button. Deliberate — a stuck CC session was un-stoppable for a phone user
-  // with no ESC key, the same defect the native fix closes, and the click just
-  // writes one ESC byte to the PTY (see useStreamingGate.ts).
+  // A Claude Code session reaches 'stuck' only through ATTENTION_STATE_CHANGED from the PTY classifier.
+  // It keeps the Stop button (a phone has no ESC key); the click writes one ESC byte to the PTY.
   it('STAYS true when the PTY classifier flags a Claude Code session stuck', () => {
     const { result } = renderHook(useHarness, { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
@@ -147,5 +126,15 @@ describe('useStreamingGate', () => {
       result.current.dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: 's1', exitCode: 1 });
     });
     expect(result.current.gate).toBe(false);
+  });
+});
+
+describe('a summary the app runs shows Stop', () => {
+  const pending = { compactionPending: { id: 'c', startedAt: 1, beforeContextTokens: null } };
+  it('for built-in and Antigravity chats: without it a phone has no way to stop a long /compact', () => {
+    expect(isStoppableCompaction(pending, 'native')).toBe(true);
+    expect(isStoppableCompaction(pending, 'antigravity')).toBe(true);
+    expect(isStoppableCompaction(pending, 'claude')).toBe(false);
+    expect(isStoppableCompaction({ compactionPending: null }, 'native')).toBe(false);
   });
 });

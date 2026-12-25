@@ -1,19 +1,6 @@
-// The compaction summary reuses the conversation's warm prefix (cache
-// follow-ups item 4).
-//
-// The summary used to be a fresh prompt: a different system text ("You compress
-// conversation history…"), no tools, the span with images stripped. Every byte
-// of it differed from the conversation the provider had just cached, so the
-// summary call paid full price for the whole span once more. Providers whose
-// cache is a hash over the prompt prefix (OpenAI/ChatGPT, DeepSeek, llama.cpp)
-// read the span warm when the summary request starts with EXACTLY the bytes the
-// chat request started with: same system text, same tools, the span itself
-// (which IS the front of the history), then one instruction. `toolChoice:
-// 'none'` makes a tool call impossible without a retry ladder. (Anthropic's SDK
-// drops the tools on 'none', so there the call is simply the plain 1x request
-// it always was — and carries no cache marker, see prompt-cache.test.ts.)
-//
-// The summary's cost also stops vanishing: it rides the compact-summary event.
+// The compaction summary reuses the conversation's warm prefix: same system text, same
+// tools, the span unchanged, then one instruction, with toolChoice 'none'. Providers that
+// cache by prompt-prefix hash then read it warm. The summary's cost rides compact-summary.
 import { describe, it, expect } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
 import { makeSession, scriptModel, drainTurn, HARNESS, type ScriptStep } from './helpers/harness-fakes';
@@ -70,10 +57,8 @@ describe('compaction summary request', () => {
   });
 
   it('a SECOND compaction keeps the span byte-identical — app-message provenance rides in the final instruction', async () => {
-    // Cache review (2026-09-23): the summarizer's copy used to prefix app-made
-    // messages with a label. After any compaction the history STARTS with one
-    // (the previous summary), so every later summary request diverged at its
-    // first message and was billed cold. The label now lives at the end.
+    // After a compaction the history starts with an app-made message, so any label must go at
+    // the end, or every later summary is billed cold.
     const calls: any[] = []; const events: any[] = [];
     const session = makeSession({
       contextLength: 32_768, onEvent: (e) => events.push(e),
@@ -102,10 +87,7 @@ describe('compaction summary request', () => {
   });
 
   it('reads the span exactly as the previous request sent it — a prunable tool result is NOT pruned for the summary', async () => {
-    // Review finding (2026-09-10): the summary was handed a pruned COPY of the
-    // span, but the provider cached the UNPRUNED bytes the chat request sent —
-    // so on any conversation with a moderate tool result the summary's prefix
-    // diverged at that message and everything after it was billed cold.
+    // The summary must get the UNPRUNED bytes the chat request sent, or its prefix diverges.
     const calls: any[] = []; const events: any[] = [];
     const session = makeSession({
       contextLength: 16_384, harness: { ...HARNESS, limits: { maxTokens: 16_000 } }, onEvent: (e) => events.push(e),

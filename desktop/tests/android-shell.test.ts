@@ -2,11 +2,7 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readSource } from './helpers/guard-scope';
 
-// WHY these Android guards live in the DESKTOP suite: it is the only suite that runs
-// on every change (scripts/verify.sh); Gradle only runs when someone builds the phone
-// app. Each line below pins a fix from the 2026-09-10 Android parity audit that had
-// silently shipped broken for months because nothing checked it.
-// Test file is at desktop/tests/, so two levels up reaches the repo root.
+// Android guards in the desktop suite (it runs on every change; Gradle does not). Nothing else checks these.
 const ROOT = join(__dirname, '..', '..');
 const read = (...p: string[]) => readSource(join(ROOT, ...p));
 
@@ -22,8 +18,8 @@ describe('Android builds tell the truth about themselves', () => {
   });
 
   it('only advertises the arm64 ABI the bootstrap runtime ships for', () => {
-    // Native libs from ML Kit / zstd / the terminal JNI used to make the APK claim all
-    // four ABIs; it installed on 32-bit and x86 phones and died at first-run setup.
+    // ML Kit, zstd and terminal native libs make the APK claim all four ABIs; on 32-bit or x86 it installs
+    // and dies at first-run setup.
     const gradle = read('app', 'build.gradle.kts');
     expect(gradle).toMatch(/abiFilters\s*\+=\s*listOf\("arm64-v8a"\)/);
   });
@@ -38,8 +34,7 @@ describe('Android builds tell the truth about themselves', () => {
   });
 
   it('answers an unknown bridge type with an error reply, never silence', () => {
-    // A type the app does not know must reject in the page (reply with an error), not
-    // leave the caller waiting. Android clean rebuild (2026-10-14): the phone runs the desktop backend.
+    // An unknown type must reply with an error, not leave the page waiting.
     const bridge = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'bridge', 'HostJsBridge.kt');
     expect(bridge).toMatch(/else -> reply\(id, null, "The phone has no/);
   });
@@ -51,5 +46,26 @@ describe('Android builds tell the truth about themselves', () => {
     expect(workflow).toContain('name: Stamp version');
     expect(workflow).toMatch(/versionCode = \$\{CODE\}/);
     expect(workflow).toMatch(/100 \+ \$\{\{ github\.run_number \}\}/);
+  });
+
+  it('answers, not crashes, on a phone with no "Save as" screen', () => {
+    // launch() throws there, and it runs on the main thread: uncaught, the whole app closes.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    expect(activity).toMatch(/try \{\s*documentSaver\.launch\(name\)\s*\} catch \(\w+: android\.content\.ActivityNotFoundException\) \{\s*pendingSave = null\s*done\(false, "/);
+  });
+
+  it('answers, not crashes, on a phone with no file picker screen', () => {
+    // Both pickers launch on the main thread too, and launch() throws where the screen is missing.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    const bare = activity.split('\n').filter((l) => /[pP]icker\.launch\(/.test(l) && !l.includes('openSystemScreen'));
+    expect(bare).toEqual([]);
+  });
+
+  it('never hands Compose a page view that still has its old holder', () => {
+    // Android throws "child already has a parent". Compose does not free the view when it drops a holder,
+    // and a second Page() call (one per assistant state) is a second holder.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    expect(activity.match(/(?<!fun )\bPage\((?!\))/g)).toHaveLength(1);
+    expect(activity).toMatch(/\(it\.parent as\? android\.view\.ViewGroup\)\?\.removeView\(it\)/);
   });
 });

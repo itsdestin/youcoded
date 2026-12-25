@@ -13,8 +13,7 @@ describe('pillLabelStyle', () => {
   });
 
   it('opens a hover peek to the name\'s OWN width plus its fade tail', () => {
-    // Every name used to open the same fixed distance, so a short one finished
-    // early and then sat still while the animation kept going.
+    // A fixed open distance would leave a short name sitting still while the animation runs.
     const s = pillLabelStyle({ ...base, showName: true });
     expect(s.maxWidth).toBe(`${80 + LABEL_TAIL_PX + LABEL_SLACK_PX}px`);
     expect(s.opacity).toBe(1);
@@ -22,8 +21,7 @@ describe('pillLabelStyle', () => {
 
   it('caps a hover peek, because a peek must not shove the row around', () => {
     expect(labelTargetWidth({ isActive: false, packExpanded: false, nameWidth: 300 })).toBe(HOVER_CAP_PX);
-    // …and never wider than the room the strip has free beside its row: in
-    // a full strip a peek squeezed the active NAME to make room (2026-09-03).
+    // …and never wider than the free room beside its row, or a peek squeezes the active NAME.
     expect(labelTargetWidth({ isActive: false, packExpanded: false, nameWidth: 300, room: 40 })).toBe(40);
     expect(labelTargetWidth({ isActive: false, packExpanded: false, nameWidth: 300, room: 0 })).toBe(0);
     // The active pill and a pack-expanded pill are never capped by room — the packer reserved theirs.

@@ -3,10 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createArcadeOps } from '../src/main/arcade-handlers';
 import type { MarketplaceAuthStore } from '../src/main/marketplace-auth-store';
 
-// The stale-board rule (spec §6.6) is the one piece of judgement in the main
-// process's half of the arcade, and it is the piece a player notices: a
-// leaderboard that empties itself on a network blip teaches them their scores
-// were lost, which is alarming and untrue.
+// Stale board: a leaderboard must not empty itself on a network blip, which reads as lost scores.
 
 let signedOut = 0;
 const store = (token: string | null): MarketplaceAuthStore => ({
@@ -184,7 +181,7 @@ describe('arcade ops — head-to-head records', () => {
     fetchMock.mockRejectedValueOnce(new Error('network down'));
     const second = await ops.records();
     expect(second.ok, 'records must not fall back to a cached copy').toBe(false);
-    expect(second.ok === false && second.message).toContain('network down');
+    expect(second.ok === false && second.status).toBe(0);
   });
 
   it('signed out is a 401 with no network call', async () => {

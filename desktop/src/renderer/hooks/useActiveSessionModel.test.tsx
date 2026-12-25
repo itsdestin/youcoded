@@ -73,12 +73,8 @@ describe('useActiveSessionModel', () => {
   });
 
   it('looks past a <synthetic> turn to the real model behind it', () => {
-    // Regression (2026-08-26): CC stamps `<synthetic>` on assistant turns IT
-    // composed — "You've hit your session limit", "You're out of usage
-    // credits", "Please run /login". Those are the LAST turn precisely when you
-    // hit a limit, so stopping on one returned null, and AppInner's
-    // drift-reconciliation effect bails on null — leaving a pill stuck on the
-    // red 'unknown' sentinel instead of self-healing.
+    // CC stamps `<synthetic>` on turns it composed (session limit, out of credits, login), which are last
+    // exactly when a limit is hit. Stopping on one returns null and the model pill never self-heals.
     let sid: string | null = 's1';
     const { result } = renderHook(() => useHarness(() => sid), { wrapper: Providers });
     seedTurn(result.current.dispatch, 's1', 'claude-opus-5', 'm1');

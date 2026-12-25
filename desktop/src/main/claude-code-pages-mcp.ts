@@ -1,24 +1,7 @@
-// Page data, for the assistant (finance dashboard, 2026-10-05).
-//
-// Lets a Claude Code session read and change a YouCoded Page's saved data —
-// "my Earnest balance is $14,200", "add eggs to my grocery page" — through a
-// small dependency-free MCP server, the same way SendUserLink (claude-code-mcp.ts)
-// and the document-comment tools (claude-code-doc-comments-mcp.ts) are given to
-// a session. Decided on the finance questions deck: any page, and the change is
-// "just a normal tool" — the update tool is NOT pre-approved, so Claude Code
-// asks with its ordinary permission card; the two read tools are.
-//
-// Where pages are: the Personal space's Pages/ and, for a session opened in a
-// project, that project's Pages/. Both are baked into this session's config by
-// main, never taken from a tool argument, so a call cannot reach another folder.
-//
-// How a change lands: data.json is written with the SAME mkdir-lock + atomic
-// rename the app uses (cas-write.ts mutateFileUnderLock), so the app and this
-// process never interleave a write. The app's Pages watcher then sees the file
-// change and hands the new data to an open page (youcoded.onData), which
-// redraws in place.
-//
-// Desktop only: Pages do not run on Android yet.
+// A dependency-free MCP server that lets Claude Code read and change a YouCoded Page's saved data. The update
+// tool is deliberately NOT pre-approved. The Pages folders come from this session's config, never a tool
+// argument. Writes use the same lock as the app (cas-write.ts). Desktop only.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -29,23 +12,10 @@ export const PAGES_MCP_READ_TOOLS = [`mcp__${PAGES_MCP_SERVER_ID}__ListPages`, `
 export const PAGES_ROOTS_ENV = 'YOUCODED_PAGES_ROOTS';
 const ROOTS_ENV = PAGES_ROOTS_ENV;
 
-const PAGES_SERVER_RAW = String.raw`// YouCoded's page-data MCP server (claude-code-pages-mcp.ts). Dependency-free:
-// a plain node process Claude Code spawns, with nothing beside it.
-'use strict';
-var fs = require('fs');
-var fsp = fs.promises;
-var path = require('path');
-
-var PROTOCOL_FALLBACK = '2025-06-18';
-var MAX_BYTES = 1000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
-var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
-var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
-var ROOTS = [];
-try { ROOTS = JSON.parse(process.env.YOUCODED_PAGES_ROOTS || '[]').filter(function (r) { return typeof r === 'string' && r; }); } catch (e) { ROOTS = []; }
-
-var PATH_HELP = 'A path is a list of steps into the data: a field name ("accounts"), a position in a list (0), or {"field": value} to pick the item in a list whose field has that value ({"id": "m1"}).';
-var TOOLS = [
-  /*PROPOSE_AUTOMATION_TOOL*/
+const PATH_HELP = 'A path is a list of steps into the data: a field name ("accounts"), a position in a list (0), or {"field": value} to pick the item in a list whose field has that value ({"id": "m1"}).';
+/** The page tools' names, words and input shapes. Typed once here: the program below lists them for Claude Code,
+ *  and a chat on the app's own models offers them without starting the program (pages/page-tools-native.ts). */
+export const PAGE_DATA_TOOLS = [
   {
     name: 'ListPages',
     description: 'List the user\'s YouCoded Pages (small apps inside YouCoded: a money dashboard, a grocery list, a workout log...). Returns each page\'s name, its id for the other page tools, what it is for, and the top-level fields of its saved data. Use it to find which page the user means.',
@@ -66,7 +36,7 @@ var TOOLS = [
   },
   {
     name: 'UpdatePageData',
-    description: 'Change a YouCoded Page\'s saved data when the user asks ("my Earnest balance is $14,200", "add eggs to my grocery page", "mark the phone bill paid"). Read the page first: ReadPageData shows the page\'s own data guide when it has one, which says exactly what each item looks like, so there is no need to read the page\'s code. An open page updates immediately. Changes: "set" puts a value at a path (making missing fields), "append" adds a value to the end of a list, "remove" deletes a field or list item. ' + PATH_HELP + ' Keep any "updatedAt" style field current when the page has one.',
+    description: 'Change a YouCoded Page\'s saved data when the user asks ("my Earnest balance is $14,200", "add eggs to my grocery page", "mark the phone bill paid"). Read the page first: ReadPageData shows the page\'s own data guide when it has one, which says exactly what each item looks like, so there is no need to read the page\'s code. An open page updates immediately. Changes: "set" puts a value at a path (making missing fields), "append" adds a value to the end of a list, "remove" deletes a field or list item. ' + PATH_HELP + ' Keep any "updatedAt" style field current when the page has one. Changing saved data is not pressing a button: you cannot press the page\'s buttons or use its connections or keys, so never say a device was switched, something was sent or a service was called because you changed it. A page reads files the person chose through a "files" connection in page.json, not a program.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,6 +61,22 @@ var TOOLS = [
   },
 ];
 
+const PAGES_SERVER_RAW = String.raw`// YouCoded's page-data MCP server (claude-code-pages-mcp.ts). Dependency-free:
+// a plain node process Claude Code spawns, with nothing beside it.
+'use strict';
+var fs = require('fs');
+var fsp = fs.promises;
+var path = require('path');
+
+var PROTOCOL_FALLBACK = '2025-06-18';
+var MAX_BYTES = 5000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
+var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
+var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
+var ROOTS = [];
+try { ROOTS = JSON.parse(process.env.YOUCODED_PAGES_ROOTS || '[]').filter(function (r) { return typeof r === 'string' && r; }); } catch (e) { ROOTS = []; }
+
+var TOOLS = [/*PAGE_TOOLS*/];
+
 function messageOf(err) { return err && err.message ? err.message : String(err); }
 function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 function replyResult(id, result) { send({ jsonrpc: '2.0', id: id, result: result }); }
@@ -100,6 +86,17 @@ function text(id, t, isError) { replyResult(id, { content: [{ type: 'text', text
 // ── Finding a page ───────────────────────────────────────────────────────
 function readJson(file) {
   return fsp.readFile(file, 'utf8').then(function (raw) { try { return JSON.parse(raw); } catch (e) { return null; } }, function () { return null; });
+}
+// A name and a description are the page author's own words: one line each, so they cannot pose as more.
+function oneLine(v, max) { return String(v).replace(/\s+/g, ' ').trim().slice(0, max); }
+// The page sharing record (sharing/share-record.ts pageTrust, ported): no .share folder is the person's own page.
+function fromSomeoneElse(dir) {
+  return fsp.readFile(path.join(dir, '.share', 'record.json'), 'utf8').then(function (t) {
+    try { var r = JSON.parse(t); return !(r.origin === 'local' && r.foreign !== true); } catch (e) { return true; }
+  }, function (e) {
+    if (e.code !== 'ENOENT') return true;
+    return fsp.stat(path.join(dir, '.share')).then(function () { return true; }, function () { return false; });
+  });
 }
 function listPages() {
   var out = [];
@@ -113,7 +110,7 @@ function listPages() {
             // dataHelp: the page's own note on how its saved data is shaped (a string, or a list of lines), so a change
             // can match it even when a list is still empty and there is no example to copy.
             var help = Array.isArray(j.dataHelp) ? j.dataHelp.filter(function (x) { return typeof x === 'string'; }).join('\n') : typeof j.dataHelp === 'string' ? j.dataHelp : '';
-            out.push({ id: (ri === 0 ? '' : 'project:') + e.name, slug: e.name, dir: dir, name: typeof j.name === 'string' ? j.name : e.name, description: typeof j.description === 'string' ? j.description : '', help: help.slice(0, 4000) });
+            out.push({ id: (ri === 0 ? '' : 'project:') + e.name, slug: e.name, dir: dir, name: oneLine(typeof j.name === 'string' ? j.name : e.name, 80), description: oneLine(typeof j.description === 'string' ? j.description : '', 200), help: help.slice(0, 4000) });
           });
         }));
       }, function () { /* no Pages folder here */ });
@@ -272,10 +269,15 @@ function callTool(id, params) {
   if (name === 'ReadPageData') {
     return findPage(a.page).then(function (p) {
       if (!p) return text(id, 'No page called "' + String(a.page) + '". Use ListPages to see them.', true);
-      return readData(p.dir).then(function (d) {
+      return Promise.all([readData(p.dir), fromSomeoneElse(p.dir)]).then(function (got) {
+        var d = got[0], theirs = got[1];
         var at = Array.isArray(a.path) && a.path.length ? getAt(d, a.path) : d;
+        var body = JSON.stringify(trimmed(at === undefined ? null : at), null, 1);
+        // WHY: someone else's data guide is their words, which the person has not approved, so it is never
+        // presented as something to follow (their notes wait for an Allow; this must not be a way round it).
+        if (theirs && p.help) return text(id, framed('How the page says its data is laid out:\n' + p.help + '\n\nData:\n' + body));
         var guide = p.help ? 'How this page keeps its data (from the page itself; follow it when changing anything):\n' + p.help + '\n\nData:\n' : '';
-        text(id, guide + framed(JSON.stringify(trimmed(at === undefined ? null : at), null, 1)));
+        text(id, guide + framed(body));
       });
     }).catch(function (e) { text(id, 'Could not read that page: ' + messageOf(e), true); });
   }
@@ -285,13 +287,14 @@ function callTool(id, params) {
       if (!p) return text(id, 'No page called "' + String(a.page) + '". Use ListPages to see them.', true);
       var target = path.join(p.dir, 'data.json'), said = [], problem = null;
       return mutateUnderLock(target, function (onDisk) {
-        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { env = null; }
+        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { problem = 'its saved data file is damaged'; return null; }
+        if (env !== null && !(typeof env === 'object' && 'data' in env)) { problem = 'its saved data file is in a format this version does not know'; return null; }
         // One change failing leaves the file exactly as it was: all of them, or none.
         var data = JSON.parse(JSON.stringify(env && typeof env === 'object' && 'data' in env && env.data !== null ? env.data : {}));
         try { a.changes.forEach(function (c) { said.push(apply(data, c)); }); }
         catch (e) { problem = messageOf(e); return null; }
         var body = JSON.stringify({ savedAt: new Date().toISOString(), data: data });
-        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 1 MB'; return null; }
+        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 5 MB'; return null; }
         return body;
       }).then(function (r) {
         if (problem) return text(id, 'Nothing was changed on ' + p.name + ': ' + problem + '.', true);
@@ -337,15 +340,16 @@ process.stdin.on('end', function () { process.exit(0); });
 process.stdout.on('error', function () { process.exit(0); });
 `;
 
-// WHY spliced in rather than typed twice: the tool's words and input shape live once, in
-// shared/propose-automation.ts, for both kinds of chat.
-const PAGES_SERVER_JS = PAGES_SERVER_RAW.replace('/*PROPOSE_AUTOMATION_TOOL*/',
-  `${JSON.stringify({ name: PROPOSE_AUTOMATION_TOOL, description: PROPOSE_AUTOMATION_DESCRIPTION, inputSchema: PROPOSE_AUTOMATION_INPUT_SCHEMA })},`);
+// WHY spliced in rather than typed twice: each tool's words and input shape live once (ProposeAutomation's in
+// shared/propose-automation.ts), for both kinds of chat.
+const PAGES_SERVER_JS = PAGES_SERVER_RAW.replace('/*PAGE_TOOLS*/', () => JSON.stringify([
+  { name: PROPOSE_AUTOMATION_TOOL, description: PROPOSE_AUTOMATION_DESCRIPTION, inputSchema: PROPOSE_AUTOMATION_INPUT_SCHEMA },
+  ...PAGE_DATA_TOOLS,
+]).slice(1, -1));
 
 const PAGES_MCP_DIR = 'claude-code-pages-mcp';
 
-// WHY a provider set by the pages service rather than an import of the sync service: session-manager would then
-// load the whole sync stack (and its child-process helpers) just to learn one folder path.
+// A provider, not an import: session-manager would otherwise load the whole sync stack for one folder path.
 let personalPagesProvider: () => string | null = () => null;
 export function setPersonalPagesRoot(fn: () => string | null): void { personalPagesProvider = fn; }
 /** The Personal space's Pages/ folder, or null before sync spaces are set up. */
@@ -356,23 +360,17 @@ export function personalPagesRoot(): string | null { try { return personalPagesP
  *  that automation is linked to. Async: called while a run starts, never on a click. */
 export async function writePagesMcpServer(dir: string): Promise<string> {
   await fs.promises.mkdir(dir, { recursive: true });
-  const serverPath = path.join(dir, 'pages-mcp.js');
+  const serverPath = path.join(dir, 'pages-mcp.cjs');
   await fs.promises.writeFile(serverPath, PAGES_SERVER_JS, 'utf8');
   return serverPath;
 }
 
-export interface PagesMcpDeployment { serverPath: string; configPath: string; allowedTools: string[] }
+export interface PagesMcpDeployment { serverPath: string; configPath: string; /** What the config file holds. */ servers: Record<string, ToolServerConfig>; allowedTools: string[] }
 
-/** Configs from an earlier run of the app are swept once per process; a crash
- *  would otherwise leave one behind per session. */
+/** Sweep once per process: a crash leaves a config behind per session. */
 let sweptThisProcess = false;
 
-/**
- * Write the server (shared) and this session's config (its own file, because
- * the Pages folders it may touch differ per project) under `baseDir`.
- * `roots` are absolute Pages/ folders: the Personal space's first, then the
- * session's project's, when it has one. Returns null when there are none.
- */
+/** One config per session (the folders differ). `roots`: the Personal Pages/ folder first, then the project's. */
 export function deployClaudeCodePagesMcp(baseDir: string, nodePath: string, roots: string[]): PagesMcpDeployment | null {
   const clean = [...new Set(roots.filter((r) => typeof r === 'string' && path.isAbsolute(r)))];
   if (!clean.length) return null;
@@ -382,11 +380,12 @@ export function deployClaudeCodePagesMcp(baseDir: string, nodePath: string, root
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
   fs.mkdirSync(dir, { recursive: true });
-  const serverPath = path.join(dir, 'pages-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'pages-mcp.cjs');
   fs.writeFileSync(serverPath, PAGES_SERVER_JS, 'utf8');
   const configPath = path.join(dir, `mcp-config-${randomBytes(4).toString('hex')}.json`);
   const config = { mcpServers: { [PAGES_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath], env: { [ROOTS_ENV]: JSON.stringify(clean) } } } };
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
   // Proposing is pre-approved like the two read tools: it only shows the person a popup.
-  return { serverPath, configPath, allowedTools: [...PAGES_MCP_READ_TOOLS, CLAUDE_CODE_PROPOSE_AUTOMATION_TOOL] };
+  return { serverPath, configPath, servers: config.mcpServers, allowedTools: [...PAGES_MCP_READ_TOOLS, CLAUDE_CODE_PROPOSE_AUTOMATION_TOOL] };
 }

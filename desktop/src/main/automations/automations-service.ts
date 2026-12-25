@@ -8,13 +8,17 @@
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { readTranscriptPage } from '../transcript-page';
+import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
-import type { AutomationRun, AutomationSummary } from '../../shared/automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
-import { AutomationRunner, type RunEngine, type StartResult } from './automation-runner';
+import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
 import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
+import { hideEnding } from './run-brief';
+import type { TranscriptEvent } from '../../shared/types';
 
 export interface AutomationsServiceDeps {
   /** `~/.youcoded/automations` */
@@ -33,8 +37,24 @@ const TICK_MS = 30_000;
 
 /** The parts of a saved automation that the app works out itself; a screen can never set them. */
 function stored(job: AutomationSummary): StoredAutomation {
-  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, ...rest } = job;
+  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, going: _f, ...rest } = job;
   return rest;
+}
+
+/** The run's replies without the closing lines. A streamed reply is joined first: a line can arrive in halves. */
+function withoutEndings(events: TranscriptEvent[]): TranscriptEvent[] {
+  const joined: TranscriptEvent[] = [];
+  for (const e of events) {
+    const last = joined[joined.length - 1];
+    if (e.type === 'assistant-text' && last?.type === 'assistant-text' && e.data.partId && last.data.partId === e.data.partId) {
+      joined[joined.length - 1] = { ...last, data: { ...last.data, text: `${last.data.text ?? ''}${e.data.text ?? ''}` } };
+    } else joined.push(e);
+  }
+  return joined.flatMap((e): TranscriptEvent[] => {
+    if (e.type !== 'assistant-text') return [e];
+    const text = hideEnding(e.data.text ?? '');
+    return text ? [{ ...e, data: { ...e.data, text } }] : [];
+  });
 }
 
 export class AutomationsService {
@@ -81,15 +101,14 @@ export class AutomationsService {
   runs(id: string): Promise<AutomationRun[]> { return this.runner.runs(id); }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
-    await this.store.save(stored(job));
-    await this.runner.refresh(job.id);
-    this.changed();
+    try { await this.store.save(stored(job)); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]> {
     const job = await this.store.get(id);
-    if (job) { await this.store.save({ ...job, enabled }); await this.runner.refresh(id); this.changed(); }
+    // WHY finally: a failed write still changed the list in memory, which runs follow and screens must show.
+    if (job) { try { await this.store.save({ ...job, enabled }); } finally { await this.runner.refresh(id); this.changed(); } }
     return this.list();
   }
 
@@ -97,6 +116,44 @@ export class AutomationsService {
   async runNow(id: string): Promise<{ jobs: AutomationSummary[]; result: StartResult }> {
     const result = await this.runner.start(id, 'manual');
     return { jobs: await this.list(), result };
+  }
+
+  /** Stop what is going now. The automation stays on, with its run listed as stopped. */
+  async stopRuns(id: string): Promise<AutomationSummary[]> {
+    this.runner.stop(id, 'Stopped by you.');
+    this.changed();
+    return this.list();
+  }
+
+  /** A run's conversation for "Open conversation". The app's own models save it as the run goes; Claude Code's
+   *  is copied beside the run when its session is deleted (claude-engine.ts). */
+  async transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript> {
+    const missing = { ok: false as const, error: 'This run’s conversation wasn’t kept.' };
+    // WHY checked: these two name files on disk and arrive from a screen (a paired phone included).
+    if (![id, runId].every((n) => /^[A-Za-z0-9_-]{1,80}$/.test(n))) return missing;
+    const own = this.transcriptFor(id, runId);
+    const outcome = (await this.store.runs(id)).find((r) => r.id === runId)?.outcome;
+    const going = outcome === 'running' || outcome === 'waiting';
+    for (const [file, format] of [[own, 'native'], [own.replace(/\.jsonl$/, '.claude.jsonl'), 'claude']] as const) {
+      if (!await fs.stat(file).then(() => true, () => false)) continue;
+      // WHY the preview key: the screen files every event under the preview's own name, as for a past chat
+      // (chatsearch-index/transcript-reader.ts); under the run's bare id nothing was drawn.
+      const page = await readTranscriptPage({ jsonlPath: file, sessionId: previewSessionKey(runId), endOffset: before ?? null, format });
+      // The "still preparing" markers would draw cards that never finish.
+      const events = page.events
+        .filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId))
+        // WHY marked: the "carry on" note after a restart is the app's, and drew as words the person typed.
+        // Marked like any message the app writes into a chat, it draws as a folded "System message" line.
+        .map((e) => (e.type === 'user-message' && e.data.text?.startsWith(RESUME_NOTE_START) ? { ...e, data: { ...e.data, injected: 'automation-resume' } } : e));
+      // WHY: a step the app was closed during never got a result, and would draw as running forever.
+      const answered = new Set(events.filter((e) => e.type === 'tool-result').map((e) => e.data.toolUseId));
+      // While it is still going, only a step from before its last restart is certainly over.
+      const over = going ? events.map((e) => e.type === 'user-message' && e.data.injected === 'automation-resume').lastIndexOf(true) : events.length;
+      const cut = events.slice(0, Math.max(0, over)).flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
+      return { ok: true, ...page, events: withoutEndings(events), reconcileInterruptedToolIds: cut };
+    }
+    // Claude Code's conversation is copied beside the run only when the run ends.
+    return going ? { ok: false, error: 'This run is still going. Its conversation opens when it finishes.' } : missing;
   }
 
   async answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]> {
@@ -122,8 +179,7 @@ export class AutomationsService {
     if (!job) return { started: false, why: 'missing', message: 'This page has no automation by that name.' };
     // WHY one at a time from a page, whatever the automation's own "still running" setting: a page's code
     // can press its button in a loop, and nothing else bounds how many runs that starts.
-    if (this.runner.isRunning(job.id)) return { started: false, why: 'running', message: 'Its last run is still going.' };
-    return this.runner.start(job.id, how.kind, how.kind === 'event' && how.data !== undefined ? { eventData: how.data } : {});
+    return this.runner.start(job.id, how.kind, { oneAtATime: true, ...(how.kind === 'event' && how.data !== undefined ? { eventData: how.data } : {}) });
   }
 
   /** Every enabled automation started by this page's event of that name. */
@@ -132,8 +188,7 @@ export class AutomationsService {
     for (const job of await this.store.list()) {
       if (job.start.kind !== 'event' || job.start.event !== event) continue;
       if (!job.links.some((l) => l.kind === 'page' && l.id === pageId)) continue;
-      if (this.runner.isRunning(job.id)) { out.push({ started: false, why: 'running', message: 'Its last run is still going.' }); continue; }
-      out.push(await this.runner.start(job.id, 'event', data !== undefined ? { eventData: data } : {}));
+      out.push(await this.runner.start(job.id, 'event', { oneAtATime: true, ...(data !== undefined ? { eventData: data } : {}) }));
     }
     return out;
   }

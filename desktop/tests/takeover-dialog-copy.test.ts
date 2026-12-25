@@ -1,6 +1,4 @@
-// Pins the Destin-approved (2026-07-23; 'force' reworded 2026-09-21) takeover
-// dialog copy verbatim, per phase. Failing this test on a copy change is the
-// point — it forces a deliberate edit instead of a silent drive-by wording drift.
+// Pins the approved takeover dialog copy verbatim, so a wording change is deliberate.
 import { describe, it, expect } from 'vitest';
 import { takeoverDialogCopy } from '../src/renderer/components/takeover-dialog-copy';
 
@@ -13,7 +11,7 @@ describe('takeoverDialogCopy', () => {
 
   it('confirm: single-paragraph ask, no consequence', () => {
     expect(takeoverDialogCopy('confirm', 'Laptop-B')).toEqual({
-      lead: 'This session is active on Laptop-B — take over here?',
+      lead: 'This conversation is active on Laptop-B — take over here?',
     });
   });
 

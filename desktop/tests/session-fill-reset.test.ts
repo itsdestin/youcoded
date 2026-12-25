@@ -1,5 +1,5 @@
-// A fill starts the conversation over (SESSION_FILL_RESET) but keeps what only this screen knows: its queued rows and its own sends the
-// transcript has not echoed yet (R5-2 review fix).
+// A fill starts the conversation over (SESSION_FILL_RESET) but keeps this screen's queued rows and unechoed
+// sends.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
@@ -34,9 +34,8 @@ describe('a fill keeps this screen\'s own un-echoed send', () => {
   });
 });
 
-// A past chat continued on the phone (Destin, 2026-12-07: "the transition from resumable to active should feel pretty
-// much seamless"): the restarted session takes the past tab's timeline over, and its refill does not empty the screen
-// while the transcript page it is replaced by is not ready yet.
+// A past chat continued on a phone: the restarted session takes the timeline over, and its refill does not
+// empty the screen while the replacing page is not ready.
 describe('a past chat taken over by its restarted session', () => {
   it('moves the timeline to the new session as it stands', () => {
     let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 'past:c1' });
@@ -59,7 +58,7 @@ describe('a past chat taken over by its restarted session', () => {
     expect(screenOf(st)!.timeline).toEqual(['user: fresh']);
   });
 
-  // Destin, 2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active".
+  // No thinking dots on a chat that is not active yet.
   it('draws the first message without the thinking dots, and starts them when the restarted chat sends it', () => {
     let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 'past:c1' });
     st = chatReducer(st, { type: 'USER_PROMPT', sessionId: 'past:c1', content: 'go on', timestamp: 1, sendId: 's1', noTurn: true });

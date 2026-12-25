@@ -1,63 +1,95 @@
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
+import type { SessionProvider } from '../../shared/types';
 import { Button } from './ui';
+import { FoldRow } from './ui/FoldRow';
+import { BugReportPopup } from './development/BugReportPopup';
 
-// Plan 2b "Moved Gate" (2026-07-14). When another device takes over a session's
-// lease, the holder side cleanly interrupts → flushes → releases → destroys the
-// local CC session (unchanged). The session is GONE — but we keep its pill in the
-// strip and, when the user clicks it, render THIS full-page gate instead of the
-// chat/terminal view.
-//
-// Why a gate and not an inline "moved" marker (the original Task 10 design): the
-// holder destroys the session immediately after the moved push, and SESSION_REMOVE
-// wipes the whole chat state — so a timeline marker was appended then deleted
-// back-to-back and never rendered. A dedicated gate also sidesteps three tails of
-// keeping a dead session in the normal view: (1) the terminal-view xterm write
-// path isn't gated by !sessionInitialized, so a second writer could re-open the
-// conversation; (2) an already-dead session's ✕ no-ops (un-removable zombie);
-// (3) SESSION_PROCESS_EXITED would flash a competing "session died" banner. The
-// gate's ONLY interactions are Exit / Resume, so none of those can happen.
-//
-// A full-cover content-area gate at z-10 (BELOW the
-// glassmorphism chrome at z-20) so the header session strip + settings stay
-// reachable — the user can switch to another session or resume/exit here.
+// Shown when another device took over a session: the local CC session is destroyed but its
+// tab stays and shows this. A page, not a timeline marker, because SESSION_REMOVE wipes the
+// chat state, and a dead session in the normal view could be re-opened or not removed. z-10
+// stays below the glass chrome (z-20) so the header stays reachable.
 
 interface Props {
   device?: string;
   onExit: () => void;
   onResume: () => void;
-  // Resume actually runs on the HOST when clicked from a remote browser, which is
-  // a mild semantic oddity — the caller hides the button in remote mode.
+  // Resume would run on the host from a remote browser, so the caller hides it there.
   canResume?: boolean;
+}
+
+function Gate({ title, detail, below, children }: { title: string; detail?: string; below?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
+      <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
+      <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
+      {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
+      <div className="flex flex-wrap justify-center gap-3">{children}</div>
+      {below}
+    </div>
+  );
 }
 
 export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
   return (
-    // z-10: must stay below glassmorphism chrome (z-20) so header/bottom bars remain accessible
-    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
-      <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
-      <p className="text-sm text-fg font-medium mb-1">
-        This session was taken over on {device ?? 'another device'}.
-      </p>
-      <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">
-        Claude Code ended here when the conversation moved. You can resume it on this
-        device, or close it out.
-      </p>
-      <div className="flex gap-3">
-        {/* The filled-grey "bg-inset hover:bg-edge" treatment collapses into the
-            primitive's `secondary` outline (spec decision 60) — the two buttons
-            are genuine peers here, so ghost would under-weight Exit. */}
-        <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
-          Exit session
+    <Gate
+      title={`This session was taken over on ${device ?? 'another device'}.`}
+      detail="This chat stopped here when it moved. You can resume it on this device, or close it out."
+    >
+      <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
+        Exit session
+      </Button>
+      {canResume && (
+        <Button size="lg" onClick={onResume} className="py-1.5">
+          Resume on this device
         </Button>
-        {canResume && (
-          // Behavior change (spec change 75): this button's old `hover:bg-accent`
-          // sat on top of a `bg-accent` base, so hovering it did nothing visible.
-          // `primary` gives it a real hover fade for the first time.
-          <Button size="lg" onClick={onResume} className="py-1.5">
-            Resume on this device
-          </Button>
-        )}
-      </div>
-    </div>
+      )}
+    </Gate>
+  );
+}
+
+/** A report on a chat that ended by itself. Screen text of a chat that had talked may be the conversation, so only a
+ *  start that failed sends it along. */
+export function EndedReport({ open, onClose, talked, said }: { open: boolean; onClose: () => void; talked: boolean; said?: string }) {
+  return <BugReportPopup open={open} onClose={onClose} context={{ surface: 'Chat', ...(said && !talked ? { error: said } : {}) }} />;
+}
+
+/** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
+export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; said?: string; onClose: () => void; onAgain: () => void }) {
+  // A chat that never started may simply have had no internet. Said only when the app's own connection
+  // check confirms it (docs/error-message-standards.md), in the No internet card's words. Only for the chats
+  // that need it: a local model or a plain terminal works offline, so its failure is something else.
+  const needsInternet = !provider || provider === 'claude' || provider === 'antigravity';
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (talked || !needsInternet) return;
+    let alive = true;
+    Promise.resolve(window.claude?.network?.check?.())
+      .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
+      .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
+    return () => { alive = false; };
+  }, [talked, needsInternet]);
+  const [reporting, setReporting] = useState(false);
+  return (
+    <Gate
+      title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}
+      // The cover hides the terminal, so the program's own reason is carried onto it.
+      below={said && (
+        <FoldRow className="mt-4 w-full max-w-sm" title="Details">
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text max-h-40 overflow-y-auto scroll-mask">{said}</p>
+        </FoldRow>
+      )}
+    >
+      <Button variant="secondary" size="lg" onClick={() => setReporting(true)}>
+        Report bug
+      </Button>
+      <Button variant="secondary" size="lg" onClick={onClose}>
+        Close
+      </Button>
+      <Button size="lg" onClick={onAgain}>
+        {talked ? 'Resume' : 'Try again'}
+      </Button>
+      <EndedReport open={reporting} onClose={() => setReporting(false)} talked={talked} said={said} />
+    </Gate>
   );
 }

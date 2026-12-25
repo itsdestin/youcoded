@@ -47,14 +47,8 @@ describe('ModelCatalog', () => {
     expect(models).toHaveLength(0);
   });
 
-  // The COST property, pinned in both directions. Nothing guarded it before,
-  // which is how a local-only session start silently acquired two internet
-  // fetches when the vision resolver started reading the catalog for local
-  // models (T18): ensureFresh() runs before get() looks at WHICH providers it
-  // was handed, so a call that cannot consume either source still paid for
-  // both. MEASURED 2026-09-05 on a network that accepts and never answers:
-  // 4 fetches, 15.1 s per get(), and no memoization, so it repeated on every
-  // create / resume / model swap.
+  // ensureFresh() runs before get() looks at its providers: a list no source can serve must not fetch (on a hanging
+  // network: 15 s per create, resume or model swap).
   describe('does not touch the network for a provider list no catalog source can serve', () => {
     const LOCAL = { id: 'local', type: 'local-engine', label: 'Local models', enabled: true, builtIn: true, hasKey: false, ready: true };
     const CUSTOM = { id: 'ollama', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true, builtIn: false, hasKey: false, ready: true };
@@ -120,10 +114,7 @@ describe('ModelCatalog', () => {
   });
 
   it('serves repeat calls from the in-memory memo — no disk or network after a fresh fetch', async () => {
-    // Session start calls contextLengthFor + get back-to-back; before the memo
-    // each call re-read and re-parsed the whole cache file synchronously on
-    // the main process. Deleting the file between calls proves the second
-    // call was served from memory: without the memo it would refetch.
+    // Session start calls contextLengthFor then get: the second must come from memory, proven by deleting the cache file.
     const providers = [{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true }] as any;
     await cat.get(providers);                       // fetches, writes cache, sets memo
     const fetchCallsAfterPrime = fetchMock.mock.calls.length;
@@ -397,7 +388,7 @@ describe('ModelCatalog', () => {
       const cat = new ModelCatalog(dir, fetchMock, { chatgptModels: async () => rows });
       const models = await cat.get([CHATGPT_ROW]);
       expect(models).toEqual(rows);
-      // The plan is not per-token: absent means absent, never $0.
+      // The plan is not per-token: absent, never $0.
       expect(models.every((m) => m.pricing === undefined)).toBe(true);
       expect(await cat.contextLengthFor({ providerId: 'chatgpt', modelId: 'gpt-5.5' }, [CHATGPT_ROW])).toBe(272000);
     });
@@ -408,14 +399,8 @@ describe('ModelCatalog', () => {
       expect(models).toEqual([]);
     });
 
-    // §4.6: when OpenAI blocks the account the registry keeps the row listed
-    // (ready: false) so the card can still show who is signed in and offer Sign
-    // out — but the models must leave the catalog. ChatGptAuth deliberately
-    // keeps its cached list through a block, so `enabled` alone would still
-    // hand them out. The two pickers filter on ready themselves; the app's own
-    // ModelSearch tool reads the catalog raw, so without this gate the
-    // assistant would be offered plan models it cannot use and the user would
-    // get "Codex is disabled for this workspace." instead of an answer.
+    // A blocked plan stays listed (ready: false) but its models leave the catalog: ChatGptAuth keeps its cache and
+    // ModelSearch reads the catalog raw.
     it('get(): a BLOCKED plan (ready:false) contributes no models even though the cache still holds them', async () => {
       const cat = new ModelCatalog(dir, fetchMock, {
         chatgptModels: async () => [{ id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT-5.5' }],
@@ -436,9 +421,7 @@ describe('ModelCatalog', () => {
 });
 
 // ── Catalog pricing ──────────────────────────────────────────────────────────
-// The app's copy of the price list used to drop the cache rates, which forced
-// the session-cost chip to over-report and apologise for it in a tooltip. The
-// rates are in the payload; carry them (spec §5).
+// Cache rates are carried, or the session-cost chip over-reports.
 describe('catalog pricing', () => {
   it('maps OpenRouter per-token strings to per-1M, cache rates included', () => {
     const rows = (ModelCatalog as any).prototype.openrouterModels.call({}, {
@@ -467,10 +450,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toEqual({ in: 3, out: 15, cacheRead: 0.3, cacheWrite: 3.75 });
   });
 
-  // A field of pure whitespace ('  ', '\t') is a published-nothing, same as ''.
-  // Number('  ') is 0 and '  ' !== '', so a bare non-empty-string gate turns a
-  // padded field into a REAL rate of zero — cached reads billed at $0, or the
-  // whole model priced free. These pin the trim.
+  // Whitespace-only is "not published": Number('  ') is 0 and would price as free.
   it('treats a whitespace-only cache rate as "not published", never as free', () => {
     const rows = (ModelCatalog as any).prototype.openrouterModels.call({}, {
       data: [{
@@ -491,10 +471,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toBeUndefined();
   });
 
-  // models.dev half of the never-guess rule (the OpenRouter half is pinned
-  // above). cost.cache_read/cache_write must be NUMBERS to be carried; absent,
-  // null, or string-shaped means the source published no cache rate, and the
-  // cost chip must fall back to the full input rate rather than bill $0.
+  // models.dev rates must be NUMBERS to be carried; otherwise bill the full input rate, never $0.
   it('omits models.dev cache rates that are absent, null, or non-numeric', () => {
     const call = (models: any) => (ModelCatalog as any).prototype.modelsdevModels.call(
       {}, { anthropic: { models } }, 'anthropic', 'anthropic');
@@ -505,6 +482,25 @@ describe('catalog pricing', () => {
       .toEqual({ in: 3, out: 15 });
     expect(call({ stringy: { cost: { input: 3, output: 15, cache_read: '0.3', cache_write: '3.75' } } })[0].pricing)
       .toEqual({ in: 3, out: 15 });
+  });
+});
+
+describe('models.dev rows that cannot hold a chat', () => {
+  it('are left out of the menu: embedding, speech, picture, music and live models', () => {
+    const row = (input: string[], output: string[]) => ({ modalities: { input, output } });
+    const rows = (ModelCatalog as any).prototype.modelsdevModels.call({}, { openai: { models: {
+      'gpt-5.6': row(['text', 'image', 'pdf'], ['text']),
+      'no-modalities-listed': {},
+      'text-embedding-3-small': row(['text'], ['text']),
+      'tts-pro': row(['text'], ['audio']),
+      'gpt-image-2': row(['text', 'image'], ['image']),
+      'nano-banana': row(['text', 'image'], ['text', 'image']),
+      'lyria-3': row(['text'], ['audio', 'text']),
+      'veo-4': row(['text'], ['video']),
+      'whisper-9': row(['audio'], ['text']),
+      'old-model': { status: 'deprecated', ...row(['text'], ['text']) },
+    } } }, 'openai', 'openai');
+    expect(rows.map((r: any) => r.id)).toEqual(['gpt-5.6', 'no-modalities-listed', 'old-model']);
   });
 });
 
@@ -529,6 +525,18 @@ describe('custom endpoints matched to models.dev by address', () => {
     const rows = await make().get([custom('https://API.inceptionlabs.ai')] as any);
     expect(rows).toEqual([expect.objectContaining({ id: 'mercury-3', providerId: 'c1', contextLength: 1000000, supportsTools: true,
       pricing: { in: 0.1, out: 0.35, cacheRead: 0.01 } })]);
+  });
+  it('says which of a matched service’s models can see pictures, so a session can attach one', async () => {
+    const md = { m: { npm: '@ai-sdk/openai-compatible', api: 'https://api.moonshot.example/v1', models: {
+      eyes: { modalities: { input: ['text', 'image'], output: ['text'] } },
+      blind: { modalities: { input: ['text'], output: ['text'] } },
+      silent: {},
+    } } };
+    const cat = new ModelCatalog(dir, vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('openrouter') ? { data: [] } : md })) as any);
+    const providers = [custom('https://api.moonshot.example/v1')] as any;
+    await cat.get(providers); // the model menu read it before any chat started
+    const rows = await cat.get(providers, { cacheOnly: true }); // as a session start reads it
+    expect(rows.map((r) => [r.id, r.supportsVision])).toEqual([['eyes', true], ['blind', false], ['silent', undefined]]);
   });
   it('two entries on one address: the one with more models wins', async () => {
     const rows = await make().get([custom('https://gw.example.com/')] as any);
@@ -602,6 +610,17 @@ describe("an unmatched custom endpoint is asked for its own /models", () => {
     up = false;
     expect((await cat.get([custom('https://flaky.example.com')] as any)).map((r) => r.id)).toEqual(['kept']);
     expect(fetchImpl.mock.calls.filter(([u]) => u === 'https://flaky.example.com/models')).toHaveLength(2);
+  });
+  it('after a failed ask, a passing Test or re-save asks again without sitting out the wait', async () => {
+    let up = false;
+    const fetchImpl = vi.fn(async (url: string) => ({ ok: url.endsWith('/models') ? up : true, json: async () => (url.endsWith('/models') ? { data: [{ id: 'now-up' }] } : {}) }));
+    const cat = new ModelCatalog(dir, fetchImpl as any);
+    const p = [custom('http://localhost:11434/v1')] as any;
+    expect(await cat.get(p)).toEqual([]);
+    up = true;
+    expect(await cat.get(p)).toEqual([]); // still waiting
+    cat.retryEndpoint('c1');
+    expect((await cat.get(p)).map((r) => r.id)).toEqual(['now-up']);
   });
   it('a session-start lookup (cacheOnly) never asks the endpoint', async () => {
     const { cat, calls } = rig({ data: [{ id: 'a' }] });
@@ -756,5 +775,49 @@ describe('cachedCounts never fetches or reads the disk', () => {
     const cat = new ModelCatalog(dir, vi.fn(async () => ({ ok: true, json: async () => ({ data: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }) })) as any);
     await cat.get([C]);
     expect(cat.cachedCounts([C]).get('c1')).toEqual({ count: 3, source: 'endpoint' });
+  });
+});
+
+describe('the model picker does not wait for the network when it has a saved list', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-catalog-swr-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const OR = { id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true };
+  const custom = (id: string) => ({ id, type: 'openai-compatible', label: id, baseUrl: `https://${id}.example.com/v1`, enabled: true, builtIn: false, hasKey: false, ready: true });
+  const ok = (body: unknown) => ({ ok: true, json: async () => body });
+  const hang = () => new Promise<never>(() => {});
+
+  it('serves an expired list at once and replaces it in the background', async () => {
+    await new ModelCatalog(dir, (async (url: string) => ok(url.includes('openrouter') ? OPENROUTER_PAYLOAD : MODELSDEV_PAYLOAD)) as any).get([OR] as any);
+    const f = vi.fn(hang);
+    const rows = await new ModelCatalog(dir, f as any, { ttlMs: -1 }).get([OR] as any);
+    expect(rows).toHaveLength(1);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('serves a custom service’s last list at once while asking again', async () => {
+    let answer = true;
+    const f = vi.fn((url: string) => !url.includes('example.com') ? Promise.resolve(ok({})) : answer ? Promise.resolve(ok({ data: [{ id: 'a' }] })) : hang());
+    const cat = new ModelCatalog(dir, f as any, { ttlMs: -1 });
+    await cat.get([custom('one')] as any);
+    answer = false;
+    expect((await cat.get([custom('one')] as any)).map((m) => m.id)).toEqual(['a']);
+  });
+
+  it('does not ask a service that just failed again on the next open, but a refresh does', async () => {
+    const f = vi.fn(async (url: string) => url.includes('example.com') ? { ok: false, json: async () => ({}) } : ok({}));
+    const asks = () => f.mock.calls.filter(([u]) => u.includes('example.com')).length;
+    const cat = new ModelCatalog(dir, f as any);
+    await cat.get([custom('down')] as any);
+    await cat.get([custom('down')] as any);
+    expect(asks()).toBe(1);
+    await cat.refresh([custom('down')] as any);
+    expect(asks()).toBe(2);
+  });
+
+  it('asks several services at the same time', async () => {
+    const f = vi.fn((url: string) => url.includes('example.com') ? hang() : Promise.resolve(ok({})));
+    void new ModelCatalog(dir, f as any).get([custom('one'), custom('two')] as any);
+    await vi.waitFor(() => expect(f.mock.calls.filter(([u]) => u.includes('example.com'))).toHaveLength(2));
   });
 });

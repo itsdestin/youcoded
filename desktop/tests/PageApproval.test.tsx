@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// The approval screen is where a person decides what a page may reach, so the
-// two things pinned here are the two ways it could quietly lie: an address that
-// reads as somebody else's website (design review 1, finding 6), and an Allow
-// that failed while the screen said nothing (finding 11 — on a computer with no
-// keychain the secrets store refuses by design and NO approval is recorded).
-import React from 'react';
+// The page approval screen must not quietly lie: an address that reads as somebody else's site, or an
+// Allow that failed silently (with no keychain the secrets store refuses and nothing is recorded).
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -37,7 +33,7 @@ describe('the approval screen', () => {
   });
 
   it('tells the person when a home device page asks for a live connection or camera video, and only then', () => {
-    const base = { id: 'ha', kind: 'device' as const, service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full' as const, needsKey: true, approved: false };
+    const base = { id: 'ha', kind: 'device' as const, service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full' as const, needsKey: true, approved: false };
     const vp = { targetPrefix: 'camera.', send: '{"offer":{{offer}}}', answer: 'a', candidate: 'c', failed: 'f' };
     const { unmount } = render(<PageApproval page={page([{ ...base, socketHello: '{"type":"auth","access_token":"{{key}}"}', socketReady: 'auth_ok', videoProfile: vp }])} onNotNow={() => {}} />);
     expect(screen.getByText('Keeps a live connection open for instant updates.')).toBeInTheDocument();
@@ -51,18 +47,48 @@ describe('the approval screen', () => {
     expect(document.querySelector('[data-device-extra]')).toBeNull();
   });
 
-  // WHY (final review; guide "Status and notices"): a short error under a field is the shared
-  // FieldError — grey words in the small red-tinted box — never a plain grey line of its own.
+  it('says what Plaid is at its key step, and names the page author only for the page’s own steps', () => {
+    const plaid = { id: 'bank', kind: 'plaid' as const, environment: 'production' as const, approved: false };
+    render(<PageApproval page={page([plaid])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText(/apply to Plaid for access/)).toBeInTheDocument();
+    expect(screen.getByText('Where to find it:')).toBeInTheDocument();
+    expect(screen.queryByText(/page's author/)).toBeNull();
+    cleanup();
+    render(<PageApproval page={page([{ ...plaid, keyHelp: { steps: ['Ask your bank.'] } }])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText("Where to find it, from this page's author:")).toBeInTheDocument();
+  });
+
+  // A short field error is the shared FieldError, never a plain grey line.
   it('shows a bad device address as the shared field error under the address box', () => {
     const { container } = render(<FieldError as="div" size="2xs">x</FieldError>);
     const shared = (container.firstChild as HTMLElement).className;
     cleanup();
-    render(<PageApproval page={page([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', needsKey: false, approved: false }])} onNotNow={() => {}} />);
+    render(<PageApproval page={page([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', needsKey: false, approved: false }])} onNotNow={() => {}} />);
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.change(document.querySelector('[data-device-address-field] input') as HTMLInputElement, { target: { value: 'localhost:8123' } });
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('That address is this computer, not a device in your home.');
     expect(alert.className).toBe(shared);
+  });
+
+  // After a wrong key the person removes the connection and connects again; the card offered the same key.
+  it('asks for a new key when the saved one was refused, and still lets them pick the saved one', () => {
+    render(<PageApproval page={page([{ id: 'w', kind: 'key', service: 'Weather Co', address: 'api.weather.example', access: 'lookup', placement: { in: 'query', name: 'k' }, savedKey: true, keyRefused: true, approved: false } as never])} onNotNow={() => {}} />);
+    expect(screen.getByText("Weather Co refused your saved key. You'll paste a new one next.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the saved key' }));
+    expect(screen.getByText('Uses your saved Weather Co key.')).toBeInTheDocument();
+  });
+
+  it('says a program changed when it was allowed before, instead of looking like the first time', () => {
+    const { unmount } = render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false, changed: true }])} onNotNow={() => {}} />);
+    expect(screen.getByText('This page changed')).toBeInTheDocument();
+    expect(screen.getByText('list.mjs changed since you allowed it.')).toBeInTheDocument();
+    unmount();
+    render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false }])} onNotNow={() => {}} />);
+    expect(screen.getByText('Before this page opens')).toBeInTheDocument();
+    expect(screen.queryByText(/changed since/)).toBeNull();
   });
 
   it('says so when allowing failed, and does not pretend the page opened', async () => {
@@ -90,8 +116,7 @@ describe('the approval screen', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §4): the card's line for a page that may
-// open a new conversation says what happens and that nothing is sent first.
+// A page that may open a new conversation: the card says what happens and that nothing is sent first.
 describe('a page that may open a new conversation', () => {
   it('says it opens a new-conversation window, and that nothing is sent before you choose', () => {
     render(<PageApproval page={page([{ id: 'start-session', kind: 'session', approved: false }])} onNotNow={() => {}} />);

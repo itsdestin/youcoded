@@ -1,20 +1,13 @@
-// The Browser's worker process: an Electron utilityProcess forked by
-// browser-client.ts. Owns BrowserService, the settings file, the installer and
-// the permission engine, and answers the main process over `parentPort`
-// (browser-protocol.ts). Nothing here touches Electron APIs, so the same
-// `createBrowserHost` runs under vitest with a fake port.
-//
-// WHY a separate process (design review 1 #6): Playwright parses every CDP
-// message, builds page outlines and screencast frames — real CPU that must not
-// land on the main thread every window shares. Quitting the app kills this
-// process, and its launched browser exits with it (Playwright's pipe closes).
+// The Browser's worker (an Electron utilityProcess): BrowserService, settings, installer and permission
+// engine, talking over `parentPort`. No Electron APIs, so tests run createBrowserHost directly. A
+// separate process because Playwright's CDP and screencast work must not load the main thread.
 import * as path from 'path';
 import { chromium } from 'playwright-core';
 import { BrowserService, firstLine } from './browser-service';
 import { BrowserSettings } from './browser-settings';
 import { BrowserInstaller, playwrightCliPath } from './browser-installer';
 import { discoverBrowsers, defaultDiscoveryEnv, pickBrowser, type FoundBrowser } from './browser-discovery';
-import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
+import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, personLoadError, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
 import { findMyChrome } from './browser-my-chrome';
 import type { BrowserCommand, MainToWorker, WorkerToMain } from './browser-protocol';
 import type { BrowserInfo } from '../../shared/browser-types';
@@ -33,6 +26,8 @@ export interface BrowserHostOptions {
   cliPath?: string;
   /** The screens' pixel density, from the app (argv). */
   pixelRatio?: number;
+  /** The computer's Downloads folder, from the app (argv). */
+  downloadsDir?: string;
 }
 
 export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: BrowserHostOptions = {}) {
@@ -42,7 +37,8 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
   const browsersDir = path.join(rootDir, 'browsers');
   let found: FoundBrowser[] | null = null;
   const discover = async (refresh = false): Promise<FoundBrowser[]> => {
-    if (!found || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
+    // An empty list is looked for again: a browser installed since would otherwise need an app restart.
+    if (!found?.length || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
     return found;
   };
 
@@ -51,6 +47,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     chromium,
     forceHeadless: hostOpts.forceHeadless,
     pixelRatio: hostOpts.pixelRatio,
+    downloadsDir: hostOpts.downloadsDir,
     log,
     findMyChrome: () => findMyChrome(),
     // The page-load check (home network / metadata), for every page and iframe.
@@ -74,6 +71,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     cliPath,
     onChange: (s) => {
       service.downloadPercent = s.phase === 'downloading' ? s.percent : null;
+      service.installError = s.phase === 'failed' ? s.error ?? 'The download stopped.' : null;
       if (s.phase === 'done') void discover(true);
       if (s.phase === 'failed') log('WARN', 'Browser download failed', { error: s.error });
       service.emitAll();
@@ -107,16 +105,14 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'watch': service.watch(c.sessionId); return true;
       case 'unwatch': service.unwatch(c.sessionId); return true;
       case 'ack': service.ackFrame(c.sessionId); return true;
-      case 'answer': return service.answerPrompt(c.sessionId, c.promptId, c.answer);
+      case 'answer': return service.answerPrompt(c.sessionId, c.promptId, c.answer, c.note);
       case 'open-window-for-handoff':
         // The person chose to sign in in a real window; the hand-off card stays.
         await service.setWindowOverride(true);
         return true;
       case 'set-show-window': {
         await settings.update({ showWindow: c.show });
-        // WHY: a sign-in card's "Show window" holds the window open on its own,
-        // above the setting — so the panel's Hide did nothing while one waited.
-        // Hiding ends that hold too (it restarts only if the window must go).
+        // A waiting sign-in card holds the window shown above the setting, so Hide must end that hold.
         if (!c.show && service.hasWindowOverride()) await service.setWindowOverride(null);
         else if (service.isRunning() && !(await settings.read()).useMyChrome) await service.restart();
         send({ t: 'info-changed' });
@@ -126,8 +122,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'update-settings': {
         const before = await settings.read();
         const after = await settings.update(c.patch);
-        // Switching between the Browser's own browser and My Chrome, or picking
-        // another browser, takes effect by restarting; showing/hiding too.
+        // Browser choice and show/hide take effect by restarting.
         const restart = before.useMyChrome !== after.useMyChrome || before.preferredBrowser !== after.preferredBrowser || before.showWindow !== after.showWindow;
         if (restart && service.isRunning()) {
           if (before.useMyChrome !== after.useMyChrome) await service.stop();
@@ -138,8 +133,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       }
       case 'remove-site': await settings.removeSite(c.host, c.form === true); send({ t: 'info-changed' }); return info();
       case 'clear-signins': {
-        // Signing out of everything = the browser's whole storage. Stop first:
-        // Chrome holds the folder open.
+        // Signing out of everything removes the profile; stop first, Chrome holds it open.
         const fs = await import('fs');
         // Nothing may start the browser while its folder is being removed.
         await service.withStartsBlocked(() => fs.promises.rm(path.join(rootDir, 'profile'), { recursive: true, force: true, maxRetries: 5 }));
@@ -151,24 +145,33 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
         await service.closeSession(c.sessionId, c.forget);
         if (c.forget) env.policy.forget(c.sessionId);
         return true;
-      case 'download': installer.start(); return info();
+      case 'download': installer.start(); service.answerDownloadOffers(); return info();
       case 'cancel-download': installer.cancel(); return true;
       case 'open': {
-        // The person browsing from the panel. Their own choice of address, so a
-        // home-network address needs no card (it is granted for this chat);
-        // a never-openable one is still refused.
+        // The person's own choice of address: a home-network one is granted for this chat without a card; a
+        // never-openable one is still refused.
+        if (c.dialog?.closeTab) { await service.closeAskingTab(c.sessionId, c.dialog.id); return { ok: true }; }
+        if (c.dialog) { service.answerDialog(c.sessionId, c.dialog.id, c.dialog.ok, c.dialog.text); return { ok: true }; }
+        if (c.cancelDownload !== undefined) { await service.cancelDownload(c.sessionId, c.cancelDownload); return { ok: true }; }
+        if (c.pick) { await service.pickOption(c.sessionId, c.pick.id, c.pick.index); return { ok: true }; }
         if (c.zoom !== undefined) { service.setZoom(c.sessionId, c.zoom === 'auto' ? null : c.zoom / 100); return { ok: true }; }
         if (c.tab) {
           try { await service.personTab(c.sessionId, c.tab, c.index); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
         }
         if (c.nav) {
-          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
+          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) {
+            const error = personLoadError(err);
+            if (error === null) return { ok: true };
+            service.personLoadFailed(c.sessionId);
+            return { ok: false, error };
+          }
         }
         return openForPerson(env, c.sessionId, c.address ?? '');
       }
       case 'input': service.personInput(c.sessionId, c.event); return true;
       case 'view-size': service.setViewSize(c.sessionId, c.width, c.height); return true;
       case 'selection': return service.personSelection(c.sessionId);
+      case 'capture': return c.picture ? service.personPagePicture(c.sessionId) : service.personPageQuote(c.sessionId);
       case 'check-my-chrome': {
         const r = await findMyChrome();
         return 'error' in r ? { ok: false, message: r.error } : { ok: true, message: 'Chrome is ready. It will ask you to Allow the connection the first time the assistant uses it.' };
@@ -204,5 +207,5 @@ const parentPort = (process as unknown as { parentPort?: HostPort }).parentPort;
 if (parentPort && process.argv[2]) {
   // argv[3]: the screens' pixel density (browser-electron.ts); unreadable → the default.
   const ratio = Number(process.argv[3]);
-  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined });
+  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined, downloadsDir: process.argv[4] || undefined });
 }

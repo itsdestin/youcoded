@@ -1,13 +1,7 @@
-// Remote access batch 3, design test 9 — Download: a short-lived link, always
-// saved, never displayed, resumable (technical design 2026-09-10 §10; contract
-// rows R9, R10, R18, R20).
-//
-// A real HTTP server on a loopback port in front of the real route handler,
-// real files (one 60 MB, sparse) under os.tmpdir(), Node's own fetch/http
-// client as the "phone". The identity compare (dev/ino at mint vs at GET) is
-// the guard on every platform; O_NOFOLLOW is a convenience where it exists, and
-// one case below forces it to 0 to prove the compare alone is enough (R2-1,
-// R3-6).
+// Download: a short-lived link, always saved, never displayed, resumable. A real loopback server, the
+// real route handler and real files (one 60 MB sparse), with Node's client as the phone. The dev/ino
+// compare (mint vs GET) is the guard on every platform; one case forces O_NOFOLLOW to 0 to prove it
+// suffices alone.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -51,10 +45,8 @@ const canSymlink = (() => {
   finally { try { fs.rmSync(probeDir, { recursive: true, force: true }); } catch { /* best effort */ } }
 })();
 const posix = process.platform !== 'win32';
-// WHY two spellings: NTFS forbids `"` and control characters in a file name, so the POSIX
-// name threw ENOENT at the first write and took the WHOLE file down on every Windows CI run.
-// Both spellings still exercise what the header test is for — a name that must be
-// percent-encoded (spaces, `;`, an emoji) and, where the OS allows it, quotes and CRLF.
+// NTFS forbids `"` and control characters, so the odd name has a second spelling; both still need
+// percent-encoding.
 const ODD_NAME = posix ? 'odd"; \r\nname 🎉.txt' : 'odd; name 🎉.txt';
 
 function serveWith(dl: RemoteDownloads): Promise<{ server: http.Server; origin: string }> {
@@ -126,10 +118,8 @@ beforeAll(async () => {
     manualExcludes: [], manualIncludes: [],
   }));
 
-  // The root is a central-index project — one of the two root sources the
-  // download policy shares with read-binary. (remote-files.test.ts uses the
-  // OTHER source, the saved-folders file, so the two files never write the same
-  // sandbox file.)
+  // The root is a central-index project (remote-files.test.ts uses the saved-folders file instead, so the
+  // two never write the same sandbox file).
   const home = process.env.HOME!;
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(home, '.claude', 'youcoded-projects-index.json'), JSON.stringify({
@@ -151,6 +141,17 @@ afterAll(async () => {
 
 beforeEach(() => { revoked.clear(); });
 
+describe("the Android app's own page", () => {
+  it('gets its own key file through the link it was given; a paired screen gets no link', async () => {
+    fs.writeFileSync(path.join(root, 'own.pem'), 'MINE');
+    expect(await mint(path.join(root, 'own.pem'))).toMatchObject({ ok: false, error: 'kept-on-computer' });
+    const link = await mint(path.join(root, 'own.pem'), { owner: true });
+    const got = await fetch(link.url);
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe('MINE');
+  });
+});
+
 describe('minting a link', () => {
   it('answers ok with a relative /download/ url, the name and the size', async () => {
     const res: any = await downloads.mint({ absolutePath: path.join(root, 'notes.md') }, phone);
@@ -160,8 +161,7 @@ describe('minting a link', () => {
     expect(res.sizeBytes).toBe(5000);
   });
 
-  // Each refusal names its real cause, so the phone's notice never guesses one
-  // (T7 review, finding 8: "outside the folders" was shown for a private file).
+  // Each refusal names its real cause with its own code, so the phone never guesses one.
   it('refuses a file outside every root, a secret, and a missing file, each with its own code', async () => {
     expect(await mint(path.join(stray, 'unlisted.md'))).toMatchObject({ ok: false, error: 'outside-roots' });
     expect(await mint(path.join(secretDir, '.ssh', 'id_rsa'))).toMatchObject({ ok: false, error: 'sensitive' });
@@ -189,8 +189,8 @@ describe('minting a link', () => {
   });
 
   it('a trusted ../ record downloads at its judged location; a refused one does not', async () => {
-    // Re-review C5: the artifact route resolved a relative record against the
-    // app's own folder. A project under HOME (only those vouch — review F1).
+    // A relative record must resolve against its project, not the app's folder. Only projects under HOME
+    // vouch.
     const proj = fs.realpathSync(fs.mkdtempSync(path.join(process.env.HOME!, 'yc-dl-dotdot-')));
     try {
       fs.mkdirSync(path.join(proj, 'sub'));
@@ -334,10 +334,8 @@ describe('GET /download/<token>', () => {
     const file = path.join(root, 'replace-me.txt');
     fs.writeFileSync(file, 'first');
     const { url } = await mint(file);
-    // WHY write-then-rename, not unlink-then-write: the mint handle is closed, so an unlink
-    // frees the inode and ext4/tmpfs hands the SAME number straight back to the next file at
-    // that path — the guard then sees no change and answers 200, which is what every Linux CI
-    // run did. Creating the replacement while the original still exists forces a second inode.
+    // Write-then-rename: the mint handle is closed, so unlink-then-write can reuse the same inode and the
+    // guard sees no change. The replacement must exist while the original does.
     const replacement = path.join(root, 'replace-me.new');
     fs.writeFileSync(replacement, 'second — a different inode at the same path');
     fs.renameSync(replacement, file);
@@ -405,8 +403,7 @@ describe('at most two live streams per socket', () => {
     expect(third).toMatchObject({ ok: false, error: 'busy' });
     // A third GET on a still-valid token is refused too — the cap is on streams, not on mints.
     const overCap = await fetch(a.url);
-    // 503 + Retry-After, not 429: download managers retry a 503 and give up on
-    // other 4xx (T7 review, finding 5).
+    // 503 + Retry-After, not 429: download managers retry a 503 and give up on other 4xx.
     expect(overCap.status).toBe(503);
     expect(overCap.headers.get('retry-after')).toBe('5');
 
@@ -453,14 +450,9 @@ describe('through the WS host', () => {
       await new Promise<void>((r) => srv.close(() => r()));
     }
   });
-  // WHY no source-order case here any more: "the download route is tried before the
-  // static handler and the Vite proxy" is the ast-grep rule download-route-before-static
-  // in youcoded-dev scripts/ast-grep/ (Plan B, 2026-09-16), which reads the code's
-  // structure rather than character offsets.
 });
 
-// ── Hardening from the T7 review (2026-09-10) ──────────────────────────────────
-// Each case is the regression its finding named; each was watched go red first.
+// ── Hardening cases ──
 describe('download hardening', () => {
   const closeServer = (srv: http.Server) => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
 
@@ -506,8 +498,7 @@ describe('download hardening', () => {
         expect(opened.every((h) => h.fd === -1)).toBe(true);
         expect(dl.liveStreams(who.socketId)).toBe(0);
       });
-      // WHY waitFor (flaky under load, 2026-10-05): the server frees its slot as soon as the stream finishes, which can be
-      // a moment BEFORE this client's response callback has set `status`; a bare read then saw null.
+      // The server frees its slot as the stream finishes, which can be before this client has set `status`.
       await vi.waitFor(() => expect(waiting[1].status).toBe(200));
     } finally {
       releaseOpen();
@@ -632,8 +623,8 @@ describe('download hardening', () => {
   it.skipIf(!canSymlink)('a folder on the path swapped for a link to a secret while the mint is authorizing is refused', async () => {
     const dir = path.join(root, 'swapdir');
     fs.mkdirSync(dir, { recursive: true });
-    // WHY shared-name.txt, not id_rsa (2026-10-01 one-core R3-SEC): a file NAMED id_rsa is now refused by the phone deny list
-    // before the swap guard under test is ever reached; this fixture needs a harmless name that also exists in the secret folder.
+    // A harmless name that also exists in the secret folder: id_rsa would be refused by the phone deny list
+    // before the swap guard is reached.
     fs.writeFileSync(path.join(dir, 'shared-name.txt'), 'a harmless file that shares a name');
     fs.writeFileSync(path.join(secretDir, '.ssh', 'shared-name.txt'), 'PRIVATE');
     const dl = makeDownloads({
@@ -710,7 +701,7 @@ describe('download hardening', () => {
     await res.arrayBuffer();
   });
 
-  it('over the WS host: a session-only folder downloads only its recorded files, and a record in an unknown folder is ignored', async () => {
+  it('over the WS host: an open chat’s folder downloads its files, and a record in an unknown folder is ignored', async () => {
     const sessionOnly = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-dl-session-')));
     fs.writeFileSync(path.join(sessionOnly, 'todo.md'), 'from a live session');
     fs.writeFileSync(path.join(sessionOnly, 'untracked.md'), 'never recorded');
@@ -744,8 +735,9 @@ describe('download hardening', () => {
         await host.handleMessage(client, JSON.stringify({ type: 'artifacts:download', id, payload }));
         return frames.find((f) => f.id === id)?.payload;
       };
-      // By path, a folder known only because a session runs there grants nothing.
-      expect(await ask({ absolutePath: path.join(sessionOnly, 'untracked.md') })).toMatchObject({ ok: false, error: 'outside-roots' });
+      expect(await ask({ absolutePath: path.join(sessionOnly, 'untracked.md') })).toMatchObject({ ok: true });
+      // The phone cannot name its own folders.
+      expect(await ask({ absolutePath: path.join(stray, 'notes', 'tracked.md'), chatRoots: [stray] })).toMatchObject({ ok: false, error: 'outside-roots' });
       // Its recorded file, asked for through the record, downloads.
       expect(await ask({ absolutePath: path.join(sessionOnly, 'todo.md'), projectRoot: sessionOnly, artifactId: 'rec-todo' }))
         .toMatchObject({ ok: true, name: 'todo.md' });
@@ -761,7 +753,7 @@ describe('download hardening', () => {
   });
 });
 
-// ── The second review of the download fixes (2026-09-10) ──────────────────────
+// ── More hardening cases ──
 describe('download hardening, second review', () => {
   const closeServer = (srv: http.Server) => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
 
@@ -795,8 +787,8 @@ describe('download hardening, second review', () => {
   it.skipIf(process.platform !== 'linux' || !canSymlink)('a folder swapped for a link and swapped back while the mint opens the file is refused', async () => {
     const dir = path.join(root, 'swapback');
     fs.mkdirSync(dir, { recursive: true });
-    // WHY shared-name.txt, not id_rsa (2026-10-01 one-core R3-SEC): a file NAMED id_rsa is now refused by the phone deny list
-    // before the swap guard under test is ever reached; this fixture needs a harmless name that also exists in the secret folder.
+    // A harmless name that also exists in the secret folder: id_rsa would be refused by the phone deny list
+    // before the swap guard is reached.
     fs.writeFileSync(path.join(dir, 'shared-name.txt'), 'a harmless file that shares a name');
     fs.writeFileSync(path.join(secretDir, '.ssh', 'shared-name.txt'), 'PRIVATE');
     const dl = makeDownloads({
@@ -830,11 +822,8 @@ describe('download hardening, second review', () => {
       let ended = false;
       s.res.on('close', () => { ended = true; });
       s.res.on('error', () => { /* the host hung up, which is the point */ });
-      // Drain the body the way a real client does. An unread 60 MB response sits
-      // paused; when the host destroys the socket the client message is never
-      // finished, and 'close' does not fire until the stream is consumed — so this
-      // test only passed when an EARLIER test had already warmed the same keep-alive
-      // socket. Run alone it timed out 3/3 (2026-09-16); resumed, the hang-up lands.
+      // Drain the body: an unread response stays paused and 'close' never fires after the host destroys the
+      // socket, so the test would pass only on an already-warm keep-alive socket.
       s.res.resume();
       dl.revokeDevice(who.deviceId);
       await vi.waitFor(() => {

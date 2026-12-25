@@ -1,29 +1,12 @@
 // desktop/src/main/sync-spaces/repair.ts
-// Pure fs helpers for the two-tier corruption repair (2026-07-30 spec §2).
-// The orchestration lives on GitTransport.repair() (it needs the credentialed
-// git runner); these helpers hold the fs mechanics so they unit-test without
-// spawning git.
+// fs helpers for the two-tier corruption repair (orchestration: GitTransport.repair()).
 import fs from 'fs';
 import path from 'path';
 
 /**
- * Delete every ZERO-BYTE loose object under <gitDir>/objects. Returns a count.
- *
- * WHY zero-byte specifically: a power loss during a loose-object write leaves
- * the FILENAME (the rename landed) with no CONTENT (never flushed). That file
- * is POISON, not just damage — git checks object existence by name, so
- * `add -A` sees it "exists" and never rewrites it from the intact worktree
- * file. The repo can therefore never self-heal until the empty file is gone;
- * deleting it makes the next `add` regenerate the object. (16 of these across
- * three crashes in the 2026-07-27 Z13 incident.)
- *
- * Best-effort per file; walks `objects/<entry>/` one level deep. That level
- * covers both the loose-object hash dirs (`objects/<2-hex>/<38-hex>`) AND
- * `objects/pack/` and `objects/info/` themselves — a zero-byte `.pack`,
- * `.idx`, or `commit-graph` file in those dirs is equally poison (same
- * name-exists-but-empty trap as a loose object), so this loop stats and
- * deletes zero-byte files inside them too. It does not recurse past that one
- * level — nothing in git's objects layout sits deeper.
+ * Delete every ZERO-BYTE file one level under <gitDir>/objects; returns a count. A power
+ * loss leaves empty objects, and git checks existence by name, so `add -A` never rewrites
+ * them. Covers pack/ and info/ too.
  */
 export function deleteZeroByteObjects(gitDir: string): number {
   const objects = path.join(gitDir, 'objects');
@@ -47,17 +30,12 @@ export function deleteZeroByteObjects(gitDir: string): number {
   return removed;
 }
 
-/** `<gitDir>.broken-2026-07-30T14-05-06` — colons replaced (Windows paths). */
+/** `<gitDir>.broken-<ISO time>`, colons replaced (Windows paths). */
 export function brokenBackupName(gitDir: string, now: Date): string {
   return `${gitDir}.broken-${now.toISOString().slice(0, 19).replace(/:/g, '-')}`;
 }
 
-/**
- * Keep only the NEWEST `<basename>.broken-*` sibling of gitDir; delete older
- * ones. Backups exist so a repair can never destroy evidence, but corruption
- * recurs on crash-prone hardware (three in three days on the Z13) and each
- * backup is a full repo — unbounded they'd eat the disk.
- */
+/** Keep only the newest broken-repo backup: each is a full repo and corruption can recur. */
 export function pruneBrokenBackups(gitDir: string): void {
   const parent = path.dirname(gitDir);
   const prefix = `${path.basename(gitDir)}.broken-`;

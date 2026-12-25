@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// ResumeBrowser's Welcome back mode (design: docs/archive/specs/2026-09-24-welcome-back-design.md
-// §5-6 in the workspace). Same component as the everyday Resume browser, gated
-// by the `welcomeBack` prop — these tests pin only what that mode changes:
-// seeded ticks, the disabled/unticked state for a row that can't be resumed
-// here, Complete unticking a row, the footer label, the needs-model note, the
-// no-accidental-dismiss rule (Escape/scrim), and both ways out (empty list,
-// Start fresh) calling onDone.
-//
-// WHY a separate file rather than folding into ResumeBrowser.test.tsx: that
-// file already declares its own per-section viewport stubs (see its header
-// comment); Welcome back needs its own wide-viewport declaration up front
-// (narrow-viewport.md: "a test rendering a viewport-branching component must
-// declare the viewport" — jsdom has no matchMedia, which the hook reads as
-// wide, so this makes that reading explicit rather than accidental).
+// Only what the `welcomeBack` prop changes: seeded ticks, rows that cannot resume here, Complete unticking,
+// footer label, needs-model note, no accidental dismiss, and both exits calling onDone. Its own file so it
+// can declare its own wide viewport up front.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -222,6 +211,26 @@ describe('ResumeBrowser — Welcome back mode', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 
+  // Antigravity chats are not copied between computers, so one whose file is elsewhere has no row; one whose
+  // folder moved still has its file and says where the folder was.
+  it('offers back the Antigravity chats this computer has, also one whose folder is gone, and skips one it has no row for', async () => {
+    const onResumeMany = vi.fn().mockResolvedValue({ launched: [], needModel: [] });
+    mockWindowClaude([row(), row({ sessionId: 'agy-gone-folder', name: 'Bake sale', provider: 'antigravity', projectPath: '/no/longer/here' })]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'agy-gone-folder', 'agy-elsewhere'], { onResumeMany })} />);
+    const agy = await screen.findByRole('checkbox', { name: 'Reopen Bake sale' });
+    await waitFor(() => expect(agy).toHaveAttribute('aria-checked', 'true'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume all 2' }));
+    await waitFor(() => expect(onResumeMany).toHaveBeenCalledTimes(1));
+    expect(onResumeMany.mock.calls[0][0].map((r: { sessionId: string }) => r.sessionId).sort()).toEqual(['agy-gone-folder', 'sess-1']);
+  });
+
+  it('closes by itself when none of the chats it was to offer has a row here', async () => {
+    const onDone = vi.fn();
+    mockWindowClaude([]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['agy-elsewhere'], { onDone })} />);
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
   it('Start fresh calls onDone', async () => {
     const onDone = vi.fn();
     mockWindowClaude([row()]);
@@ -231,11 +240,8 @@ describe('ResumeBrowser — Welcome back mode', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  // U1 (UX review 2026-09-24): the list shares its column with a fixed
-  // Resume/Start fresh footer, so a row's tag/note sheet growing that row
-  // taller can push it past the still-visible area with nothing on screen
-  // saying to scroll. Opening the sheet must scroll that row into view
-  // instead of leaving the user to discover the hidden scrollbar themselves.
+  // The list shares its column with a fixed footer, so opening a row's tag/note sheet must scroll the row
+  // into view.
   it("opening a row's Organize sheet scrolls that row into view", async () => {
     const scrollSpy = vi.fn();
     Element.prototype.scrollIntoView = scrollSpy;
@@ -267,10 +273,7 @@ describe('ResumeBrowser — Welcome back mode', () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
-  // U2 (UX review 2026-09-24): a Resume press that reopens some but not all
-  // ticked rows used to say nothing — the panel just shrank and its heading
-  // quietly went plural to singular. It must say how many reopened and why
-  // the rest stayed.
+  // A partial Resume press must say how many reopened and why the rest stayed.
   it('a partial Resume press says how many reopened and that the rest need a model', async () => {
     const onResumeMany = vi.fn().mockResolvedValue({ launched: ['sess-1'], needModel: ['sess-2'] }); // only Session A actually reopens
     mockWindowClaude([

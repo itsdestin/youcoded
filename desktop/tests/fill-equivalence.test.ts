@@ -1,14 +1,10 @@
-// The ONE fill path (session:open) over scripted sessions, against what the old paths showed (one-core R5-2).
-//
-// tests/fixtures/fill-golden.json was recorded from the OLD code before it was replaced: for every scripted session, what a window that
-// watched it from the start showed (`truth`, which the old phone's snapshot was a copy of) and what a torn-off window showed after its
-// own fill (`window`). A screen filled through the new path must show `truth`. Where the old torn-off window showed less (it could not
-// know what only memory holds), the new path is held to `truth` too and the gap is named here, so a regression cannot hide as "it was
-// always like that".
+// The ONE fill path (session:open) against tests/fixtures/fill-golden.json: for every scripted session, what a
+// window that watched from the start showed (`truth`) and what a torn-off window showed after its own fill
+// (`window`). The new path must show `truth`, with any gap in the old torn-off window named here.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { SCENARIOS, runScenario, screenOf } from './helpers/fill-scenarios';
+import { SCENARIOS, runScenario, screenOf, applyPush, newState } from './helpers/fill-scenarios';
 import { fillNew, norm } from './helpers/fill-harness';
 
 const golden = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'fill-golden.json'), 'utf8')) as Record<string, { truth: any; phone: any; window: any }>;
@@ -39,7 +35,12 @@ describe('a screen filled through session:open shows what the old paths showed',
           // Deliberate departure: the old paths lost genuine saved CC compactions.
           // Keep the historical golden unchanged; the command now proves its boundary.
           expected.timeline = [...expected.timeline];
-          expected.timeline.splice(expected.timeline.indexOf('user: after compaction'), 0, 'marker: Conversation compacted');
+          expected.timeline.splice(expected.timeline.indexOf('user: after compaction'), 0, 'marker: Conversation summarized');
+        }
+        if (sc.name === 'native: a provider error ends the turn') {
+          // Deliberate departure from the golden: the half reply is marked Interrupted, on a watching screen and a filled one alike.
+          expected.timeline = expected.timeline.map((l: string) => (l === 'assistant: text(Starting)' ? `${l} [stop=interrupted]` : l));
+          expect(norm(screenOf(run.pushes.reduce(applyPush, newState())))!.timeline).toEqual(expected.timeline);
         }
         expect(got).toEqual(expected);
         // And the old torn-off window: equal wherever it was complete; where it was not, the gap is named (and the new path is the better one).

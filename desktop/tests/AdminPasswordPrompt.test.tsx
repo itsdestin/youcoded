@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
-// desktop/tests/AdminPasswordPrompt.test.tsx
-//
-// Two review findings on the admin password card:
-//   - UX review 2, U1: pressing Enter in the field did nothing — Confirm
-//     visibly reacted (cleared the field) but Enter never reached submit().
-//   - Code review, F4: the field-clearing effect keyed on `ask.triesLeft`
-//     alone, so a brand-new ask (different requestId) carrying the SAME
-//     triesLeft as the one just resolved left the typed password and the
-//     show/hide toggle state in place instead of resetting.
+// The admin password card: Enter submits, and a new ask (new requestId) resets the field and show/hide
+// even when triesLeft is the same.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import '@testing-library/jest-dom/vitest';
 import { AdminPasswordPrompt } from '../src/renderer/components/permissions/AdminPasswordPrompt';
 import type { PasswordAsk } from '../src/shared/types';
@@ -56,6 +50,24 @@ describe('AdminPasswordPrompt — Enter submits like Confirm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith('sekrit');
+  });
+});
+
+describe('AdminPasswordPrompt — a password that could not be sent', () => {
+  it('gives the field back and says so, without keeping or resending the password', async () => {
+    const said: string[] = [];
+    const off = (e: Event) => said.push((e as CustomEvent<{ message: string }>).detail.message);
+    window.addEventListener(APP_NOTICE_EVENT, off);
+    const onSubmit = vi.fn().mockRejectedValue(new Error('connection lost'));
+    render(<AdminPasswordPrompt ask={ask()} onSubmit={onSubmit} />);
+    const field = screen.getByLabelText('Your computer password') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'sekrit' } });
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }); });
+    expect(field).toBeEnabled();
+    expect(field.value).toBe('');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(said).toEqual(["Couldn't send the password."]);
+    window.removeEventListener(APP_NOTICE_EVENT, off);
   });
 });
 

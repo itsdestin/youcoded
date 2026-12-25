@@ -13,12 +13,16 @@
 // was. Its buttons act on the whole popup, so they sit on the pinned footer line.
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs, TextInput } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { useScreenOpen } from '../../shoot-mode';
 import { automationsBridge, publishAutomations } from './use-automations';
-import { startWords } from './automation-words';
+import { scheduleWords, startWords } from './automation-words';
+import { announce, announceFailed } from '../../utils/announce';
+import { hostDrafts, rememberDraft, storedDraft } from './chat-drafts';
 import { JobGlyph } from './AutomationDetails';
+import { NO_CONNECTED_SERVICES } from './AutomationPermissions';
+import { LimitInput } from './CheckedInput';
 
 /** The draft the assistant hands over in the workbench: the morning money check, before it is on. */
 function sampleDraft(): AutomationSummary {
@@ -30,7 +34,6 @@ function sampleDraft(): AutomationSummary {
     tools: [
       { id: 'd-read', label: 'Read this page’s information', source: 'Money', mode: 'allow' },
       { id: 'd-note', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
-      { id: 'd-notify', label: 'Send you a notification', source: 'YouCoded', mode: 'allow' },
     ],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' }, devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
@@ -40,27 +43,44 @@ function sampleDraft(): AutomationSummary {
 
 // WHY memo: it is mounted always and shown only while a draft is open, so the shell's redraws
 // (a session switch) must not rebuild it closed (performance rule 2; busy-app render budget).
-export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({ onOpenBuilder }: { onOpenBuilder?: (job: AutomationSummary) => void }) {
+export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({ onOpenBuilder, onOpenJob }: {
+  onOpenBuilder?: (job: AutomationSummary) => void;
+  onOpenJob?: (jobId: string) => void;
+}) {
   const [draft, setDraft] = useState<AutomationSummary | null>(null);
   useScreenOpen('chat/automation-check', () => setDraft(sampleDraft()));
   // The assistant proposed one in a chat (main/automations/propose.ts): show it. Nothing is saved until Turn on.
-  useEffect(() => automationsBridge()?.onProposed?.((proposed) => setDraft(proposed)), []);
+  // Every change is kept, so closing loses nothing: the chat's button brings it back.
+  const change = (d: AutomationSummary) => { rememberDraft(d); setDraft(d); };
+  useEffect(() => automationsBridge()?.onProposed?.((proposed) => {
+    // The same step reported again keeps what was changed in the popup.
+    const held = storedDraft(proposed.id);
+    if (!held) rememberDraft(proposed);
+    setDraft(held ?? proposed);
+  }), []);
+  useEffect(() => hostDrafts((ask) => { if (ask.kind === 'check') setDraft(ask.draft); else onOpenJob?.(ask.jobId); }), [onOpenJob]);
   const close = () => setDraft(null);
   const turnOn = async () => {
     if (!draft) return;
     const b = automationsBridge();
-    if (b) publishAutomations(await b.save({ ...draft, enabled: true }));
+    // A failure leaves the draft on screen: it exists nowhere else.
+    try {
+      if (b) {
+        publishAutomations(await b.save({ ...draft, enabled: true }));
+        announce(`Turned on: ${draft.name}, ${scheduleWords(draft.start)}`, { durationMs: 8000, action: { label: 'Open', onClick: () => onOpenJob?.(draft.id) } });
+      }
+    } catch (e) { announceFailed('turn on the automation', e); return; }
     close();
   };
   return (
     <Dialog screen="chat/automation-check" open={draft !== null} onClose={close} size="panel" title="Check this automation"
       footer={draft && (
         <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full py-2.5" onClick={() => void turnOn()}>Turn on</Button>
-          <Button variant="secondary" className="w-full py-2.5" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
+          <Button variant="primary" size="footer" className="w-full" onClick={() => void turnOn()}>Turn on</Button>
+          <Button variant="secondary" size="footer" className="w-full" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
         </div>
       )}>
-      {draft && <CheckBody draft={draft} onChange={setDraft} />}
+      {draft && <CheckBody draft={draft} onChange={change} />}
     </Dialog>
   );
 });
@@ -82,10 +102,13 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
+        {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
+        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. It runs only while YouCoded is open and the computer is on. What each run did is listed under Pages, Automations.</p>
       </div>
 
       <section className="flex flex-col gap-2">
         <SectionLabel>Permissions</SectionLabel>
+        <p className="text-2xs text-fg-muted">{NO_CONNECTED_SERVICES}</p>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
           <div className={`${CARD_LEVEL_2} flex flex-col py-1`}>
             {draft.tools.map((t) => (
@@ -93,7 +116,8 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
               <div key={t.id} className="flex flex-col gap-1.5 px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-sm text-fg truncate">{t.label}</div>
-                  <div className="text-2xs text-fg-muted truncate">{t.source}</div>
+                  {/* WHY the command, folder or site itself, wrapped and never cut: it is what is being allowed. */}
+                  <div className={`text-2xs text-fg-muted break-all${t.kind === 'command' ? ' font-mono' : ''}`}>{t.exact ?? t.source}</div>
                 </div>
                 <SegmentedTabs variant="nested" value={t.mode}
                   onChange={(m) => onChange({ ...draft, tools: draft.tools.map((x) => (x.id === t.id ? { ...x, mode: m as 'allow' | 'ask' } : x)) })}
@@ -104,17 +128,17 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
         </div>
       </section>
 
-      <section className="flex flex-col gap-2">
+      {/* A model on a subscription has no money limit, so there is nothing to set. */}
+      {!draft.subscription && <section className="flex flex-col gap-2">
         <SectionLabel>Spending limit</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
           <div className="flex items-center gap-2">
             <span className="text-sm text-fg-2">$</span>
-            <TextInput className="w-24" inputMode="decimal" value={String(draft.limit ?? 5)}
-              onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onChange({ ...draft, limit: n }); }} aria-label="Monthly limit in dollars" />
+            <LimitInput className="w-24" limit={draft.limit ?? 5} onLimit={(limit) => onChange({ ...draft, limit })} />
             <span className="text-xs text-fg-muted">a month</span>
           </div>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

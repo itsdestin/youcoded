@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Card #205: the assistant's Browser asks for approvals a phone could not see (the click waited, timed out, then was refused as "already
 // declined"). The computer now publishes the open card as a session fact; a phone draws it like every other approval card and answers it.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -63,10 +62,10 @@ describe('the phone card', () => {
     return b;
   };
 
-  it('is the same ToolCard ask as on the computer, and answers over browser:answer', async () => {
+  it('is the same card as on the computer, and answers over browser:answer', async () => {
     const b = draw(final);
     expect(screen.getByText(final.message)).toBeInTheDocument();
-    expect(document.querySelector('[data-tool-use-id="browser-ask-p1"]')).not.toBeNull();
+    expect(document.querySelector('.ask-bubble [data-tone="yes"]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'once'));
   });
@@ -74,7 +73,9 @@ describe('the phone card', () => {
   it('No refuses', async () => {
     const b = draw(final);
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'no'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'What to do instead' }), { target: { value: 'Use the other site' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
+    await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'no', 'Use the other site'));
   });
 
   it('a hand-off says to do it on the computer and offers only I can\'t do this', async () => {

@@ -1,7 +1,4 @@
-// Pure helpers that map an ExcelJS cell's value + style into display text and
-// CSS — used by XlsxView to render a workbook with real fidelity (fills, fonts,
-// borders, number formats) inside a spreadsheet-style grid. No React / no I/O so
-// these stay unit-testable.
+// Pure helpers mapping an ExcelJS cell's value and style to display text and CSS (XlsxView).
 import type { CSSProperties } from 'react';
 
 // 1 → "A", 26 → "Z", 27 → "AA"
@@ -15,10 +12,7 @@ export function colLetter(n: number): string {
   return s;
 }
 
-// ExcelJS colors are ARGB hex like "FF217346" (or "66FF0000" with alpha). Map to
-// a CSS color. Theme/indexed colors aren't resolved here (no palette) — they
-// return undefined so the cell keeps the default look. openpyxl-generated files
-// (the common agent case) use explicit ARGB, so this covers them well.
+// ExcelJS colors are ARGB hex ("FF217346"). Theme/indexed colors are not resolved (no palette).
 function argbToCss(color: any): string | undefined {
   const argb: string | undefined = color?.argb;
   if (!argb || typeof argb !== 'string' || argb.length < 6) return undefined;
@@ -31,14 +25,13 @@ function argbToCss(color: any): string | undefined {
   return alpha < 1 ? `rgba(${r},${g},${b},${alpha.toFixed(3)})` : `#${hex.toLowerCase()}`;
 }
 
-// Extract a plain string from an ExcelJS cell value, which can be a primitive,
-// a Date, a formula object { formula, result }, rich text, or a hyperlink.
+// A value may be a primitive, Date, formula { formula, result }, rich text or hyperlink.
 export function cellRawValue(value: any): { text: string; isNumber: boolean; date: Date | null } {
   if (value == null) return { text: '', isNumber: false, date: null };
   if (value instanceof Date) return { text: '', isNumber: false, date: value };
   if (typeof value === 'number') return { text: String(value), isNumber: true, date: null };
   if (typeof value === 'string' || typeof value === 'boolean') return { text: String(value), isNumber: false, date: null };
-  // formula cell → display the computed result
+  // formula cell → the computed result
   if (typeof value === 'object') {
     if ('result' in value) {
       const r = (value as any).result;
@@ -58,29 +51,40 @@ export function cellRawValue(value: any): { text: string; isNumber: boolean; dat
 // General number rendering — trims float noise without forcing a precision.
 function generalNumber(n: number): string {
   if (Number.isInteger(n)) return String(n);
-  // round to 10 sig digits to kill 0.1+0.2 style artifacts, then trim zeros
+  // 12 significant digits kills 0.1+0.2 artifacts
   return String(parseFloat(n.toPrecision(12)));
 }
 
 function formatDate(d: Date, numFmt?: string): string {
   const fmt = (numFmt ?? '').toLowerCase();
-  const hasTime = /[hms]/.test(fmt);
-  const hasDate = /[ymd]/.test(fmt);
-  if (hasTime && !hasDate) return d.toLocaleTimeString();
-  if (hasTime) return d.toLocaleString();
-  return d.toLocaleDateString();
+  // "m" is a month unless hours or seconds are there too; quoted words and [colour] tags are not part of the pattern.
+  const code = fmt.replace(/"[^"]*"|\[(?![hms]+\])[^\]]*\]|\\./g, '');
+  const hasTime = /[hs]/.test(code);
+  const hasDate = /[yd]/.test(code) || (!hasTime && code.includes('m'));
+  // A spreadsheet's date has no time zone; ExcelJS holds it as UTC, so showing local time moves it a day.
+  const utc: Intl.DateTimeFormatOptions = { timeZone: 'UTC' };
+  if (hasTime && !hasDate) return d.toLocaleTimeString(undefined, utc);
+  if (hasTime) return d.toLocaleString(undefined, utc);
+  return d.toLocaleDateString(undefined, utc);
 }
 
-// Apply an Excel number-format string to a value. This is a compact formatter
-// covering the common cases (General, integers, thousands separators, decimals,
-// percent, currency, dates) — enough for the vast majority of real sheets. Exotic
-// custom formats fall back to a sensible default rather than throwing.
+// A compact Excel number-format renderer for the common cases; exotic formats fall back.
 export function formatCellNumber(value: any, numFmt?: string): string {
   const { text, isNumber, date } = cellRawValue(value);
   if (date) return formatDate(date, numFmt);
   if (!isNumber) return text;
-  const n = Number(text);
-  if (!numFmt || numFmt === 'General') return generalNumber(n);
+  const n0 = Number(text);
+  if (!numFmt || numFmt === 'General') return generalNumber(n0);
+
+  // Formats are "positive;negative;zero". A negative uses the second section without its own
+  // sign, so add it back: parentheses if that section has them, else "-" before the currency.
+  const sections = splitFormatSections(numFmt);
+  const neg = n0 < 0;
+  const n = neg ? -n0 : n0;
+  if (neg && sections.length > 1) numFmt = sections[1];
+  else numFmt = sections[0];
+  const parens = neg && sections.length > 1 && /\(/.test(numFmt) && /\)/.test(numFmt);
+  const wrapNeg = (out: string): string => (!neg ? out : parens ? `(${out})` : `-${out}`);
 
   const isPct = numFmt.includes('%');
   const scaled = isPct ? n * 100 : n;
@@ -99,7 +103,25 @@ export function formatCellNumber(value: any, numFmt?: string): string {
   const cur = numFmt.match(/[$€£¥]/);
   if (cur) s = cur[0] + s;
   if (isPct) s = s + '%';
-  return s;
+  return wrapNeg(s);
+}
+
+// Split a number format on top-level ";" — ignoring ";" inside "quoted" text,
+// [bracketed] colors/conditions and backslash-escaped characters.
+function splitFormatSections(fmt: string): string[] {
+  const out: string[] = [];
+  let cur = '', inQuote = false, inBracket = false;
+  for (let i = 0; i < fmt.length; i++) {
+    const c = fmt[i];
+    if (c === '\\' && i + 1 < fmt.length) { cur += c + fmt[++i]; continue; }
+    if (c === '"' && !inBracket) inQuote = !inQuote;
+    else if (!inQuote && c === '[') inBracket = true;
+    else if (!inQuote && c === ']') inBracket = false;
+    else if (c === ';' && !inQuote && !inBracket) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
 }
 
 // Map an ExcelJS cell's style into CSS. Returns background (fill), text color +
@@ -113,12 +135,8 @@ export function cellStyleToCss(cell: any): CSSProperties {
     if (font.underline) css.textDecoration = 'underline';
     const fc = argbToCss(font.color);
     if (fc) css.color = fc;
-    // NOTE: deliberately NOT applying per-cell font.size / font.name. ExcelJS
-    // reports font.size in POINTS (Excel default 11pt); rendering it as px shrinks
-    // touched cells below the grid's base size, so a file where openpyxl stamped
-    // the default font on some cells looked inconsistently sized. The grid uses
-    // one uniform font for legibility (like a clean spreadsheet). Weight/italic/
-    // underline/color still carry the meaningful emphasis (bold headers, etc.).
+    // Not applying font.size / font.name: ExcelJS reports points, which as px shrinks only the
+    // touched cells below the grid's base size.
   }
   // Fill — solid pattern fills are the common case.
   const fill = cell?.fill;
@@ -150,8 +168,7 @@ export function cellStyleToCss(cell: any): CSSProperties {
   return css;
 }
 
-// Excel column width units → CSS pixels (≈ width * 7 + a little padding). Used
-// to honor the file's column widths so the layout matches the source.
+// Excel column width units → CSS px (≈ width * 7 plus padding).
 export function colWidthToPx(width: number | undefined): number {
   if (!width || width <= 0) return 80;
   return Math.round(width * 7 + 5);
@@ -172,8 +189,7 @@ function parseRef(ref: string): { row: number; col: number } {
   return { row: parseInt(m[2], 10), col };
 }
 
-// Parse ExcelJS merge ranges (e.g. ["A1:B2", "C1:C3"]) into master spans +
-// covered cells so the grid can render colSpan/rowSpan and skip hidden cells.
+// Merge ranges ("A1:B2") into master spans plus covered cells.
 export function parseMerges(ranges: string[] | undefined): MergeInfo {
   const masters = new Map<string, { rowSpan: number; colSpan: number }>();
   const covered = new Set<string>();

@@ -1,15 +1,13 @@
-// The one quit prompt (main/unsaved-quit.ts): a quit, or the last window's close, is refused before
-// anything is torn down while a responding window has unsaved files — a text file, a parked draft,
-// or an Office document not saved yet (Task 8) — and the refusal shows that window's list.
-// (The Office save-before-close handshake these tests used to cover is gone: Task 8's recovery
-// journal keeps what a closing window had not saved — tests/office/office-recovery.test.ts.)
+// The one quit prompt (main/unsaved-quit.ts): a quit or last-window close is refused before
+// teardown while a responding window has unsaved files. Closing-window recovery is
+// tests/office/office-recovery.test.ts.
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import {
   OFFICE_DISMISS, OFFICE_OTHER_UNSAVED, OFFICE_PROCEED, OFFICE_UNSAVED_PROMPT,
   refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits,
 } from '../src/main/unsaved-quit';
-import { gatedQuit, onWillQuit, quitAfterTeardown, requestRestart, resetRestartForTests } from '../src/main/app-restart';
+import { currentExitAction, gatedQuit, onWillQuit, quitAfterTeardown, requestInstallRestart, requestRestart, resetRestartForTests, takeUntrackForTeardown } from '../src/main/app-restart';
 
 /** A window, its main-side reports of unsaved files, and the prompts main sent it. */
 function editing(id: number) {
@@ -35,6 +33,32 @@ describe('quitting while a file has unsaved changes', () => {
     t.report([]); // saved: the next quit goes ahead
     expect(refuseQuitForUnsaved([t.win], notHung, { ipc: t.ipc as never })).toBe(false);
     t.sender.emit('destroyed');
+  });
+
+  // Restart asked, held by an unsaved file, then saved or discarded: it must still be a restart.
+  it.each([
+    ['Restart now', () => requestRestart(() => {}), 'relaunch', []],
+    ['Restart to update', () => requestInstallRestart(() => {}, ['s1'], true), 'install-relaunch', ['s1']],
+  ])('%s, held then let through, still restarts', async (_name, ask, action, untracked) => {
+    resetRestartForTests();
+    const t = editing(30 + untracked.length);
+    t.report(true);
+    ask();
+    const quit = vi.fn();
+    const d = {
+      gate: (act?: () => void) => !refuseQuitForUnsaved([t.win], notHung, { ipc: t.ipc as never, act }),
+      shutdown: vi.fn(async () => {}), relaunch: vi.fn(), quit, openWindows: () => 1, exit: vi.fn(), setTimer: vi.fn(),
+    };
+    await gatedQuit(d);
+    expect(quit).not.toHaveBeenCalled();
+    t.report([]); // discarded
+    t.ipc.emit(OFFICE_PROCEED, { sender: t.sender });
+    expect(quit).toHaveBeenCalledTimes(1);
+    await gatedQuit(d); // before-quit again
+    expect(currentExitAction()).toBe(action);
+    expect(takeUntrackForTeardown()).toEqual(untracked);
+    t.sender.emit('destroyed');
+    resetRestartForTests();
   });
 
   it('a restart is refused the same way, and never relaunches later', async () => {

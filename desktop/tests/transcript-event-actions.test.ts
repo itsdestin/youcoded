@@ -1,21 +1,8 @@
-// Characterisation of the three translators this one function replaced.
-//
-// tests/fixtures/transcript-event-actions.golden.json was recorded from the OLD
-// code at cfbf69ca5 BEFORE any caller was switched over: App.tsx's live switch
-// (`app`, with the way each action was dispatched), useBuddyFeed.ts's live switch
-// (`buddy`) and the former singular pageEventToAction (`page`), for every event type x payload variant
-// in tests/helpers/transcript-event-matrix.ts. So these tests prove the merge kept
-// each screen's behaviour, rather than asserting what the new code happens to do.
-// ONE deliberate departure (R5-pre, 2026-10-01): the two dropPart entries' `page` was
-// `null` (a bug: reopened history showed discarded retry text), and now holds the
-// NATIVE_PARTS_DROPPED action the live path already produced.
-// ONE MORE (sync-fix6, Destin 2026-10-04): a LIVE `context-clear` no longer carries the divider's markerId (the record's `session:live` clear draws
-// the line, once, for both runtimes; the event only resets the turn), and the buddy now translates user-interrupt, skill-invoked and context-clear
-// exactly like the main window, so its golden `[]` for those three is replaced by the main window's own actions. Both are asserted below.
-// ONE MORE (Destin 2026-10-21, a reply shows when it was last updated): TRANSCRIPT_TOOL_RESULT now carries the event's
-// `timestamp`, which moves the reply's shown time forward (`withToolResultTime` below).
-// NEW (deck cc-workflows-messaging, 2026-12-09): `peer-delivery` had no old translator; its entries were written from the
-// one translation every screen shares (a sent message's delivery state, replayed from a page too).
+// tests/fixtures/transcript-event-actions.golden.json records what each screen did (`app`,
+// `buddy`, history `page`) for every event type x payload variant in
+// tests/helpers/transcript-event-matrix.ts, before the translators merged into one. So it
+// pins behaviour, not whatever the code does now. Deliberate departures from it are asserted
+// below.
 import { describe, it, expect } from 'vitest';
 import golden from './fixtures/transcript-event-actions.golden.json';
 import { MATRIX } from './helpers/transcript-event-matrix';
@@ -40,6 +27,10 @@ const withoutLiveClearMarker = (type: string, action: any) => {
 // The tool-result departure (see the header): the recorded action plus the event's own time.
 const withToolResultTime = (event: TranscriptEvent, action: any) =>
   action?.type === 'TRANSCRIPT_TOOL_RESULT' ? { ...action, timestamp: event.timestamp } : action;
+
+// The tool-preparing departure: it can be a reply's first content, so it carries the event's time.
+const withPreparingTime = (event: TranscriptEvent, action: any) =>
+  action?.type === 'NATIVE_TOOL_PREPARING' ? { ...action, timestamp: event.timestamp } : action;
 
 // Deliberate summary departure: restore native boundaries on every screen,
 // retain CC resume-summary suppression, and preserve the recorded event time.
@@ -72,10 +63,9 @@ describe('eventToAction reproduces the old main-window switch', () => {
       const old = (golden as any)[c.name].app as { via: string; action: unknown }[];
       expect(plain(actions)).toEqual(c.event.type === 'compact-summary'
         ? plain(expectedSummary(c.event, c.ctx?.statuslineContextTokens ?? null))
-        : old.map((o) => plain(withToolResultTime(c.event, withoutLiveClearMarker(c.event.type, o.action)))));
-      // The golden's `via` (direct vs batched) recorded the old route. R4-3 sends every action
-      // through the batcher, so only the actions and their order are compared; the route is
-      // pinned in tests/transcript-routing.test.ts.
+        : old.map((o) => plain(withPreparingTime(c.event, withToolResultTime(c.event, withoutLiveClearMarker(c.event.type, o.action))))));
+      // The golden's `via` (direct vs batched) is not compared: every action is batched
+      // (tests/transcript-routing.test.ts).
     });
   }
 });
@@ -96,8 +86,7 @@ describe('eventToAction with live:false reproduces pageEventToActions', () => {
   });
 });
 
-// The buddy's old live output, minus the differences Destin approved on 2026-10-01
-// (or that are invisible in the buddy window). Everything else must be identical.
+// Old buddy output, minus differences that are approved or invisible in that window.
 describe('eventToAction with buddy options reproduces the old buddy switch', () => {
   // The three types the old buddy never translated live: now closed (sync-fix6), pinned in the next block.
   const BUDDY_WAS_SKIPPING = new Set(['user-interrupt', 'skill-invoked', 'context-clear']);
@@ -121,7 +110,7 @@ describe('eventToAction with buddy options reproduces the old buddy switch', () 
         if (x.type === 'NATIVE_SESSION_ERROR') { delete x.uuid; delete x.usage; }
         return x;
       };
-      expect(plain(actions.map(stripInvisible))).toEqual(old.map((o) => plain(stripInvisible(withToolResultTime(c.event, o.action)))));
+      expect(plain(actions.map(stripInvisible))).toEqual(old.map((o) => plain(stripInvisible(withPreparingTime(c.event, withToolResultTime(c.event, o.action))))));
     });
   }
 });
@@ -171,9 +160,7 @@ describe('eventToAction ignores what it does not know', () => {
   });
 });
 
-// A malformed line must never throw inside an IPC listener, on any screen. The old
-// live switches threw on a missing text (batched, so it surfaced a frame later);
-// the page path never did. All three paths now agree (R4-2 review F2/F3, R4-3).
+// A malformed line must never throw inside an IPC listener, on any screen.
 describe('eventToAction on events with a missing text or data bag', () => {
   const PATHS: Array<[string, (e: TranscriptEvent) => ReturnType<typeof eventToAction>]> = [
     ['main window (live)', (e) => eventToAction(e, { live: true })],

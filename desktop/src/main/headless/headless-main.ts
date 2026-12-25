@@ -1,16 +1,10 @@
 // headless-main.ts — entry point of the headless backend: `node dist/main/headless/headless-main.js`.
 //
-// WHY (2026-10-14, Android clean rebuild P1): see headless-boot.ts. The Android app starts this with
-// YOUCODED_HEADLESS_PORT and YOUCODED_HEADLESS_TOKEN (and YOUCODED_USER_DATA, YOUCODED_SECRET_KEY,
-// YOUCODED_HOST_SOCKET); on a laptop it can be run by hand to test the phone's backend in a browser
-// pointed at the built page with ?bridgePort=<port>&bridgeToken=<token>.
-// WHY (2026-10-22 freeze hunt): same as bootstrap.ts — 16 libuv threads so a stalled disk cannot occupy
-// all 4 default ones and queue every other async fs call. Must precede any import that touches the
-// disk. (Statements before imports are safe: TypeScript emits CommonJS in source order.)
+// The Android app starts this; by hand, open the built page with ?bridgePort=&bridgeToken=.
+// 16 libuv threads (as in bootstrap.ts) so a stalled disk cannot queue every async fs call. Must precede
+// any import that touches disk (CommonJS keeps source order).
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '16';
-// WHY (launch speed, 2026-11-29): same as bootstrap.ts — keep the compiled backend code on disk so every launch after
-// the first skips compiling ~1,300 files; a phone's slower processor gains more than a laptop. The folder is under
-// the app's private HOME (RuntimeInstaller sets it). YOUCODED_COMPILE_CACHE=0 turns it off.
+// Compile cache so later launches skip compiling; YOUCODED_COMPILE_CACHE=0 turns it off.
 if (process.env.YOUCODED_COMPILE_CACHE !== '0') {
   try {
     const { enableCompileCache } = require('module') as { enableCompileCache?: (dir?: string) => unknown };
@@ -25,11 +19,8 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-/** The owner token and the secrets key. WHY not the environment (independent review, 2026-10-15): every terminal this
- *  backend starts inherits its environment (pty-worker.js), and on the phone everything runs as the app's one user,
- *  so Claude Code — or any tool it runs — could read them there, or from this process's own /proc/<pid>/environ, and
- *  print them into a conversation that syncs. The Android app writes them as ONE JSON line on this process's stdin
- *  (YOUCODED_SECRETS_ON_STDIN=1) and closes it; a laptop test run may still pass them as variables. */
+/** The owner token and secrets key. The Android app sends them as one JSON line on stdin, not the environment,
+ *  which child terminals inherit; a laptop test run may pass variables. */
 function readSecrets(): { token: string; key: string | undefined } {
   if (process.env.YOUCODED_SECRETS_ON_STDIN !== '1') {
     const fromEnv = { token: process.env.YOUCODED_HEADLESS_TOKEN ?? '', key: process.env.YOUCODED_SECRET_KEY };
@@ -61,8 +52,7 @@ process.on('unhandledRejection', (reason) => console.error('[headless] unhandled
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded after the shim on purpose
 const { bootHeadless } = require('./headless-boot') as typeof import('./headless-boot');
 bootHeadless({ port, token }).then(({ stop }) => {
-  // The backend's startup code has compiled by now: save it for the next launch (a phone often kills the backend
-  // rather than letting it exit, and Node only saves on a normal exit — compile-cache-dir.ts).
+  // Save the compile cache now: a phone often kills the backend instead of letting it exit.
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- same lazy style as the requires above
   (require('../compile-cache-dir') as typeof import('../compile-cache-dir')).saveCompileCache();
   const shutdown = () => { void stop().finally(() => process.exit(0)); };

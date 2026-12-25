@@ -1,22 +1,6 @@
-// The safety net under MTP drafting (review deck 2 Q-4, Destin 2026-11-12).
-//
-// WHY: MTP drafting is switched on for every model whose file carries the
-// extra heads (dense, and mixture-of-experts since b13146), but it was measured
-// on ONE machine (Strix Halo, 2026-11-08 and 2026-12). It needs a second context beside the model's own, and its extra memory is not in
-// the fit estimate — so on another card it can be the thing that stops a model
-// loading. Before this, such a model simply failed, every time, with no way out
-// but finding the Speculative decoding switch. Forcing MTP on a file without
-// heads on an RTX 4070 SUPER (2026-11-12) showed the shape of that failure: the
-// model's process exits and the router answers the load with an error.
-//
-// What happens now: the FIRST failed load of a model that has MTP on is not
-// reported. The model is loaded once more without MTP.
-//   - It loads  → MTP was the cause. That is remembered for this model on this
-//                 computer (`noMtp` in its settings), so it never fails again.
-//   - It fails  → MTP was not the cause. MTP is put back, and the failure is
-//                 reported exactly as it always was.
-// A load that could not be asked at all (engine unreachable) is never retried
-// here: that says nothing about the model.
+// MTP drafting's extra memory can stop a model loading, so a first failed load is retried once without it.
+// Success records `noMtp` for this model; failure restores MTP and reports as usual. An unreachable engine is
+// never retried: that says nothing about the model.
 
 export interface MtpFallbackDeps {
   /** Is MTP drafting on for this model right now? */
@@ -33,11 +17,8 @@ export interface MtpFallbackDeps {
 export class MtpFallback {
   /** 'preparing' = the settings are being rewritten and the retry has not been asked yet;
    *  'loading' = the retry's load is on its way, so the next result is its own.
-   *  WHY two steps (final review F3): two loads of one model can overlap (a chat's own
-   *  request and the come-back reload). Their second failure used to be read as the
-   *  RETRY failing: MTP was put back, an error shown for a model that then loaded, and
-   *  nothing was remembered. A failure that arrives while still preparing is the old
-   *  load's, and is swallowed like the first. */
+   *  Two steps because two loads of one model can overlap: a failure while still
+   *  preparing is the old load's, not the retry's, and is swallowed. */
   private retrying = new Map<string, 'preparing' | 'loading'>();
   constructor(private deps: MtpFallbackDeps) {}
 
@@ -66,9 +47,8 @@ export class MtpFallback {
     void this.deps.reloadWithoutMtp(modelId).then(
       () => { if (this.retrying.get(modelId) === 'preparing') this.retrying.set(modelId, 'loading'); },
       () => {
-        // The retry could not even be started. The settings file may already have been
-        // rewritten without MTP, so put it back (final review F5), and report the
-        // failure that was held back.
+        // The retry could not start, but settings may already exclude MTP: put it back and report
+        // the held-back failure.
         this.retrying.delete(modelId);
         void this.deps.restore(modelId).catch(() => {});
         report();

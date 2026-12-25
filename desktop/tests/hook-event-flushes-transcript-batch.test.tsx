@@ -1,23 +1,8 @@
 // @vitest-environment jsdom
 //
-// Regression for the 2026-09-28 load-sensitive flake in
-// journeys/permission-approve.json step 8: TRANSCRIPT_ASSISTANT_TEXT deltas
-// are rAF-batched (transcript-batch.ts), but a hook-derived action (e.g.
-// PermissionRequest) used to dispatch immediately. Under a stalled frame, a
-// hook action that is logically LATER than an in-flight text stream could
-// apply to the reducer FIRST, inserting a tool-group segment mid-stream and
-// splitting one assistant bubble into two. applyHookEvent
-// (state/hook-dispatcher.ts) fixes this by flushing the transcript batch
-// before it dispatches — shared by App.tsx (main window) and useBuddyFeed.ts
-// (buddy window), both of which have their own transcript batcher instance
-// (a separate BrowserWindow/renderer process each) but reach the SAME
-// module-level `active` pointer via transcript-batch.ts's flush/install
-// pair. These tests drive the REAL batcher, the REAL reducer and (for
-// useBuddyFeed) the REAL component — a fake of any would pass while the
-// ordering it exists to guarantee was wrong. Modeled on
-// tests/remote-snapshot-cut-line.test.tsx, which pins the same module for a
-// different caller (the remote snapshot exporter).
-import React from 'react';
+// Transcript text is rAF-batched but hook actions dispatch at once, so a later PermissionRequest could apply first and
+// split one assistant bubble. applyHookEvent flushes the batch first. Uses the REAL batcher, reducer and useBuddyFeed
+// component: a fake of any would pass with the ordering wrong.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
 import { ChatProvider, useChatStore, type ChatStore } from '../src/renderer/state/chat-context';
@@ -82,18 +67,12 @@ describe('applyHookEvent flushes the transcript batch before a hook action lands
     // WHY try/finally: a failed expectation must still remove the batcher, or its
     // installed hooks leak into the next test in this file.
     try {
-      // Two chunks of the SAME streamed message queue up — the frame that would
-      // apply them has not fired (mirrors a stalled rAF under CPU load). This is
-      // the real production shape: a script (or the native harness) dispatches
-      // every chunk of one message before moving on to the next thing, so by
-      // the time a permission ask for the NEXT step fires, every chunk of THIS
-      // message is already queued, just not yet applied.
+      // Two chunks of one message queued with the frame not yet fired (a stalled rAF).
       batcher.push(textDelta('u1', 'Draft is in for your review. Now'));
       batcher.push(textDelta('u2', ' the invites.'));
       expect(textSegments(store)).toEqual([]);
 
-      // A permission ask for a tool with no card yet lands NOW — the synchronous
-      // dispatch that used to jump ahead of the still-queued text above.
+      // A permission ask for a tool with no card yet, while the text is still queued.
       act(() => { applyHookEvent(permissionRequest, store.dispatch); });
 
       // Exactly one text segment carrying the FULL merged text, and it comes

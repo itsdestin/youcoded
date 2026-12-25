@@ -1,11 +1,7 @@
-// Cards that MANAGE a helper or a background task say what they do — never "Hiring a
-// specialist" for a status check or a note, never a bare tool name (Destin, 2026-10-22:
-// "checking the status of subagents or sending additional notes often still reports as
-// 'hiring specialist', which makes it seem like were adding a new subagent when we arent").
-// Covers the single card's label (friendlyToolDisplay) and the collapsed group's sentence
-// (buildToolGroupHeadline), which must agree.
+// Cards that MANAGE a helper or background task say what they do, never "Hiring a
+// specialist". The single card label and the collapsed group sentence must agree.
 import { describe, it, expect } from 'vitest';
-import { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 
 const card = (toolName: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -43,7 +39,7 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(sm, { targetLabel: 'Rewrite the plan' }).label).toBe('Sent a note to "Rewrite the plan"');
     const resumed = card('SendMessage', { to: 'a1', message: 'continue' }, { response: '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1"}' });
     expect(friendlyToolDisplay(resumed, { targetLabel: 'Rewrite the plan' }).label).toBe('Resumed "Rewrite the plan"');
-    expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a helper');
+    expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a specialist');
   });
 
   it('SendMessage to another of Claude\'s sessions names that session, never "a helper"', () => {
@@ -72,7 +68,7 @@ describe('Claude Code helper and background-task cards', () => {
 
   it('a named helper is still a helper: only Claude Code\'s own result marks a session', () => {
     const named = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
-    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a helper');
+    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a specialist');
   });
 
   it('ListAgents reads as looking up the other sessions, not a bare tool name', () => {

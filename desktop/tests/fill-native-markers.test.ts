@@ -1,6 +1,11 @@
 // A cleared (or compacted) native chat, reopened through the real session:open answer: every divider is drawn ONCE and in order.
 // The answer carries the record's recent past (played as live events) AND the transcript page (prepended); both hold the same events.
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { NativeHome } from '../src/main/native-home';
+import { SessionStore } from '../src/main/harness/session-store';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession } from '../src/main/session-open';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
@@ -10,6 +15,7 @@ import { newState, screenOf, SID } from './helpers/fill-scenarios';
 import { ev } from './helpers/transcript-events';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent } from '../src/shared/types';
+import type { ChatAction } from '../src/renderer/state/chat-types';
 import { clearDividerId } from '../src/shared/divider-ids';
 import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 
@@ -69,7 +75,7 @@ describe('restoring recorded compaction boundaries', () => {
   it('keeps a newly discovered boundary after an overlapping user-only predecessor', async () => {
     const events = [e(ev('user-message', { text: 'before' }, { uuid: 'user-only' })),
       e(ev('compact-summary', { summary: 'saved', contextUsedAfter: 100 }, { uuid: 'user-only-cut' }))];
-    expect(await reopen(events, { recordHas: [events[0]] })).toEqual(['user: before', 'marker: Conversation compacted']);
+    expect(await reopen(events, { recordHas: [events[0]] })).toEqual(['user: before', 'marker: Conversation summarized']);
   });
 
   it('restores a genuine CC compaction proven by its command echo, not a synthetic resume summary', async () => {
@@ -82,7 +88,7 @@ describe('restoring recorded compaction boundaries', () => {
       e(ev('user-message', { text: 'next' }, { uuid: 'cc-next' })),
     ];
     expect(await reopen(events, { recordHas: [events[0], events[1], events[2], events[5]] }))
-      .toEqual(['user: question', 'assistant: text(answer) [stop=end_turn]', 'marker: Conversation compacted', 'user: next']);
+      .toEqual(['user: question', 'assistant: text(answer) [stop=end_turn]', 'marker: Conversation summarized', 'user: next']);
     const withoutCommand = events.filter(event => event.uuid !== 'cc-command');
     expect((await reopen(withoutCommand, { recordHas: [] })).filter(row => row.startsWith('marker:'))).toEqual([]);
   });
@@ -97,7 +103,7 @@ describe('restoring recorded compaction boundaries', () => {
     ];
     const tl = await reopen(events, { recordHas: [events[4]] });
     expect(tl).toEqual(['user: old question', 'assistant: text(old reply) [stop=end_turn]',
-      'marker: Conversation compacted', 'user: new question']);
+      'marker: Conversation summarized', 'user: new question']);
   });
 
   it('restores a manual summary on a newly joined screen without a pending spinner', async () => {
@@ -106,7 +112,7 @@ describe('restoring recorded compaction boundaries', () => {
       e(ev('compact-summary', { summary: 'Manual summary', contextUsedAfter: 100 }, { uuid: 'manual-summary' })),
       e(ev('user-message', { text: 'after' }, { uuid: 'manual-next' })),
     ];
-    expect(await reopen(events)).toEqual(['user: before', 'marker: Conversation compacted', 'user: after']);
+    expect(await reopen(events)).toEqual(['user: before', 'marker: Conversation summarized', 'user: after']);
   });
 
   it.each(['page-first', 'live-first'])('deduplicates summary markers and accounting across overlap (%s)', (order) => {
@@ -120,7 +126,7 @@ describe('restoring recorded compaction boundaries', () => {
     const session = state.get(SID)!;
     expect(session.timeline.filter(entry => entry.kind === 'system-marker')).toEqual([
       { kind: 'system-marker', marker: { id: 'compact-done-overlap-summary', timestamp: summary.timestamp,
-        label: 'Conversation compacted', variant: 'compact', summary: 'Saved summary' } },
+        label: 'Conversation summarized', variant: 'compact', summary: 'Saved summary' } },
     ]);
     expect(session.totals.inputTokens).toBe(500);
     expect(session.totals.outputTokens).toBe(20);
@@ -173,5 +179,66 @@ describe('the buddy and the preview run the same page case', () => {
     routeSessionLive({ sessionId: SID, kind: 'clear', id: clearDividerId('bc1'), at: clear.timestamp }, { batcher: { push: (a) => { st = chatReducer(st, a); } }, contextTokens: () => null });
     st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [hello, clear], cursor: null, hasMore: false });
     expect(screenOf(st)!.timeline).toEqual(['user: hi', 'marker: Conversation cleared']);
+  });
+
+  // A saved provider error: reopening the chat must show the same red note as live, and only while it is still the latest thing.
+  describe('a saved provider error', () => {
+    const reopenSession = async (events: TranscriptEvent[]) => {
+      const records = new SessionRecords(); records.begin(SID);
+      const reply = await openSession({ records, knows: () => true, native: () => null, page: async () => ({ events, cursor: null, hasMore: false }) }, { sessionId: SID, fresh: true });
+      const st = { value: newState() };
+      applyOpenReply({ dispatch: (a) => { st.value = chatReducer(st.value, a); }, flush: () => {}, play: (p) => playInto(st, p) }, SID, reply as OpenOk, { acceptPage: true });
+      return st.value.get(SID)!;
+    };
+    const failed = () => e(ev('session-error', { text: 'Your key was rejected.', errorCode: 'openrouter-key-rejected', errorKind: 'account' }));
+
+    it('shows the same error note after reopen when the last turn ended in it', async () => {
+      const s = await reopenSession([e(ev('user-message', { text: 'hi' })), failed()]);
+      expect(s.attentionState).toBe('error');
+      expect(s.errorMessage).toBe('Your key was rejected.');
+      expect(s.errorCode).toBe('openrouter-key-rejected');
+      expect(s.errorKind).toBe('account');
+      expect(s.isThinking).toBe(false);
+    });
+
+    it('shows no stale note when a later turn went on (live clears it the same way)', async () => {
+      const s = await reopenSession([e(ev('user-message', { text: 'hi' })), failed(), e(ev('user-message', { text: 'again' })),
+        e(ev('assistant-text', { text: 'ok', partId: 'p' })), e(ev('turn-complete', { stopReason: 'end_turn' }))]);
+      expect(s.attentionState).toBe('ok');
+      expect(s.errorMessage).toBeNull();
+    });
+
+    it("counts the failed turn's spend once when the first page is applied again", () => {
+      const spent = e(ev('session-error', { text: 'boom', usage: { inputTokens: 40, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0 } }));
+      const page: ChatAction = { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [e(ev('user-message', { text: 'hi' })), spent], cursor: null, hasMore: false };
+      let st = chatReducer(newState(), page);
+      st = chatReducer(st, page);
+      expect(st.get(SID)!.totals.inputTokens).toBe(40);
+    });
+
+    it('a scroll-up page that ends in an error does not raise the note on a chat already showing newer things', () => {
+      let st = chatReducer(newState(), { type: 'HISTORY_PAGE_LOADED', sessionId: SID, cursor: null, hasMore: true,
+        events: [e(ev('user-message', { text: 'newer' })), e(ev('turn-complete', { stopReason: 'end_turn' }))] });
+      st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: SID, cursor: null, hasMore: false,
+        events: [e(ev('user-message', { text: 'older' })), failed()] });
+      expect(st.get(SID)!.attentionState).toBe('ok');
+      expect(st.get(SID)!.errorMessage).toBeNull();
+    });
+
+    it('survives the real save-and-read path: SessionStore writes it, the open answer replays it', async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-err-'));
+      try {
+        const store = new SessionStore(new NativeHome(root));
+        const cwd = '/tmp/proj';
+        await store.create({ v: 1, sessionId: SID, harnessId: 'chat', binding: { providerId: 'openrouter', modelId: 'm' }, cwd, createdAt: 1 });
+        await store.append(cwd, e(ev('user-message', { text: 'hi' })));
+        await store.append(cwd, failed());
+        const events = store.readEvents(SID, cwd);
+        const s = await reopenSession(events);
+        expect(s.attentionState).toBe('error');
+        expect(s.errorMessage).toBe('Your key was rejected.');
+        expect(s.errorCode).toBe('openrouter-key-rejected');
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
   });
 });

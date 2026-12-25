@@ -1,10 +1,6 @@
-// The Browser end to end against a REAL Chromium-family browser on this
-// machine (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
-// Drives the same runBrowserTool both session kinds use, against local fixture
-// pages, and answers the app's ask cards the way the person would.
-//
-// Skipped (with the reason printed) when no Chrome/Edge/Chromium/Brave is
-// installed — CI's Linux runners ship Google Chrome, so it runs there.
+// The Browser end to end against a REAL Chromium-family browser on fixture pages, through the same
+// runBrowserTool both session kinds use, answering ask cards as a person would. Skipped, with the reason,
+// when none is installed (CI's Linux runners have Chrome).
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import * as http from 'http';
 import * as fs from 'fs';
@@ -43,8 +39,25 @@ const PAGES: Record<string, string> = {
   '/person': `<!doctype html><title>Person</title><button id="b" style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="this.textContent='clicked'">Press me</button>
     <input id="t" style="position:absolute;left:20px;top:100px;width:200px" aria-label="Note">
     <p id="p" style="position:absolute;left:20px;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>`,
+  '/secrets': `<!doctype html><title>Secrets</title><p id="p">public words</p><input id="pw" type="password" value="hunter2">
+    <input id="card" autocomplete="cc-number" value="4111111111111111"><input id="mask" style="-webkit-text-security:disc" value="s3cret"><input id="name" value="Sam Reader">`,
   '/tabs': `<!doctype html><title>Tabs</title><a id="n" href="/results" target="_blank" rel="noopener" style="position:absolute;left:20px;top:20px">Open results in a new tab</a>
     <a id="s" href="/person" style="position:absolute;left:20px;top:80px">Go to person</a>`,
+  '/person-select': `<!doctype html><title>Pick</title><body style="margin:0">
+    <select id="s" aria-label="State" style="position:absolute;left:20px;top:20px;width:200px;height:30px"
+      onchange="document.title='chose ' + this.value">
+      <option value="AL">Alabama</option><option value="AZ">Arizona</option><optgroup label="More"><option value="TX">Texas</option><option disabled value="XX">Gone</option></optgroup></select>
+    <select id="m" multiple size="3" style="position:absolute;left:20px;top:80px;width:200px"><option>one</option><option>two</option></select>
+    <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
+  '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
+  '/home-link': `<!doctype html><title>Links</title><body style="margin:0"><a href="http://127.0.0.1:9/" style="display:block;width:300px;height:60px">Router</a></body>`,
+  '/framed-text': `<!doctype html><title>Framed</title><iframe src="/framed-inner"></iframe>`,
+  '/framed-inner': `<!doctype html><p id="p">words inside the frame</p>`,
+  '/half-filled': `<!doctype html><title>Form</title><body style="margin:0"><input id="t" style="display:block;width:200px;height:30px"><a href="/keys" style="display:block;width:300px;height:60px">Away</a><script>onbeforeunload=(e)=>{e.preventDefault()}</script></body>`,
+  '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
+    <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
+  '/framed-then-box': `<!doctype html><title>Framed</title><body style="margin:0"><input id="t" value="hello" style="display:block;width:200px;height:30px"><iframe src="/framed-inner"></iframe></body>`,
+  '/nag': `<!doctype html><title>Nag</title><body style="margin:0"><button style="width:200px;height:60px" onclick="for(;;)alert('again')">Go</button></body>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
 };
 
@@ -85,6 +98,11 @@ beforeAll(async () => {
     if (u.pathname === '/file.txt') {
       res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="report.txt"' });
       res.end('downloaded content');
+      return;
+    }
+    if (u.pathname === '/stuck.bin') { // a download that never finishes
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="stuck.bin"', 'content-length': '1000000' });
+      res.write('some of it');
       return;
     }
     const body = PAGES[u.pathname]?.replace('LOCALHOST_FRAME', `http://localhost:${(server.address() as { port: number }).port}/form`);
@@ -398,6 +416,39 @@ describe('Browser, live', () => {
     expect(fs.readFileSync(m![1], 'utf8')).toBe('downloaded content');
   }, 60_000);
 
+  // Its own browser: killing the page processes takes every tab with them.
+  // (A crash forced over the debug protocol is not reported under Chrome's sandbox; a killed process is.)
+  live()('a tab whose process dies is reopened once at its address, then says it crashed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-crash-'));
+    const own = new BrowserService({ rootDir: dir, chromium, forceHeadless: true, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser }) });
+    try {
+      await own.personOpen('s', `${base}/results`);
+      const kill = async () => {
+        const page = (await own.activePage('s', false))!;
+        await page.waitForLoadState('load');
+        const cdp = await page.context().browser()!.newBrowserCDPSession();
+        const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+        for (const p of processInfo) if (p.type === 'renderer') process.kill(p.id, 'SIGKILL');
+        return page;
+      };
+      // A new tab takes seconds on a busy Windows runner; the default one-second wait is not enough there.
+      const slow = { timeout: 20_000 };
+      const first = await kill();
+      await vi.waitFor(() => {
+        expect(first.isClosed()).toBe(true);
+        expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]);
+      }, slow);
+      await kill();
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ crashed: true }]), slow);
+      await own.personNav('s', 'reload');
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]), slow);
+      expect(own.state('s').tabs[0].crashed).toBeFalsy();
+    } finally {
+      await own.dispose();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 60_000);
+
   live()('a page cannot close the untrusted frame early', async () => {
     const r = await runBrowserTool(env, 'BrowserNavigate', { url: `${base}/inject` }, ctx('s-inj'));
     // Exactly one real closing tag: the frame's own, at the very end.
@@ -424,8 +475,11 @@ describe('Browser, live', () => {
     const snap = (await runBrowserTool(env, 'BrowserSnapshot', {}, ctx('s-pop'))).text;
     const ref = /link "Open in new tab" \[ref=(e\d+)\]/.exec(snap)?.[1];
     const r = await runBrowserTool(env, 'BrowserAct', { action: 'click', ref, element: 'Open in new tab' }, ctx('s-pop'));
-    expect(r.text).toContain('A new tab opened');
+    // On a busy Windows runner the new tab can arrive after the click has answered: it is told in the next result.
+    await vi.waitFor(() => expect(service.pages('s-pop').length).toBe(2), { timeout: 15_000 });
     const list = await runBrowserTool(env, 'BrowserTabs', { action: 'list' }, ctx('s-pop'));
+    const snapAfter = await runBrowserTool(env, 'BrowserSnapshot', {}, ctx('s-pop'));
+    expect(r.text + list.text + snapAfter.text).toContain('A new tab opened');
     expect(list.text).toMatch(/1 \(current\)/);
     const other = await runBrowserTool(env, 'BrowserTabs', { action: 'list' }, ctx('s-nobody'));
     expect(other.text).toContain('no browser tabs open');
@@ -510,6 +564,161 @@ describe('Browser, live', () => {
     } finally { await idle.dispose(); }
   }, 60_000);
 
+  live()('a drop-down the person presses is listed for the panel to show, and the pick reaches the page', async () => {
+    // A hidden browser draws a <select>'s list nowhere, so without this the press did nothing at all.
+    await openForPerson(env, 's-pick', `${base}/person-select`);
+    const page = (await service.activePage('s-pick', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-pick', { type: 'mouse', action: 'down', x: 60, y: 35, clickCount: 1 });
+    service.personInput('s-pick', { type: 'mouse', action: 'up', x: 60, y: 35, clickCount: 1 });
+    const picker = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(picker.options.map((o) => [o.label, o.index, !!o.selected, !!o.disabled])).toEqual([
+      ['Alabama', 0, true, false], ['Arizona', 1, false, false], ['More', -1, false, true], ['Texas', 2, false, false], ['Gone', 3, false, true],
+    ]);
+    expect([picker.x, picker.y]).toEqual([20, 50]);
+    await service.pickOption('s-pick', picker.id, 2);
+    expect(await page.evaluate(() => (document.getElementById('s') as HTMLSelectElement).value)).toBe('TX');
+    expect(await page.title()).toBe('chose TX');
+    expect(service.state('s-pick').picker).toBeNull();
+    // Inside a frame too, with the frame's border and padding counted.
+    service.personInput('s-pick', { type: 'click', x: 300 + 15 + 40, y: 100 + 15 + 25, clickCount: 1, button: 'left' });
+    const framed = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(framed.options.map((o) => o.label)).toEqual(['red', 'blue']);
+    await service.pickOption('s-pick', framed.id, 1);
+    expect(await page.frames()[1].evaluate(() => (document.getElementById('f') as HTMLSelectElement).value)).toBe('blue');
+    // A list the page draws itself (more than one row) is pressed as before.
+    service.personInput('s-pick', { type: 'click', x: 40, y: 90, clickCount: 1, button: 'left' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (document.getElementById('m') as HTMLSelectElement).selectedIndex)).toBe(0));
+    expect(service.state('s-pick').picker).toBeNull();
+  }, 60_000);
+
+  live()('a single typed character is a real key press, so Space and a site\'s own shortcuts work', async () => {
+    await openForPerson(env, 's-keys', `${base}/keys`);
+    const page = (await service.activePage('s-keys', false))!;
+    await page.waitForLoadState('load');
+    await page.focus('#c');
+    service.personInput('s-keys', { type: 'text', text: ' ' });
+    service.personInput('s-keys', { type: 'text', text: 'k' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (window as any).keys)).toEqual([' ', 'k']));
+    expect(await page.evaluate(() => (document.getElementById('c') as HTMLInputElement).checked)).toBe(true);
+    await page.focus('#t');
+    for (const text of ['A', '€', '漢', 'pasted words']) service.personInput('s-keys', { type: 'text', text });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('A€漢pasted words'));
+  }, 60_000);
+
+  live()('a person who follows a link to a home address is told why it was stopped', async () => {
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    const page = (await service.activePage('s-home', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-home', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBe('That link goes to 127.0.0.1:9, an address on this computer or your home network. Type it in the address box to open it.'));
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBeNull());
+  }, 60_000);
+
+  live()('Copy reads a highlight inside an embedded frame', async () => {
+    await openForPerson(env, 's-framed', `${base}/framed-text`);
+    const page = (await service.activePage('s-framed', false))!;
+    await page.waitForLoadState('load');
+    // A real drag, as the person makes one: it gives the frame the keyboard.
+    const box = (await page.frames()[1].locator('#p').boundingBox())!;
+    const at = (action: 'down' | 'move' | 'up', x: number) => service.personInput('s-framed', { type: 'mouse', action, x, y: box.y + box.height / 2, clickCount: 1 });
+    at('down', box.x + 1); at('move', box.x + box.width - 1); at('up', box.x + box.width - 1);
+    expect(await service.personSelection('s-framed')).toBe('words inside the frame');
+  }, 60_000);
+
+  live()('a person leaving a half-filled form is asked, and staying keeps what they typed', async () => {
+    await openForPerson(env, 's-leave', `${base}/half-filled`);
+    const page = (await service.activePage('s-leave', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-leave');
+    const click = (y: number) => service.personInput('s-leave', { type: 'click', x: 40, y, clickCount: 1, button: 'left' });
+    click(15);
+    service.personInput('s-leave', { type: 'text', text: 'half' });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('half'));
+    click(60);
+    const asked = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    expect(asked.kind).toBe('beforeunload');
+    service.answerDialog('s-leave', asked.id, false);
+    await vi.waitFor(() => expect(service.state('s-leave').dialog).toBeNull());
+    expect([page.url().endsWith('/half-filled'), await page.inputValue('#t')]).toEqual([true, 'half']);
+    click(60);
+    const again = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    service.answerDialog('s-leave', again.id, true);
+    await vi.waitFor(() => expect(page.url().endsWith('/keys')).toBe(true));
+    service.unwatch('s-leave');
+  }, 60_000);
+
+  live()('a typed address refused by "Leave this page?" ends the spinner', async () => {
+    await openForPerson(env, 's-stay', `${base}/half-filled`);
+    const page = (await service.activePage('s-stay', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-stay');
+    service.personInput('s-stay', { type: 'click', x: 40, y: 15, clickCount: 1, button: 'left' });
+    service.personInput('s-stay', { type: 'text', text: 'half' });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('half'));
+    const opened = openForPerson(env, 's-stay', `${base}/keys`);
+    const asked = await vi.waitFor(() => { const q = service.state('s-stay').dialog; expect(q).toBeTruthy(); return q!; });
+    expect(service.state('s-stay').tabs[0].loading).toBe(true);
+    service.answerDialog('s-stay', asked.id, false);
+    expect(await opened).toEqual({ ok: true });
+    expect([page.url().endsWith('/half-filled'), service.state('s-stay').tabs[0].loading]).toEqual([true, false]);
+    service.unwatch('s-stay');
+  }, 60_000);
+
+  live()('Copy takes nothing from a frame the person has left, so Cut deletes nothing', async () => {
+    await openForPerson(env, 's-left', `${base}/framed-then-box`);
+    const page = (await service.activePage('s-left', false))!;
+    await page.waitForLoadState('load');
+    await page.frames()[1].evaluate(() => { window.focus(); getSelection()!.selectAllChildren(document.getElementById('p')!); });
+    service.personInput('s-left', { type: 'click', x: 40, y: 15, clickCount: 1, button: 'left' });
+    service.personInput('s-left', { type: 'key', key: 'Home' });
+    expect(await service.personSelection('s-left')).toBe('');
+  }, 60_000);
+
+  live()('a typed address that fails is not explained by the last blocked link', async () => {
+    await openForPerson(env, 's-stale', `${base}/home-link`);
+    const page = (await service.activePage('s-stale', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-stale', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    await vi.waitFor(() => expect(service.state('s-stale').blocked).toBeTruthy());
+    const r = await openForPerson(env, 's-stale', 'https://no-such-host.invalid/');
+    expect(r.ok).toBe(false);
+    expect(service.state('s-stale').blocked).toBeNull();
+  }, 60_000);
+
+  live()('a page that keeps asking can be closed from its own box', async () => {
+    await openForPerson(env, 's-nag', `${base}/nag`);
+    const page = (await service.activePage('s-nag', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-nag');
+    service.personInput('s-nag', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    let last = 0;
+    const next = () => vi.waitFor(() => { const q = service.state('s-nag').dialog; expect(q && q.id > last).toBeTruthy(); last = q!.id; return q!; });
+    expect((await next()).repeated).toBeFalsy();
+    service.answerDialog('s-nag', last, true);
+    expect((await next()).repeated).toBeFalsy();
+    service.answerDialog('s-nag', last, true);
+    expect((await next()).repeated).toBe(true);
+    await service.closeAskingTab('s-nag', last);
+    await vi.waitFor(() => expect(service.state('s-nag').tabs).toHaveLength(0));
+    expect(service.state('s-nag').dialog).toBeNull();
+    service.unwatch('s-nag');
+  }, 60_000);
+
+  live()('a stuck download can be cancelled', async () => {
+    await openForPerson(env, 's-stuck', `${base}/keys`);
+    const page = (await service.activePage('s-stuck', false))!;
+    await page.waitForLoadState('load');
+    (service as any).opts.downloadsDir = path.join(root, 'mine'); // the person's own Downloads folder
+    await openForPerson(env, 's-stuck', `${base}/stuck.bin`);
+    const d = await vi.waitFor(() => { const x = service.state('s-stuck').download; expect(x?.status).toBe('saving'); return x!; });
+    await service.cancelDownload('s-stuck', d.id);
+    const notes: string[] = [];
+    await vi.waitFor(() => { notes.push(...service.takeNotes('s-stuck')); expect(notes).toContain('The person cancelled a download.'); });
+    expect(service.state('s-stuck').download).toBeNull();
+  }, 60_000);
+
   live()('invalid input is a clear error, never a crash', async () => {
     const r = await runBrowserTool(env, 'BrowserAct', { action: 'explode', element: 'x' }, ctx());
     expect(r.isError).toBe(true);
@@ -555,9 +764,7 @@ describe('Browser, live', () => {
     expect((await runBrowserTool(env, 'BrowserNavigate', { go: 'forward' }, ctx('s-zoom'))).text).toContain('Place order');
   }, 60_000);
 
-  // Destin, 2026-10-14: an expanded panel showed the page with empty bands either
-  // side (pages stopped at 1280 wide), and the picture was soft on a dense screen
-  // (it came at 1x whatever the page's density).
+  // A wide panel gets a page as wide as it, and the picture is as dense as the page's screen.
   live()('a wide panel gets a page as wide as it, and the picture is as dense as the page', async () => {
     await runBrowserTool(env, 'BrowserNavigate', { url: `${base}/` }, ctx('s-wide'));
     const page = service.pages('s-wide')[0];
@@ -568,12 +775,8 @@ describe('Browser, live', () => {
     service.on('frame', onFrame);
     try {
       service.watch('s-wide');
-      // The picture's own pixel width (the JPEG's frame header): the test service
-      // draws at density 2, so 1800 page pixels arrive as 3600 — over the 2560 cap, so 2560.
-      // WHY repaint-and-wait rather than read the first 1800 frame: under load the
-      // screencast can label a frame painted just before the resize (1024 x 2 = 2048
-      // pixels) with the new 1800 width (seen 2026-10-16, load 52 on 32 threads); the
-      // settled picture is what must be 2560, exactly as the narrow half below waits.
+      // The JPEG's own pixel width: density 2 makes 1800 page pixels 3600, capped at 2560. Repaint and wait for
+      // the settled frame: under load the screencast can label a pre-resize frame with the new width.
       await vi.waitFor(async () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
         const f = frames.filter((x) => x.width === 1800).at(-1);
@@ -584,14 +787,40 @@ describe('Browser, live', () => {
       service.setViewSize('s-wide', 600, 500);
       await vi.waitFor(async () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
-        const g = frames.filter((x) => x.width === 600).at(-1);
-        expect(g && jpegWidth(Buffer.from(g.data, 'base64'))).toBe(1200);
+        const g = frames.at(-1) as { data: string; width: number; height: number } | undefined;
+        const seen = `last ${frames.slice(-6).map((x) => `${x.width}x${(x as { height?: number }).height}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}`;
+        // The whole page's height. On macOS a window crowded with tabs cannot be as narrow as 600 (606 here), which
+        // leaves a blank edge beside the page; it is never narrower or shorter than the page.
+        expect(g?.height, seen).toBe(500);
+        expect(g!.width, seen).toBeGreaterThanOrEqual(600);
+        expect(g!.width, seen).toBeLessThan(700);
+        expect(jpegWidth(Buffer.from(g!.data, 'base64')), seen).toBe(g!.width * 2);
       }, { timeout: 15_000 });
     } finally {
       service.off('frame', onFrame);
       service.unwatch('s-wide');
     }
   }, 60_000);
+
+  live()('"Ask about this" reads the highlight and takes a picture, never a password or card box', async () => {
+    await openForPerson(env, 's-ask', `${base}/secrets`);
+    const page = service.pages('s-ask')[0];
+    await page.waitForSelector('#name');
+    expect(await service.personPageQuote('s-ask')).toEqual({ url: `${base}/secrets`, text: '' });
+    for (const box of ['#pw', '#card', '#mask']) {
+      await page.locator(box).selectText();
+      expect((await service.personPageQuote('s-ask')).text, box).toBe('');
+    }
+    await page.locator('#name').selectText();
+    expect((await service.personPageQuote('s-ask')).text).toBe('Sam Reader');
+    await page.locator('#p').selectText();
+    expect((await service.personPageQuote('s-ask')).text).toBe('public words');
+    const shot = await service.personPagePicture('s-ask');
+    expect(path.basename(shot.path!)).toMatch(/^page-127\.0\.0\.1_\d+-\d+\.jpg$/);
+    expect(jpegWidth(fs.readFileSync(shot.path!))).toBeGreaterThan(0);
+    // A chat with no tab has nothing to read.
+    await expect(service.personPageQuote('s-nothing')).rejects.toThrow('No page is open.');
+  });
 
   live()('the person can open an address, click and type in the page themselves', async () => {
     const r = await openForPerson(env, 's-person', `${base}/person`);

@@ -1,10 +1,6 @@
 // Decides whether a model chosen for chat naming may be saved, against the live model list.
 //
-// WHY its own file (R-1 batch 1, code review 2026-11-18): the handler used `.catch(() => null)` on the list and then
-// skipped the check when the list was null, so a model list that could not load made every pick pass UNCHECKED —
-// "a model we cannot see is refused, never quietly swapped for another" (the rule the handler's own comment states)
-// held only while the network worked. Here a list that could not load refuses the pick, with a plain sentence that
-// states only what is true.
+// A list that could not load REFUSES the pick: an unseen model is never accepted unchecked.
 import { reportFailure } from './report-failure';
 
 type CatalogEntry = { id: string; providerId: string };

@@ -1,18 +1,6 @@
 #!/usr/bin/env node
-// patch-node-pty.js — Fixes node-pty's spawn-helper path double-replacement on macOS.
-//
-// node-pty's unixTerminal.js does:
-//   helperPath.replace('app.asar', 'app.asar.unpacked')
-//
-// When pty-worker.js runs under system Node.js (not Electron), the path already
-// resolves to app.asar.unpacked/... on disk. The naive .replace() then produces
-// app.asar.unpacked.unpacked/... which doesn't exist, causing:
-//   "posix_spawn failed: No such file or directory"
-//
-// Fix: replace the string .replace() with a regex using a negative lookahead
-// so it only fires when the path doesn't already contain app.asar.unpacked.
-//
-// Based on PR #65 by Tanner Morin.
+// macOS: node-pty rewrites app.asar to app.asar.unpacked even when the path already is unpacked
+// (system Node in pty-worker), giving "posix_spawn failed". A negative lookahead fixes it.
 
 const fs = require('fs');
 const path = require('path');

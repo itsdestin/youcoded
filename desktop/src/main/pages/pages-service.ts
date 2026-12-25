@@ -1,13 +1,8 @@
-// YouCoded Pages — the main-process service: one PagesStore, one watcher on
-// the Personal space's Pages/, a subscription to the project watcher for
-// Pages/ under any known project, and one debounced `pages:changed` broadcast
-// with the fresh list. ipc-handlers.ts and remote-server.ts both reach it
-// through getPagesService(), so a phone over remote access sees the same
-// changes a desktop window does.
-//
-// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
+// The pages service: one PagesStore, watchers on every Pages/ folder and one debounced `pages:changed`.
+// Desktop and remote both reach it through getPagesService().
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
+import { PageRefreshTimes } from './page-refresh-times';
 import { recoverSwap } from './sharing/page-swap';
 import { baseDirFor } from './sharing/page-install';
 import { keepChangesDirFor } from './sharing/page-update-chat';
@@ -41,9 +36,7 @@ import { reportFailure } from '../report-failure';
 
 const DEBOUNCE_MS = 300;
 
-/** A key must be typed on the computer that will hold it. "No keys on the
- *  phone" was a renderer rule until design review 1 finding 13; it is enforced
- *  here, where a crafted message cannot get past it. */
+/** A key is typed only on the computer that holds it; enforced here against a crafted message. */
 const NO_KEYS_FROM_REMOTE =
   'A key can only be added on the computer running YouCoded. Open this page there to add it.';
 
@@ -84,11 +77,14 @@ class PagesService {
   private watcher: FSWatcher | null = null;
   private watchedRoot: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  /** Freshness, per page. In memory and never on disk (design §3, finding 10):
-   *  a fetch can happen 60x a minute, and approvals must not share that write
-   *  path. It rides the `pages:changed` broadcast instead. */
+  /** Freshness, per page. It rides the `pages:changed` broadcast; only the last good time is kept on disk
+   *  (page-refresh-times.ts), never in the approvals file. */
   private readonly freshness = new Map<string, PageRefreshState>();
+  private readonly refreshTimes: PageRefreshTimes;
   private readonly gate = new PageRateGate();
+  /** Saved keys a service or device turned away, so the card does not offer one as the answer. In memory: a
+   *  restart asks the service again. */
+  private readonly refusedKeys = new Set<string>();
   /** Live connections to home devices (page-live-socket.ts). Every connect and
    *  reconnect asks `socketAccess`, so the approval chain is the same one the
    *  one-shot exchange uses and is re-run each time. */
@@ -112,8 +108,9 @@ class PagesService {
 
   constructor(private readonly deps: PagesServiceDeps) {
     this.programs = new PageProgramRunner(deps.programTimeoutMs);
+    this.refreshTimes = new PageRefreshTimes(() => path.join(deps.localFallbackDir(), 'page-refresh-times.json'), this.freshness);
     this.store = new PagesStore({
-      ...deps, refreshState: (id) => this.freshness.get(id),
+      ...deps, refreshState: (id) => this.freshness.get(id), keyRefused: (keyId) => this.refusedKeys.has(keyId),
       // WHY the pinned restore point: it is what a cut-short update rolls back to (page-swap.ts).
       recoverSwap: deps.recoverSwap ?? ((id, dir) => recoverSwap(dir, (at) => this.versions.restorePinned(id, at))),
     });
@@ -125,11 +122,13 @@ class PagesService {
       access: (pageId, url, signal) => this.socketAccess(pageId, url, signal),
       gate: this.gate,
       connect: deps.liveSocketConnect,
+      keyRefused: (c) => this.noteKeyAnswer(c, true),
     });
     this.videos = new PageLiveVideos({
       access: (pageId, connectionId, signal) => this.videoAccess(pageId, connectionId, signal),
       gate: this.gate,
       connect: deps.liveSocketConnect,
+      keyRefused: (c) => this.noteKeyAnswer(c, true),
     });
     this.files = new PageFiles({
       ...deps.fileDialogs,
@@ -192,7 +191,7 @@ class PagesService {
     // Keep / Put back note. Best effort: leftovers are only disk space.
     const ud = this.deps.connections?.userDataDir;
     if (ud) for (const d of [baseDirFor(ud, id), keepChangesDirFor({ userDataDir: () => ud }, id)]) await fsp.rm(d, { recursive: true, force: true }).catch(() => {}); // benign: a leftover folder is only disk space
-    await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => log('WARN', 'Pages', 'automations of a deleted page were not updated', { error: String(err) }));
+    await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => reportFailure({ what: "update a deleted page's automations", cause: err, where: 'Pages' }));
     const pages = await this.listAndWatch();
     this.deps.broadcast(pages);
     return pages;
@@ -205,22 +204,18 @@ class PagesService {
     const info = await this.store.connectionsOf(pageId);
     const pageKey = await this.store.approvalKeyFor(pageId);
     if (!store || !info || !pageKey) return null;
-    const records = await store.approvalsFor(pageKey).catch(() => ({} as Record<string, PageApproval>));
+    const records = await this.approvalsInForce(pageId, pageKey).catch(() => ({} as Record<string, PageApproval>));
     const lines: FileLine[] = info.connections.flatMap((c) => (c.kind === 'files' && records[c.id]?.fingerprint === fingerprint(c)
       ? [{ id: c.id, level: c.level, access: c.access, ...(c.types ? { types: c.types } : {}) }] : []));
     const { folders, remembered } = await store.filesFor(pageKey);
     return { pageKey, lines, folders, remembered, pageDir: await this.store.pageDir(pageId) };
   }
 
-  /** WHY one place: every site that must stop a page's live connections (an
-   *  approval change, a removed connection, a deleted key, a changed page)
-   *  stops its videos too, so the two cannot drift. */
+  /** Every site that stops a page's sockets stops its videos and programs too. */
   private closeLiveFor(pageId: string, connectionId?: string, why?: string): void {
     this.sockets.closeFor(pageId, connectionId, why);
     this.videos.closeFor(pageId, connectionId, why);
-    // WHY programs too: a program was allowed for one version of the page. A changed page, a withdrawn line
-    // or a fresh approval stops what is running; the page's frame reloads or asks again anyway. A removed
-    // connection that was not the program's own does not need this, but it is the rarer, cheaper mistake.
+    // A program was allowed for one version of the page.
     this.programs.stopPage(pageId, 'The page changed or an approval changed, so the program was stopped.');
     // Files picked under the old yes are let go: the page asks for them again.
     this.files.closePage(pageId);
@@ -234,11 +229,8 @@ class PagesService {
     this.files.closeOwner(ownerKey);
   }
 
-  /** Start (or re-point) the Personal watcher. Safe to call again: the
-   *  Personal root can appear after sync spaces turn on. The watch is on the
-   *  Personal ROOT with everything but Pages/ ignored, because Pages/ itself
-   *  usually does not exist until the first page is made and a watch on a
-   *  missing folder never fires (found 2026-09-17). */
+  /** Safe to call again (the Personal root can appear later). Watches the Personal ROOT, ignoring all but
+   *  Pages/: a watch on a not-yet-existing folder never fires. */
   ensureWatching(): void {
     const personal = this.deps.personalRoot();
     if (personal === this.watchedRoot) return;
@@ -248,9 +240,7 @@ class PagesService {
     if (!personal) return;
     const pagesRoot = path.join(personal, PAGES_DIR);
     try {
-      // Same shape as project-watcher.ts: wait for writes to settle so a page
-      // the skill is still writing is not listed half-done. depth 4 covers
-      // Personal/Pages/<slug>/<file> and the .pins folder.
+      // Wait for writes to settle so a half-written page is not listed. depth 4 covers <slug>/<file>.
       this.watcher = chokidar.watch(personal, {
         ignoreInitial: true, followSymlinks: false, depth: 4,
         ignored: (p: string) => p !== personal && p !== pagesRoot && !p.startsWith(pagesRoot + path.sep),
@@ -261,10 +251,8 @@ class PagesService {
     } catch { this.watcher = null; }
   }
 
-  /** Watch a project's Pages/ directly once it exists. The project watcher
-   *  (review F8) only runs while a window has that project's files open, so a
-   *  page made in a folder nobody is browsing would never announce itself. One
-   *  small watcher per project that actually has pages (found 2026-09-17). */
+  /** The project watcher only runs while a window has that project open, so each project with pages gets
+   *  its own. */
   private projectWatchers = new Map<string, FSWatcher>();
   ensureProjectPagesWatched(projectPaths: string[]): void {
     const wanted = new Set(projectPaths.map((p) => path.join(p, PAGES_DIR)));
@@ -285,8 +273,7 @@ class PagesService {
     }
   }
 
-  /** From the project watcher (ipc-handlers' existing sink): a change under a
-   *  known project's Pages/ folder is a pages change too (review F8). */
+  /** From the project watcher: a change under a known project's Pages/ folder is a pages change too. */
   onProjectChange(evt: ExternalChangeEvent): void {
     const rel = evt.artifactId;
     if (typeof rel === 'string' && isUnderPagesDir(evt.projectRoot, rel)) this.schedule();
@@ -303,6 +290,7 @@ class PagesService {
   /** list() plus keeping the per-project watchers in step with the projects
    *  that have a Pages/ folder right now. */
   async listAndWatch(): Promise<PageSummary[]> {
+    await this.refreshTimes.loaded;
     const pages = await this.store.list();
     this.closeSocketsOfChangedPages(pages);
     const roots = new Set<string>();
@@ -311,17 +299,10 @@ class PagesService {
     return pages;
   }
 
-  /** WHY: a live socket was approved for one version of a page. When its code
-   *  or its connections change underneath it (an edit through chat, a sync
-   *  arrival), the socket closes; the page's frame reloads on a code change
-   *  anyway, and a connection change must not keep running on the old yes.
-   *  A page that disappeared closes too. The first time a page is seen only
-   *  records it. */
-  /** WHY: the change signature used to be recorded only when a page was listed
-   *  through listAndWatch. A page whose first live connection opened before that
-   *  (a remote client lists through the store directly) was then only "recorded"
-   *  at its first sighting, so an edit made in between never closed the socket.
-   *  Recording at the first open makes the connection's own start the baseline. */
+  /** A socket was approved for one version of a page: when its code or connections change, or it is gone,
+   *  close it. The first sighting only records. */
+  /** Record the baseline at the first socket open too: a client listing through the store directly had
+   *  none, so an edit in between never closed the socket. */
   private async seedSignature(pageId: string): Promise<void> {
     if (this.seenSignature.has(pageId)) return;
     try { this.closeSocketsOfChangedPages(await this.store.list()); } catch { /* the connection check that follows reports a real failure */ }
@@ -331,10 +312,8 @@ class PagesService {
     const now = new Set<string>();
     for (const p of pages) {
       now.add(p.id);
-      // Only what the MANIFEST says: whether a line is approved or has a saved
-      // key moves on every Allow/Remove and is closed for separately (with the
-      // right connection), so it must not close the page's other sockets here.
-      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, ...rest }) => rest);
+      // Manifest only: approval state changes are closed for separately, per connection.
+      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, cannotRun: _c, keyRefused: _r, changed: _g, ...rest }) => rest);
       const sig = `${p.htmlStamp}|${JSON.stringify(manifest)}`;
       const before = this.seenSignature.get(p.id);
       this.seenSignature.set(p.id, sig);
@@ -345,16 +324,10 @@ class PagesService {
     }
   }
 
-  // ── Phase 2: connections, keys and the one door ──────────────────────────
+  // ── Connections, keys and the one door ───────────────────────────────────
 
-  /**
-   * Approve every line the page is still waiting on (design §4 step 8).
-   *
-   * Keys are stored BEFORE any approval is recorded, so a computer with no
-   * keychain — where SecretsStore refuses by design — ends with nothing
-   * written and a sentence the card can show (finding 11). Recording the
-   * approval first would leave a page marked connected with no key behind it.
-   */
+  /** Approve every waiting line. Keys are stored BEFORE any approval, so with no keychain nothing is
+   *  written rather than a page marked connected with no key. */
   async approve(id: string, keys: Record<string, string>, opts: { remote: boolean; addresses?: Record<string, string>; folders?: Record<string, string>; ownerKey?: string; acknowledgedPrograms?: string[] }): Promise<PageApproveResult> {
     const store = this.deps.connections;
     if (!store) return { ok: false, message: 'Page connections are not available on this computer.' };
@@ -363,14 +336,11 @@ class PagesService {
     if (!info || !pageKey) return { ok: false, message: 'This page is no longer in your library.' };
 
     let recorded: Record<string, PageApproval>;
-    try { recorded = await store.approvalsFor(pageKey); }
+    try { recorded = await this.approvalsInForce(id, pageKey); }
     catch (e) { return { ok: false, message: messageOf(e) }; }
-    // A device line waiting for a yes takes the address the person allowed
-    // (home-device deck, Q-address), re-checked here because the card's check
-    // is only a courtesy: a crafted message must not record a website.
+    // The address is re-checked here: a crafted message must not record a website.
     const waiting: PageConnection[] = [];
-    // The program file's hash NOW, per program line: a line stays approved only while its file still
-    // hashes to what was recorded, so a changed file is waiting again (spec 2026-10-16).
+    // Each program file's hash now; a line stays approved only while its file matches.
     const programHashes = new Map<string, string | null>();
     for (const c of info.connections) {
       if (c.kind !== 'program') continue;
@@ -404,16 +374,12 @@ class PagesService {
       }
     }
     if (waiting.length === 0) {
-      // Nothing waits for a yes, so this is the person dismissing "code changed
-      // since you allowed this" (deck 3, Q-code-change): the current code
-      // becomes the approved code. The fingerprints are untouched — this can
-      // never widen what the page reaches.
+      // Nothing waits, so this dismisses "code changed": fingerprints are untouched, so reach never widens.
       const htmlHash = hashHtml(info.html);
       const restamped: Record<string, PageApproval> = {};
       for (const c of info.connections) {
         const r = recorded[c.id];
-        // A session line keeps no code hash (spec 2026-10-14, §3), so dismissing
-        // the note never gives it one — else the next rebuild would show the note.
+        // Session and program lines keep no code hash, or the note would return on the next rebuild.
         if (c.kind === 'session' || c.kind === 'program') continue;
         if (r && r.htmlHash !== htmlHash) restamped[c.id] = { ...r, htmlHash };
       }
@@ -456,6 +422,8 @@ class PagesService {
         } else {
           await store.saveKey(target.service, target.address, typed, keyPlacement(c), parts);
         }
+        // A new key, or the person choosing the saved one again, is a fresh try.
+        this.refusedKeys.delete(savedKeyId(target.service, target.address));
       } catch (e) { return { ok: false, message: messageOf(e) }; }
     }
 
@@ -473,14 +441,12 @@ class PagesService {
 
     const at = new Date().toISOString();
     const htmlHash = hashHtml(info.html);
+    const foreign = await this.store.followsSomeoneElse(id);
     const fresh: Record<string, PageApproval> = {};
     for (const c of waiting) {
-      // WHY '' for a session line: its approval is keyed to the manifest line,
-      // not the page's code (spec 2026-10-14, §3, Q-7). An empty hash is what
-      // the "code changed" check already skips (pages-store codeMovedSince).
-      // A program line is keyed to its FILE, like a session line to its declaration: no code hash either.
+      // '' for session and program lines: they are not keyed to the page's code.
       fresh[c.id] = {
-        fingerprint: fingerprint(c), approvedAt: at, htmlHash: c.kind === 'session' || c.kind === 'program' ? '' : htmlHash,
+        fingerprint: fingerprint(c), approvedAt: at, htmlHash: !foreign && (c.kind === 'session' || c.kind === 'program') ? '' : htmlHash,
         ...(c.kind === 'device' ? { address: c.address } : {}),
         ...(c.kind === 'program' ? { programHash: programHashes.get(c.id) ?? '' } : {}),
       };
@@ -565,19 +531,13 @@ class PagesService {
       await this.deps.connections.removeApproval(pageKey, connectionId).catch(() => { /* already gone */ });
     }
     this.freshness.delete(id);
+    this.refreshTimes.changed();
     // The person withdrew this connection: its live sockets stop at once.
     this.closeLiveFor(id, connectionId, 'This connection was removed, so its live connection stopped.');
     return this.listAndWatch();
   }
 
-  /**
-   * The band's refresh button. Main deliberately does NOT invent a new time
-   * here: the page itself re-fetches (its `youcoded.onRefresh`), and the time
-   * comes from the app's own record of the last successful request, recorded
-   * in `fetch()` below. So this answers with the list as it stands — a page
-   * that ignores the request still shows a true time rather than a fresh one
-   * it did not earn.
-   */
+  /** Main invents no new time: the page re-fetches itself, and freshness records only real successes. */
   async refresh(_id: string): Promise<PageSummary[]> {
     return this.listAndWatch();
   }
@@ -618,6 +578,7 @@ class PagesService {
       .map((c) => ({ page: p.id, connection: c.id })));
     await this.deps.connections?.deleteSavedKey(service, address).catch(() => { /* nothing saved under that name */ });
     for (const id of affected) this.freshness.delete(id);
+    this.refreshTimes.changed();
     for (const c of connectionsOn) this.closeLiveFor(c.page, c.connection, 'The saved key was deleted, so the live connection stopped.');
     const keys = await this.savedKeys();
     this.broadcastNow();
@@ -640,9 +601,7 @@ class PagesService {
       const result = request.socket
         ? await performPageSocket(request, { ...doorCtx, connect: this.deps.socketConnect })
         : await performPageFetch(request, { ...doorCtx, pageId: id });
-      // Step 7: freshness is recorded per page AND per connection, and ONLY on
-      // a 2xx (finding 12) — otherwise a page pinging an approved URL on a
-      // timer could keep the band green over week-old numbers.
+      // Only a 2xx counts, or a timer pinging an approved URL keeps old numbers looking fresh.
       this.noteFreshness(id, result.ok && result.status >= 200 && result.status < 300);
       return result;
     } finally {
@@ -650,10 +609,13 @@ class PagesService {
     }
   }
 
-  /** `pages:run-program` — the page asked to run a program kept in its folder. Allowed only when the page
-   *  lists that file, holds an APPROVED line for it, and the file on disk is the one that was approved (its
-   *  SHA-256 equals the hash recorded when the person pressed Allow). The check reads the file fresh each time,
-   *  so a program edited after the page opened is refused, not run. `owner` is the calling window or phone. */
+  /** A page's recorded permissions that still stand (PagesStore.inForce). Every check of an approval reads this. */
+  private async approvalsInForce(id: string, pageKey: string): Promise<Record<string, PageApproval>> {
+    const records = await this.deps.connections!.approvalsFor(pageKey);
+    return this.store.inForceFor(id, records);
+  }
+
+  /** Only an approved `program` line whose file still has the approved hash, read fresh. */
   async runProgram(owner: string, id: string, file: string, input: string): Promise<PageProgramResult> {
     if (typeof file !== 'string' || typeof input !== 'string') return { ok: false, reason: 'The program name or its input was not valid.' };
     if (Buffer.byteLength(input, 'utf8') > MAX_PAGE_PROGRAM_INPUT) return { ok: false, reason: 'The input is larger than 1 MB, which is more than a program may be given.' };
@@ -663,7 +625,7 @@ class PagesService {
     const notAllowed: PageProgramResult = { ok: false, reason: 'This page has not been allowed to run that program.' };
     if (!store || !pageKey || !target) return notAllowed;
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
     const record = records[target.line.id];
     if (record?.fingerprint !== fingerprint(target.line)) return notAllowed;
     // WHY programHashFor and not the entry file's hash: for a page from elsewhere a changed HELPER must refuse the run too.
@@ -684,11 +646,8 @@ class PagesService {
    *  "Connect a bank" does not open a second browser tab. */
   private readonly plaidLinking = new Map<string, AbortController>();
 
-  /** `pages:plaid` — the page asked the app to do one Plaid thing. The page
-   *  must hold an APPROVED plaid connection (the fingerprint on disk matches),
-   *  and the answer never carries a key or a bank's sign-in. Desktop only:
-   *  the remote bridge does not offer it, because a bank sign-in opens a
-   *  browser on this computer. */
+  /** One Plaid request from a page with an approved plaid line. The answer carries no key or sign-in.
+   *  Desktop only (a sign-in opens a browser here). */
   async plaid(id: string, raw: unknown): Promise<PlaidResult> {
     const req = cleanPlaidRequest(raw);
     if (!req) return { ok: false, op: 'status', code: 'BAD_REQUEST', message: 'The page asked Plaid for something the app does not do.' };
@@ -702,14 +661,13 @@ class PagesService {
     const c = info.connections.find((x) => x.kind === 'plaid');
     if (!c || c.kind !== 'plaid') return refuse('This page has no bank connection.');
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return refuse(messageOf(e)); }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return refuse(messageOf(e)); }
     if (records[c.id]?.fingerprint !== fingerprint(c)) return refuse('This page has not been allowed to use your banks yet.');
     const record = await store.savedKey(PLAID_SERVICE, plaidAddress(c.environment));
     const creds = parseCredentials(record ? await store.keyValue(record).catch(() => null) : null);
     if (!creds) return refuse('No Plaid keys are saved on this computer. Open the page’s connections to add them.', 'NO_KEYS');
 
-    // Cancel stops this page's open sign-in. Starting a new one also stops the old one, so a closed browser tab can
-    // never leave the Connect button stuck.
+    // Cancel, or a new start, ends the open sign-in, so a closed browser tab cannot leave Connect stuck.
     if (req.op === 'cancel') { this.plaidLinking.get(id)?.abort(); this.plaidLinking.delete(id); return { ok: true, op: 'cancel', items: [] }; }
     const linking = req.op === 'connect' || req.op === 'reconnect';
     if (!linking && !(await this.gate.acquire(id))) return refuse('This page is asking faster than the app will allow. Try again shortly.', 'TOO_MANY');
@@ -741,16 +699,10 @@ class PagesService {
     }
   }
 
-  /** What the one door and the live socket both need to judge a request for
-   *  this page: its connections, the fingerprints the person approved, and the
-   *  credential lookup. A device is reached ONLY at the address the person
-   *  allowed. One with no recorded address (an approval from before addresses
-   *  were kept, or a hand-edited file) is dropped from the list, so nothing
-   *  matches it and the request is refused as not allowed — never sent to the
-   *  suggestion. Extracted unchanged from fetch() so a live socket re-runs the
-   *  very same chain on every reconnect. */
+  /** What fetch and the live socket judge a request by. A device is reached only at the allowed address;
+   *  one with no recorded address is dropped, never sent to the suggestion. */
   private async doorContext(id: string, signal: AbortSignal): Promise<
-    { ok: true; ctx: { connections: PageConnection[]; approved: Record<string, string>; credential: (c: PageConnection) => Promise<PageCredential | null>; signal: AbortSignal; fetchImpl?: typeof fetch; lookup?: PagesServiceDeps['lookup'] } }
+    { ok: true; ctx: { connections: PageConnection[]; approved: Record<string, string>; credential: (c: PageConnection) => Promise<PageCredential | null>; signal: AbortSignal; fetchImpl?: typeof fetch; lookup?: PagesServiceDeps['lookup']; keyAnswered: (c: PageConnection, refused: boolean) => void } }
     | { ok: false; refusal: PageFetchResult }
   > {
     const store = this.deps.connections;
@@ -762,7 +714,7 @@ class PagesService {
     let approved: Record<string, string> = {};
     let records: Record<string, PageApproval> = {};
     try {
-      records = await store.approvalsFor(pageKey);
+      records = await this.approvalsInForce(id, pageKey);
       approved = Object.fromEntries(Object.entries(records).map(([k, v]) => [k, v.fingerprint]));
     } catch (e) { return { ok: false, refusal: { ok: false, reason: 'not-approved', message: messageOf(e) } }; }
     const connections = info.connections.flatMap((c) => {
@@ -779,6 +731,7 @@ class PagesService {
         signal,
         fetchImpl: this.deps.fetchImpl,
         lookup: this.deps.lookup,
+        keyAnswered: (c: PageConnection, refused: boolean) => this.noteKeyAnswer(c, refused),
       },
     };
   }
@@ -790,10 +743,7 @@ class PagesService {
     return door.ok ? checkDeviceSocketAccess(url, door.ctx) : { ok: false, refusal: door.refusal };
   }
 
-  /** The video's access check: the same shared chain, run fresh, for the
-   *  device connection the page NAMED BY ID. The address is the one the person
-   *  approved (doorContext already swapped it in) and the socket path is the
-   *  profile's own, so a page chooses neither. */
+  /** For the device connection a page named by id; address and socket path are not the page's choice. */
   private async videoAccess(pageId: string, connectionId: string, signal: AbortSignal): Promise<DeviceSocketAccess> {
     await this.seedSignature(pageId);
     const door = await this.doorContext(pageId, signal);
@@ -803,11 +753,21 @@ class PagesService {
     return checkDeviceSocketAccess(`http://${c.address}${c.videoProfile?.socketPath ?? '/api/websocket'}`, door.ctx, c.id);
   }
 
+  private noteKeyAnswer(c: PageConnection, refused: boolean): void {
+    const target = savedKeyTarget(c);
+    if (!target) return;
+    const keyId = savedKeyId(target.service, target.address);
+    if (this.refusedKeys.has(keyId) === refused) return;
+    if (refused) this.refusedKeys.add(keyId); else this.refusedKeys.delete(keyId);
+    this.schedule();
+  }
+
   private noteFreshness(id: string, succeeded: boolean): void {
     const prev = this.freshness.get(id) ?? { at: null, failed: false };
     const next: PageRefreshState = succeeded ? { at: new Date().toISOString(), failed: false } : { at: prev.at, failed: true };
     if (prev.at === next.at && prev.failed === next.failed) return;
     this.freshness.set(id, next);
+    if (succeeded) this.refreshTimes.changed();
     this.schedule();
   }
 
@@ -828,6 +788,8 @@ class PagesService {
   private async pruneAgainst(pages: PageSummary[]): Promise<void> {
     const store = this.deps.connections;
     if (!store || pages.length === 0) return;
+    // A possibly incomplete listing would make a missing page's approvals look orphaned.
+    if (this.store.lastListPossiblyIncomplete) return;
     const livePageKeys = new Set<string>();
     const usedKeyIds = new Set<string>();
     for (const p of pages) {
@@ -843,6 +805,7 @@ class PagesService {
   }
 
   stop(): void {
+    void this.refreshTimes.flush();
     this.programs.stopAll();
     this.sockets.closeAll();
     this.videos.closeAll();

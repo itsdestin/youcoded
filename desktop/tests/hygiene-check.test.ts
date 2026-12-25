@@ -7,9 +7,7 @@ import {
   makeResolver, checkCommentRefs, checkMarkdown, checkHooks, listFiles,
 } from '../scripts/hygiene-check.mjs';
 
-// Stale notes check (hygiene audit 2026-12-09). These tests build a tiny app repo in a temp folder
-// (no git, no workspace beside it, so the app-CI shape) and prove each check flags a dead address,
-// passes a live one, and honours the allowlist.
+// Stale-notes check over a tiny app repo in a temp folder (no git, no workspace: the app-CI shape).
 let root: string;
 const put = (rel: string, body: string) => {
   fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -166,9 +164,11 @@ describe('check 3: hook scripts read only what something writes', () => {
       'B="$HOME/.claude/.app-written"', 'cat "$B"',
       'C="$HOME/.claude/.sibling-written"', 'cat "$C"',
       'D="$HOME/.claude/settings.json"', 'cat "$D"',
+      'E="$HOME/.claude/.written-later"', 'cat "$E"',
     ].join('\n'));
     put('desktop/hook-scripts/writer.sh', 'echo x > "$HOME/.claude/.sibling-written"\n');
     put('desktop/src/main/w.ts', "fs.writeFileSync(path.join(home, '.claude', '.app-written'), 'x');\n");
+    put('desktop/src/main/later.ts', `const KEPT = path.join(home, '.claude', '.written-later');\n${'\n'.repeat(20)}atomicWriteSync(KEPT, 'x');\n`);
     const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
     expect(r.misses.map((m: any) => `${m.file}:${m.line}:${m.token}`)).toEqual(['desktop/hook-scripts/reader.sh:1:.orphan']);
   });
@@ -177,5 +177,11 @@ describe('check 3: hook scripts read only what something writes', () => {
     put('desktop/src/main/w2.ts', "// mkdir .only-commented\nexport {}\n");
     const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
     expect(r.misses.some((m: any) => m.token === '.only-commented')).toBe(true);
+  });
+  it("a function's own variable of the same name as one written elsewhere is not a writer", () => {
+    put('desktop/hook-scripts/r3.sh', 'A="$HOME/.claude/.nobody-writes"\ncat "$A"\n');
+    put('desktop/src/main/w3.ts', `function a() {\n  const p = '.nobody-writes';\n  return p;\n}\n${'\n'.repeat(20)}function b(p) {\n  fs.mkdirSync(p);\n}\n`);
+    const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
+    expect(r.misses.some((m: any) => m.token === '.nobody-writes')).toBe(true);
   });
 });

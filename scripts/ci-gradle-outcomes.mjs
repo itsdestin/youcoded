@@ -26,7 +26,7 @@ export function parseGradleOutcomes(text) {
 }
 
 function capitalScope(scope) {
-  // WHY: debug is the only APK scope now (the releaseTest build was removed 2026-11-10).
+  // debug is the only APK scope.
   if (scope !== 'debug') throw new Error('Unknown Android scope');
   return 'Debug';
 }

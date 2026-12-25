@@ -9,7 +9,7 @@ export type BrowserCommand =
   | { cmd: 'watch'; sessionId: string }
   | { cmd: 'unwatch'; sessionId: string }
   | { cmd: 'ack'; sessionId: string }
-  | { cmd: 'answer'; sessionId: string; promptId: string; answer: PromptAnswer }
+  | { cmd: 'answer'; sessionId: string; promptId: string; answer: PromptAnswer; note?: string }
   | { cmd: 'open-window-for-handoff'; sessionId: string }
   | { cmd: 'set-show-window'; show: boolean }
   | { cmd: 'info' }
@@ -21,10 +21,11 @@ export type BrowserCommand =
   | { cmd: 'download' }
   | { cmd: 'cancel-download' }
   | { cmd: 'check-my-chrome' }
-  | { cmd: 'open'; sessionId: string; address?: string; nav?: 'back' | 'forward' | 'reload' | 'stop'; tab?: 'new' | 'select' | 'close'; index?: number; zoom?: number | 'auto' }
+  | { cmd: 'open'; sessionId: string; address?: string; nav?: 'back' | 'forward' | 'reload' | 'stop'; tab?: 'new' | 'select' | 'close'; index?: number; zoom?: number | 'auto'; dialog?: { id: number; ok: boolean; text?: string; closeTab?: boolean }; pick?: { id: number; index: number }; cancelDownload?: number }
   | { cmd: 'input'; sessionId: string; event: BrowserInputEvent }
   | { cmd: 'view-size'; sessionId: string; width: number; height: number }
-  | { cmd: 'selection'; sessionId: string };
+  | { cmd: 'selection'; sessionId: string }
+  | { cmd: 'capture'; sessionId: string; picture: boolean };
 
 export type MainToWorker =
   | { t: 'call'; id: number; sessionId: string; tool: string; args: unknown; vision: boolean; mode?: string | null }

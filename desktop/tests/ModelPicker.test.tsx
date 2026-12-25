@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';
@@ -7,19 +6,10 @@ import ModelPicker, { type ModelChoice } from '../src/renderer/components/model/
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
-// ── A failed provider load ───────────────────────────────────────────────────
-/**
- * "You have not set up any model providers" means none are set up — not that the list
- * could not be read.
- *
- * Error inventory 2026-09-10, false message 9. ModelPicker loads providers and the model
- * catalog with `.catch(() => [])` on each call, so a failed load produced no rows,
- * `anyPickable` went false, and a native-only picker (a native session's model dialog,
- * Resume options) told someone with providers configured that they had none — and
- * offered "Add provider" for things they already had. A remote timeout reaches this too.
- * Pickers that include Claude were spared only because Claude rows survive a failed load.
- */
+// A failed provider load must not say "Choose how answers are powered": a swallowed error
+// leaves no rows, and a native-only picker would offer a first-time choice to someone who has them.
 describe('ModelPicker — a failed provider load is not "no providers set up"', () => {
   function bridge(list: ReturnType<typeof vi.fn>, catalog: ReturnType<typeof vi.fn>) {
     (globalThis as any).window.claude = {
@@ -30,7 +20,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
   }
 
   const openPanel = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
   };
 
   beforeEach(() => { (globalThis as any).window = (globalThis as any).window ?? {}; });
@@ -45,7 +35,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
@@ -59,7 +49,77 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
+  });
+
+  it('a model app on this computer with no models is not told to come back online', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'p1', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText('No models from Ollama. Check that it is running and has a model downloaded.')).toBeInTheDocument();
+    expect(screen.queryByText(/back online/i)).toBeNull();
+  });
+
+  // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
+  it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('blames the connection only when the computer says it is offline', async () => {
+    const list = vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]);
+    bridge(list, vi.fn().mockResolvedValue([]));
+    (window.claude as any).network = { check: vi.fn(async () => ({ online: false })) };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    expect(await screen.findByText(/Models load when you are back online/)).toBeInTheDocument();
+    cleanup();
+
+    bridge(list, vi.fn().mockResolvedValue([]));
+    const check = vi.fn(async () => ({ online: true }));
+    (window.claude as any).network = { check };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    await screen.findByText(/list of models could not be loaded\./);
+    await waitFor(() => expect(check).toHaveBeenCalled());
+    expect(screen.queryByText(/back online/)).toBeNull();
+  });
+
+  it('Try again asks for the lists again, not only the saved copy', async () => {
+    const catalog = vi.fn().mockResolvedValue([]);
+    bridge(vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]), catalog);
+    const refreshCatalog = vi.fn(async () => {
+      catalog.mockResolvedValue([{ id: 'm1', providerId: 'openrouter', label: 'Model One' }]);
+      return { added: 1, failed: [] };
+    });
+    (window.claude.providers as any).refreshCatalog = refreshCatalog;
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull());
+    expect(refreshCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers to type a model name without searching first when nothing else can be picked', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    expect(await screen.findByRole('button', { name: /Type a model name.*Mine/ })).toBeInTheDocument();
   });
 
   it('Retry loads again, and a real empty result may then say none are set up', async () => {
@@ -69,7 +129,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 
   // The first load runs with the panel closed, and only an open re-asked — so a read lost
@@ -83,27 +143,12 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     await openPanel();
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 });
 
-// ── The list catches up after a download ─────────────────────────────────────
-// WHAT DESTIN DID (2026-09-06): opened the new-session menu, went off and set up
-// a local model, came back to the STILL-OPEN menu and searched for it. Nothing.
-// "the model list doesn't refresh unless i close that new session menu and
-// re-open it." The fetch ran once when the picker mounted and never again, so
-// the list was a snapshot of whatever existed when the screen was built.
-//
-// NOT `engine.onModelsChanged`. That channel is declared in the preload and in
-// shared/types.ts, the renderer can subscribe to it, and NOTHING in the main
-// process ever sends it:
-//   $ rg -n "ENGINE_MODELS_CHANGED" src/
-//   src/shared/types.ts:1833  src/main/preload.ts:385  src/main/preload.ts:1395-1396
-// (a declaration and a listener, no sender). Even wired up it only fires while
-// the engine PROCESS is running, and the engine is not running while you are
-// downloading a model — it starts on your first message. The download-progress
-// push, which the Local Models screen already uses, is the signal that actually
-// fires at the moment the list changes.
+// The list refreshes after a download while the picker stays open. It listens to the download-progress
+// push: `engine.onModelsChanged` has no sender in main, and the engine is not running during a download.
 describe('list refresh after a download', () => {
   const BEFORE = [{ id: 'gpt-5', providerId: 'openrouter', label: 'GPT-5' }];
   const AFTER = [...BEFORE, { id: 'Qwen3.5-9B-UD-Q4_K_XL', providerId: 'local', label: 'Qwen3.5 9B' }];
@@ -134,7 +179,7 @@ describe('list refresh after a download', () => {
   }
 
   const openPanel = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     return screen.findByPlaceholderText('Search all models…');
   };
   const search = (q: string) => fireEvent.change(screen.getByPlaceholderText('Search all models…'), { target: { value: q } });
@@ -177,7 +222,7 @@ describe('list refresh after a download', () => {
     it('opening the menu again asks for a fresh list — "went away and came back"', async () => {
       render(<ModelPicker value={null} onSelect={() => {}} />);
       await waitFor(() => expect((window.claude.providers.catalog as any).mock.calls.length).toBe(1));
-      const trigger = await screen.findByRole('button', { name: 'Model' });
+      const trigger = await screen.findByRole('button', { name: /^Model:/ });
       fireEvent.click(trigger);                       // open
       await waitFor(() => expect((window.claude.providers.catalog as any).mock.calls.length).toBe(2));
       fireEvent.click(trigger);                       // close — must NOT refetch
@@ -200,14 +245,8 @@ describe('list refresh after a download', () => {
     });
   });
 
-  // ── The in-session picker, same fix ──────────────────────────────────────────
-  // ModelPickerPopup is the one you get from a session's header. Worth knowing
-  // before reading these: its model LIST is the shared <ModelPicker> above, so the
-  // fix arrives there. What the popup fetches for itself is only used to work out
-  // which row is the session's current model, and it had the same one-shot
-  // problem — after downloading a model and switching to it, the popup could not
-  // name its provider until it was reopened. Two subscriptions per render is
-  // therefore correct: the popup's own, and the nested picker's.
+  // ModelPickerPopup's list is the shared <ModelPicker>; it also fetches for itself to name the current
+  // model, so two subscriptions per render is correct.
   describe('ModelPickerPopup keeps its list current', () => {
     const props = {
       open: true, onClose: () => {}, sessionId: 's1', currentModel: null,
@@ -322,7 +361,7 @@ describe('ModelPicker selectable-first ordering', () => {
     ];
 
     render(<ModelPicker value={chatgptChoice} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'Astra' } });
 
     await waitFor(() => expect(rowLabels()).toEqual([
@@ -351,7 +390,7 @@ describe('ModelPicker selectable-first ordering', () => {
     ];
 
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'Astra' } });
 
     await waitFor(() => expect(rowLabels()).toEqual([
@@ -385,7 +424,6 @@ describe('ModelPicker selectable-first ordering', () => {
         includeClaude={false}
         defaultOpen
         layout="inline"
-        pinSelectedToTop
       />,
     );
 
@@ -396,10 +434,7 @@ describe('ModelPicker selectable-first ordering', () => {
     ]));
   });
 
-  // WHY: a big catalog (an OpenRouter-class provider is dozens of models; stress
-  // scale is 300+) used to draw every matching row at once — ~24,000 page
-  // elements for a one-letter query. Search results now share the same
-  // draw-50-then-grow-on-scroll window every other long list uses.
+  // Search results draw 50 and grow on scroll, like every long list, or a one-letter query draws thousands.
   describe('search results reveal', () => {
     let io: ReturnType<typeof installFiringIntersectionObserver>;
     beforeEach(() => { io = installFiringIntersectionObserver(); });
@@ -412,7 +447,7 @@ describe('ModelPicker selectable-first ordering', () => {
       }));
 
       render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
       fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'a' } });
 
       await waitFor(() => expect(modelRows().length).toBe(REVEAL_CHUNK));
@@ -422,19 +457,11 @@ describe('ModelPicker selectable-first ordering', () => {
   });
 });
 
-// ── Recommended-models bands ─────────────────────────────────────────────────
-// 2026-09-20: the default view used to be favourites-only, which opened EMPTY
-// on a fresh install. It now leads with favourites and carries three closed-set
-// bands below them — Claude Code's aliases, the ChatGPT plan's named families,
-// and a curated OpenRouter list — sorted to the bottom (Destin's words).
-//
-// The rules under test, from his answers that day:
-//   · a connected first-party plan REPLACES the plan-shaped recommendations it
-//     duplicates, family by family — never the other providers' rows;
-//   · every picker host gets the bands; a power user can hide them in
-//     Assistant settings → General ("Show recommended models");
-//   · search still reaches the whole catalogue either way — bands are
-//     default-view furniture, not a filter.
+// Recommended-models bands under favourites (so a fresh install is not empty): Claude Code aliases, ChatGPT
+// plan families, curated OpenRouter.
+//   - A connected plan replaces the recommendations it duplicates, family by family, never other providers'.
+//   - Every picker host gets the bands; Assistant settings → General can hide them.
+//   - Search reaches the whole catalogue either way.
 describe('ModelPicker recommended-models bands', () => {
   let providers: any[];
   let catalog: any[];
@@ -490,7 +517,7 @@ describe('ModelPicker recommended-models bands', () => {
       { id: 'openai/gpt-5', providerId: 'or', label: 'GPT-5' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     // The ordinary catalogue row ("GPT-5") is absent — the bands are a closed
     // set, never a second scrollable catalogue.
@@ -509,7 +536,7 @@ describe('ModelPicker recommended-models bands', () => {
     ];
     localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:openai/gpt-5']));
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual([
       'GPT-5 · OpenRouter',
@@ -526,11 +553,9 @@ describe('ModelPicker recommended-models bands', () => {
     ];
     localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:~deepseek/deepseek-pro-latest']));
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
-    // Destin's ladder is "below user FAVOURITES": a star promotes the row into
-    // the favourites group, ahead of the plan and recommended bands it would
-    // otherwise sit inside.
+    // A star promotes the row into favourites, above the plan and recommended bands.
     await waitFor(() => expect(rowLabels()).toEqual([
       'DeepSeek: DeepSeek Pro Latest · OpenRouter',
       'GPT-5.6 Luna · ChatGPT Plan',
@@ -546,7 +571,7 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual([
       'Haiku · Claude Code',
@@ -569,10 +594,9 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
-    // Luna and Terra stand down (the plan lists them); Sol has no plan row, so
-    // its OpenRouter endpoint stays; DeepSeek is not plan-shaped and stays.
+    // Luna and Terra stand down (the plan lists them); Sol and DeepSeek stay.
     await waitFor(() => expect(rowLabels()).toEqual([
       'GPT-5.6 Luna · ChatGPT Plan',
       'GPT-5.6 Terra · ChatGPT Plan',
@@ -594,10 +618,9 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~openai/gpt-terra-latest', providerId: 'or', label: 'GPT Terra Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
-    // WHY: new plan versions are live catalog data; substring lookalikes must
-    // not crowd the default band or suppress a different family's fallback.
+    // Plan versions are live data: substring lookalikes must not crowd the band or suppress another family.
     await waitFor(() => expect(rowLabels()).toEqual([
       'GPT-6 Luna · ChatGPT Plan',
       'GPT-6 Sol · ChatGPT Plan',
@@ -612,7 +635,7 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual([
       'GPT-5.6 Astra · ChatGPT Plan',
@@ -627,7 +650,7 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     // Claude Code is not even signed in here (status never asked) — and the
     // claude row is not curated, so no state of CC would band it. The status
@@ -645,7 +668,7 @@ describe('ModelPicker recommended-models bands', () => {
       { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
     ];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual([
       'GPT-5.6 Luna · ChatGPT Plan',
@@ -662,7 +685,7 @@ describe('ModelPicker recommended-models bands', () => {
     localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:openai/gpt-5']));
     localStorage.setItem('youcoded-recommended-models-hidden', '1');
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual(['GPT-5 · OpenRouter']));
   });
@@ -676,7 +699,7 @@ describe('ModelPicker recommended-models bands', () => {
     // Settings keeps this picker mounted while its neighbouring toggle writes
     // the preference. Opening it must read the latest value, not its mount value.
     localStorage.setItem('youcoded-recommended-models-hidden', '1');
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     expect(await screen.findByText('No favorites yet. Search for a model, then star it to keep it here.'))
       .toBeInTheDocument();
@@ -691,7 +714,7 @@ describe('ModelPicker recommended-models bands', () => {
     ];
     localStorage.setItem('youcoded-recommended-models-hidden', '1');
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'luna' } });
 
     await waitFor(() => expect(rowLabels()).toEqual(['GPT-5.6 Luna · ChatGPT Plan']));
@@ -702,7 +725,7 @@ describe('ModelPicker recommended-models bands', () => {
     catalog = [{ id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' }];
     localStorage.setItem('youcoded-recommended-models-hidden', '1');
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     expect(await screen.findByText('No favorites yet. Search for a model, then star it to keep it here.'))
       .toBeInTheDocument();
@@ -713,7 +736,7 @@ describe('ModelPicker recommended-models bands', () => {
     providers = [OR];
     catalog = [{ id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' }];
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
 
     await waitFor(() => expect(rowLabels()).toEqual(['DeepSeek: DeepSeek Pro Latest · OpenRouter']));
     expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.'))
@@ -721,16 +744,9 @@ describe('ModelPicker recommended-models bands', () => {
   });
 });
 
-// ── The inline layout (the Model & effort dialog) ────────────────────────────
-/**
- * Two bugs `explore` found on 2026-09-26 in the Model & effort dialog, which hosts this
- * picker with `layout="inline"` above its Effort buttons and Fast mode switch:
- * 1. Pressing any other control in the dialog counted as "a click outside the picker" and
- *    collapsed the list; the dialog shrank, the button left the pointer before the release,
- *    and the click was lost — every first click in the dialog did nothing.
- * 2. "Filter and sort" opened nothing: its popover was positioned only after finding the
- *    dropdown trigger, which the inline layout never draws.
- */
+// The inline layout (Model & effort dialog): pressing another control must not count as a click outside
+// (the list collapses, the button moves, the click is lost), and "Filter and sort" must open without a
+// dropdown trigger to anchor on.
 describe('ModelPicker — inline layout', () => {
   beforeEach(() => {
     (globalThis as any).window.claude = {
@@ -763,10 +779,82 @@ describe('ModelPicker — inline layout', () => {
   });
 });
 
-// ── The chat's model menu for a Claude Code session ─────────────────────────
-// ui-model-picker#MP-1 (Destin, 2026-09-29): a Claude Code session only ever has
-// its four models, so the menu shows them all with no search field; and "Manage
-// models" is the list's own last row, not a footer apart from the models.
+// A filter chip reaches the whole catalogue (favourites first), not only favourites and bands.
+describe('ModelPicker — a filter chip reaches every model, not just favourites', () => {
+  beforeEach(() => {
+    (globalThis as any).window = (globalThis as any).window ?? {};
+    localStorage.clear();
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  const OR = { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true };
+
+  function modelRows(): string[] {
+    // Inline layout draws no portal marker (the rows are ordinary descendants),
+    // so the fallback is the whole body — which also covers the portaled filter
+    // popover; its chips carry no ' · ' and cannot be mistaken for model rows.
+    return [...document.querySelectorAll('button')]
+      .filter((button) => button.textContent?.includes(' · '))
+      .map((button) => button.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+  }
+
+  it('a source chip lists that provider\'s unstarred models instead of "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    // No favourites exist: before the fix this showed the favourites empty
+    // message and zero rows; both of the provider's models must be listed.
+    await waitFor(() => expect(modelRows().sort()).toEqual(['GPT-5 · OpenRouter', 'Qwen 3 · OpenRouter']));
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+
+  it('keeps favourites sorting first inside a chip\'s full-provider result', async () => {
+    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:~qwen/qwen-3']));
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    await waitFor(() => expect(modelRows()).toEqual(['Qwen 3 · OpenRouter', 'GPT-5 · OpenRouter']));
+  });
+
+  it('a chip whose filter matches nothing says so, not "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        // A recommended row exists (so the install has pickable models — the
+        // "no providers" block never draws), but it is not local, so the
+        // "Runs on this device" chip matches nothing.
+        { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek Pro' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Runs on this device' }));
+
+    expect(await screen.findByText('No models match.')).toBeInTheDocument();
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+});
+
+// A Claude Code session has only four models: all shown, no search, and "Manage models" is the last row.
 describe('ModelPicker — flat, no search (Claude Code menu)', () => {
   beforeEach(() => {
     (globalThis as any).window = (globalThis as any).window ?? {};
@@ -797,6 +885,18 @@ describe('ModelPicker — flat, no search (Claude Code menu)', () => {
     expect(screen.queryByRole('textbox', { name: 'Search all models' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Manage models/ }));
     expect(onManage).toHaveBeenCalled();
+  });
+
+  // Manage models scrolls with the list, not pinned under it.
+  it('puts Manage models inside the scrolling list, as its last row', async () => {
+    render(
+      <ModelPicker value={{ runtime: 'claude', alias: 'sonnet' }} onSelect={() => {}} includeClaude includeNative={false}
+        defaultOpen layout="flat" hideSearch onManageModels={() => {}} />,
+    );
+    const manage = await screen.findByRole('button', { name: /Manage models/ });
+    const scroller = manage.closest('.overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    expect(scroller!.lastElementChild).toBe(manage);
   });
 });
 
@@ -839,9 +939,8 @@ describe('ModelPicker — offers only the models this screen can run', () => {
   });
 });
 
-/** One-core R6-1 (Destin, 2026-09-11: "remote access should be identical to the desktop"): a native session runs on the COMPUTER, so a phone
- *  watching a current computer (which says `nativeSessions: true` in its handshake) is offered native models in the ordinary new-session
- *  picker too, not only in the host-run ones. An older computer says nothing and the phone keeps hiding them (the test above). */
+/** A native session runs on the computer, so a phone watching a current one (`nativeSessions: true` in the
+ *  handshake) is offered native models; an older computer says nothing and they stay hidden. */
 describe('ModelPicker — a phone watching a current computer may start a native session', () => {
   const LABEL = 'Nimbus Native One';
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
@@ -890,13 +989,13 @@ describe('ModelPicker — pickers that choose for the computer keep native model
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
     await waitFor(() => expect((window.claude.providers.catalog as any).mock.calls.length).toBeGreaterThan(0));
     expect(await screen.findByText('These models can only be chosen on your computer.')).toBeInTheDocument();
-    expect(screen.queryByText(/not set up any model providers/)).toBeNull();
+    expect(screen.queryByText(/Choose how answers are powered/)).toBeNull();
   });
 
   it('a saved native model this screen does not list shows its friendly name, not the bare id', async () => {
     bridge();
     render(<ModelPicker value={{ runtime: 'native', providerId: 'cloud', modelId: 'nimbus-1' }} onSelect={() => {}} />);
-    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent(`${LABEL} · Cloud`);
+    expect(await screen.findByRole('button', { name: /^Model:/ })).toHaveTextContent(`${LABEL} · Cloud`);
   });
 });
 
@@ -916,7 +1015,7 @@ describe('ModelPicker — Check for new models on an empty search', () => {
     };
   }
   const searchNothing = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'zzzz' } });
   };
   beforeEach(() => { (globalThis as any).window = (globalThis as any).window ?? {}; });
@@ -955,5 +1054,132 @@ describe('ModelPicker — Check for new models on an empty search', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check for new models' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Check for new models|Checking/ })).toBeNull());
     expect(screen.queryByText(/Couldn't reach/)).toBeNull();
+  });
+});
+
+// On a phone the page does not resize for the keyboard, so the panel is placed by the visible height
+// (visualViewport), or it opens under the keyboard.
+describe('ModelPicker — placed in the visible area when a keyboard shortens it', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('opens upward when the keyboard leaves no room below the button, and moves when the visible area changes', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([]), catalog: vi.fn().mockResolvedValue([]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const listeners = new Set<() => void>();
+    const vv = { height: 800, offsetTop: 0, addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) };
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    const rect = { top: 300, bottom: 340, left: 20, right: 360, width: 340, height: 40, x: 20, y: 300, toJSON: () => ({}) };
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    try {
+      render(<ModelPicker value={null} onSelect={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
+      const panel = () => document.querySelector('[data-model-picker-portal]') as HTMLElement;
+      await waitFor(() => expect(panel()).not.toBeNull());
+      // Room below (800 high): the panel hangs under the button.
+      expect(panel().style.top).toBe('344px');
+      // The keyboard rises: the visible area is 380 high, so under the button is only 32px. The panel goes above it.
+      await act(async () => { vv.height = 380; listeners.forEach((f) => f()); });
+      await waitFor(() => expect(panel().style.top).toBe(''));
+      expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
+    } finally { spy.mockRestore(); }
+  });
+});
+
+// Opening the list left the keyboard behind, so typing a model's name went nowhere.
+describe('ModelPicker — opening the list', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+  it('puts the cursor in the search box, and Escape hands it back to the button', async () => {
+    (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, providers: { list: async () => [], catalog: async () => [] }, models: { onDownloadProgress: () => () => {} } };
+    render(<ModelPicker value={null} onSelect={() => {}} />);
+    const trigger = await screen.findByRole('button', { name: /^Model:/ });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Search all models' })).toHaveFocus());
+  });
+});
+
+// First run: the model just chosen is still downloading, so no model can be picked yet.
+describe('ModelPicker — a model that is still downloading', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('is listed with its progress, instead of "no providers set up"', async () => {
+    let progress: (p: any) => void = () => {};
+    const download = { downloadId: 'd1', repo: 'a/9b', quant: 'Q4', state: 'downloading', receivedBytes: 38, totalBytes: 100, parts: 1, currentPart: 1 };
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn(async () => []), catalog: vi.fn(async () => []) },
+      models: {
+        onDownloadProgress: (cb: any) => { progress = cb; return () => {}; },
+        installed: vi.fn(async () => [{ id: 'Qwen3.5-9B-Q4', quant: 'Q4', status: 'unfinished', download }]),
+      },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
+    expect(await screen.findByText('Downloading 38%')).toBeInTheDocument();
+    expect(screen.getByText('Qwen3.5 9B')).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    act(() => progress({ ...download, receivedBytes: 40 }));
+    expect(screen.getByText('Downloading 40%')).toBeInTheDocument();
+  });
+});
+
+describe('ModelPicker — the model you were just using, and programs by name', () => {
+  // A curated catalogue, so only recent use can list the other row.
+  const providers = [{ id: 'mine', type: 'openrouter', label: 'Mine', ready: true }];
+  const catalog = [{ id: 'small', providerId: 'mine', label: 'Small One' }, { id: 'big', providerId: 'mine', label: 'Big One' }];
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: queueBrowserStorage() });
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue(providers), catalog: vi.fn().mockResolvedValue(catalog) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+  });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
+  const value = (modelId: string): ModelChoice => ({ runtime: 'native', providerId: 'mine', modelId });
+  const search = (text: string) => fireEvent.change(screen.getByLabelText('Search all models'), { target: { value: text } });
+
+  it('keeps the model switched away from in the list, with no search', async () => {
+    const view = render(<ModelPicker value={value('small')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(screen.queryByRole('button', { name: /Big One/ })).toBeNull();
+    search('one');
+    fireEvent.click(await screen.findByRole('button', { name: /^Big One/ }));
+    view.rerender(<ModelPicker value={value('big')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(await screen.findByRole('button', { name: /^Small One/ })).toBeInTheDocument();
+  });
+
+  it('a search naming an outside agent says it can be handed tasks', async () => {
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} onManageModels={() => {}} />);
+    await open();
+    search('codex');
+    expect(await screen.findByText('Looking for the Codex program? Your assistant can hand it tasks.')).toBeInTheDocument();
+    search('code'); // part of many model names, not a program's
+    expect(screen.queryByText(/program\? Your assistant/)).toBeNull();
+  });
+});
+
+describe('ModelPicker — a greyed model whose reason has a fix', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  it('makes "Sign in to use" the link to where you sign in', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: {
+        list: vi.fn().mockResolvedValue([{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: false, enabled: true }]),
+        catalog: vi.fn().mockResolvedValue([{ id: 'gpt-x', providerId: 'chatgpt', label: 'GPT X' }]),
+      },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const onManage = vi.fn();
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="flat" hideSearch onManageModels={onManage} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ChatGPT: Sign in to use' }));
+    expect(onManage).toHaveBeenCalled();
   });
 });

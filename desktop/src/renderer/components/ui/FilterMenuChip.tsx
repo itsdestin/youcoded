@@ -3,34 +3,18 @@ import { FILTER_CHIP_BASE, FILTER_CHIP_ACTIVE, FILTER_CHIP_INACTIVE } from './Fi
 import { ChevronDown } from './ChevronDown';
 
 /**
- * FilterMenuChip — a filter pill that OPENS A MENU (pick any of several)
- * instead of toggling one filter. Same recipe as FilterChip — the app's one
- * filter-pill look, design guide G-14 — plus the app's dropdown chevron: the
- * Select field's 12px stroked glyph, turned to point up while the menu is open.
- *
- * Extracted 2026-09-10 from the Resume browser's local FilterPill, which drew
- * an 11px pill (the guide's filter pills are 14px; its 12px drawer pills were
- * already rejected as the smallest text in the app) with a 9px "▾" text glyph
- * painted in fg-faint, the decorative-only token. `active` means "a filter is
- * applied through this menu" and lights the chip like any other lit
- * FilterChip, so a narrowed list reads as narrowed from the row alone.
- *
- * Click-outside and positioning stay with the caller: the menu is the caller's
- * (usually portaled), and the trigger only reports open/closed.
+ * A filter pill that OPENS A MENU, with FilterChip's look plus a chevron. Lit while a filter
+ * is applied through it. The caller owns the menu, click-outside and position.
  */
 
 export type FilterMenuChipProps = {
-  /** Whether a filter is currently applied through this menu. */
   active: boolean;
-  /** Whether the menu is open — turns the chevron and sets aria-expanded. */
   open: boolean;
-  /** Receives the event so a caller owning an outside-click handler can stop
-   *  propagation before that handler re-closes the menu it just opened. */
+  /** Stop propagation so an outside-click handler does not close the menu again. */
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   children: React.ReactNode;
-  /** For measuring the trigger's rect when the menu is portaled. */
   buttonRef?: React.Ref<HTMLButtonElement>;
-  /** Extra layout classes (a max width, a margin) — never a colour override. */
+  /** Layout only. */
   className?: string;
   'aria-label'?: string;
 };
@@ -46,13 +30,10 @@ export function FilterMenuChip({
       aria-expanded={open}
       aria-label={ariaLabel}
       onClick={onClick}
-      // inline-flex + a truncating label: a chip whose label is a project name
-      // must cut with "…" rather than push the row wider than a phone.
+      // The label truncates rather than widening the row.
       className={`${FILTER_CHIP_BASE} ${active ? FILTER_CHIP_ACTIVE : FILTER_CHIP_INACTIVE} inline-flex items-center gap-1.5 max-w-full ${className}`.trim()}
     >
       <span className="truncate">{children}</span>
-      {/* On a lit chip the chevron inherits on-accent; at rest it is the same
-          fg-muted the Select field paints its own chevron in. */}
       <ChevronDown
         className={`w-3 h-3 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''} ${active ? '' : 'text-fg-muted'}`.trim()}
       />

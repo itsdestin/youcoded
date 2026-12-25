@@ -1,9 +1,6 @@
-// desktop/tests/sync-spaces-project-discovery.test.ts
-// Real-git integration for cross-device project discovery/rename/stop (spec
-// 2026-07-12). Two ManagedRoots + real bare remotes, mirroring
-// the two-device case in sync-spaces-engine.test.ts. Exercises the registry + planner + transport
-// directly (no service/Electron layer) so convergence is provable against git.
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+// Real-git integration for cross-device project discovery, rename and stop, on the
+// registry + planner + transport directly.
+import { it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -41,20 +38,8 @@ it('device B discovers, materializes, and (after a stop) detaches a project', as
 
   const lT = new GitTransport({ deviceName: 'Laptop' });
   const dT = new GitTransport({ deviceName: 'Desktop' });
-  // debounceMs is deliberately longer than this test's lifetime (the
-  // sync-spaces-engine.test.ts:76 idiom), NOT the 200ms copied from
-  // the two-device case in sync-spaces-engine — that test wants background syncs (pollMs: 300),
-  // this one drives every sync explicitly below (pollMs: 0).
-  //
-  // WHY it must not fire: addSpace() starts a chokidar watcher on space.root,
-  // so each registry write here schedules a debounced background syncSpace().
-  // syncSpace() is single-flight — if one is already running it sets rerun and
-  // returns IMMEDIATELY (engine.ts:114), so the test's own `await syncSpace()`
-  // could resolve without having synced anything, and the peer then pulled a
-  // stale registry ('active' instead of 'stopped'). A watcher that never fires
-  // makes the explicit awaits the only syncs, which is what this test means.
-  // This raced only under full-suite load — green on Windows and on an idle
-  // Linux box, red on every ubuntu/macos CI run.
+  // debounceMs outlasts the test so the watcher's background sync never fires: syncSpace() is
+  // single-flight, so an explicit await could otherwise return without syncing.
   const lEngine = new SpaceSyncEngine(lT, { debounceMs: 60_000, pollMs: 0, onEvent: () => {} });
   const dEngine = new SpaceSyncEngine(dT, { debounceMs: 60_000, pollMs: 0, onEvent: () => {} });
 
@@ -134,7 +119,5 @@ it('device B discovers, materializes, and (after a stop) detaches a project', as
   expect(execFileSync('git', ['--git-dir', appBare, 'rev-parse', 'main']).toString().trim()).toBe(appHeadBefore);
 
   await lEngine.stop(); await dEngine.stop();
-// Timeout comes from the file-level vi.setConfig above. It used to be an inline
-// `}, 30_000)` third argument, which SILENTLY OVERRIDES vi.setConfig — that's
-// why raising the file config alone didn't fix this test.
+// The timeout is the file-level vi.setConfig; an inline third argument would override it.
 });
