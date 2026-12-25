@@ -41,8 +41,10 @@ function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[];
 
   // Held once chosen, so a list that reorders never swaps the card being read.
   const [chosen, setChosen] = useState<{ id: string; pressed: boolean } | null>(null);
-  const first = cards[0]?.item.id;
-  const openId = cards.some((c) => c.item.id === chosen?.id) ? chosen!.id : first;
+  // A stopped card asks nothing, so it is always shown whole and never takes the one open place.
+  const askable = cards.filter((c) => c.item.kind !== 'stopped');
+  const first = askable[0]?.item.id;
+  const openId = askable.some((c) => c.item.id === chosen?.id) ? chosen!.id : first;
   const readyAt = useRef(0);
   useEffect(() => {
     if (openId === chosen?.id) return;
@@ -72,6 +74,7 @@ function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[];
           {group.map((c) => {
             const late = gone.find((g) => g.item.id === c.item.id);
             if (late) return <GoneCard key={c.item.id} item={c.item} how={late.how} onDismiss={() => setGone((all) => all.filter((g) => g.item.id !== c.item.id))} />;
+            if (c.item.kind === 'stopped') return <OpenCard key={c.item.id} {...c} onOpenChat={() => openChat(c.item)} onGone={() => {}} />;
             if (c.item.id !== openId) return <ClosedCard key={c.item.id} {...c} onOpen={() => setChosen({ id: c.item.id, pressed: true })} />;
             return (
               <AskQueueProvider key={c.item.id} value={{ readyAt: readyAt.current }}>

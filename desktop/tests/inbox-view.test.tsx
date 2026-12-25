@@ -212,3 +212,15 @@ describe('the Inbox page', () => {
     expect(screen.queryByRole('button', { name: /manager/i })).toBeNull();
   });
 });
+
+describe('stopped chats', () => {
+  it('shows every one open, with its reason and a way into the chat, and leaves the other card open', async () => {
+    items = [item('a', { kind: 'stopped', title: '', stop: { reason: 'offline' } as never }), item('b', { kind: 'stopped', title: '', stop: { reason: 'stuck' } as never }), question('q1', 'Which colour?')];
+    await show();
+    expect(screen.getByText('The connection dropped')).toBeTruthy();
+    expect(screen.getByText('This chat may be stuck')).toBeTruthy();
+    expect(screen.getByText('Quiet for 12m')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Open the chat' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+  });
+});

@@ -202,7 +202,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
               >
                 <span className="h-5 flex items-center">{q.multiSelect ? <CheckboxMark checked={on} /> : <span className="ask-dot" data-on={on || undefined} aria-hidden="true" />}</span>
                 {/* A short explanation shares the line; one that does not fit goes under the name. */}
-                <span className={`min-w-0 flex flex-wrap items-baseline gap-x-2.5${suggested ? ' flex-1' : ''}`}>
+                <span className={`min-w-0 flex flex-wrap items-baseline gap-x-2.5 ${suggested ? 'flex-1' : ''}`}>
                   <span className="font-medium text-fg break-words">{suggested ? opt.label.replace(RECOMMENDED, '') : opt.label}</span>
                   {opt.description && <span className="text-xs leading-snug text-fg-dim break-words">{opt.description}</span>}
                 </span>

@@ -14,7 +14,7 @@ export interface InboxExtras {
   /** Above the list: the catch-up after days away. */
   Above?: ComponentType;
   /** A stopped card's words and its button. */
-  stopWords?: (item: InboxItem) => { title: string; detail: string; status?: string; action?: string; resumes?: string } | undefined;
+  stopWords?: (item: InboxItem) => { title: string; detail: string; status?: 'quiet'; action?: string; resumes?: string } | undefined;
 }
 
 let extras: InboxExtras = {};

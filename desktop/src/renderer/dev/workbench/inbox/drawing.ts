@@ -87,11 +87,11 @@ const banner = () => question({ id: 'banner', chat: 'Club banner', project: 'Gar
   [{ label: 'The shed', description: '' }], { snoozedUntil: new Date().setHours(23, 30, 0, 0) });
 
 /** The drawn stopped cards, words and all: nothing produces a stop yet. */
-export const STOP_WORDS: Record<string, { title: string; detail: string; action?: string; resumes?: string }> = {
+export const STOP_WORDS: Record<string, { title: string; detail: string; status?: 'quiet'; action?: string; resumes?: string }> = {
   drop: { title: 'The connection dropped', detail: 'It tried twice to carry on by itself. The part of November it had added up is saved.', action: 'Try again' },
   limit: { title: 'Your Claude plan reached its limit', detail: 'It carries on by itself when your plan resets. There is nothing to do.', resumes: '10:00 AM' },
   closed: { title: 'YouCoded closed while it was working', detail: 'It was halfway through the watering calendar. The finished half is saved.', action: 'Continue' },
-  stuck: { title: 'This chat may be stuck', detail: 'It had brought in 26 of 40 recipes when it went quiet. Those stay if you stop it.', action: 'Stop it' },
+  stuck: { status: 'quiet', title: 'This chat may be stuck', detail: 'It had brought in 26 of 40 recipes when it went quiet. Those stay if you stop it.', action: 'Stop it' },
 };
 const stopped = (id: string, job: string, project: string, chat: string, ago: number) => item({ id, job, project, chat, ago }, { kind: 'stopped' });
 

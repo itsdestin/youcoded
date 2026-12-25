@@ -30,17 +30,18 @@ function askTool(item: InboxItem): ToolCallState | null {
   return { ...rest, toolName, input, toolUseId: item.ask.requestId, status: 'awaiting-approval' } as ToolCallState;
 }
 
-/** A card's title: a permission's is the heading the chat's card carries. */
-function titleOf(item: InboxItem): string {
-  const tool = item.kind === 'permission' && !item.saved ? askTool(item) : null;
-  if (!tool) return item.title;
-  return dangerOf({ ...tool, command: asString(tool.input.command) || undefined })?.title ?? toolWords(tool, item.cwd).title;
-}
-
 const reasons: Record<string, string> = {
   offline: 'The connection dropped', limit: 'Your plan reached its limit', 'cut-off': 'It was cut off while working',
   crashed: 'This chat closed unexpectedly', stuck: 'This chat may be stuck', error: 'The last reply failed',
 };
+
+/** A card's title: a permission's is the heading the chat's card carries. */
+function titleOf(item: InboxItem): string {
+  if (item.kind === 'stopped') return inboxExtras().stopWords?.(item)?.title ?? reasons[item.stop?.reason ?? ''] ?? 'This chat stopped';
+  const tool = item.kind === 'permission' && !item.saved ? askTool(item) : null;
+  if (!tool) return item.title;
+  return dangerOf({ ...tool, command: asString(tool.input.command) || undefined })?.title ?? toolWords(tool, item.cwd).title;
+}
 
 function look(item: InboxItem): { icon: Glyph; tone: PillTone; status: string } {
   const age = ageWords(item.waitingSince);
@@ -52,7 +53,7 @@ function look(item: InboxItem): { icon: Glyph; tone: PillTone; status: string } 
     }
     case 'plan': return { icon: 'list', tone: 'danger', status: `Plan · ${age}` };
     case 'finished': return { icon: 'finished', tone: 'ok', status: `Finished · ${age}` };
-    case 'stopped': return { icon: 'stopped', tone: 'warning', status: `Stopped ${age} ago` };
+    case 'stopped': return { icon: 'stopped', tone: 'warning', status: item.stop?.reason === 'stuck' || inboxExtras().stopWords?.(item)?.status === 'quiet' ? `Quiet for ${age}` : `Stopped ${age} ago` };
     default: return item.mayNeedYou ? { icon: 'question', tone: 'warning', status: `May need you · ${age}` } : { icon: 'question', tone: 'danger', status: `Waiting · ${age}` };
   }
 }
@@ -170,7 +171,7 @@ function StoppedCard({ item, project, reveal, tools, onOpenChat }: Shown & { rev
   const drawn = inboxExtras().stopWords?.(item);
   return (
     <Card reveal={reveal}>
-      <AskFrame icon="stopped" title={drawn?.title ?? reasons[item.stop?.reason ?? ''] ?? 'This chat stopped'} aside={tools}>
+      <AskFrame icon="stopped" title={titleOf(item)} aside={tools}>
         <WayOn words={drawn?.detail ?? ''} where={<WhereLine project={project} more={item.name} />}>
           {drawn?.resumes ? <Pill tone="info">Carries on at {drawn.resumes}</Pill> : <Button onClick={drawn?.action ? undefined : onOpenChat}>{drawn?.action ?? 'Open the chat'}</Button>}
         </WayOn>
