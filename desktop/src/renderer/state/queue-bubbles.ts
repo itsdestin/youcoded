@@ -57,11 +57,21 @@ export function boundPendingIndex(timeline: TimelineEntry[], uuid: string | unde
   return uuid ? timeline.findIndex((e) => e.kind === 'user' && e.pending === true && e.boundUuid === uuid) : -1;
 }
 
+// WHY paths are taken off first: built-in and Antigravity lines record text that already begins with them (all, some, or
+// in another order); only Claude Code's queue takes them out. A path added again is drawn as a second file.
+function withFilesInFront(files: readonly string[], text: string): string {
+  const left = [...files].sort((a, b) => b.length - a.length); // longest first: one path may begin another
+  let rest = text;
+  for (;;) {
+    const i = left.findIndex((p) => rest === p || rest.startsWith(`${p} `));
+    if (i < 0) break;
+    rest = rest.slice(left.splice(i, 1)[0].length + 1);
+  }
+  return [...files, rest].filter(Boolean).join(' ');
+}
+
 /** A recorded user message as a timeline message; a queue send's "Attached:" files draw as chips. */
 export function recordedUserMessage(id: string, action: { text: string; timestamp: number; attachedFiles?: string[] }) {
   const files = action.attachedFiles?.length ? action.attachedFiles : undefined;
-  // WHY the check: built-in and Antigravity lines record text that already begins with the paths; only Claude Code's queue takes them out
-  const lead = files?.join(' ');
-  const named = !lead || action.text === lead || action.text.startsWith(`${lead} `);
-  return { id, role: 'user' as const, content: named ? action.text : [...files!, action.text].filter(Boolean).join(' '), timestamp: action.timestamp, ...(files ? { attachments: files } : {}) };
+  return { id, role: 'user' as const, content: files ? withFilesInFront(files, action.text) : action.text, timestamp: action.timestamp, ...(files ? { attachments: files } : {}) };
 }

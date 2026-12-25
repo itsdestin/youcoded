@@ -39,6 +39,20 @@ describe('a sent file is shown once', () => {
     expect(times(bare.text, 'a.txt')).toBe(1);
     expect(times(again.text, 'a.txt')).toBe(1);
   });
+  it('text that begins with only some of the files, or in another order, and paths with spaces', () => {
+    const files = ['/h/My Notes.txt', '/h/My Notes.txt copy.txt'];
+    const [some, order] = drawn(
+      line('1', { text: `${files[0]} read both`, attachments: files }),
+      line('2', { text: `${files[1]} ${files[0]} read both`, attachments: files }),
+    );
+    for (const m of [some, order]) expect(m.content).toBe(`${files[0]} ${files[1]} read both`);
+  });
+  it('a saved chat read back as a history page (reopen, resume, reload, a phone visiting) shows the file once', () => {
+    const events = [line('1', userMessageData('/h/a.txt read it', ['/h/a.txt']))];
+    let state = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 's' });
+    state = chatReducer(state, { type: 'HISTORY_PAGE_LOADED', sessionId: 's', events, cursor: null, hasMore: false });
+    expect(state.get('s')!.timeline.flatMap((e) => (e.kind === 'user' ? [e.message.content] : []))).toEqual(['/h/a.txt read it']);
+  });
   it('a Claude Code queued message, whose saved text has the paths taken out, still gets its chip', () => {
     const [m] = drawn(line('1', { text: 'read it', attachedFiles: ['/h/a.txt'] }));
     expect(times(m.text, 'a.txt')).toBe(1);
