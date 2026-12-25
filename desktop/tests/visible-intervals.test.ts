@@ -11,6 +11,7 @@ const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInter
 
 // Path relative to src/renderer → one-line reason it is allowed to tick unseen.
 const ALLOWLIST: Record<string, string> = {
+  'components/office/EditorFrame.tsx': 'only while a save is finishing: keeps its message true, then stops',
   'components/assistant-settings/AssistantSettings.tsx': 're-renders every 4s only while the Assistant dialog is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
   'components/read-aloud/ReadAloudChip.tsx': 'workbench-only photo helper (card #267): polls for at most 10s, and only with ?readAloudDemo=1; the real reading uses no timer',

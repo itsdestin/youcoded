@@ -16,6 +16,7 @@ import { describePhoneTimings, describeAnswer } from './remote-timings';
 import { localTokenMatches, ownerDesktopServices, type LocalModeOptions } from './remote-local';
 import net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
+import { EventEmitter } from 'node:events';
 import { isAllowedWsOrigin } from './remote-origin';
 import { readFirstFrames, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
 import type { SessionManager } from './session-manager';
@@ -35,6 +36,8 @@ import { encodeBinaryFrame } from '../shared/binary-frame';
 import { getPagesService } from './pages/pages-service';
 import { clientOwnerKey, sendToClient } from './pages/page-owner';
 import { getWallRegistry } from './wall/wall-registry';
+import { createPhoneDoors, phoneWindows, PHONE_DOOR_COUNT, PHONE_DOOR_OFFSET, type PhoneDoors } from './office/office-phone-door';
+import { getOfficeSessions } from './office/office-session-registry';
 import { createWallHttpServer, wallPortFor, ANDROID_WALL_PROVEN, type WallHttpServer } from './wall/wall-http-server';
 import { buildAppCsp } from '../shared/app-csp';
 import { sendToAllWindows } from './window-broadcast';
@@ -60,6 +63,8 @@ const COMPLETED_RING_MS = 10 * 60_000;
 // A half-open socket is invisible without this: the host keeps buffering for a client that
 // is gone, and the client waits the full request timeout to learn anything is wrong.
 const PING_INTERVAL_MS = 20_000;
+/** How long a phone that dropped off keeps its open documents. */
+const OFFICE_PHONE_KEPT_MS = 10 * 60_000;
 // Unanswered checks before giving up. Not 1: a locked phone or a paused radio is not gone,
 // and each reconnect costs a full catch-up.
 const MAX_MISSED_PINGS = 3;
@@ -85,6 +90,8 @@ interface AuthenticatedClient {
   owner?: boolean;
   ws: WebSocket;
   deviceId: string;
+  /** One load of the phone's page: a reload is a new one, a reconnect is not. */
+  page?: string;
   ip: string;
   connectedAt: number;
   /** Checks sent since the client last said anything. Reset by any frame, pong or message. */
@@ -560,6 +567,8 @@ export class RemoteServer {
     }
     this.clients.clear();
     this.wallServer?.stop(); this.wallServer = null;
+    for (const id of [...this.officePhones.keys()]) this.endOffice(id);
+    this.doors?.stop(); this.doors = null;
     if (this.wss) { this.wss.close(); this.wss = null; }
     if (this.httpServer) { this.httpServer.close(); this.httpServer = null; }
     if (forRollback) return;
@@ -576,6 +585,7 @@ export class RemoteServer {
       client.ws.close(4001, 'Password changed');
       this.removeClient(client);
     }
+    for (const id of [...this.officePhones.keys()]) this.endOffice(id);
   }
 
   getClientCount(): number {
@@ -613,12 +623,62 @@ export class RemoteServer {
         this.removeClient(client);
       }
     }
+    this.endOffice(deviceId);
     return true;
+  }
+
+  /** Keyed by device, not socket, so a phone that slept keeps its open document for ten minutes. */
+  private officePhones = new Map<string, { sender: any; events: EventEmitter; page?: string; timer?: ReturnType<typeof setTimeout> }>();
+  private officeSender({ deviceId, page }: AuthenticatedClient): any {
+    let held = this.officePhones.get(deviceId);
+    if (!held) {
+      const events = new EventEmitter();
+      const live = () => [...this.clients].find((c) => c.deviceId === deviceId && c.ws.readyState === WebSocket.OPEN);
+      const sender = {
+        id: this.nextWatchId--, single: true,
+        endIfAway: () => { if (live()) return false; this.endOffice(deviceId); return true; },
+        isDestroyed: () => this.officePhones.get(deviceId)?.sender !== sender,
+        send: (type: string, payload: unknown) => { live()?.ws.send(JSON.stringify({ type, payload })); },
+        once: (e: string, f: () => void) => events.once(e, f), on: (e: string, f: (...a: any[]) => void) => events.on(e, f),
+      };
+      held = { sender, events, page };
+      this.officePhones.set(deviceId, held);
+      phoneWindows.set(sender.id, sender);
+    }
+    this.restOffice(deviceId); // a request can outlive its connection
+    return held.sender;
+  }
+
+  /** Starts the ten minutes when the phone is away, ends them when it is back. */
+  private restOffice(deviceId: string): void {
+    const held = this.officePhones.get(deviceId);
+    if (!held) return;
+    if ([...this.clients].some((c) => c.deviceId === deviceId)) { clearTimeout(held.timer); held.timer = undefined; return; }
+    held.timer ??= setTimeout(() => this.endOffice(deviceId), OFFICE_PHONE_KEPT_MS);
+    held.timer.unref?.();
+  }
+
+  private doors: PhoneDoors | null = null;
+  private phoneDoors(): PhoneDoors {
+    this.doors ??= createPhoneDoors({ bind: this.bindAddress ?? undefined, firstPort: this.config.port + PHONE_DOOR_OFFSET, live: (t) => !!getOfficeSessions()?.get(t) });
+    return this.doors;
+  }
+
+  /** The phone's Office window closes: main saves what it holds, and nothing answers its editor again. */
+  private endOffice(deviceId: string): void {
+    const held = this.officePhones.get(deviceId);
+    if (!held) return;
+    clearTimeout(held.timer);
+    this.officePhones.delete(deviceId);
+    phoneWindows.delete(held.sender.id);
+    this.doors?.dropDevice(deviceId);
+    held.events.emit('destroyed');
   }
 
   /** Every path that forgets a client goes through here. */
   private removeClient(client: AuthenticatedClient): void {
     if (!this.clients.delete(client)) return;
+    this.restOffice(client.deviceId);
     this.devices.touch(client.deviceId); // time connected counts as use
     this.leaveAudience(client);
     this.handoffRoute?.cancelOwner(`remote:${client.id}`);
@@ -721,9 +781,10 @@ export class RemoteServer {
       const host = hostnameOf(req.headers.host);
       if (host) {
         data = Buffer.from(data.toString('utf8').replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/i, ''));
-        extra['Content-Security-Policy'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}` });
+        const officeOrigins = Array.from({ length: PHONE_DOOR_COUNT }, (_, i) => `http://${host}:${this.config.port + PHONE_DOOR_OFFSET + i}`);
+        extra['Content-Security-Policy'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}`, officeOrigins });
         // Task 21: the stricter policy, report-only (the browser's console lists what it would refuse; nothing is blocked by it).
-        extra['Content-Security-Policy-Report-Only'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}`, candidate: true });
+        extra['Content-Security-Policy-Report-Only'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}`, officeOrigins, candidate: true });
       }
     }
     const policy = staticAssetPolicy(urlPath, ext, req.headers['accept-encoding'] as string, data.length);
@@ -848,7 +909,7 @@ export class RemoteServer {
             this.clearFailedAttempts();
             releaseUnauth();
             this.config.markPaired();
-            this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
+            this.addClient(ws, result.device.id, ip, { page: typeof msg.page === 'string' ? msg.page.slice(0, 64) : undefined, sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
             ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(result.device.id) })));
             replayEarly();
             return;
@@ -888,7 +949,7 @@ export class RemoteServer {
           const paired = this.devices.pairAgain(msg.previousDeviceId) ?? this.devices.pair(msg.deviceName);
           releaseUnauth();
           this.config.markPaired();
-          this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
+          this.addClient(ws, paired.deviceId, ip, { page: typeof msg.page === 'string' ? msg.page.slice(0, 64) : undefined, sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
           ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(paired.deviceId) })));
           replayEarly();
         } else {
@@ -964,7 +1025,7 @@ export class RemoteServer {
     this.getNativeRuntime()?.fills.forget(`s${client.audienceId}`);
   }
 
-  private addClient(ws: WebSocket, deviceId: string, ip: string, opts: { sendsReady?: boolean; owner?: boolean; refillPush?: boolean; pieces?: boolean; binary?: boolean } = {}): void {
+  private addClient(ws: WebSocket, deviceId: string, ip: string, opts: { sendsReady?: boolean; owner?: boolean; refillPush?: boolean; pieces?: boolean; binary?: boolean; page?: string } = {}): void {
     // A new sign-in replaces that device's older (usually dead) connection. Never for 'local'.
     if (!opts.owner) {
       for (const old of [...this.clients]) {
@@ -978,9 +1039,13 @@ export class RemoteServer {
     const client: AuthenticatedClient = {
       id: randomUUID(), ws, deviceId, ip, connectedAt: Date.now(), lastHeardAt: Date.now(), owner: opts.owner === true, refillPush: opts.refillPush === true,
       pieces: opts.pieces === true && !this.local,
-      binary: opts.binary === true,
+      binary: opts.binary === true, page: opts.page,
     };
     this.clients.add(client);
+    const office = this.officePhones.get(deviceId);
+    // A reloaded page has lost its editors without closing them.
+    if (office && office.page !== opts.page) this.endOffice(deviceId);
+    else if (office) { this.restOffice(deviceId); this.doors?.moved(deviceId, ip); setImmediate(() => office.events.emit('back')); } // after auth:ok
     // A phone gets a session's pushes only after session:open.
     if (this.audience) { client.audienceId = this.nextWatchId--; this.audience.registerSocket(client.audienceId); }
     this.startLiveness(); this.emitStatus();
@@ -1056,6 +1121,7 @@ export class RemoteServer {
           sendToWindows: (channel, payload) => this.broadcastToWindows(channel, payload),
           pageSocketPush: (event) => sendToClient(client, event),
           acceptsBinary: () => client.binary === true,
+          office: client.owner ? undefined : () => ({ sender: this.officeSender(client), doors: this.phoneDoors(), device: client.deviceId, peer: client.ip }),
           wall: { port: () => this.wallServer?.port() ?? null, peer: () => client.ip },
           host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },

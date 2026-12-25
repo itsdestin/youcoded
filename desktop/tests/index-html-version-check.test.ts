@@ -23,10 +23,10 @@ function page(opts: { protocol?: string; transferSize?: number; served: string |
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
     fetch,
   };
-  const window: { __ycCheckPageVersion?: () => void } = {};
+  const window: { __ycCheckPageVersion?: (() => void) & { answered?: boolean } } = {};
   new Function(...Object.keys(env), 'window', script)(...Object.values(env), window);
   const settle = () => new Promise((r) => setTimeout(r, 0));
-  return { load: async () => { listeners.forEach((fn) => fn()); await settle(); }, again: async () => { window.__ycCheckPageVersion?.(); await settle(); }, reload, fetch, store };
+  return { load: async () => { listeners.forEach((fn) => fn()); await settle(); }, again: async () => { window.__ycCheckPageVersion?.(); await settle(); }, answered: () => !!window.__ycCheckPageVersion?.answered, reload, fetch, store };
 }
 
 describe('index.html version check', () => {
@@ -48,6 +48,19 @@ describe('index.html version check', () => {
     ]) {
       await p.load();
       expect(p.reload).not.toHaveBeenCalled();
+    }
+  });
+
+  it('says whether it got an answer, so the app can ask again once connected', async () => {
+    const offline = page({ served: './assets/index-NEW.js' });
+    offline.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await offline.load();
+    expect(offline.answered()).toBe(false);
+    await offline.again();
+    expect(offline.reload).toHaveBeenCalledTimes(1);
+    for (const p of [page({ served: './assets/index-OLD.js' }), page({ served: './assets/index-OLD.js', transferSize: 3000 })]) {
+      await p.load();
+      expect(p.answered()).toBe(true);
     }
   });
 

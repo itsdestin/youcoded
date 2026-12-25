@@ -16,6 +16,12 @@ export function isAndroidAppPage(): boolean {
   return location.protocol === 'file:' || location.origin === ANDROID_PAGE_ORIGIN || isIosAppPage();
 }
 
+/** An iPhone or iPad, in its browser or in our app. An iPad's browser calls itself a Mac; no Mac has a touch screen. */
+export function isAppleTouch(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return isIosAppPage() || /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
+
 /** For the few real differences only (wording, insets, features). */
 export function phoneOs(): 'android' | 'ios' | null {
   if (isIosAppPage()) return 'ios';

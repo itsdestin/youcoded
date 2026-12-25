@@ -16,15 +16,35 @@ import { OFFICE_MODE_MESSAGE, OFFICE_THEME_MESSAGE, editorFontLinks, readOfficeT
 import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, returnOfficeToken, saveStateFor, endInline, revealInline } from './office-store';
 import type { FlushResult, TokenHolder } from './office-store';
 import { ScreenMark } from '../../shoot-mode';
+import { isRemoteMode } from '../../platform';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
 import { reportFailure } from '../../utils/report-failure';
+import { lostConnection } from '../../remote-office';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 
 export type OfficeCommand = 'undo' | 'redo' | 'bold' | 'italic' | 'underline' | 'markers' | 'numbering' | 'align-left' | 'align-center' | 'align-right';
 export type OfficeCommandState = Partial<Record<OfficeCommand, { on: boolean; enabled: boolean }>>;
+/** Text formatting at the caret, as a phone's editor page reports it (office-phone-page.ts). */
+export interface OfficeFormat {
+  kind?: 'word' | 'cell' | 'slide';
+  /** Sheets: shown names by index, and the open one. */
+  sheets?: { i: number; name: string }[]; sheet?: number;
+  /** Excel's own number-format category (0 General, 1 Number, 4 Currency, 5 Date, 8 Percent). */
+  number?: number; fill?: string | null; wrap?: boolean; merged?: boolean;
+  /** Slides, counted from 0. */
+  slides?: number; slide?: number;
+  size?: number; font?: string; style?: string; strike?: boolean;
+  /** 1 superscript, 2 subscript. */
+  baseline?: number;
+  /** 0 right, 1 left, 2 centre, 3 justified. */
+  align?: number;
+  spacing?: number; color?: string; selected?: boolean;
+}
 export interface EditorFrameHandle {
   command(cmd: OfficeCommand): void;
+  format(op: string, value?: unknown): void;
+  focus(): void;
   /** Save now (the strip's Retry after a failed save). */
   save(): void;
   /** Whether "Save a copy…" can succeed for this document (main knows: an edited copy exists
@@ -50,8 +70,24 @@ export const autosaveDelay = (handOverMs: number) =>
   Math.min(AUTOSAVE_MAX_DELAY_MS, Math.max(AUTOSAVE_DELAY_MS, Math.round(handOverMs * AUTOSAVE_FREEZE_FACTOR)));
 /** The longest a closing tab waits for its last save. Main still drains a save it already has. */
 const CLOSE_SAVE_WAIT_MS = 5_000;
+/** Phone: how long a save may ride out a slow or dropped connection. */
+const PHONE_SAVE_WAIT_MS = 120_000;
+/** Safe to send twice: each replaces what it wrote before. */
+const RESENDABLE = new Set(['write_editor_bin', 'save_file', 'open_file']);
+async function sendOverPhone(send: () => Promise<unknown>, cmd: string, onLost: () => void): Promise<unknown> {
+  const until = Date.now() + PHONE_SAVE_WAIT_MS;
+  for (;;) {
+    try { return await send(); } catch (e) {
+      if (!RESENDABLE.has(cmd) || !lostConnection(e) || Date.now() > until) throw e;
+      onLost();
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+  }
+}
 /** An asked-for save with no save_file by now failed: the editor can give up without telling us. */
 const REQUESTED_SAVE_LIMIT_MS = 60_000;
+/** Longer on a phone: a save there may have to ride out a dropped connection (PHONE_SAVE_WAIT_MS). */
+const PHONE_REQUESTED_SAVE_LIMIT_MS = 150_000;
 const READ_ONLY = 'This file is read-only. Changes can be saved as a copy.';
 
 /** A failed save retries after these pauses, then STOPS and tells the person: a read-only file or
@@ -73,6 +109,7 @@ const SAVE_AS_START_MS = 5_000;
 const SAVE_AS_END_MS = 2_000;
 /** The longest a Save As dialog may keep "not modified" from dropping changes. */
 const SAVE_AS_MAX_MS = 10 * 60_000;
+const UNFINISHED_CELL = 'A cell has a mistake in its formula. Fix it, then try again.';
 const UPDATED_OUTSIDE = 'Updated: this file was changed outside Office.';
 /** A restore landed while this editor still held unsaved typing (see onDocumentReplaced below). */
 const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved changes here. Save a copy to keep them.';
@@ -87,9 +124,11 @@ const COULD_NOT_OPEN = "Office couldn't open this file.";
 
 /** The theme as the editor gets it. Its CSP (font-src 'self') blocks the theme's Google
  *  stylesheets, so each goes through the editor origin's font route, which main fetches. */
-const editorTheme = (origin: string) => {
+const editorTheme = (origin: string, paper = false) => {
   const theme = readOfficeTheme();
-  return { ...theme, fontLinks: editorFontLinks(theme.fontLinks, origin) };
+  // Paper: the editor's surroundings and page outline go white, so the page has no edge inside the pane.
+  const tokens = paper ? { ...theme.tokens, canvas: '#ffffff', edge: '#ffffff' } : theme.tokens;
+  return { ...theme, tokens, wallpaper: theme.wallpaper && !paper, fontLinks: editorFontLinks(theme.fontLinks, origin) };
 };
 
 function officeBridge(): OfficeBridge | undefined {
@@ -100,6 +139,12 @@ function officeBridge(): OfficeBridge | undefined {
 // and top gap (it has no setting for them; hiding them leaves empty strips). Sizes are the editor's
 // at 100% UI scale. Explicit size because an iframe does not stretch between inset edges.
 const SLIM_OVERSCAN: React.CSSProperties = { top: '-1.125rem', left: 0, width: 'calc(100% + 0.875rem)', height: 'calc(100% + 2rem)' };
+/** A phone's sheet: nothing cropped at the top, where the formula line is. */
+const SHEET_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, top: 0, height: 'calc(100% + 0.875rem)' };
+/** A phone's slide: the editor's own side margins cropped, so the slide nearly fills the width. */
+const SLIDE_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-0.75rem', width: 'calc(100% + 2.375rem)' };
+/** Paper: also crops most of the strip the editor keeps beside the page, so text gets that width. */
+const PAPER_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-1.25rem', width: 'calc(100% + 3.375rem)' };
 
 export function stripExt(name: string): string {
   return name.replace(/\.(docx|xlsx|pptx|odt|ods|odp|doc|xls|ppt|csv)$/i, '');
@@ -111,6 +156,9 @@ interface EditorFrameProps {
   slim?: boolean;
   /** Slim mode: which commands are on / available, for the host's bar. */
   onCommandState?: (s: OfficeCommandState) => void;
+  onFormat?: (f: OfficeFormat) => void;
+  /** A phone. A Word page fills the pane edge to edge with no paper outline; a sheet shows its formula line. */
+  phone?: boolean;
   /** Photo-only mark once the document is drawn. */
   screen?: string;
   /** The tab was closed: save what is unsaved, then call onClosed (at most 5 s later). */
@@ -142,10 +190,11 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay, onOpenChange }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, onFormat, phone = false, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay, onOpenChange }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
-  // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
+  const paper = phone && file.kind === 'document';
+  // 'unavailable': this host refuses Office outright (the phone's own files) — a fact, not a failure.
   const [phase, setPhase] = useState<'starting' | 'open' | 'failed' | 'unavailable'>('starting');
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -155,7 +204,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   // Every open document has its own sealed office://<token> origin, handed out by office.open.
   // null until main has answered.
-  const [opened, setOpened] = useState<{ token: string; origin: string } | null>(null);
+  const [opened, setOpened] = useState<{ token: string; origin: string; page?: string } | null>(null);
   const origin = opened?.origin ?? null;
   const openedRef = useRef(opened);
   openedRef.current = opened;
@@ -174,6 +223,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   dismissRef.current = dismissTop;
   const stateCb = useRef(onCommandState);
   stateCb.current = onCommandState;
+  const formatCb = useRef(onFormat);
+  formatCb.current = onFormat;
   const closedCb = useRef(onClosed);
   closedCb.current = onClosed;
   const closeFailedCb = useRef(onCloseFailed);
@@ -289,9 +340,13 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     s.requested = true;
     s.requestSeq += 1;
     s.askedAt = Date.now();
-    if (s.requestTimer) clearTimeout(s.requestTimer);
-    s.requestTimer = setTimeout(() => { s.requestTimer = 0; failRequested("Office didn't finish saving this file."); }, REQUESTED_SAVE_LIMIT_MS);
+    armRequestLimit();
     post({ type: 'yc:office-save' });
+  };
+  const armRequestLimit = () => {
+    const s = save.current;
+    if (s.requestTimer) clearTimeout(s.requestTimer);
+    s.requestTimer = setTimeout(() => { s.requestTimer = 0; failRequested("Office didn't finish saving this file."); }, isRemoteMode() ? PHONE_REQUESTED_SAVE_LIMIT_MS : REQUESTED_SAVE_LIMIT_MS);
   };
   const armAutosave = () => {
     if (keptRef.current) return;  // kept after a restore: nothing is saved to the file
@@ -353,12 +408,34 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if ((s.dirty || s.failed) && !s.saving && !s.requested) requestSave();
     });
   };
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
+  // A half-typed cell is no change yet, so the editor finishes it before anything judges whether there is one.
+  // False when the editor refused what is typed (a mistake in a formula): leaving now would drop it.
+  const finishTyping = (): Promise<boolean> => new Promise((resolve) => {
+    const done = (unfinished = false) => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(!unfinished); };
+    const cap = setTimeout(done, 1_500);
+    journalWaiters.current.push(done);
+    post({ type: 'yc:office-journal' });
+  });
+  const flushTyping = async (capMs?: number): Promise<FlushResult> => {
+    if (!isRemoteMode()) {
+      if (originRef.current && phaseRef.current === 'open' && file.kind === 'spreadsheet' && !(await finishTyping())) return { ok: false, message: UNFINISHED_CELL };
+      return flush(capMs);
+    }
+    const say = () => { if (mountedRef.current && saveStateFor(file.path).note !== READ_ONLY) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
+    say();
+    const saying = setInterval(say, 1_000);
+    try {
+      if (originRef.current && phaseRef.current === 'open' && !(await finishTyping())) { clearNote(file.path); return { ok: false, message: UNFINISHED_CELL }; }
+      return await flush(PHONE_SAVE_WAIT_MS);
+    } finally { clearInterval(saying); }
+  };
+  const flushRef = useRef(flushTyping);
+  flushRef.current = flushTyping;
     /** Ask the editor to save now. True only when it handed bytes over for THIS request; marking
    *  dirty makes a save already under way follow up, since its bytes may predate the newest typing. */
   const handOver = async (): Promise<boolean> => {
     const s = save.current;
+    post({ type: 'yc:office-finish-typing' }); // a save alone leaves a half-typed cell open and out of the bytes
     if (keptRef.current) {
       // Kept after a restore: take the bytes and answer its save_file here; nothing reaches disk.
       s.requestSeq += 1;
@@ -403,11 +480,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   // save too — autosave may not have fired, leaving the FILE behind. "Done" waits (capped) until
   // save_file has gone to main, ahead of journal-done on the same pipe; main's close drain
   // finishes it. A failed save is not retried: the journal keeps its edits.
-  const journalWaiters = useRef<Array<() => void>>([]);
+  const journalWaiters = useRef<Array<(unfinished?: boolean) => void>>([]);
   const journal = (): Promise<void> => {
     if (!originRef.current || phaseRef.current !== 'open' || replacedRef.current || keptRef.current) return Promise.resolve();
     const s = save.current;
-    if (s.dirty && !s.failed && !s.saving && !s.requested) requestSave();
+    if (s.dirty && !s.failed && !s.saving && !s.requested) { post({ type: 'yc:office-finish-typing' }); requestSave(); }
     const journaled = new Promise<void>((resolve) => {
       const done = () => { clearTimeout(t); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
       const t = setTimeout(done, 1_000);
@@ -415,7 +492,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       post({ type: 'yc:office-journal' });
     });
     // Inside main's journal cap, so "done" still arrives before main gives up.
-    return Promise.all([journaled, untilNotRequested(JOURNAL_SAVE_HANDOFF_MS)]).then(() => {});
+    const until = Date.now() + JOURNAL_SAVE_HANDOFF_MS;
+    return Promise.all([journaled.then(() => {
+      // Journaling finished a half-typed cell, which only now is a change to save.
+      if (s.dirty && !s.failed && !s.saving && !s.requested) requestSave();
+      return untilNotRequested(Math.max(0, until - Date.now()));
+    }), untilNotRequested(JOURNAL_SAVE_HANDOFF_MS)]).then(() => {});
   };
   const journalRef = useRef(journal);
   journalRef.current = journal;
@@ -447,7 +529,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         noteRecoverOffer(file.path, r.recoverOffer === true);
         if (r.readOnly) markNote(file.path, READ_ONLY, { stay: true });
         else if (saveStateFor(file.path).note === READ_ONLY) clearNote(file.path); // made writable since
-        setOpened({ token: r.token, origin: r.origin });
+        setOpened({ token: r.token, origin: r.origin, page: r.page });
       };
       // Give back this share. An Office tab keeps the file: bring it forward.
       const giveWay = (keep: string | null) => {
@@ -472,7 +554,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         revealInline(other.path);
       });
     }, (e: unknown) => {
-      // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
+      // A phone's own files have no Office: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
       if (!/^remote-unsupported:/.test(String((e as Error)?.message ?? ''))) { failWith(COULD_NOT_OPEN); return; }
       if (!gone) { setFailure(plainMessage(e)); setPhase('unavailable'); }
@@ -511,18 +593,18 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
 
   // Another program or the assistant wrote the file: only an untouched document follows it. With unsaved typing
   // nothing changes, since the next save keeps their version in Versions and then writes ours (Destin's Q-6).
-  const followOutsideChange = (token: string) => {
-    const s = save.current;
+  const busyWithChanges = () => { const s = save.current; return !!(s.dirty || s.requested || s.saving || s.timer || s.failed || s.saveAsDirty || s.saveAsUntil > Date.now() || copyingRef.current || recoveringRef.current); };
+  const followOutsideChange = (token: string, renewed = false) => {
     if (keptRef.current || replacedRef.current) return;
     if (phaseRef.current !== 'open') { outsideWaitingRef.current = true; return; }
     // A Save As or a copy under way needs this editor too, and typing held through a Save As is only in it,
     // however long the dialog stays open.
-    if (s.dirty || s.requested || s.saving || s.timer || s.failed || s.saveAsDirty || s.saveAsUntil > Date.now() || copyingRef.current || recoveringRef.current) return;
+    if (busyWithChanges()) return;
     // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
     void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
     reopen();
     // After reopen, which resets the strip: the words on screen changed, so say so.
-    markNote(file.path, UPDATED_OUTSIDE, { stay: true });
+    if (!renewed) markNote(file.path, UPDATED_OUTSIDE, { stay: true });
   };
   useEffect(() => {
     if (phase !== 'open' || !opened || !outsideWaitingRef.current) return;
@@ -536,8 +618,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   useEffect(() => {
     const token = opened?.token;
     if (!token) return;
-    return onDocumentReplaced(token, (outside) => {
-      if (outside) { followOutsideChange(token); return; }
+    return onDocumentReplaced(token, (outside, renewed) => {
+      if (outside) {
+        if ((!isRemoteMode() && file.kind !== 'spreadsheet') || phaseRef.current !== 'open' || busyWithChanges()) { followOutsideChange(token, renewed); return; }
+        void finishTyping().then((finished) => { if (finished && mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
+        return;
+      }
       const s = save.current;
       if (keptRef.current) return;
       const unsaved = !!(s.dirty || s.requested || s.saving || s.timer);
@@ -600,9 +686,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   useEffect(() => { if (!hidden && phase === 'open') ref.current?.focus(); }, [hidden, phase]);
 
   useImperativeHandle(handleRef, () => ({
-    command: (cmd) => post({ type: 'yc:office-cmd', cmd }),
+    command: (cmd) => post(phone ? { type: 'yc:phone-format', op: 'press', value: cmd } : { type: 'yc:office-cmd', cmd }),
+    format: (op, value) => post({ type: 'yc:phone-format', op, value }),
+    focus: () => { ref.current?.focus(); post({ type: 'yc:phone-format', op: 'focus' }); },
     // No Retry while kept after a restore: a save would undo the restore.
-    save: () => { const s = save.current; if (!keptRef.current && !s.saving && !s.requested) requestSave(); },
+    save: () => { const s = save.current; if (keptRef.current || s.saving || s.requested) return; post({ type: 'yc:office-finish-typing' }); requestSave(); },
     canSaveCopy: async () => {
       const b = officeBridge();
       const t = openedRef.current?.token;
@@ -800,6 +888,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         save.current.handOverMs = Date.now() - save.current.askedAt;
         save.current.askedAt = 0;
       }
+      // A large document may take minutes to leave a phone; its upload has a limit of its own.
+      if (m.cmd === 'write_editor_bin' && isRemoteMode() && save.current.requestTimer) { clearTimeout(save.current.requestTimer); save.current.requestTimer = 0; }
       if (m.cmd === 'recovery_load') recoveringRef.current = true;
       const saving = isSaveCmd(m.cmd);
       // The request this hand-over answers: the one current when it arrived.
@@ -822,7 +912,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       const wantsBytes = m.bytes === true && (m.cmd === 'open_file' || m.cmd === 'recovery_load');
       if (wantsBytes) sendArgs = { ...args, bytes: true };
       else if (m.cmd === 'recovery_begin' && 'data' in args) { const { data: _drop, ...rest } = args; sendArgs = rest; }
-      b.invoke(opened.token, m.cmd, sendArgs).then((result) => {
+      const send = () => b.invoke(opened.token, m.cmd, sendArgs);
+      const sent = isRemoteMode()
+        ? sendOverPhone(send, m.cmd, () => { if (mountedRef.current) markNote(file.path, 'Reconnecting. Your changes are still here.'); })
+        : send();
+      sent.then((result) => {
         // save_file_as and print answers name a folder, and the sealed frame is never told folders.
         const answer = m.cmd === 'save_file_as' || m.cmd === 'print_document' ? 'ok' : result;
         // Bytes from main (only ever asked for above) go to the frame by transfer, not by copy.
@@ -855,7 +949,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         if (!mountedRef.current) return;
         // Nor one for a document this editor let go of (restored, or reopened on a new token).
         if (replacedRef.current || keptRef.current || openedRef.current?.token !== opened.token) return;
-        if (m.cmd === 'write_editor_bin') save.current.handedOverSeq = seq;
+        if (m.cmd === 'write_editor_bin') { save.current.handedOverSeq = seq; if (isRemoteMode() && save.current.requested) armRequestLimit(); }
         if (saving) {
           recoveringRef.current = false;
           save.current.drainPending = false;
@@ -904,12 +998,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     };
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== opened.origin || e.source !== ref.current?.contentWindow) return;
-      const d = e.data as { yc?: string; type?: string; state?: OfficeCommandState } | null;
+      const d = e.data as { yc?: string; type?: string; unfinished?: boolean; state?: OfficeCommandState } | null;
       if (d?.yc === 'ready') {
-        post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) });
+        post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin, paper) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
         // An add-on that can take raw bytes waits for this; older ones ignore it.
-        post({ yc: 'event', name: 'host-features', payload: { binBytes: true } });
+        post({ yc: 'event', name: 'host-features', payload: { binBytes: !isRemoteMode() } });
         // The name, never the path: bridge.js needs only name and extension, and the sealed frame
         // must not learn where the file lives.
         post({ yc: 'event', name: 'open-file', payload: file.name });
@@ -923,6 +1017,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         setPhase('failed');
       }
       if (d?.type === 'yc:office-state' && d.state) stateCb.current?.(d.state);
+      if (d?.type === 'yc:phone-state') formatCb.current?.((d as { format?: OfficeFormat }).format ?? {});
       if (d?.type === 'yc:office-esc') dismissRef.current();
       // Save pressed with nothing the editor thinks is waiting: save what this side still holds,
       // else say so — a press is never met with silence.
@@ -933,14 +1028,14 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         else if (s.dirty || s.failed || s.saveAsDirty) requestSave();
         else markNote(file.path, 'All changes saved.');
       }
-      if (d?.type === 'yc:office-journaled') journalWaiters.current.slice().forEach((w) => w());
+      if (d?.type === 'yc:office-journaled') journalWaiters.current.slice().forEach((w) => w(d.unfinished === true));
       // Answers to main's comment requests, and news that a comment changed.
       const c = d as { id?: unknown; result?: unknown } | null;
       if (d?.type === 'yc:office-comments-result' && typeof c?.id === 'string') b?.commentsAnswer?.(c.id, c.result, opened.token);
       if (d?.type === 'yc:office-comments-changed') b?.commentsChanged?.(opened.token);
     };
     window.addEventListener('message', onMessage);
-    const stopTheme = watchOfficeTheme(() => post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) }));
+    const stopTheme = watchOfficeTheme(() => post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin, paper) }));
     return () => { window.removeEventListener('message', onMessage); stopTheme(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- post/save read refs; slim is fixed per frame
   }, [file.path, opened]);
@@ -948,20 +1043,21 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const editorIframe = (
     <iframe
       ref={ref}
-      src={origin === null ? undefined : `${origin}/index.html`}
+      src={origin === null ? undefined : opened?.page ? `${opened.page}${phone ? '&phone=1' : ''}` : `${origin}/index.html`}
       title={file.name}
       // Scripts, workers and storage on ITS origin, never the app's.
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
       // select-none: a select-all on the app page would tint the whole editor box blue.
       className={`absolute border-0 select-none ${slim ? '' : 'inset-0 w-full h-full'} ${phase === 'open' ? '' : 'invisible'}`}
-      style={slim ? SLIM_OVERSCAN : undefined}
+      style={slim ? (paper ? PAPER_OVERSCAN : !phone ? SLIM_OVERSCAN : file.kind === 'spreadsheet' ? SHEET_OVERSCAN : SLIDE_OVERSCAN) : undefined}
       // Inert while a copy is written: the overlay alone left the frame reachable by Tab.
       inert={copying}
     />
   );
 
   return (
-    <div className="absolute inset-0 overflow-hidden" hidden={hidden}>
+    // clip, not hidden: focusing the typing box scrolls a hidden-overflow frame and cuts off the editor's top.
+    <div className="absolute inset-0 overflow-clip" hidden={hidden}>
       {phase === 'open' && !hidden && screen && (!wantsPanel || panelShown) && <ScreenMark name={screen} />}
       {slim ? editorIframe : (
         // The Office page draws the editor as one rounded card. The border only once the document

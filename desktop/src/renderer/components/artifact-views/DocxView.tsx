@@ -8,6 +8,7 @@ import { requestFindRewalk } from './artifact-find-bridge';
 import { CommentableDocument } from '../comments/CommentableDocument';
 
 import { convertDocx, DocxConvertTimeoutError } from './docx-convert-jobs';
+import { isRemoteMode } from '../../platform';
 import { useOfficeAvailable } from '../office/office-availability';
 
 export function DocxView({ absolutePath, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: ArtifactViewProps) {
@@ -116,7 +117,7 @@ function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, 
     <div className="h-full flex flex-col">
     {/* Said in words: without it, lost colours and centring read as a damaged file. */}
     <div className="shrink-0 px-3 py-1.5 text-2xs text-fg-muted border-b border-edge-dim">
-      Plain preview: layout and colours are not shown.{office ? ' Press Edit to see the real page.' : ''}
+      Plain preview: layout {isRemoteMode() ? 'is' : 'and colours are'} not shown.{office ? ' Press Edit to see the real page.' : ''}
     </div>
     <div className="flex-1 min-h-0">
     <CommentableDocument

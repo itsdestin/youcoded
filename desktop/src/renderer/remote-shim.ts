@@ -38,6 +38,7 @@ import { setThemeFilesBase } from './themes/theme-file-address';
 import { startsOnSetup } from './phone-backend';
 import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
+import { officeAtHost } from './remote-office';
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink, forgetLastChat } from './android-local-bridge';
 import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
@@ -422,11 +423,14 @@ const SIGN_IN_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
+/** Tells the computer a reload, which loses open editors, from a reconnect, which does not. */
+const PAGE_LOAD = Math.random().toString(36).slice(2);
 let pendingSendQueue: { data: string; at: number; id?: string }[] = [];
 
 function setConnectionState(state: RemoteConnectionState) {
   const was = connectionState;
   connectionState = state;
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.dataset.remoteConnection = state;
   // A gone connection is not "slow".
   if (state !== 'connected') setComputerSlow(false);
   // A drop after a first connect: the strip says "reconnecting".
@@ -514,6 +518,8 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   'appearance:broadcast': 'user-action',
   // page-saves.ts retries these itself.
   'pages:set-data': 'user-action',
+  'office:comments-answer': 'user-action', // main stops waiting for an answer long before a reconnect
+  'office:comments-changed': 'read',
 };
 
 /** While set, messages are collected for the next socket's opening request (shared/first-frames.ts). */
@@ -1074,8 +1080,8 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     const authMsg = localBridge && bridgeToken
       ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true, binary: true }
       : isToken
-        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true, binary: true }
-        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
+        ? { type: 'auth', ...splitCredential(passwordOrToken), page: PAGE_LOAD, readyHandshake: true, refillPush: true, pieces: true, binary: true }
+        : { type: 'auth', password: passwordOrToken, page: PAGE_LOAD, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
     // A browser page came from the computer it talks to, so it may send early requests; the Android app waits
     // until a computer has said it holds them.
     const mayPipeline = !localBridge && (!targetUrl || hostPipelines(getWsUrl()));
@@ -1189,9 +1195,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           flushSendQueue();
           // A different host's positions mean nothing: forget them BEFORE anything asks for a fill.
           readyReconnect = hasConnectedBefore && lastReadyHost === getWsUrl();
-          // index.html: reload if the computer updated. Never over unsaved edits (a parked draft would be lost);
-          // the next reconnect asks again.
-          if (readyReconnect && !unsavedEditsNow().length) (window as any).__ycCheckPageVersion?.();
+          // index.html: reload if the computer updated. A first connection asks only if the page's own check, made while
+          // the network was still waking, got no answer. Never over unsaved edits (a parked draft would be lost).
+          const checkPage = (window as any).__ycCheckPageVersion;
+          if (checkPage && (readyReconnect || !checkPage.answered) && !unsavedEditsNow().length) checkPage();
           pieceParts.clear(); // a half-arrived answer from the last connection never completes
           openedHere.clear(); // every conversation is opened again on this connection
           ptyEarly.clear();
@@ -1722,6 +1729,13 @@ function fileToBase64(file: Blob): Promise<string> {
 
 /** A file goes up as one frame, at whatever speed the link has: a minute, plus room for 25 kB a second. */
 const uploadTimeoutMs = (chars: number) => 60_000 + Math.ceil(chars / 25);
+/** The computer allows a conversion 60 s (x2t.ts X2T_TIMEOUT_MS) and may have one queued ahead. A dropped connection still
+ *  ends the wait at once; giving up early only sent the same work again behind the first. */
+function officeWait(cmd: string, args: unknown): { timeoutMs: number; sendWithinMs: number } | undefined {
+  const data = (args as { data?: unknown } | null)?.data;
+  if (cmd === 'write_editor_bin' && typeof data === 'string') return { timeoutMs: uploadTimeoutMs(data.length), sendWithinMs: REQUEST_TIMEOUT_MS };
+  return cmd === 'open_file' || cmd === 'save_file' || cmd === 'recovery_load' ? { timeoutMs: 130_000, sendWithinMs: REQUEST_TIMEOUT_MS } : undefined;
+}
 /** After the last file byte left the page, how long the network's own buffer may still be emptying ahead of
  *  the heartbeat's question. */
 const UPLOAD_TAIL_MS = 60_000;
@@ -2155,10 +2169,13 @@ export function installShim(): void {
       ...shared.git,
       onChanged: subscribe('git:changed'),
     },
-    // Desktop only. Members still invoke, so the call is refused rather than "not a function".
+    // A paired phone edits files; the other members still invoke, so the call is refused rather than "not a function".
     office: {
       ...shared.office,
-      onChanged: subscribe('office:changed'),
+      ...officeAtHost({ ...shared.office, invoke: (token, cmd, args) => invoke('office:invoke', { token, cmd, args }, officeWait(cmd, args)), onChanged: subscribe('office:changed') }, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
+      onCommentsRequest: subscribe('office:comments-request'),
+      commentsAnswer: (id: string, result: unknown, token: string) => { fire('office:comments-answer', { id, result, token }); },
+      commentsChanged: (token: string) => { fire('office:comments-changed', { token }); },
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,

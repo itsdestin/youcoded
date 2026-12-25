@@ -84,6 +84,17 @@ object WebViewUrlPolicy {
             uri.rawQuery == null && uri.rawFragment == null && WALL_PATH.matches(uri.rawPath ?: "")
     }
 
+    /** As PHONE_DOOR_OFFSET and PHONE_DOOR_COUNT in desktop/src/main/office/office-phone-door.ts. */
+    private val OFFICE_PORTS = 20 until 28
+
+    /** A paired computer's Office editor: plain http on one of the ports just after that computer's own. */
+    fun isOfficeUrl(url: String, isPairedHost: (host: String, port: Int) -> Boolean): Boolean {
+        val uri = parse(url) ?: return false
+        if (uri.scheme != "http" || uri.rawUserInfo != null) return false
+        val (host, port) = hostAndPort(uri, "http") ?: return false
+        return CleartextPolicy.isAllowedHost(host) && OFFICE_PORTS.any { isPairedHost(host, port - it) }
+    }
+
     private val EXTERNAL_LINK = Regex("^(https?|mailto):", RegexOption.IGNORE_CASE)
 
     /**
@@ -219,8 +230,10 @@ class WebViewUrlRouter(
             // by nature a sub-frame load with no tap. Without this line the finding-1 rule below refuses it. The exemption is
             // exactly one loopback port and one path shape (WebViewUrlPolicy.isWallUrl), never "any http" or "any loopback port".
             if (WebViewUrlPolicy.isWallUrl(url, wallPortNow())) return false
+            // The Office editor and the frame inside it, which load themselves.
+            if (WebViewUrlPolicy.isOfficeUrl(url, isPairedHost)) return false
             if (!hasGesture) return true
-        } else if (WebViewUrlPolicy.isWallUrl(url, wallPortNow())) {
+        } else if (WebViewUrlPolicy.isWallUrl(url, wallPortNow()) || WebViewUrlPolicy.isOfficeUrl(url, isPairedHost)) {
             // WHY (task 20): a wall address is only ever a frame's document. As a whole-page address (a link, a script setting
             // location on the top window) it must neither replace the app's page nor reach Android's "open with".
             return true

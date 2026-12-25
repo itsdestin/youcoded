@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { phoneWindows } from '../../src/main/office/office-phone-door';
 import { existsSync } from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -277,6 +278,28 @@ describe('office IPC channels', () => {
     const file = await aDocx();
     const [x, y] = (await Promise.all([call('office:open', win1, file), call('office:open', win1, file)])) as { token: string }[];
     expect(y.token).toBe(x.token);
+  });
+
+  it('takes a file over from a phone that is out of reach, and says where it is open while the phone is connected', async () => {
+    const file = await aDocx();
+    let away = false;
+    const phone = Object.assign(fakeSender(-7), { single: true });
+    phoneWindows.set(-7, { isDestroyed: () => false, send: () => {}, endIfAway: () => { if (away) { phoneWindows.delete(-7); phone.emit('destroyed'); } return away; } });
+    const first = (await call('office:open', phone, file)) as { token: string };
+    await expect(call('office:open', win1, file)).resolves.toMatchObject({ ok: false, message: expect.stringMatching(/open on a phone/) });
+    away = true;
+    const mine = (await call('office:open', win1, file)) as { ok: boolean; token: string };
+    expect(mine.ok).toBe(true);
+    expect(mine.token).not.toBe(first.token);
+  });
+
+  it('counts one editor per file for a phone, whose close may answer several opens', async () => {
+    const file = await aDocx();
+    const phone = Object.assign(fakeSender(-8), { single: true });
+    const { token } = (await call('office:open', phone, file)) as { token: string };
+    await call('office:open', phone, file);
+    await call('office:close', phone, token);
+    expect(sessions.get(token)).toBeUndefined();
   });
 
   it('says a file open in another window is already open there', async () => {

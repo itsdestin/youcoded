@@ -4,7 +4,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { PageSummary } from '../../../shared/pages-types';
 import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
 import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
-import { useOfficeAvailable } from '../office/office-availability';
+import { useOfficeHere } from '../office/office-availability';
 import { notePageChange } from './page-change-notices';
 import { pagesBridge as bridge } from './pages-bridge';
 
@@ -48,7 +48,7 @@ export function usePages(): Snapshot & { pinnedTotal: number } {
   const snap = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
   // The host lists Office wherever installed, even to a remote browser that cannot run it; hide
   // it here for every consumer until this app confirms.
-  const office = useOfficeAvailable();
+  const office = useOfficeHere();
   return useMemo(() => {
     const pinnedTotal = snap.pages.filter((p) => p.pinned).length;
     if (office || !snap.pages.some((p) => p.id === OFFICE_PAGE_ID)) return { ...snap, pinnedTotal };
