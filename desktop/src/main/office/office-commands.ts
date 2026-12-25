@@ -371,12 +371,18 @@ export function createOfficeCommands(deps: {
 
   /** What the ended session kept is in a file now. */
   async function continued(s: OfficeSession): Promise<void> {
+    if (s.continues!.token === s.token) { markRecoverySaved(s, binRev.get(s) ?? 0); return; } // this session's own journal and record go on
     await discardRecoveryOwnedBy(s.path, s.token);
     forgetPhoneRecord(s.continues!.token);
   }
 
   async function saveBeside(s: OfficeSession): Promise<string> {
     const c = s.continues!;
+    // The copy is a file like any other: someone may have opened, changed or removed it since.
+    if (c.copy) {
+      const now = await fsp.stat(c.copy).catch(() => null); // benign: gone, so the next save makes a new one
+      if (!now || !c.copyStamp || now.size !== c.copyStamp.size || now.mtimeMs !== c.copyStamp.mtimeMs || deps.sessions.inUse(await fsp.realpath(c.copy))) c.copy = undefined;
+    }
     if (!c.copy) {
       const { dir, name, ext } = path.parse(s.path);
       for (let n = 1; !c.copy; n++) {
@@ -385,6 +391,8 @@ export function createOfficeCommands(deps: {
       }
     }
     await saveCopyFile(s, c.copy);
+    const written = await fsp.stat(c.copy).catch(() => null); // benign: no stamp, so the next save makes a new one
+    c.copyStamp = written ? { size: written.size, mtimeMs: written.mtimeMs } : undefined;
     await continued(s);
     return `copy:${path.basename(c.copy)}`;
   }
@@ -449,6 +457,11 @@ export function createOfficeCommands(deps: {
     await sweepStaleSaveDirs(dir, base);
     // Read only when a version will use it. A file changed outside is always kept before overwriting.
     const changedOutside = !!orig && !!s.knownStamp && (orig.size !== s.knownStamp.size || orig.mtimeMs !== s.knownStamp.mtimeMs);
+    // A phone has no Versions to go back to, and may have been asleep when the file changed.
+    if (changedOutside && isPhoneSession(s)) {
+      s.continues = { token: s.token, changed: true };
+      return saveBeside(s);
+    }
     let before: Buffer | null = null;
     if (deps.onSaved && (changedOutside || (deps.wantsBefore?.(s) ?? true))) {
       before = await fsp.readFile(s.path).catch((e: NodeJS.ErrnoException) => {

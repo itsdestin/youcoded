@@ -5,6 +5,7 @@ type Office = Pick<OfficeBridge, 'open' | 'status' | 'invoke' | 'close' | 'onCha
 type Changed = Parameters<NonNullable<OfficeBridge['onChanged']>>[0];
 interface Doc { path: string; /** The computer's token for it now; the editor keeps the one it opened with. */ now: string; again: Promise<void> | null;
   /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean;
+  /** Editors here on this token: the computer counts them as one, so only the last to close may end it. */ held?: number;
   /** The copy the person has been told about. */ told?: string;
   /** A new session asked to go on from `now`, its answer not in yet. */ next?: string; gone?: boolean }
 
@@ -66,7 +67,7 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
 
   return {
     open: async (path) => {
-      const r = await openAtHost(path, (token) => { docs.set(token, { path, now: token, again: null }); });
+      const r = await openAtHost(path, (token) => { const d = docs.get(token); if (d) d.held = (d.held ?? 1) + 1; else docs.set(token, { path, now: token, again: null }); });
       if (!r.ok || !r.phone) return r;
       const origin = at(r.phone.port);
       return { ...r, origin, page: `${origin}${r.phone.base}/index.html?k=${r.phone.key}` };
@@ -86,8 +87,8 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
         const used = d.now;
         const answer = await office.invoke(used, cmd, args);
         if (cmd === 'write_editor_bin') d.gave = used;
-        if (cmd === 'save_file' && d.resumed) {
-          const copiedAs = /^copy:(.+)$/.exec(String(answer))?.[1];
+        const copiedAs = cmd === 'save_file' ? /^copy:(.+)$/.exec(String(answer))?.[1] : undefined;
+        if (cmd === 'save_file' && (d.resumed || copiedAs !== undefined)) {
           const news = copiedAs !== undefined && copiedAs !== d.told; d.told = copiedAs;
           if (news) for (const cb of listeners) cb({ path: d.path, token, copiedAs });
           // Said after every save until it happens: an editor with newer typing does not open afresh.
@@ -107,6 +108,7 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
     },
     close: async (token) => {
       const d = docs.get(token);
+      if (d && (d.held ?? 1) > 1) { d.held! -= 1; return; }
       if (d) { d.gone = true; docs.delete(token); }
       await closeAtHost(d?.now ?? token);
       if (d?.next) await closeAtHost(d.next);

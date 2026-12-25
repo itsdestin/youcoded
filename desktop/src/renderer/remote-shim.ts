@@ -1718,6 +1718,13 @@ function fileToBase64(file: Blob): Promise<string> {
 
 /** A file goes up as one frame, at whatever speed the link has: a minute, plus room for 25 kB a second. */
 const uploadTimeoutMs = (chars: number) => 60_000 + Math.ceil(chars / 25);
+/** The computer allows a conversion 60 s (x2t.ts X2T_TIMEOUT_MS) and may have one queued ahead. A dropped connection still
+ *  ends the wait at once; giving up early only sent the same work again behind the first. */
+function officeWait(cmd: string, args: unknown): { timeoutMs: number; sendWithinMs: number } | undefined {
+  const data = (args as { data?: unknown } | null)?.data;
+  if (cmd === 'write_editor_bin' && typeof data === 'string') return { timeoutMs: uploadTimeoutMs(data.length), sendWithinMs: REQUEST_TIMEOUT_MS };
+  return cmd === 'open_file' || cmd === 'save_file' || cmd === 'recovery_load' ? { timeoutMs: 130_000, sendWithinMs: REQUEST_TIMEOUT_MS } : undefined;
+}
 /** After the last file byte left the page, how long the network's own buffer may still be emptying ahead of
  *  the heartbeat's question. */
 const UPLOAD_TAIL_MS = 60_000;
@@ -2153,7 +2160,7 @@ export function installShim(): void {
     // A paired phone edits files; the other members still invoke, so the call is refused rather than "not a function".
     office: {
       ...shared.office,
-      ...officeAtHost({ ...shared.office, onChanged: subscribe('office:changed') }, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
+      ...officeAtHost({ ...shared.office, invoke: (token, cmd, args) => invoke('office:invoke', { token, cmd, args }, officeWait(cmd, args)), onChanged: subscribe('office:changed') }, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
       onCommentsRequest: subscribe('office:comments-request'),
       commentsAnswer: (id: string, result: unknown, token: string) => { fire('office:comments-answer', { id, result, token }); },
       commentsChanged: (token: string) => { fire('office:comments-changed', { token }); },

@@ -1045,7 +1045,7 @@ export class RemoteServer {
     const office = this.officePhones.get(deviceId);
     // A reloaded page has lost its editors without closing them.
     if (office && office.page !== opts.page) this.endOffice(deviceId);
-    else if (office) { this.restOffice(deviceId); this.doors?.moved(deviceId, ip); }
+    else if (office) { this.restOffice(deviceId); this.doors?.moved(deviceId, ip); setImmediate(() => office.events.emit('back')); } // after auth:ok
     // A phone gets a session's pushes only after session:open.
     if (this.audience) { client.audienceId = this.nextWatchId--; this.audience.registerSocket(client.audienceId); }
     this.startLiveness(); this.emitStatus();

@@ -35,6 +35,15 @@ describe('a phone’s Office window', () => {
     expect(phoneWindows.size).toBe(0);
   });
 
+  it('looks for changes it could not be told about, each time it comes back', async () => {
+    const back = vi.fn();
+    openOffice(connect('p1')).on('back', back);
+    server.removeClient([...server.clients][0]);
+    connect('p1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it('ends when the phone’s page reloads, which loses its editors without closing them', () => {
     openOffice(connect('p1'));
     connect('p2');

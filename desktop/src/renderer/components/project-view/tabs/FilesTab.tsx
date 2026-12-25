@@ -1025,8 +1025,8 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // Closing with unsaved edits prompts Save/Discard/Cancel.
   const { guard: guardUnsaved, dialog: unsavedDialog } = useUnsavedGuard(viewRef, filename, true);
-  const handleClose = () => guardUnsaved(() =>
-    dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION }));
+  const leave = () => dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION });
+  const handleClose = () => guardUnsaved(leave);
 
   // Jump once, after content resolved (revealLine retries while the editor chunk loads).
   const revealedRef = useRef(false);
@@ -1221,7 +1221,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
     const back = () => {
       // Again while it still saves (the computer is out of reach): ask whether to leave without the last changes.
-      if (editing && editState.autosaves) { if (saving) handleClose(); else { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
+      if (editing && editState.autosaves) { if (saving) guardUnsaved(leave, true); else { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
       handleClose();
     };
     return (

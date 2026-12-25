@@ -15,7 +15,7 @@ type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const touch = useTouchSelection(setMenu);
-  const { hold } = touch;
+  const { hold, end } = touch;
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -27,6 +27,7 @@ export function ContextMenuHost() {
         if (kind === 'words' && hold(target, e.clientX, e.clientY)) { e.preventDefault(); return; }
         // Android has already selected a word under the finger; a menu for the whole thing must not act on it.
         window.getSelection()?.removeAllRanges();
+        end();
       }
       const entries = buildContextMenu(target);
       if (!entries) return; // not our surface — leave the default behavior alone
@@ -35,7 +36,7 @@ export function ContextMenuHost() {
     };
     document.addEventListener('contextmenu', onContextMenu, true);
     return () => document.removeEventListener('contextmenu', onContextMenu, true);
-  }, [hold]);
+  }, [hold, end]);
 
   // Photo-only build: `shoot` opens the menu of the first VISIBLE element of a kind.
   const openOn = (selector: string, screen: string, expand = false) => {

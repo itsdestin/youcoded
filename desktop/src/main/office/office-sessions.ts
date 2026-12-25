@@ -11,7 +11,7 @@ export interface OfficeSession {
   /** File size and mtime as this editor last knew them; anything else means it changed outside Office. */
   knownStamp?: { size: number; mtimeMs: number };
   /** A phone's editor going on from an ended session. `changed`: the file is no longer the one it holds. */
-  continues?: { token: string; changed: boolean; copy?: string };
+  continues?: { token: string; changed: boolean; copy?: string; copyStamp?: { size: number; mtimeMs: number } };
   /** Ends the watch for outside changes; close() calls it. */
   stopWatching?: () => void;
 }

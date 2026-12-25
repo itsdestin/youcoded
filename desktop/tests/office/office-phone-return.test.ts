@@ -81,6 +81,34 @@ describe('a phone whose session ended while its editor was open', () => {
     expect(await text('Plan (copy from phone 2).docx')).toMatch(/^more words .*inserted/);
   });
 
+  it('leaves its own copy alone once someone else has opened or changed it, and starts another', async () => {
+    const from = await phoneEndsWithTyping();
+    await writeFile(file, 'newer work');
+    const { s } = await phoneReturns(from);
+    const copy = path.join(dir, 'docs', 'Plan (copy from phone).docx');
+    await writeFile(copy, 'corrected on the computer');
+    await run(s.token, 'write_editor_bin', { data: b64('more words') });
+    expect(await run(s.token, 'save_file', {})).toBe('copy:Plan (copy from phone 2).docx');
+    expect(await text('Plan (copy from phone).docx')).toBe('corrected on the computer');
+    const second = await sessions.open(path.join(dir, 'docs', 'Plan (copy from phone 2).docx'), 1);
+    await run(s.token, 'write_editor_bin', { data: b64('last words') });
+    expect(await run(s.token, 'save_file', {})).toBe('copy:Plan (copy from phone 3).docx');
+    await sessions.close(second.token);
+  });
+
+  it('never writes over a file that changed while its session was still alive, and offers nothing back afterwards', async () => {
+    const s = await sessions.open(file, -1);
+    await run(s.token, 'open_file', {});
+    await run(s.token, 'recovery_begin', { docType: 'word' });
+    await writeFile(file, 'newer work');
+    await run(s.token, 'save_changes', { changes: ['a'], deleteIndex: null });
+    await run(s.token, 'write_editor_bin', { data: b64('phone words') });
+    expect(await run(s.token, 'save_file', {})).toBe('copy:Plan (copy from phone).docx');
+    expect(await text('Plan.docx')).toBe('newer work');
+    await sessions.close(s.token);
+    expect(await readdir(journals)).toEqual([]);
+  });
+
   it('keeps the unsaved typing another editor left behind', async () => {
     const from = await phoneEndsWithTyping();
     const other = await sessions.open(file, 1);

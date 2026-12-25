@@ -101,7 +101,7 @@ export interface OfficeIpcMain {
 interface OfficeSender {
   id: number;
   once(event: 'destroyed', listener: () => void): unknown;
-  on?(event: 'render-process-gone' | 'did-start-navigation', listener: (details?: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
+  on?(event: 'render-process-gone' | 'did-start-navigation' | 'back', listener: (details?: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
   isDestroyed?(): boolean;
   /** A paired phone: one editor per file, and an open or close may be repeated or lost on the way. */
   single?: boolean;
@@ -221,6 +221,15 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   const closing = new Map<number, Promise<void>>();
   // A window can open one file in two places with one token; only the last close ends the session.
   const opens = new Map<number, Map<string, number>>();
+  function tellIfChanged(sender: OfficeSender, token: string): void {
+    const reg = deps.getSessions();
+    const docPath = reg?.get(token)?.path;
+    if (!reg || !docPath) return;
+    void commandsFor(reg).changedOutside(token).then((changed) => {
+      try { if (changed) sender.send?.('office:changed', { path: docPath, token, outside: true }); } catch { /* benign: the window is going */ }
+    });
+  }
+
   function watch(sender: OfficeSender): void {
     const id = sender.id;
     if (watched.has(id)) return;
@@ -239,6 +248,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     sender.on?.('did-start-navigation', (details) => {
       if (details?.isMainFrame && !details.isSameDocument) lostPage();
     });
+    // A phone is told nothing while it is away.
+    sender.on?.('back', () => { for (const token of opens.get(id)?.keys() ?? []) tellIfChanged(sender, token); });
     sender.once('destroyed', () => {
       lostPage();
       watched.delete(id);
@@ -314,11 +325,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     opens.set(sender.id, mine);
     mine.set(session.token, sender.single ? 1 : (mine.get(session.token) ?? 0) + 1);
     const { token: docToken, path: docPath } = session;
-    session.stopWatching ??= watchOfficeFile(docPath, () => {
-      void commandsFor(reg).changedOutside(docToken).then((changed) => {
-        try { if (changed) sender.send?.('office:changed', { path: docPath, token: docToken, outside: true }); } catch { /* benign: the window is going */ }
-      });
-    });
+    session.stopWatching ??= watchOfficeFile(docPath, () => tellIfChanged(sender, docToken));
     // Recent = successfully opened, by real path. Not awaited: it must never delay an open.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));

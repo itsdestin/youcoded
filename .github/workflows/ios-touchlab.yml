@@ -2,9 +2,6 @@ name: iPhone touch bench
 
 # Press-and-hold text selection on a simulated iPhone, in Safari and an app-style web view (ios/touchlab).
 on:
-  push:
-    branches: ['session/112-office-on-phone']
-    paths: ['ios/touchlab/**', '.github/workflows/ios-touchlab.yml']
   workflow_dispatch:
 
 permissions:

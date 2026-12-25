@@ -24,13 +24,19 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
   const dragging = useRef(false);
   const lastX = useRef(0);
   const slide = useRef<((e: TouchEvent) => void) | null>(null);
+  const down = useRef(false);
 
   // Always attached: a browser decides when the finger lands whether a page may stop its scroll,
   // so a listener added once the hold is known comes too late.
   useEffect(() => {
     const onMove = (e: TouchEvent) => slide.current?.(e);
+    const onTouch = (e: TouchEvent) => { down.current = e.touches.length > 0; };
     window.addEventListener('touchmove', onMove, { capture: true, passive: false });
-    return () => window.removeEventListener('touchmove', onMove, true);
+    for (const k of ['touchstart', 'touchend', 'touchcancel'] as const) window.addEventListener(k, onTouch, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('touchmove', onMove, true);
+      for (const k of ['touchstart', 'touchend', 'touchcancel'] as const) window.removeEventListener(k, onTouch, true);
+    };
   }, []);
 
   const clear = useCallback(() => {
@@ -83,6 +89,8 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
     lastX.current = x;
     setRange(word);
     open();
+    // Windows reports a hold only once the finger has lifted: nothing is left to slide, and the next swipe must scroll.
+    if (!down.current) return true;
     // The same finger may slide on without lifting: that stretches the selection from the held word.
     slide.current = (e: TouchEvent) => {
       const t = e.touches[0];
@@ -126,7 +134,7 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       clearSelected();
       clear();
     };
-    const offSelected = onSelectedChange(() => { if (!selectedRange()) clear(); });
+    const offSelected = onSelectedChange(() => { if (active.current && !selectedRange()) clear(); });
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
     // Capture: an open menu stops the tap that closes it.
@@ -144,5 +152,6 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
 
   const dragStart = useCallback(() => { dragging.current = true; setMenu(null); }, [setMenu]);
   const dragEnd = useCallback(() => { dragging.current = false; open(); }, [open]);
-  return { range, hold, dragStart, dragEnd };
+  const end = useCallback(() => { if (active.current) { clearSelected(); clear(); } }, [clear]);
+  return { range, hold, end, dragStart, dragEnd };
 }

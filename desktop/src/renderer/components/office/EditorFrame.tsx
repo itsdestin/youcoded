@@ -109,6 +109,7 @@ const SAVE_AS_START_MS = 5_000;
 const SAVE_AS_END_MS = 2_000;
 /** The longest a Save As dialog may keep "not modified" from dropping changes. */
 const SAVE_AS_MAX_MS = 10 * 60_000;
+const UNFINISHED_CELL = 'A cell has a mistake in its formula. Fix it, then try again.';
 const UPDATED_OUTSIDE = 'Updated: this file was changed outside Office.';
 /** A restore landed while this editor still held unsaved typing (see onDocumentReplaced below). */
 const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved changes here. Save a copy to keep them.';
@@ -404,22 +405,25 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     });
   };
   // A half-typed cell is no change yet, so the editor finishes it before anything judges whether there is one.
-  const finishTyping = (): Promise<void> => new Promise((resolve) => {
-    const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
+  // False when the editor refused what is typed (a mistake in a formula): leaving now would drop it.
+  const finishTyping = (): Promise<boolean> => new Promise((resolve) => {
+    const done = (unfinished = false) => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(!unfinished); };
     const cap = setTimeout(done, 1_500);
     journalWaiters.current.push(done);
     post({ type: 'yc:office-journal' });
   });
   const flushTyping = async (capMs?: number): Promise<FlushResult> => {
     if (!isRemoteMode()) {
-      if (originRef.current && phaseRef.current === 'open' && file.kind === 'spreadsheet') await finishTyping();
+      if (originRef.current && phaseRef.current === 'open' && file.kind === 'spreadsheet' && !(await finishTyping())) return { ok: false, message: UNFINISHED_CELL };
       return flush(capMs);
     }
     const say = () => { if (mountedRef.current && saveStateFor(file.path).note !== READ_ONLY) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
     say();
     const saying = setInterval(say, 1_000);
-    if (originRef.current && phaseRef.current === 'open') await finishTyping();
-    try { return await flush(PHONE_SAVE_WAIT_MS); } finally { clearInterval(saying); }
+    try {
+      if (originRef.current && phaseRef.current === 'open' && !(await finishTyping())) { clearNote(file.path); return { ok: false, message: UNFINISHED_CELL }; }
+      return await flush(PHONE_SAVE_WAIT_MS);
+    } finally { clearInterval(saying); }
   };
   const flushRef = useRef(flushTyping);
   flushRef.current = flushTyping;
@@ -472,7 +476,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   // save too — autosave may not have fired, leaving the FILE behind. "Done" waits (capped) until
   // save_file has gone to main, ahead of journal-done on the same pipe; main's close drain
   // finishes it. A failed save is not retried: the journal keeps its edits.
-  const journalWaiters = useRef<Array<() => void>>([]);
+  const journalWaiters = useRef<Array<(unfinished?: boolean) => void>>([]);
   const journal = (): Promise<void> => {
     if (!originRef.current || phaseRef.current !== 'open' || replacedRef.current || keptRef.current) return Promise.resolve();
     const s = save.current;
@@ -484,7 +488,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       post({ type: 'yc:office-journal' });
     });
     // Inside main's journal cap, so "done" still arrives before main gives up.
-    return Promise.all([journaled, untilNotRequested(JOURNAL_SAVE_HANDOFF_MS)]).then(() => {});
+    const until = Date.now() + JOURNAL_SAVE_HANDOFF_MS;
+    return Promise.all([journaled.then(() => {
+      // Journaling finished a half-typed cell, which only now is a change to save.
+      if (s.dirty && !s.failed && !s.saving && !s.requested) requestSave();
+      return untilNotRequested(Math.max(0, until - Date.now()));
+    }), untilNotRequested(JOURNAL_SAVE_HANDOFF_MS)]).then(() => {});
   };
   const journalRef = useRef(journal);
   journalRef.current = journal;
@@ -607,7 +616,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     if (!token) return;
     return onDocumentReplaced(token, (outside, renewed) => {
       if (outside) {
-        if (!isRemoteMode() || phaseRef.current !== 'open' || busyWithChanges()) { followOutsideChange(token, renewed); return; }
+        if ((!isRemoteMode() && file.kind !== 'spreadsheet') || phaseRef.current !== 'open' || busyWithChanges()) { followOutsideChange(token, renewed); return; }
         void finishTyping().then(() => { if (mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
         return;
       }
@@ -983,7 +992,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     };
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== opened.origin || e.source !== ref.current?.contentWindow) return;
-      const d = e.data as { yc?: string; type?: string; state?: OfficeCommandState } | null;
+      const d = e.data as { yc?: string; type?: string; unfinished?: boolean; state?: OfficeCommandState } | null;
       if (d?.yc === 'ready') {
         post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin, paper) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
@@ -1013,7 +1022,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         else if (s.dirty || s.failed || s.saveAsDirty) requestSave();
         else markNote(file.path, 'All changes saved.');
       }
-      if (d?.type === 'yc:office-journaled') journalWaiters.current.slice().forEach((w) => w());
+      if (d?.type === 'yc:office-journaled') journalWaiters.current.slice().forEach((w) => w(d.unfinished === true));
       // Answers to main's comment requests, and news that a comment changed.
       const c = d as { id?: unknown; result?: unknown } | null;
       if (d?.type === 'yc:office-comments-result' && typeof c?.id === 'string') b?.commentsAnswer?.(c.id, c.result, opened.token);

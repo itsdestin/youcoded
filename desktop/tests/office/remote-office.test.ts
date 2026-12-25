@@ -48,6 +48,25 @@ describe('officeAtHost', () => {
     }
   });
 
+  it('says a save went into a copy even when the session never ended', async () => {
+    const c = computer(); const o = at(c); const heard: unknown[] = [];
+    o.onChanged((p) => heard.push(p));
+    await o.open('/x');
+    c.saves('copy:x (copy from phone).docx');
+    expect(await o.invoke('t1', 'save_file', {})).toBe('ok');
+    await vi.waitFor(() => expect(heard).toEqual([{ path: '/x', token: 't1', copiedAs: 'x (copy from phone).docx' }, { path: '/x', token: 't1', outside: true, renewed: false }]));
+  });
+
+  it('closes a file on the computer only when its last editor here lets go', async () => {
+    const c = computer(); const o = at(c);
+    await o.open('/x');
+    await o.open('/x');
+    await o.close('t1');
+    expect(c.live()).toBe('t1');
+    await o.close('t1');
+    expect(c.live()).toBe('');
+  });
+
   it('lets go of the new session when the computer cannot go on from the old one', async () => {
     const c = computer(); const o = at(c);
     await o.open('/x');

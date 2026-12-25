@@ -68,6 +68,20 @@ describe('what a press-and-hold is on', () => {
     expect(document.querySelectorAll('[data-selection-handle]')).toHaveLength(2);
   });
 
+  it('a link held while words are selected keeps its own menu', async () => {
+    layout(q('p').firstChild!, 8);
+    render(<ContextMenuHost />);
+    press('touch');
+    hold(q('p'));
+    hold(q('a'));
+    const link = labels();
+    expect(link).not.toContain('Ask about this');
+    act(() => { document.dispatchEvent(new Event('selectionchange')); }); // the browser reports the dropped selection late
+    expect(labels()).toEqual(link);
+    expect(link.length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[data-selection-handle]')).toHaveLength(0);
+  });
+
   it('dragging a marker puts the menu away, moves that end, and brings the menu back on release', () => {
     layout(q('p').firstChild!, 8);
     render(<ContextMenuHost />);
