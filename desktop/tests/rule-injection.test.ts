@@ -372,6 +372,59 @@ describe('path-triggered injection', () => {
     expect(events.at(-1)?.type).toBe('user-interrupt');
   });
 
+  // Guard: a queued edit asked for approval after Stop, and ran.
+  it.each(['Write', 'Edit', 'Bash'])('Stop while an earlier call runs means a queued %s neither asks nor runs', async (name) => {
+    let started!: () => void; let finish!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const at = (f: string) => ({ file_path: path.join(process.cwd(), f) });
+    const first = fakeTool('Read', { permissionSubject: (a: any) => a.file_path, onExecute: async () => { started(); await finished; return { text: 'read' }; } });
+    const queued = fakeTool(name, { permissionSubject: (a: any) => a.file_path });
+    const asked: string[] = []; const seen: any[] = []; const events: TranscriptEvent[] = [];
+    const model = scriptedModel([
+      stream(toolCallChunk('c1', 'Read', at('a.ts')), toolCallChunk('c2', name, at('b.ts')), finishChunk('tool-calls')),
+      stream(...textChunks('next', 'hello again'), finishChunk('stop'))], seen);
+    const session = new HarnessSession(makeOpts({ cwd: process.cwd(), tools: [first, queued], triggers: never,
+      decide: async (tool: string) => ({ action: tool === name ? 'ask' : 'allow', denyListed: false }),
+      askUser: async (q: any) => { asked.push(q.toolName); return { behavior: 'allow' } as any; } }), async () => model as any);
+    session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
+    const turn = session.send('go');
+    await running;
+    session.interrupt();
+    finish();
+    await turn;
+    expect(asked).toEqual([]);
+    expect((queued as any).calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'tool-result').map((e) => (e.data as any).toolUseId)).toEqual(['c1', 'c2']);
+    expect(events.filter((e) => e.type === 'user-interrupt')).toHaveLength(1);
+    await session.send('still there?');
+    expect(events.at(-1)?.type).toBe('turn-complete');
+  });
+
+  it('a Read and a Write in one batch each bring their own folder\'s instructions before the Write runs', async () => {
+    const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'nested-batch-')));
+    try {
+      for (const dir of ['one', 'two']) {
+        await fs.mkdir(path.join(cwd, dir));
+        await fs.writeFile(path.join(cwd, dir, 'CLAUDE.md'), `NOTES_${dir}`);
+      }
+      const seen: any[] = [];
+      const read = fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
+      const write = fakeTool('Write', { permissionSubject: (a: any) => a.file_path });
+      const model = scriptedModel([stream(toolCallChunk('r', 'Read', { file_path: path.join(cwd, 'one', 'a.ts') }),
+        toolCallChunk('w', 'Write', { file_path: path.join(cwd, 'two', 'b.ts') }), finishChunk('tool-calls')),
+        stream(...textChunks('end', 'ok'), finishChunk('stop'))], seen);
+      const session = new HarnessSession(makeOpts({ cwd, tools: [read, write], decide: async () => ALLOW,
+        triggers: await buildTriggerIndex(cwd) }), async () => model as any);
+      await session.send('go');
+      expect(JSON.stringify(seen[1])).toContain('NOTES_one');
+      expect(JSON.stringify(seen[1])).toContain('NOTES_two');
+      expect((write as any).calls).toHaveLength(0);
+    } finally {
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10 });
+    }
+  });
+
   it('a matched trigger reaches the model as a MESSAGE', async () => {
     const { session, seen } = run(always({ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }), TWO_STEP);
     await session.send('go');

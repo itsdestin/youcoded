@@ -63,16 +63,23 @@ describe('nested project instructions', () => {
     expect(triggers.match(file).map((h) => h.body)).toEqual(['new']);
   });
 
-  it('a folder that once never answered is asked again', async () => {
+  it('a folder that is slow to answer is asked once however often it is touched, and again after it answers', async () => {
     const root = tmpRepo();
-    write(root, 'pkg/CLAUDE.md', 'pkg');
+    write(root, 'pkg/x.ts', 'x');
     const file = path.join(root, 'pkg', 'x.ts');
     const triggers = await buildTriggerIndex(root);
-    const access = vi.spyOn(fs.promises, 'access').mockImplementation(() => new Promise(() => {}));
-    void triggers.prepare!([file]);
-    await vi.waitFor(() => expect(access).toHaveBeenCalled());
-    access.mockRestore();
+    let answer!: () => void;
+    const slow = new Promise<void>((resolve) => { answer = resolve; });
+    const real = fs.promises.lstat;
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (p: string) => { await slow; return real(p); }) as any);
+    const touches = Promise.all([1, 2, 3, 4].map(() => triggers.prepare!([file])));
+    await vi.waitFor(() => expect(lstat).toHaveBeenCalled());
+    expect(lstat).toHaveBeenCalledTimes(1);
+    answer();
+    await touches;
+    write(root, 'pkg/CLAUDE.md', 'pkg');
     await triggers.prepare!([file]);
+    lstat.mockRestore();
     expect(triggers.match(file).map((h) => h.body)).toEqual(['pkg']);
   });
 

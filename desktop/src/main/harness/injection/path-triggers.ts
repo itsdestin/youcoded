@@ -49,6 +49,7 @@ async function isRealFolder(dir: string): Promise<boolean> {
  *  up front: a chat's folder can be the whole home folder, with internet drives inside it. */
 class NestedInstructions {
   private readonly found = new Map<string, PathTrigger>();
+  private readonly looking = new Map<string, Promise<boolean>>();
   constructor(private readonly root: string) {}
 
   /** Folders from just below the root down to `abs`, broad to narrow. The root's own file is in the system prompt. */
@@ -66,26 +67,37 @@ class NestedInstructions {
 
   async lookAlong(abs: string): Promise<void> {
     for (const dir of this.foldersTo(abs)) {
-      // A linked folder is not followed: it can lead outside the project.
-      if (!this.found.has(dir) && !await isRealFolder(dir)) return;
-      await this.lookIn(dir);
+      if (!await this.lookIn(dir)) return;
     }
   }
 
-  /** Only a hit is remembered: a file added during the chat is picked up, and a folder that once never
-   *  answered is asked again. */
-  private async lookIn(dir: string): Promise<void> {
-    if (this.found.has(dir)) return;
+  /** Only a hit is remembered, so a file added during the chat is picked up. A look still waiting is
+   *  shared: a drive that has stopped answering must not take another file worker on every touch. */
+  private lookIn(dir: string): Promise<boolean> {
+    if (this.found.has(dir)) return Promise.resolve(true);
+    let look = this.looking.get(dir);
+    if (!look) {
+      look = this.readIn(dir).finally(() => this.looking.delete(dir));
+      this.looking.set(dir, look);
+    }
+    return look;
+  }
+
+  /** False when there is nothing to look in below. A linked folder is not followed: it can lead outside
+   *  the project. */
+  private async readIn(dir: string): Promise<boolean> {
+    if (!await isRealFolder(dir)) return false;
     try {
       const file = await instructionFileIn(dir);
       const hit = file && await readTrigger(this.root, file, 'instructions');
-      if (!hit) return;
+      if (!hit) return true;
       // Mac and Windows accept a path typed in any letter case; the id must be the same for all of them.
       const id = `instructions:${path.join(await fs.promises.realpath(dir), path.basename(file))}`;
       this.found.set(dir, { ...hit, id });
     } catch (err) {
       log('WARN', 'PathTriggers', 'could not read nested instructions', { dir, error: String(err) });
     }
+    return true;
   }
 
   along(abs: string): PathTrigger[] {

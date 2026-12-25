@@ -1822,12 +1822,10 @@ export class HarnessSession extends EventEmitter {
               started.set(j, startTool(step.toolCalls[j]));
             }
           }
-          let editStopped = false; // Stop pressed during the look below: the edit must not run
           if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
             await this.findPathTriggers([call]);
-            editStopped = this.interrupted || this.abort.signal.aborted;
-            const newlyRelevant = editStopped ? [] : this.pendingPathTriggers([call]);
+            const newlyRelevant = this.interrupted || this.abort.signal.aborted ? [] : this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
               await this.findPathTriggers(step.toolCalls.slice(0, i)); // the calls already run are delivered below
               // New rules are shown once, then the model decides again, even if shortened to fit.
@@ -1859,7 +1857,9 @@ export class HarnessSession extends EventEmitter {
               if (!settled.ok) throw settled.error;   // same catch as a serial throw
               payload = settled.value;
             } else {
-              payload = editStopped ? 'interrupted' : await this.runOneTool(call, recentCalls);
+              // Nothing starts after Stop, whatever was running when it was pressed. A card asked for now would
+              // outlive the Stop that cancels cards.
+              payload = this.interrupted || this.abort.signal.aborted ? 'interrupted' : await this.runOneTool(call, recentCalls);
             }
           } catch (err) {
             if (!(err instanceof PermissionCallbackFailure)) {
