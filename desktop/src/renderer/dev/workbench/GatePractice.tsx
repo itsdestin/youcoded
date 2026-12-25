@@ -5,7 +5,7 @@ import { RemoteGate, type RemoteGateShim } from '../../remote-gate';
 import { rememberLastComputer, forgetLastComputer } from '../../last-computer';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 
-type Gate = 'connecting' | 'unreachable' | 'tab' | 'login';
+type Gate = 'connecting' | 'tailscale-off' | 'unreachable' | 'tab' | 'login';
 
 function fakeShim(gate: Gate): RemoteGateShim {
   return {
@@ -33,12 +33,12 @@ export default function GatePractice() {
   const [gate, setGate] = useState<Gate | null>(null);
   useScreenOpen('dev/gate', () => {
     const g = new URLSearchParams(location.search).get('gate');
-    const next = (g === 'unreachable' || g === 'tab' || g === 'login' ? g : 'connecting') as Gate;
+    const next = (g === 'tailscale-off' || g === 'unreachable' || g === 'tab' || g === 'login' ? g : 'connecting') as Gate;
     // The saved computer the Android gate goes back to, and the list that holds its name.
     if (next !== 'tab' && next !== 'login') {
       rememberLastComputer('home-pc.example.invalid', 7842);
       try {
-        (window as any).claude.android = { getPairedDevices: async () => ({ devices: [{ name: 'Home PC', host: 'home-pc.example.invalid', port: 7842, password: 'practice' }] }) };
+        (window as any).claude.android = { tailscaleStatus: async () => ({ on: next !== 'tailscale-off' }), getPairedDevices: async () => ({ devices: [{ name: 'Home PC', host: 'home-pc.example.invalid', port: 7842, password: 'practice' }] }) };
       } catch { /* the gate then finds no saved computer and the picture fails its mark check, loudly */ }
     }
     setGate(next);

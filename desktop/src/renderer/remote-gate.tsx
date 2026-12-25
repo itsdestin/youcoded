@@ -178,7 +178,7 @@ function GateConnecting({ label }: { label: string }) {
 
 /** The saved key is signing in. No password box. Also the Android app returning to its last
 *  computer (`computerName` set; the way out is the phone). */
-function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, otherLabel = 'Enter password instead' }: {
+function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, tailscaleOff = false, slow = false, onOpenTailscale, otherLabel = 'Enter password instead' }: {
   /** 'paused': the computer is holding off password checks for a while. */
   trouble: Trouble | 'paused' | null;
   /** "Try now" was pressed and that attempt has not finished. */
@@ -187,8 +187,32 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   onPassword: () => void;
   /** The saved computer's own name, when the Android app is going back to it. */
   computerName?: string;
+  /** Android only: the phone itself says Tailscale is off, so no attempt can succeed. */
+  tailscaleOff?: boolean;
+  /** Still trying after COMPUTER_SLOW_AFTER_MS: offer the way out before the attempt gives up. */
+  slow?: boolean;
+  onOpenTailscale?: () => void;
   otherLabel?: string;
 }) {
+  if (tailscaleOff) {
+    return (
+      <GateShell>
+        <GateCard heading="Tailscale is off on this phone" line={`Turn it on to reach ${computerName}. YouCoded connects by itself once it’s on.`} role="status">
+          <GateButton main onClick={onOpenTailscale}>Open Tailscale</GateButton>
+          <GateButton onClick={onPassword}>{otherLabel}</GateButton>
+        </GateCard>
+      </GateShell>
+    );
+  }
+  if (!trouble && slow) {
+    return (
+      <GateShell>
+        <GateCard heading={`Still trying to reach ${computerName}…`} line="Check that it’s on, YouCoded is open, and Tailscale is on there too." role="status">
+          <GateButton onClick={onPassword}>{otherLabel}</GateButton>
+        </GateCard>
+      </GateShell>
+    );
+  }
   if (!trouble) return <GateConnecting label={computerName ? `Connecting to ${computerName}…` : 'Connecting to your computer…'} />;
   const heading = attempting ? 'Trying to connect…'
     : trouble === 'paused' ? `${computerName} isn’t taking sign-ins right now`
@@ -209,6 +233,8 @@ interface SavedComputer { name: string; host: string; port: number; password: st
 
 /** Retry delays by attempt; the last repeats. */
 const COMPUTER_RETRY_MS = [5_000, 10_000, 20_000, 30_000];
+const COMPUTER_SLOW_AFTER_MS = 4_000;
+const TAILSCALE_RECHECK_MS = 1_000;
 
 /** The last-used computer if still listed. Never throws. */
 async function findLastComputer(): Promise<SavedComputer | null> {
@@ -318,6 +344,28 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
 
   useEffect(() => () => { const t = computerRetry.current.timer; if (t) clearTimeout(t); }, []);
 
+  // With Tailscale off an attempt hangs its full time limit, so the phone is asked while it runs. `on: null`
+  // (the phone would not say) never claims it is off.
+  const [tailscaleOff, setTailscaleOff] = useState(false);
+  const [computerSlow, setComputerSlow] = useState(false);
+  const returning = typeof resume === 'object' ? resume : null;
+  useEffect(() => {
+    if (!returning || !shim) return;
+    let live = true;
+    let wasOff = false;
+    const check = async () => {
+      const on = await Promise.resolve((window as any).claude?.android?.tailscaleStatus?.()).then((s: any) => s?.on, () => null);
+      if (!live) return;
+      setTailscaleOff(on === false);
+      if (wasOff && on === true) { setComputerTrouble(null); void tryComputer(shim, returning); }
+      wasOff = on === false;
+    };
+    void check();
+    const poll = setInterval(() => { void check(); }, TAILSCALE_RECHECK_MS);
+    const slowTimer = setTimeout(() => setComputerSlow(true), COMPUTER_SLOW_AFTER_MS);
+    return () => { live = false; clearInterval(poll); clearTimeout(slowTimer); };
+  }, [returning, shim, tryComputer]);
+
   // The phone's own runtime answered: is there a computer to go back to?
   useEffect(() => {
     if (!isAndroid || !shim || !connected || resume !== 'pending') return;
@@ -388,6 +436,9 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         trouble={computerTrouble}
         attempting={computerAttempting && !!computerTrouble}
         computerName={resume.name}
+        tailscaleOff={tailscaleOff}
+        slow={computerSlow}
+        onOpenTailscale={() => { void (window as any).claude?.android?.openTailscale?.(); }}
         otherLabel="Use this phone only"
         onTryNow={() => { void tryComputer(shim, resume); }}
         onPassword={() => { void choosePhoneOnly(); }}
