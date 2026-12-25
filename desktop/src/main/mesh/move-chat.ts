@@ -320,8 +320,9 @@ export class ChatMover {
   }
   private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
-    if (this.#busy.has(chat)) return no(id, 'busy');
-    this.#busy.add(chat);
+    // WHY a `check` takes no hold: it changes nothing, and a real move pressed while its answer is still out was refused as "busy"
+    if (!check && this.#busy.has(chat)) return no(id, 'busy');
+    if (!check) this.#busy.add(chat);
     try {
       const cur = await p.hostNow(chat);
       if (cur === 'pending') return no(id, 'chat-checking');
@@ -337,13 +338,13 @@ export class ChatMover {
       }
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
-      this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
+      if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
       const fresh = await p.fresh?.(chat);
       return await this.giveHeld(id, chat, to, check, fresh ? { ...wish, fresh } : wish, asker);
     } catch (e) {
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       return no(id, e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error');
-    } finally { this.#busy.delete(chat); this.#leaving.delete(chat); }
+    } finally { if (!check) { this.#busy.delete(chat); this.#leaving.delete(chat); } }
   }
   private async askReady(to: string, chat: string, fin: FinalCopy | null, check: boolean, wish: MoveWish): Promise<MoveRefusal | 'offline' | 'no-answer' | null> {
     const a = await this.call(to, { id: this.newId(), chat, role: 'ready', check, wish, ...(fin ? { fin } : {}) });
@@ -473,7 +474,7 @@ export class ChatMover {
     const seen = (state: 'new' | 'working' | 'answered'): void => { this.#o.log?.('move-ask-heard', { chat: a.chat.slice(-8), role: a.role, state }); };
     if (said) { seen('answered'); this.reply(from, said); return; }
     // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
-    if (this.#working.has(key) || (a.role === 'give' && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    if (this.#working.has(key) || (a.role === 'give' && !a.check && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
     seen('new'); const heard = this.now();
     let answer: AnswerBody;
