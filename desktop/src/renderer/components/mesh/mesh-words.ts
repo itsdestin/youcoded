@@ -7,7 +7,7 @@
 import type { MeshFailure, MeshHoldings } from '../../../shared/mesh-devices-types';
 import { deviceNoun } from '../../platform';
 import { formatBytes } from '../../../shared/format-bytes';
-import { formatFileSize } from '../../../shared/remote-file-limits';
+import { noRoomWords } from '../../utils/notice-words';
 
 /** "Windows computer", "Mac computer"... from the roster's platform word. Unknown words are shown as they are (never guessed). */
 export function kindLabel(platform: string): string {
@@ -243,7 +243,7 @@ export const copyWords = {
   done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files.`,
   // S-5
   stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
-  noSpace: (free?: number) => (free === undefined ? 'Not enough room.' : `Not enough room. ${formatFileSize(free)} free on this device.`),
+  noSpace: (free?: number) => noRoomWords(free),
   // DRAFT sentences for engine reasons the slides did not draw; each is true of exactly the reason it is shown for
   heldFiles: "This project has files that change how your assistant or editor works. They need your approval before they are copied, and that step is not available yet. Nothing was copied.",
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
@@ -427,6 +427,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     // the Cloud providers card's own words
     case 'claude-missing': return { message: 'Claude Code is not installed' };
     // DRAFT wording: these name no device, because they are also said on the device that cannot run the chat
+    // DRAFT when `on` names another computer: the approved sentence says "this device"
+    case 'no-room': return { message: noRoomWords(typeof f.detail === 'number' ? f.detail : undefined, f.on) };
     case 'agy-missing': return { message: 'Antigravity is not installed' };
     case 'agy-signed-out': return { message: 'Antigravity is not signed in' };
     case 'update-needed': return { message: watchWords.updateNeeded };

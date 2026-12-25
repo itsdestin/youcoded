@@ -646,7 +646,7 @@ export class MeshDevicesUi {
     // the chat is here by now, so a late Cancel changes nothing; closed while it was on its way, nothing is started for it
     const off = svc.presses.closedOff(press); if (off) return { ok: false, failure: { reason: off } };
     const st = svc.hostStatus(chatId);
-    if (st?.outcome === 'waiting') return fail('chat-arriving');
+    if (st?.outcome === 'waiting') { const full = svc.noRoomFor?.(chatId); return full === undefined ? fail('chat-arriving') : fail('no-room', full); }
     await keep();
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
     // WHY the followed file first: a chat already this device's may have been written into a newer file since it was placed (service.ts sessionIdOf)
@@ -865,7 +865,9 @@ export class MeshDevicesUi {
     if (req.talk) await this.#svc.noteProjectAnswered(t.chat);
     const talk = req.talk || await this.#svc.projectAnswered(t.chat);
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
-    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
+    if (r.ok) return { ok: true, chatId: t.chat };
+    const failure = moveFailure(r.reason, r.detail);
+    return { ok: false, failure: failure.reason === 'no-room' && !t.target.isThis ? { ...failure, on: t.target.name } : failure };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -1043,6 +1045,10 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': case 'cancelled': return { reason };
+    case 'error':
+      // (a target without room: the words travel in the detail so an older window still shows its general error)
+      if (detail?.startsWith('no-room:')) return { reason: 'no-room', ...(detail.length > 8 ? { detail: Number(detail.slice(8)) } : {}) };
+      return { reason: 'error' };
     default: return { reason: 'error' };
   }
 }

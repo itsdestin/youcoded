@@ -20,8 +20,8 @@ const KIND_MOVE_ANSWER = 'move.answer';
 export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || kind === KIND_MOVE_ANSWER;
 
 /** The named reasons a move is refused. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
-export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error' | 'update-needed' | 'cancelled';
-const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error', 'update-needed', 'cancelled'];
+export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error' | 'update-needed' | 'cancelled' | 'no-room';
+const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error', 'update-needed', 'cancelled', 'no-room'];
 /** `give` = asker to owner; `ready` and `yours` = owner to target; `take` = asker to target when no device runs the chat, so there is nobody to give it.
  *  `prepare` = asker to target, before any `give`: fetch the chat's files while it stays usable. `cancel` = asker to owner and target. An older build answers both `update-needed`. */
 type MoveRole = 'give' | 'ready' | 'yours' | 'take' | 'prepare' | 'cancel' | 'press';
@@ -60,13 +60,17 @@ export interface MoveWish {
   fresh?: FreshChat;
   /** When the person pressed, by the clock of the computer they pressed on: a close made later ends the chat wherever this press put it. */
   act?: number;
+  /** ready: the bytes the chat takes (its transcript; the helpers' work and attached files beside it), so a target without room says so before anything is closed. */
+  size?: { chat: number; side: number };
 }
 /** A chat with no message yet has nothing in the store to say where and how it runs, so the device running it says so with the move. `cwd` null: "No folder". */
 export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
-interface AskBody { act?: number; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
+interface AskBody { act?: number; size?: string; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
 interface AnswerBody { id: string; ok: boolean; reason?: string; num?: string; /** `cannot-start`: what the program said */ detail?: string }
+const SIZE = /^[0-9]{1,15}\.[0-9]{1,15}$/;
+const sizeParse = (s: string | undefined): MoveWish['size'] => { if (!s) return undefined; const [chat, side] = s.split('.').map(Number); return { chat, side }; };
 const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
 const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
 const finParse = (s: string | undefined): FinalCopy | undefined => { if (!s || !FIN.test(s)) return undefined; const [v, l, h] = s.split('.'); return { v, lines: Number(l), hash: h }; };
@@ -98,7 +102,7 @@ function parseAsk(body: unknown): AskBody {
   return guard(() => {
     const m = asMap(body, 'move.ask'); 
     const role = asText(m.role, 'role', 16);   // a role from a newer build is answered 'update-needed' (serve), not dropped
-    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.act === undefined ? {} : { act: asUint(m.act, 'act') }) };
+    return { ...(m.size === undefined ? {} : { size: text(m.size, 'size', SIZE, 32) }), id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.act === undefined ? {} : { act: asUint(m.act, 'act') }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
@@ -148,6 +152,8 @@ export interface MoveTargetPort {
   // ---- the target
   /** Can this device run the chat, and does it hold `fin` readably? null = yes (and a yes is remembered for that copy, briefly). Without `fin` only the first question is asked. */
   ready(chat: string, fin: FinalCopy | null, wish: MoveWish): Promise<MoveRefusal | null>;
+  /** The owner: what the chat weighs, for the target's room check. null: not known, and nothing is refused for it. */
+  sizeOf?(chat: string): Promise<MoveWish['size'] | null>;
   /** Fetch the chat's files ahead of a move; nothing is held or changed. `chat-arriving`: ask again. */
   prepare?(chat: string, wish: MoveWish): Promise<MoveRefusal | null>;
   /** The person cancelled: stop that fetch. */
@@ -315,7 +321,7 @@ export class ChatMover {
   private async call(to: string, r: { id: string; chat: string; role: MoveRole; check: boolean; to?: string; num?: string; fin?: FinalCopy; entry?: string; wish: MoveWish }, o: { tries?: number; waitMs?: number; limitMs?: number } = {}): Promise<AnswerBody | null | 'offline'> {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const until = this.now() + (o.limitMs ?? WORKING_LIMIT_MS);
-    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.act ? { act: r.wish.act } : {}), ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}), ...(r.wish.press ? { press: r.wish.press } : {}) };
+    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.act ? { act: r.wish.act } : {}), ...(r.role === 'ready' && r.wish.size ? { size: `${r.wish.size.chat}.${r.wish.size.side}` } : {}), ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}), ...(r.wish.press ? { press: r.wish.press } : {}) };
     let sentOnce = false; let silent = 0; let unheard = 0; const asked = this.now();
     const said = (event: string): void => { this.#o.log?.(event, { chat: r.chat.slice(-8), role: r.role, ms: this.now() - asked, unanswered: unheard }); };
     while (silent < tries && this.now() < until) {
@@ -420,13 +426,15 @@ export class ChatMover {
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
-    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : no(id, why);
+    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : why === 'no-room' ? no(id, 'error', `no-room:${this.#offers.get(chat) ?? ''}`) : no(id, why);
     // (timed for the log: the file is read to its end here and again after the program quits)
     const read = async (): Promise<FinalCopy | null> => { const at = this.now(); try { return await p.finalOf(chat); } finally { this.#o.log?.('move-file-read', { chat: chat.slice(-8), ms: this.now() - at }); } };
     let fin = check ? null : await read();
     if (!check && !fin) return no(id, 'chat-checking');
     // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
     if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
+    const size = check ? null : await p.sizeOf?.(chat);
+    if (size) w = { ...w, size };
     // WHY another press's model: joined presses are one move, and a person who picked a model must not be told it is missing because the first press picked none, or a missing one
     const tried = new Set<string | null>();
     const another = (): MoveWish | undefined => g.joined.map((j) => j.wish).find((x) => x.model !== null && !tried.has(x.model) && !this.#presses.refusal(x.press));
@@ -519,7 +527,7 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the target
   private async refusal(id: string, chat: string, why: MoveRefusal): Promise<AnswerBody> {
-    return no(id, why, why === 'model-missing' || why === 'project-missing' ? await this.#o.port.offer?.(chat) : undefined);
+    return no(id, why, why === 'model-missing' || why === 'project-missing' || why === 'no-room' ? await this.#o.port.offer?.(chat) : undefined);
   }
   /** The target's model list from its last `model-missing` answer, kept while the refusal is passed on to the asker. */
   #offers = new Map<string, string>();
@@ -531,7 +539,7 @@ export class ChatMover {
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
     if (a.press) this.#presses.of(a.chat, a.press);
-    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.press ? { press: a.press } : {}), ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.act ? { act: a.act } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}), };
+    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.size ? { size: sizeParse(a.size) } : {}), ...(a.press ? { press: a.press } : {}), ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.act ? { act: a.act } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}), };
     if (a.role === 'give') {
       if (a.to === NONE) return no(a.id, 'error');
       if (!a.check) {

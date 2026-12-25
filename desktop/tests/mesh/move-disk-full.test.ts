@@ -10,6 +10,8 @@ import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { realFs, type Fs, type FileLike } from '../../src/main/mesh/store/fsio';
 import { serviceWorld } from './service-world';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { failureWords } from '../../src/renderer/components/mesh/mesh-words';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
@@ -27,11 +29,12 @@ const chatFiles = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSyn
 const holds = (d: Dev, words: string): boolean => chatFiles(d.claudeDir).some((f) => fs.readFileSync(f, 'utf8').includes(words));
 
 type Which = 'store' | 'copy' | 'both';
-async function rig(which: Which = 'both') {
+async function rig(which: Which = 'both', room: { A?: () => number; B?: () => number } = {}) {
   W = serviceWorld(['A', 'B']);
   const disk = { A: { full: false }, B: { full: false } };
   const fill = (s: { full: boolean }) => ({ ...(which === 'copy' ? {} : { storeFs: fillable(s) }), ...(which === 'store' ? {} : { chatFs: fillable(s) }) });
-  const A = await W.boot('A', fill(disk.A)); const B = await W.boot('B', fill(disk.B));
+  const free = (f?: () => number) => ({ freeBytes: async () => f?.() ?? 1e12 });
+  const A = await W.boot('A', { ...fill(disk.A), ...free(room.A) }); const B = await W.boot('B', { ...fill(disk.B), ...free(room.B) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
   let runsOn: Dev | null = A; let target: Dev = B; const at = { end: null as null | (() => void) };
@@ -105,5 +108,41 @@ describe.each(['store', 'copy', 'both'] as const)('a full disk during a move (%s
     x.at.end = null; x.disk.B.full = false; await W.elapse(60_000, 5_000);
     if ((await x.state()).runs === null) expect(await x.finish(x.B.svc.moveChatTo(x.B.svc.status().deviceId, CHAT))).toMatchObject({ ok: true });
     expect(await x.state()).toMatchObject({ runs: 'B', onB: true });
+  }, 400_000);
+});
+
+describe('a computer without room for the chat that would move to it', () => {
+  it('says so before anything is closed: the chat goes on where it was, and moves once there is room', async () => {
+    let free = 5 * 1024 * 1024;
+    const x = await rig('copy', { B: () => free });
+    let ended = 0; x.at.end = () => { ended++; };
+    await x.say('SECOND');
+    expect(await x.move()).toEqual({ ok: false, reason: 'error', detail: `no-room:${free}` });
+    expect(ended, 'the running program was never closed').toBe(0);
+    // what the window is told: "on this device" only when this is the device without room
+    x.A.svc.devicesOnline = async () => [x.B.svc.status().deviceId];
+    const shown = await x.finish(new MeshDevicesUi(x.A.svc).moveChat({ chatId: CHAT, to: x.B.svc.status().deviceId }));
+    expect(shown).toEqual({ ok: false, failure: { reason: 'no-room', detail: free, on: 'B' } });
+    expect(failureWords({ reason: 'no-room', detail: free, on: 'B' })).toEqual({ message: 'Not enough room. 5.2 MB free on B.' });
+    expect(failureWords({ reason: 'no-room', detail: free })).toEqual({ message: 'Not enough room. 5.2 MB free on this device.' });
+    expect(await x.state()).toMatchObject({ runs: 'A', hostOnA: 'A', hostOnB: 'A', heldOnA: null });
+    free = 1e12;
+    expect(await x.move()).toMatchObject({ ok: true });
+    expect(await x.state()).toMatchObject({ runs: 'B', onB: true });
+  }, 400_000);
+  it('free space that cannot be read never stops a move', async () => {
+    const x = await rig('copy', { B: () => { throw new Error('statfs failed'); } });
+    await x.say('SECOND');
+    expect(await x.move()).toMatchObject({ ok: true });
+  }, 400_000);
+  it('a disk that fills after the check: the computer the chat went to says there is not enough room, not that no session appeared', async () => {
+    const x = await rig('copy', { B: () => 3 * 1024 * 1024 * 1024 });
+    await x.say('SECOND'); await W.elapse(20_000, 2_000);
+    x.at.end = () => { x.disk.B.full = true; };
+    expect(await x.move()).toMatchObject({ ok: false, reason: 'cannot-start', detail: 'Not enough room. 3.2 GB free on B.' });
+    expect((await x.B.svc.startFailedOf(CHAT))?.detail).toBe('Not enough room. 3.2 GB free on this device.');
+    expect(x.B.svc.noRoomFor(CHAT)).toBe(3 * 1024 * 1024 * 1024);
+    x.at.end = null; x.disk.B.full = false; await W.elapse(60_000, 5_000);
+    expect(x.B.svc.noRoomFor(CHAT), 'forgotten once the copy is written').toBeUndefined();
   }, 400_000);
 });

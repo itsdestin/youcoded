@@ -351,6 +351,14 @@ export class SideFiles {
     return before.length ? before.reduce((best, v) => (near(v) <= near(best) ? v : best)) : found[0];
   }
   /** Where the files attached to this chat are kept: the one folder the assistant may read without asking. */
+  /** The bytes this device's own copy of a chat's side files takes (`'att'`: the attached files alone). */
+  async mirrorBytes(chat: string, sub = ''): Promise<number> {
+    let total = 0;
+    for (const e of await fsp.readdir(path.join(this.#mirror(chat), sub), { recursive: true, withFileTypes: true }).catch(() => [] /* benign: nothing kept yet */)) {
+      if (e.isFile()) total += (await statOrNull(path.join(e.parentPath, e.name)))?.size ?? 0;
+    }
+    return total;
+  }
   attachmentDir(chat: string): string { return path.join(this.#mirror(chat), 'att'); }
   /** A saved chat was opened to be read: take its attached files (not the rest of its side files) from whoever has them. Never rejects. */
   fetchAttached(chat: string, tapped?: string): Promise<void> {
