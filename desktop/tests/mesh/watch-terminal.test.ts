@@ -132,6 +132,22 @@ describe('between two devices', () => {
     // and nothing was ever done on the running device on the watcher's behalf
     expect(host.calls).toEqual([]);
   });
+  it('the width a phone asks for reaches the running device, and is given back after it stops', async () => {
+    const w = await watchWorld(['host', 'watcher']);
+    const host = w.devs.host.chat as FakeChatHost & { lendWidth?: (v: string, cols: number) => () => void };
+    const lent: Array<number | 'back'> = [];
+    host.lendWidth = (_v, cols) => { lent.push(cols); return () => lent.push('back'); };
+    host.hosted.set('chat-1', 'claim-1');
+    const p = w.devs.watcher.watching.client.watch(w.devs.host.hex, 'chat-1');
+    await settle();
+    p.terminal(true, 48); await settle();
+    expect(lent).toEqual([48]);
+    p.terminal(true, 90); await settle();   // turned sideways
+    expect(lent).toEqual([48, 90]);
+    p.terminal(false); await settle();
+    await w.clock.advance(TERM_WIDTH_GRACE_MS + 1000);
+    expect(lent).toEqual([48, 90, 'back']);
+  });
 });
 
 describe('a screen too big to send', () => {
