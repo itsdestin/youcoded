@@ -50,6 +50,25 @@ describe('what is kept', () => {
     expect(html).toContain('hello');
     for (const never of ['another chat', '<script', '<iframe', 'blob:', 'onerror', 'javascript:', 'Settings']) expect(html).not.toContain(never);
   });
+  it('no panel lying over the chat, and nothing typed into other fields', async () => {
+    const { capture } = await load();
+    drawApp(['hello'], '<div style="position: fixed" role="group">Settings panel</div><div style="position: fixed; pointer-events: none"><i class="scenery"></i></div><input value="hunter2"><textarea class="other">my key</textarea>');
+    const html = capture.buildSavedChat(chat)!;
+    expect(html).toContain('hello'); expect(html).toContain('scenery');
+    for (const never of ['Settings panel', 'hunter2', 'my key']) expect(html).not.toContain(never);
+  });
+  it('a phone chat stays the phone\'s while a computer that would not connect is remembered', async () => {
+    localStorage.setItem('youcoded-last-computer', JSON.stringify({ host: 'pc', port: 9900 }));
+    const { capture } = await load();
+    expect(capture.savedPlace()).toBe('phone');
+  });
+  it('not again after a sign-out, until another chat is opened', async () => {
+    const { capture } = await load(); const bridge = await import('../src/renderer/android-local-bridge');
+    const invoke = (window as any).YouCodedHost.invoke; const saves = () => invoke.mock.calls.filter((c: unknown[]) => c.includes('android:save-last-chat')).length;
+    drawApp(['hello']);
+    bridge.forgetLastChat(true); capture.saveLastChat(chat); expect(saves()).toBe(0);
+    bridge.anotherChatOnScreen(); capture.saveLastChat(chat); expect(saves()).toBe(1);
+  });
   it('words typed but not sent', async () => {
     const { capture } = await load();
     drawApp(['hello']); box(document.body).value = 'half a thought';
@@ -88,6 +107,7 @@ describe('the next opening', () => {
   });
   it('ignores a copy from a computer this phone no longer goes back to', async () => {
     localStorage.setItem('youcoded-last-computer', JSON.stringify({ host: 'pc', port: 9900 }));
+    localStorage.setItem('youcoded-remote-target', 'ws://pc:9900/ws');
     const { capture } = await load();
     drawApp(['hello']);
     const html = capture.buildSavedChat(chat);
@@ -109,6 +129,12 @@ describe('a message sent from the copy', () => {
     expect([...el.querySelectorAll('.user-bubble')].map((b) => b.textContent)).toEqual(['hello', 'are you there']);
     expect(saved.takenOver()).toMatchObject({ text: 'are you there', send: true });
   });
+  it('keeps what is typed after it, and holds Send meanwhile', async () => {
+    const el = await open(); const { saved } = await load();
+    type(el, 'first'); press(el); type(el, 'second'); press(el);
+    expect(el.querySelector('button')!.disabled).toBe(true);
+    expect(saved.takenOver()).toMatchObject({ text: 'first', send: true, next: 'second' });
+  });
   it('goes back in the box when nothing can take it', async () => {
     const el = await open(); const { saved } = await load();
     type(el, 'are you there'); press(el);
@@ -119,12 +145,12 @@ describe('a message sent from the copy', () => {
   });
   it('an untouched box takes nothing over, so the app keeps its own saved draft', async () => {
     await open(); const { saved } = await load();
-    expect(saved.takenOver()).toEqual({ text: null, send: false, focus: null });
+    expect(saved.takenOver()).toEqual({ text: null, send: false, next: '', focus: null });
   });
 });
 
 describe('giving way to the live chat', () => {
-  async function handOver(props: { sessionId: string | null; noChat?: boolean; type?: string; browse?: unknown[] }) {
+  async function handOver(props: { sessionId: string | null; noChat?: boolean; type?: string; browse?: unknown[]; listed?: boolean }) {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'performance'] });
     const first = await load(); drawApp(['hello']);
     const el = openAgain(first.capture.buildSavedChat(chat))!;
@@ -137,7 +163,7 @@ describe('giving way to the live chat', () => {
     const takeOver = vi.fn(); const select = vi.fn();
     const root = document.getElementById('root')!; root.innerHTML = '<div id="live"></div><div id="app"></div>';
     const draw = (id: string) => { root.querySelector('#live')!.innerHTML = `<div data-chat-session-id="${id}"><div class="chat-scroll"><div class="timeline-entry">hello</div></div></div>`; };
-    render(<SavedChatHandOver sessionId={props.sessionId} sessions={[{ id: 's1' }, { id: 's2' }]} chatView listed noChat={!!props.noChat} select={select} box={{ current: { takeOver } as any }} />, { container: root.querySelector('#app')! });
+    render(<SavedChatHandOver sessionId={props.sessionId} sessions={[{ id: 's1' }, { id: 's2' }]} chatView listed={props.listed ?? true} noChat={!!props.noChat} select={select} box={{ current: { takeOver } as any }} />, { container: root.querySelector('#app')! });
     const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     return { draw, wait, takeOver, select, opened, shown: () => !!document.getElementById('last-chat') };
   }
@@ -163,6 +189,21 @@ describe('giving way to the live chat', () => {
     const h = await handOver({ sessionId: 's2', type: 'more' });
     h.draw('s2'); await h.wait(100);
     expect(h.select).toHaveBeenCalledWith('s1'); expect(h.shown()).toBe(true); expect(h.takeOver).not.toHaveBeenCalled();
+  });
+  it('never gives the words to another chat while the list of chats is still coming', async () => {
+    const h = await handOver({ sessionId: 's2', type: 'for s1', listed: false });
+    h.draw('s2'); await h.wait(6_000);
+    expect(h.takeOver).not.toHaveBeenCalled(); expect(h.shown()).toBe(true);
+  });
+  it('puts the words in the box when the chat itself never appears', async () => {
+    const h = await handOver({ sessionId: 's1', type: 'more' });
+    await h.wait(6_000);
+    expect(h.takeOver).toHaveBeenCalledWith(expect.objectContaining({ text: 'more', send: false })); expect(h.shown()).toBe(false);
+  });
+  it('goes by itself when no list of chats ever comes', async () => {
+    const h = await handOver({ sessionId: null, listed: false });
+    await h.wait(19_000); expect(h.shown()).toBe(true);
+    await h.wait(2_000); expect(h.shown()).toBe(false);
   });
   it('goes when there is no chat to open', async () => {
     const h = await handOver({ sessionId: null, noChat: true });

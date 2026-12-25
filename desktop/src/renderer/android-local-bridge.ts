@@ -98,8 +98,13 @@ export const tellSetupFinished = (): void => { if (hasAndroidHost()) void invoke
 
 /** The private copy of the chat last on screen (saved-chat/), kept in the app's own files. */
 export const keepLastChat = (html: string): void => { if (hasAndroidHost()) void invokeAndroidHost('android:save-last-chat', { html }).catch((cause) => reportFailure({ what: "keep a copy of the last chat", cause, where: 'keepLastChat', show: 'log-only' })); };
-/** A chat was closed, a computer was left or an account signed out: its words must not stay behind. */
-export const forgetLastChat = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:forget-last-chat').catch((cause) => reportFailure({ what: "delete this phone's saved copy of the last chat", cause, where: 'forgetLastChat', show: 'toast' })); };
+/** The chat on screen is not to be kept either, until another one is opened. */
+let onScreenForgotten = false;
+export const chatOnScreenForgotten = (): boolean => onScreenForgotten;
+export const anotherChatOnScreen = (): void => { onScreenForgotten = false; };
+/** A chat was closed: its words must not stay behind. `onScreenToo` for a sign-out or a computer left, where the chat
+ *  can still be on screen and would be kept again as soon as the app is left. */
+export const forgetLastChat = (onScreenToo = false): void => { if (onScreenToo) onScreenForgotten = true; if (hasAndroidHost()) void invokeAndroidHost('android:forget-last-chat').catch((cause) => reportFailure({ what: "delete this phone's saved copy of the last chat", cause, where: 'forgetLastChat', show: 'toast' })); };
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';

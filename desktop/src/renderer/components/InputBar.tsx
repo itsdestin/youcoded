@@ -450,7 +450,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       clearRecoveryDraft(`composer:${id}`);
       if (id === sessionId) movedDraftFromRef.current = id;
     },
-    takeOver: ({ text: words, send: sendNow, focus }) => {
+    takeOver: ({ text: words, send: sendNow, next, focus }) => {
       const el = inputRef.current;
       if (words !== null) {
         const next = tokenizeComposeRefs(words);
@@ -463,6 +463,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       requestAnimationFrame(() => {
         sendRef.current();
         if (disabled && inputRef.current?.value.trim()) announce(`Your message wasn’t sent. ${disabledReason}`);
+        // After the send has emptied the box, or behind the words it refused.
+        if (next.trim()) setText((left) => (left.trim() ? `${left}\n\n${next}` : next));
       });
     },
     returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),

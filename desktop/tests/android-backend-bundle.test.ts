@@ -53,6 +53,11 @@ describe('the phone backend bundle', () => {
     expect(starter.indexOf('enableCompileCache')).toBeLessThan(starter.indexOf("require('./headless-app.js')"));
   });
 
+  it('no package is looked up in a way only a computer can answer', () => {
+    const hidden = files.filter((f) => f.endsWith('.js')).flatMap((f) => [...readFileSync(join(dist, f), 'utf8').matchAll(/createRequire\)?\([^\n]*?\)\(\s*"[^".]+"\s*\)/g)].map((m) => `${f}: ${m[0]}`));
+    expect(hidden).toEqual([]);
+  });
+
   it('no worker loads the main entry', () => {
     const reach = (file: string, seen = new Set<string>()): Set<string> => {
       if (seen.has(file)) return seen;

@@ -243,6 +243,8 @@ interface SavedComputer { name: string; host: string; port: number; password: st
 /** Retry delays by attempt; the last repeats. */
 const COMPUTER_RETRY_MS = [5_000, 10_000, 20_000, 30_000];
 const COMPUTER_SLOW_AFTER_MS = 4_000;
+/** Longer than the app's own limit (SavedChatHandOver). */
+const APP_NEVER_CAME_MS = 25_000;
 
 /** The last-used computer if still listed. Never throws. */
 async function findLastComputer(): Promise<SavedComputer | null> {
@@ -294,10 +296,11 @@ type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 /** The saved copy of the last chat stands in for this screen: what the screen would say goes above its message box. */
 function SavedChatGate({ trouble, ownBackend, onUsePhoneOnly }: { trouble: boolean; ownBackend: boolean; onUsePhoneOnly?: () => void }) {
   useVisualViewport();
-  // Nothing sends by itself after a wait this long, so the words are the person's again.
-  useEffect(() => { holdSending(trouble); if (trouble) returnSentToBox(); }, [trouble]);
+  // The phone's own assistant only starts slowly: a sent message still goes by itself.
+  const stuck = trouble && !ownBackend;
+  useEffect(() => { holdSending(stuck); if (stuck) returnSentToBox(); }, [stuck]);
   const slot = savedChatNoticeSlot();
-  return slot ? createPortal(<ConnectionBand empty={false} ownBackend={ownBackend} conversationStatus={trouble ? 'reconnecting' : undefined} onUsePhoneOnly={onUsePhoneOnly} />, slot) : null;
+  return slot ? createPortal(<ConnectionBand empty={false} ownBackend={ownBackend} noDraft={ownBackend} conversationStatus={trouble ? 'reconnecting' : undefined} onUsePhoneOnly={onUsePhoneOnly} />, slot) : null;
 }
 
 export function RemoteGate({ isAndroid, loadShim, renderApp }: {
@@ -391,6 +394,14 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     return () => clearTimeout(timer);
   }, [savedChat, connected, returning]);
 
+  // The app under the copy lifts it. One that broke, or never got that far, must not stay hidden behind a picture.
+  const appShown = (connected || hasConnectedOnce) && resume === 'none';
+  useEffect(() => {
+    if (!savedChat || !appShown) return undefined;
+    const timer = setTimeout(leaveSavedChat, APP_NEVER_CAME_MS);
+    return () => clearTimeout(timer);
+  }, [savedChat, appShown]);
+
   // Is there a computer to go back to? The Android app itself knows, so this does not wait for the phone's assistant.
   useEffect(() => {
     if (!isAndroid || !shim || !(connected || drawsBeforeBackend()) || resume !== 'pending') return;
@@ -450,6 +461,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     }).catch((err) => {
       // A shim that failed to load would leave "Loading YouCoded" for good.
       console.error('[remote-gate] could not start the page', err);
+      leaveSavedChat();
       setLoadFailed(true);
     });
     // Once per page: the shim is a module singleton.
@@ -461,7 +473,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     await shim.connect(password);
   }, [shim]);
 
-  if (savedChat && !loadFailed && !((connected || hasConnectedOnce) && resume === 'none')) {
+  if (savedChat && !loadFailed && !appShown) {
     const toComputer = typeof resume === 'object';
     return <SavedChatGate ownBackend={!toComputer} trouble={toComputer ? tailscaleOff || computerSlow || !!computerTrouble : phoneSlow} onUsePhoneOnly={toComputer ? () => { leaveSavedChat(); void choosePhoneOnly(); } : undefined} />;
   }

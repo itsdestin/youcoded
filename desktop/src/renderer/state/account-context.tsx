@@ -193,7 +193,7 @@ export function AccountProvider({
     // Bump first so an in-flight sign-in poll can't flip back to signed-in.
     signInEpoch.current += 1;
     try {
-      forgetLastChat();
+      forgetLastChat(true);
       await window.claude.account.signOut();
     } catch (err) {
       console.warn("account.signOut() failed; clearing local state anyway", err);
@@ -231,7 +231,7 @@ export function AccountProvider({
       await reloadFromStore();
       throw new Error(res.message ?? "couldn't delete account");
     }
-    forgetLastChat();
+    forgetLastChat(true);
     setSignedIn(false);
     setUser(null);
   }, [reloadFromStore]);

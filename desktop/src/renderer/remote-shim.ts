@@ -1356,6 +1356,7 @@ function fallBackToLocalRuntime(reason: string): void {
   targetUrl = null;
   localStorage.removeItem('youcoded-remote-target');
   localStorage.removeItem('youcoded-remote-token');
+  forgetLastChat(true);
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
@@ -1592,6 +1593,9 @@ function disconnect(): void {
   }
 }
 
+/** Which connectToHost is current: two can be out to the same address. */
+let hostAttempt = 0;
+
 /** Connect to a remote desktop, disconnecting the current host. No Tailscale pre-check: the phone's backend
  * has no `tailscale` program, and an unreachable computer already fails the connect. */
 export async function connectToHost(host: string, port: number, password: string): Promise<void> {
@@ -1609,7 +1613,8 @@ export async function connectToHost(host: string, port: number, password: string
   pending.clear();
 
   // localStorage is written only after auth succeeds.
-  const mine = targetUrl = `ws://${host}:${port}/ws`;
+  targetUrl = `ws://${host}:${port}/ws`;
+  const attempt = ++hostAttempt;
   preservePlatform = true;
 
   try {
@@ -1627,8 +1632,8 @@ export async function connectToHost(host: string, port: number, password: string
         'queued messages on connectToHost failure fallback');
       pendingSendQueue = [];
     }
-    // Left for the phone or another computer meanwhile: that choice already connects, and its address must stand.
-    if (targetUrl !== mine) throw err;
+    // Left for the phone, or tried again, meanwhile: that choice already connects, and its address must stand.
+    if (attempt !== hostAttempt) throw err;
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
@@ -1639,6 +1644,7 @@ export async function connectToHost(host: string, port: number, password: string
 
 /** Leave the remote desktop and reconnect to the local bridge. */
 export async function disconnectFromHost(): Promise<void> {
+  hostAttempt++;
   const { setConnectionMode } = await import('./platform');
 
   disconnect();
@@ -1652,7 +1658,7 @@ export async function disconnectFromHost(): Promise<void> {
   // getWsUrl() falls back to localhost:9901.
   targetUrl = null;
   localStorage.removeItem('youcoded-remote-target');
-  forgetLastChat();
+  forgetLastChat(true);
   // The person chose to leave: don't return at next launch.
   forgetLastComputer();
   preservePlatform = false;
@@ -2428,7 +2434,7 @@ export function installShim(): void {
       status: () => invoke('chatgpt:status'),
       signIn: () => invoke('chatgpt:sign-in'),
       cancelSignIn: () => invoke('chatgpt:cancel-sign-in'),
-      signOut: () => { forgetLastChat(); return invoke('chatgpt:sign-out'); },
+      signOut: () => { forgetLastChat(true); return invoke('chatgpt:sign-out'); },
     },
     // The browser round-trip lives on the desktop: supported:false hides the button. Invokes exist for parity.
     openrouter: {
@@ -2448,7 +2454,7 @@ export function installShim(): void {
       ...shared.antigravity,
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
-      signOut: () => { forgetLastChat(); return invoke('antigravity:sign-out'); },
+      signOut: () => { forgetLastChat(true); return invoke('antigravity:sign-out'); },
     },
     // The computer's probe: that is where sessions run.
     claudeCode: {

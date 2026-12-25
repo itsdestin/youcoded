@@ -65,6 +65,15 @@ const virtualPaths = {
   },
 };
 
+/** The AI SDK loads undici through a require the bundler cannot see, so it would look for a package the phone does not have. */
+const hiddenRequires = {
+  name: 'hidden-requires',
+  transform(code, id) {
+    if (!id.includes('/node_modules/') || !code.includes('createRequire(getCurrentModulePath())')) return null;
+    return { code: code.replace(/createRequire\(getCurrentModulePath\(\)\)\(\s*"undici"\s*\)/g, 'require("undici")'), map: null };
+  },
+};
+
 async function bundleOne(entry, dist, onPackage) {
   const { rolldown } = await import(pathToFileURL(fromVite.resolve('rolldown')).href);
   const bundle = await rolldown({
@@ -73,7 +82,7 @@ async function bundleOne(entry, dist, onPackage) {
     platform: 'node',
     external: isExternal,
     resolve: { alias: { electron: path.join(SRC, 'main/headless/electron-headless.ts') } },
-    plugins: [virtualPaths],
+    plugins: [virtualPaths, hiddenRequires],
     checks: { ineffectiveDynamicImport: false },
     onLog(level, log, handler) {
       // A package that could not be found would otherwise become a require() that fails on the phone only.

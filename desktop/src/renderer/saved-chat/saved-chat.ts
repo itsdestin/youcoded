@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { leaveDraftAt } from '../state/draft-recovery';
 
-interface Early { send?: () => void; /** Send stays dim while nothing can take a message. */ held?: boolean; refresh?: () => void; sendAsked?: boolean; typed?: boolean }
+interface Early { send?: () => void; /** Send stays dim: nothing can take a message, or one is already waiting. */ held?: boolean; refresh?: () => void; sendAsked?: boolean; typed?: boolean }
 const early = (): Early => ((window as unknown as { __ycLastChat?: Early }).__ycLastChat ??= {});
 
 const listeners = new Set<() => void>();
@@ -11,6 +11,8 @@ const emit = () => { for (const l of [...listeners]) l(); };
 /** A message sent from the copy, drawn there and waiting for the live chat. */
 let sent: { text: string; bubble: HTMLElement } | null = null;
 let leaving = false;
+let nothingTakes = false;
+const refreshSend = () => { early().held = nothingTakes || !!sent; early().refresh?.(); };
 
 const holder = (): HTMLElement | null => (typeof document === 'undefined' || leaving ? null : document.getElementById('last-chat'));
 const box = (): HTMLTextAreaElement | null => holder()?.querySelector<HTMLTextAreaElement>('.input-bar-container textarea') ?? null;
@@ -30,7 +32,7 @@ export const savedChatHeld = (): boolean => !!holder() && (!!sent || !!early().t
 function sendFromCopy(): void {
   const input = box(); const el = holder();
   const text = input?.value.trim();
-  if (!input || !el || !text || sent || early().held) return;
+  if (!input || !el || !text || sent || nothingTakes) return;
   const entries = [...el.querySelectorAll('.timeline-entry')];
   const like = [...entries].reverse().find((e) => e.querySelector('.user-bubble'));
   const bubble = (like?.cloneNode(true) as HTMLElement | undefined) ?? document.createElement('div');
@@ -40,12 +42,13 @@ function sendFromCopy(): void {
   sent = { text, bubble };
   input.value = '';
   input.style.height = '';
+  refreshSend();
   const s = scroller(el); if (s) s.scrollTop = s.scrollHeight;
 }
 
 export function holdSending(on: boolean): void {
-  early().held = on;
-  early().refresh?.();
+  nothingTakes = on;
+  refreshSend();
 }
 
 /** Nothing can take the message for now: it goes back in the box, where the notice above it says why. */
@@ -56,7 +59,7 @@ export function returnSentToBox(): void {
   input.value = [sent.text, input.value].filter((t) => t.trim()).join('\n\n');
   early().typed = true;
   sent = null;
-  early().refresh?.();
+  refreshSend();
 }
 
 /** Where the gate's notice goes: above the copy's message box. */
@@ -69,7 +72,7 @@ export function savedChatNoticeSlot(): HTMLElement | null {
 }
 
 /** What the live message box takes over. Null words: nothing was changed, so its own saved draft stands. */
-export interface TakenOver { text: string | null; send: boolean; focus: { start: number; end: number } | null }
+export interface TakenOver { text: string | null; send: boolean; /** Typed after that message was sent. */ next: string; focus: { start: number; end: number } | null }
 
 export function takenOver(): TakenOver {
   const input = box();
@@ -78,6 +81,7 @@ export function takenOver(): TakenOver {
   return {
     text: sent ? sent.text : early().typed ? typedSince : null,
     send: !!sent,
+    next: sent ? typedSince : '',
     focus: typing ? { start: input!.selectionStart, end: input!.selectionEnd } : null,
   };
 }

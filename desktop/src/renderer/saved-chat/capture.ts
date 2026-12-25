@@ -1,12 +1,13 @@
 // The Android app's private copy of the chat last on screen, drawn at the next opening while the real page starts
 // (index.html draws it, saved-chat.ts runs it). Plain markup only: nothing in it can run.
-import { keepLastChat } from '../android-local-bridge';
+import { chatOnScreenForgotten, keepLastChat } from '../android-local-bridge';
 import { lastComputer } from '../last-computer';
 import { expandDraftTokens } from '../components/context-menu/compose-ref';
 
-/** Which assistant the copy came from. index.html works this out the same way and ignores a copy from elsewhere. */
+/** Whose chat is on screen: the connected computer's, or the phone's own (also while a computer is remembered but would not
+ *  connect). index.html ignores a copy from anywhere but where this opening is going. */
 export function savedPlace(): string {
-  const c = lastComputer();
+  const c = localStorage.getItem('youcoded-remote-target') ? lastComputer() : null;
   return c ? `${c.host}:${c.port}` : 'phone';
 }
 
@@ -32,6 +33,12 @@ export function buildSavedChat(chat: { sessionId: string; conversation: string }
   const offset = first >= 0 ? Math.round(entries[first].getBoundingClientRect().top - top) : 0;
 
   const page = root.cloneNode(true) as HTMLElement;
+  // Panels lying over the app (Settings, drawers, their dimming) are not the chat. Scenery lets touches through and has no words.
+  const live = root.querySelectorAll<HTMLElement>('*'); const copies = page.querySelectorAll('*');
+  const over = [...live].flatMap((el, i) => {
+    const look = getComputedStyle(el);
+    return look.position === 'fixed' && !el.contains(shown!) && !el.querySelector('.input-bar-container') && (look.pointerEvents !== 'none' || el.textContent?.trim()) ? [copies[i]] : [];
+  });
   if (!atEnd && first >= 0) page.querySelectorAll(`[data-chat-session-id="${CSS.escape(chat.sessionId)}"] .timeline-entry`)[first]?.setAttribute('data-saved-top', String(offset));
   // Typed words live in the box's value, which markup does not carry. Sent form: the copy cannot draw reference chips.
   const box = root.querySelector<HTMLTextAreaElement>('.input-bar-container textarea');
@@ -40,6 +47,10 @@ export function buildSavedChat(chat: { sessionId: string; conversation: string }
 
   page.querySelectorAll('[data-chat-session-id]').forEach((el) => { if (el.getAttribute('data-chat-session-id') !== chat.sessionId) el.remove(); });
   page.querySelectorAll(NOT_THE_CHAT).forEach((el) => el.remove());
+  over.forEach((el) => el.remove());
+  // What was typed anywhere but the message box: keys and passwords among it.
+  page.querySelectorAll('input').forEach((el) => el.removeAttribute('value'));
+  page.querySelectorAll('textarea').forEach((el) => { if (el !== boxCopy) el.textContent = ''; });
   page.querySelectorAll('[data-screen-open]').forEach((el) => el.removeAttribute('data-screen-open'));
   page.querySelectorAll('*').forEach((el) => {
     for (const a of [...el.attributes]) {
@@ -72,6 +83,7 @@ export function buildSavedChat(chat: { sessionId: string; conversation: string }
 }
 
 export function saveLastChat(chat: { sessionId: string; conversation: string }): void {
+  if (chatOnScreenForgotten()) return;
   const html = buildSavedChat(chat);
   if (html) keepLastChat(html);
 }

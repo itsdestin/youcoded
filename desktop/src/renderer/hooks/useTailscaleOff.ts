@@ -24,9 +24,16 @@ export function useTailscaleOff(active: boolean, onBack?: () => void): boolean {
       if (on === false) wasOff = true;
       else if (on === true && wasOff) { wasOff = false; back.current?.(); }
     };
-    void check();
-    const poll = setInterval(() => { void check(); }, RECHECK_MS);
-    return () => { live = false; clearInterval(poll); };
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const run = () => {
+      clearInterval(poll);
+      if (document.visibilityState === 'hidden') return;
+      void check();
+      poll = setInterval(() => { void check(); }, RECHECK_MS);
+    };
+    run();
+    document.addEventListener('visibilitychange', run);
+    return () => { live = false; clearInterval(poll); document.removeEventListener('visibilitychange', run); };
   }, [active]);
   return off;
 }

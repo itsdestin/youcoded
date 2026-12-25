@@ -403,6 +403,8 @@ export default function FirstRunView({ onComplete, beforeBackend = false }: Firs
     state?.currentStep === 'LAUNCH_WIZARD' || state?.currentStep === 'COMPLETE';
 
   const stopped = !!state && isStopped(state);
+  // A later Try again must not open a browser for a press made before setup stopped.
+  useEffect(() => { if (stopped && earlySetup().pressed) setEarlySetup({ pressed: null }); }, [stopped]);
   const { heading, line } = state ? describeStep(state) : { heading: '', line: null };
   const installing = state?.currentStep === 'DETECT_PREREQUISITES' || state?.currentStep === 'INSTALL_PREREQUISITES';
 
