@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
+import { createSessionOpens, type OpenRecord } from '../../src/main/session-opens';
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
 
@@ -36,6 +37,14 @@ interface World {
   /** chats a device refuses for lack of their model; how long a device's next start of a chat takes; attachments a chat must have when it starts */
   lacks: Record<string, Set<string>>; slow: Map<string, number>; needs: Map<string, Map<string, Buffer>>; missing: string[];
   wait: <T>(d: string, p: () => Promise<T>) => Promise<T>; newChat?: string; pressed: Map<string, number>;
+  /** each computer's record of the opens it runs, as the app keeps it */
+  opens: Record<string, ReturnType<typeof createSessionOpens>>;
+}
+/** The chats a computer runs: starting one is an open, ending one ends it (session-opens.ts). */
+class Running extends Set<string> {
+  constructor(private readonly opens: () => ReturnType<typeof createSessionOpens>) { super(); }
+  override add(c: string): this { super.add(c); this.opens().instanceOf(`app-${c}`); return this; }
+  override delete(c: string): boolean { if (this.has(c)) this.opens().ended(`app-${c}`); return super.delete(c); }
 }
 const sidOf = (chat: string): string => chat.slice(chat.indexOf(':') + 1);
 
@@ -61,8 +70,9 @@ async function world(): Promise<World> {
   const dev: Record<string, SDev> = {};
   for (const n of NAMES) dev[n] = await onDevice(n, () => W.boot(n));
   const id = (d: string): string => dev[d].svc.status().deviceId;
+  const opens = Object.fromEntries(NAMES.map((n) => { const kept = new Map<string, OpenRecord>(); return [n, createSessionOpens((s) => s.slice(4), { get: (c) => kept.get(c), set: (c, o) => { kept.set(c, o); }, delete: (c) => { kept.delete(c); } }, () => W.clock.now())]; }));
   const w: World = {
-    dev, id, run: { A: new Set(), B: new Set(), C: new Set() }, lacks: { A: new Set(), B: new Set(), C: new Set() }, slow: new Map(), needs: new Map(), missing: [], pressed: new Map(),
+    dev, id, opens, run: { A: new Running(() => opens.A), B: new Running(() => opens.B), C: new Running(() => opens.C) }, lacks: { A: new Set(), B: new Set(), C: new Set() }, slow: new Map(), needs: new Map(), missing: [], pressed: new Map(),
     // where the chat's file is on that device (the engine places it under the project's folder); a chat not there yet is written where the fixtures write
     file: (d, chat) => {
       const there = (fs.readdirSync(dev[d].claudeDir, { recursive: true, encoding: 'utf8' }) as string[]).find((f) => f.endsWith(`${sidOf(chat)}.jsonl`)); if (there) return path.join(dev[d].claudeDir, there);
@@ -71,8 +81,10 @@ async function world(): Promise<World> {
     wait: async (d, p) => { let done = false; const q = onDevice(d, p).finally(() => { done = true; }); await W.until(() => done, 'the call answers', 400_000, 500); return q; },
   };
   const running = (): Set<string> => w.run[deviceNow()];
-  bindMeshHost({ sessionIdForChat: (c: string) => (running().has(c) ? `app-${c}` : null), chatIdForSession: (s: string) => (running().has(s.slice(4)) ? s.slice(4) : null), instanceOf: () => null,
-    open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+  const mine = () => opens[deviceNow()];
+  bindMeshHost({ takingOver: (c: string, act: number | null) => mine().takingOver(c, act), seenClose: (c: string, at: number) => mine().seenClose(c, at), outlived: (c: string, at: number[]) => mine().outlived(c, at),
+    latestOpen: (c: string) => mine().latest(c), saidOf: (s: string) => mine().saidIn(s), usedSince: (c: string, open: string, n: number, by: string) => mine().usedSince(c, open, n, by), sessionIdForChat: (c: string) => (running().has(c) ? `app-${c}` : null), chatIdForSession: (s: string) => (running().has(s.slice(4)) ? s.slice(4) : null), instanceOf: (s: string) => mine().instanceOf(s),
+    open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async (c: string, named: string[]) => { const open = mine().peek(`app-${c}`); if (open && named.includes(open)) running().delete(c); } } as never);
   bindMoveHost({
     hasSession: (c) => running().has(c), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async (c) => { running().delete(c); return { windowId: 1, sessionId: `app-${c}` }; },
@@ -153,7 +165,7 @@ describe('several chats moving at once between the same devices', () => {
         const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c, id)); W.clock.setTimeout(tell, 200); } };
         const z = closes.get(p.c);
         // (what the app's close does: the program ends where it runs, and the close is noted for the other computers)
-        if (z) W.clock.setTimeout(() => { if (over) return; z.at = W.clock.now(); for (const d of NAMES) w.run[d].delete(p.c); void onDevice(z.on, () => w.dev[z.on].svc.userClosedChat(p.c, `open-${++n}`)); }, z.after);
+        if (z) W.clock.setTimeout(() => { if (over) return; z.at = W.clock.now(); const at = NAMES.find((d) => w.run[d].has(p.c)) ?? p.from; const open = w.opens[at].peek(`app-${p.c}`) ?? `open-${++n}`; for (const d of NAMES) w.run[d].delete(p.c); void onDevice(z.on, () => w.dev[z.on].svc.userClosedChat(p.c, open)); }, z.after);
         if (x) W.clock.setTimeout(() => { if (over) return; x.at = W.clock.now(); x.binding = w.run[p.from].has(p.c); tell(); }, x.after);
         try {
           for (let i = 0; ; i++) {

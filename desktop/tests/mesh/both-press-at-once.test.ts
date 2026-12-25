@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChatMover } from '../../src/main/mesh/move-chat';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
@@ -16,7 +17,7 @@ import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); });
 
 const SESSION = '8e1f4c27-6a05-4d3b-b9c2-7f0a1d2e3c44';
 const CHAT = `claude-code:${SESSION}`;
@@ -91,5 +92,34 @@ describe('two presses at the same moment, through the real services', () => {
     if (bWon) expect(continued).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'B' } });
     else expect(moved, 'the push is refused, not told it worked').toMatchObject({ ok: false });
     await settle([A, B, C], winner);
+  }, 600_000);
+
+  // The window that asks "move it?" first asks whether it could. That question changes nothing, so nothing may wait for it or be refused because of it.
+  for (const press of ['Move to B', 'Continue here'] as const) it(`a question still waiting for its answer does not stand in the way of "${press}"`, async () => {
+    const { A, B, C, uiOf } = await world3();
+    // B's answer to the question (and only to the question) is held back
+    let asked = false; let answer = (): void => {}; const held = new Promise<void>((done) => { answer = done; });
+    const serve = ChatMover.prototype.serve;
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from: string, a) { if (a.role === 'ready' && a.check && !asked) { asked = true; await held; } return serve.call(this, from, a); });
+    const question = A.svc.moveChatTo(B.svc.status().deviceId, CHAT, true);
+    await W.until(() => asked, 'the question is out', 60_000, 250);
+    const [r] = await together<{ ok: boolean }>([() => (press === 'Move to B' ? A.svc.moveChatTo(B.svc.status().deviceId, CHAT) : uiOf(B).continueHere({ chatId: CHAT }))]);
+    expect(r).toMatchObject({ ok: true });
+    answer(); await together([() => question]);
+    await settle([A, B, C], 'B');
+  }, 600_000);
+
+  it('B\'s "Continue here" succeeds and C takes the chat on before B\'s screen has its answer: B is told it moved to C, not that it is still arriving', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const real = B.svc.moveChatTo.bind(B.svc);
+    vi.spyOn(B.svc, 'moveChatTo').mockImplementation(async (...a) => {
+      const r = await real(...a);
+      expect(await uiOf(C).continueHere({ chatId: CHAT })).toMatchObject({ ok: true });
+      await W.inSync(60_000);
+      return r;
+    });
+    const [r] = await together([() => uiOf(B).continueHere({ chatId: CHAT })]);
+    expect(r).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
+    await settle([A, B, C], 'C');
   }, 600_000);
 });

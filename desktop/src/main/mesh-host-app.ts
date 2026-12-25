@@ -40,8 +40,9 @@ export interface MeshHostAppDeps {
   forgetOpen?(conversation: string): void;
   noteSaid?(sessionId: string, by: string): void;
   saidOf?(sessionId: string): number;
-  takingOver?(conversation: string, from: string): void;
-  heirOf?(conversation: string, closed: readonly string[]): Promise<string | undefined>;
+  takingOver?(conversation: string, act: number | null): void;
+  seenClose?(conversation: string, at: number): void;
+  outlived?(conversation: string, closedAt: readonly number[]): Promise<string | undefined>;
   usedSince?(conversation: string, open: string, seen: number, closer: string): Promise<boolean>;
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
@@ -98,8 +99,9 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     latestOpen: async (chatId) => (await d.latestOpen?.(chatId.slice(chatId.indexOf(':') + 1))) ?? null,
     noteSaid: (sessionId, by) => d.noteSaid?.(sessionId, by),
     saidOf: (sessionId) => d.saidOf?.(sessionId) ?? 0,
-    takingOver: (chatId, from) => d.takingOver?.(chatId.slice(chatId.indexOf(':') + 1), from),
-    heirOf: async (chatId, closed) => d.heirOf?.(chatId.slice(chatId.indexOf(':') + 1), closed),
+    takingOver: (chatId, act) => d.takingOver?.(chatId.slice(chatId.indexOf(':') + 1), act),
+    seenClose: (chatId, at) => d.seenClose?.(chatId.slice(chatId.indexOf(':') + 1), at),
+    outlived: async (chatId, closedAt) => d.outlived?.(chatId.slice(chatId.indexOf(':') + 1), closedAt),
     usedSince: async (chatId, open, seen, closer) => (await d.usedSince?.(chatId.slice(chatId.indexOf(':') + 1), open, seen, closer)) ?? false,
     restarting: (chatId, on) => d.restarting?.(chatId.slice(chatId.indexOf(':') + 1), on),
     forgetOpen: (chatId) => d.forgetOpen?.(chatId.slice(chatId.indexOf(':') + 1)),

@@ -48,7 +48,7 @@ import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { onWanted, takeWanted } from './mesh/resume-elsewhere';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
-import { continueWhenArrived } from './mesh/continue-wait';
+import { continueWhenArrived, stopFlag } from './mesh/continue-wait';
 import type { MeshContinueResult } from '../../shared/mesh-devices-types';
 import { reportFailure } from '../utils/report-failure';
 import { confirmStarted } from './mesh/confirm-started';
@@ -1033,8 +1033,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // A chat whose messages are still coming is asked for again by itself, as the Continue here bar does; closing the list stops it.
     if (meshOpenStep(r, !!wb) === 'checking') {
       meshPress.current.stopped = true;
-      const mine = meshPress.current = { stopped: false };
-      r = await continueWhenArrived<any>(open, { notYet: (x) => meshOpenStep(x, !!wb) === 'checking', stopped: () => mine.stopped || !listOpen.current, waiting: () => announce(stuckWords.downloading, { durationMs: 3000 }) });
+      const mine = meshPress.current = stopFlag();
+      r = await continueWhenArrived<any>(open, { notYet: (x) => meshOpenStep(x, !!wb) === 'checking', flag: mine, alsoStopped: () => !listOpen.current, waiting: () => announce(stuckWords.downloading, { durationMs: 3000 }) });
       if (r === 'stopped') return true;
     }
     // WHY the step comes from meshOpenStep: in Welcome back the row must be marked launched (like the bulk Resume does); closing did nothing there and the click looked dead.
@@ -1060,9 +1060,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     else void handleMeshResume(row);
   }, [open, sessions, wantedTick]);
   // the press being waited on; closing its popup stops it
-  const meshPress = useRef({ stopped: false });
+  const meshPress = useRef(stopFlag());
   const handleMeshContinue = async () => {
-    const mine = meshPress.current = { stopped: false };
+    const mine = meshPress.current = stopFlag();
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
@@ -1079,7 +1079,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (why?.startsWith('agy-')) { holdPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
     const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
-      stopped: () => mine.stopped, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
+      flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
       waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },
     });

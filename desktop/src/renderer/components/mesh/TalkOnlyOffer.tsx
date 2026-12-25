@@ -9,7 +9,7 @@
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
 import { carryPick, continueHereAsking, holdPick } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
-import { continueWhenArrived } from './continue-wait';
+import { continueWhenArrived, stopFlag } from './continue-wait';
 import { SameProjectCard } from './SameProjectCard';
 import { sameProjectWords, stuckWords } from './mesh-words';
 import { showWhereItRuns } from './start-failed';
@@ -149,17 +149,17 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   const [waiting, setWaiting] = useState(false);
   // Cancel is usable while the chat is on its way here, and greys only once there is nothing left to cancel
   const [tooLate, setTooLate] = useState(true);
-  const stopWaiting = useRef(false);
-  const leave = useCallback(() => { stopWaiting.current = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
+  const stopWaiting = useRef(stopFlag());
+  const leave = useCallback(() => { stopWaiting.current.stopped = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
   const continueOnce = useCallback(async (press: string): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
     try { return b ? await continueHereAsking({ ...target!, press, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
   }, [target]);
   const continueChat = useCallback(async () => {
-    stopWaiting.current = false;
+    stopWaiting.current.stopped = false;
     setTooLate(false);
-    const r = await continueWhenArrived(continueOnce, { stopped: () => stopWaiting.current, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ ...target!, press, look }), handedOver: () => { if (alive.current) setTooLate(true); }, waiting: () => { if (alive.current) setWaiting(true); } });
+    const r = await continueWhenArrived(continueOnce, { flag: stopWaiting.current, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ ...target!, press, look }), handedOver: () => { if (alive.current) setTooLate(true); }, waiting: () => { if (alive.current) setWaiting(true); } });
     if (alive.current) { setWaiting(false); setTooLate(true); }
     return r;
   }, [continueOnce]);

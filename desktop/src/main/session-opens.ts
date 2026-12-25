@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
 /** A chat's latest open, how many messages a person has sent in it, and the number of the last one each sender sent. */
-export interface OpenRecord { open: string; said: number; by: Record<string, number>; /** This open took the chat over from another computer: the open that one ended. */ from?: string }
+export interface OpenRecord { open: string; said: number; by: Record<string, number>; /** When a person last asked for the chat to run: the press behind a move or "Continue here", else this open's own start. */ act?: number }
 /** Conversation id -> its record. `ready` resolves once what was saved before has been read. */
 export interface OpenStore { get(conversation: string): OpenRecord | undefined; set(conversation: string, record: OpenRecord): void; delete(conversation: string): void; ready?(): Promise<void> }
 
@@ -44,13 +44,15 @@ export function chatsOwnId(conversation: string, keyFor: ((kind: 'claude-code', 
   const keyed: unknown = keyFor?.('claude-code', conversation);
   return typeof keyed === 'string' ? keyed.slice('claude-code:'.length) : conversation;
 }
-export function createSessionOpens(conversationOf: (sessionId: string) => string, store: OpenStore) {
+export function createSessionOpens(conversationOf: (sessionId: string) => string, store: OpenStore, now: () => number = Date.now) {
   /** Running sessions and the open each one is. */
   const live = new Map<string, string>();
   /** The name each running session is recorded under: a new Claude Code session has a temporary one until the program reports in. */
   const under = new Map<string, string>();
-  /** Conversations handed to this computer whose program has not started yet (memory only: after a restart, the next open is the person's own). */
-  const taking = new Map<string, { from: string; at: number }>();
+  /** Conversations a person's press is bringing to this computer, before the program has started (memory only: after a restart, the next open is the person's own). */
+  const taking = new Map<string, { act: number; since: number }>();
+  /** Per conversation, the latest close this computer has read: an open made from now on was asked for after it, whatever the clocks say. */
+  const closeRead = new Map<string, number>();
   const START_WITHIN_MS = 5 * 60_000;
   /** Conversations being restarted by a message: what starts is the latest open, not a new one. */
   const restarting = new Set<string>();
@@ -68,8 +70,9 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
       if (moved) store.delete(before!);
       under.set(sessionId, conversation);
       if (store.get(conversation)?.open !== open) {
-        const t = moved ? undefined : taking.get(conversation); taking.delete(conversation);
-        store.set(conversation, moved ?? { open, said: 0, by: {}, ...(t && Date.now() - t.at < START_WITHIN_MS ? { from: t.from } : {}) });
+        const t = taking.get(conversation); taking.delete(conversation);
+        const pressed = t && now() - t.since < START_WITHIN_MS ? t.act : undefined;
+        store.set(conversation, moved ? { ...moved, ...(pressed === undefined ? {} : { act: pressed }) } : { open, said: 0, by: {}, act: pressed ?? Math.max(now(), (closeRead.get(conversation) ?? 0) + 1) });
       }
       return open;
     },
@@ -91,13 +94,17 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
       const r = store.get(conversation);
       return r?.open === open && Object.entries(r.by).some(([by, n]) => by !== closer && n > seen);
     },
-    /** The next open of this chat here is the one a move from another computer starts. */
-    takingOver(conversation: string, from: string): void { taking.set(conversation, { from, at: Date.now() }); },
-    /** The open here that took over from one of the `closed` ones and has had nothing typed in it: the close was of the chat it carried on. */
-    heirOf: async (conversation: string, closed: readonly string[]): Promise<string | undefined> => {
+    /** The next open of this chat here is the one a press made at `act` starts; null: that start did not happen. */
+    takingOver(conversation: string, act: number | null): void { if (act === null) taking.delete(conversation); else taking.set(conversation, { act, since: now() }); },
+    seenClose(conversation: string, at: number): void { if (at > (closeRead.get(conversation) ?? 0)) closeRead.set(conversation, at); },
+    /**
+     * The open here that a close outlived: pressed after the person last asked for the chat to run, on a tab of an earlier copy of it (it had moved and
+     * that computer had not heard). Not one typed in since: the person closing could not have seen those messages.
+     */
+    outlived: async (conversation: string, closedAt: readonly number[]): Promise<string | undefined> => {
       await store.ready?.();
       const r = store.get(conversation);
-      return r?.from && r.said === 0 && closed.includes(r.from) ? r.open : undefined;
+      return r?.act !== undefined && r.said === 0 && closedAt.some((at) => at >= r.act!) ? r.open : undefined;
     },
     restarting(conversation: string, on: boolean): void { if (on) restarting.add(conversation); else restarting.delete(conversation); },
     /** The chat moved to another device: that one keeps its record now. */

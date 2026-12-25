@@ -5,9 +5,9 @@
 //   owner              closes its program, reads the file to the end, asks `ready` again, then writes the hand-over entry: that one write is the move
 //   owner  --yours->  B       "it is yours": B starts it and answers whether it runs
 //
-// Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. No clock of one device is compared with another's, and no timer lets a message through.
+// Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. Clocks decide one thing only (a close against a press that had not heard of it: session-opens.ts `outlived`), and no timer lets a message through.
 import { WOULD_NOT_END } from './move-bridge';
-import { asMap, asText, type CborValue } from './crypto/cbor';
+import { asMap, asText, asUint, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
 import type { FinalCopy } from './host-change';
@@ -38,6 +38,8 @@ const WORKING_LIMIT_MS = 180_000;
 const SETTLE_LIMIT_MS = 90_000;
 const END_AGAIN_MS = 3_000;
 const WORKING_STEP_MS = 1_000;
+/** How long the device a chat is going to may leave "are the files in?" unanswered before the move ends as no answer. */
+const FILES_SILENCE_MS = 60_000;
 const NONE = '-';
 
 /** What travels with a move, the same at every step. */
@@ -56,14 +58,14 @@ export interface MoveWish {
   press?: string;
   /** Set only for a chat with no message yet: the target starts it new, under the same id, with these. */
   fresh?: FreshChat;
-  /** The open of the chat that the giving computer ended (session-opens.ts): a close of it that arrives late is a close of this move. */
-  was?: string;
+  /** When the person pressed, by the clock of the computer they pressed on: a close made later ends the chat wherever this press put it. */
+  act?: number;
 }
 /** A chat with no message yet has nothing in the store to say where and how it runs, so the device running it says so with the move. `cwd` null: "No folder". */
 export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
-interface AskBody { was?: string; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
+interface AskBody { act?: number; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
 interface AnswerBody { id: string; ok: boolean; reason?: string; num?: string; /** `cannot-start`: what the program said */ detail?: string }
 const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
 const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
@@ -96,7 +98,7 @@ function parseAsk(body: unknown): AskBody {
   return guard(() => {
     const m = asMap(body, 'move.ask'); 
     const role = asText(m.role, 'role', 16);   // a role from a newer build is answered 'update-needed' (serve), not dropped
-    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.was === undefined ? {} : { was: asText(m.was, 'was', 64) }) };
+    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.act === undefined ? {} : { act: asUint(m.act, 'act') }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
@@ -127,8 +129,6 @@ export interface MoveTargetPort {
   runsHere(chat: string): boolean;
   startUnderWay(chat: string): boolean;
   replyRunning(chat: string): boolean;
-  /** Which open of the chat runs here. */
-  openOf?(chat: string): string | undefined;
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
   providerOf(chat: string): string | null;
@@ -197,6 +197,8 @@ export class ChatMover {
   readonly #numbers = new Map<string, { chat: string; at: number }>();
   /** Chats being given away from here: sends and starts are refused -> the name to say. */
   readonly #leaving = new Map<string, string>();
+  /** Asker side: press -> since when its "are the files in?" has gone unanswered. */
+  readonly #unansweredSince = new Map<string, number>();
   /** Asker side: request id -> who waits for its answer. */
   readonly #waiting = new Map<string, (a: AnswerBody) => void>();
   constructor(o: MoverOptions) { this.#o = o; }
@@ -227,8 +229,8 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
-  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; press?: string; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep } = {}): Promise<MoveOutcome> {
-    const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
+  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; press?: string; act?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep } = {}): Promise<MoveOutcome> {
+    const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), ...(o.act ? { act: o.act } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
@@ -251,17 +253,27 @@ export class ChatMover {
     return this.outcome(await this.call(target, { id: this.newId(), chat, role: 'ready', check: true, wish: { model: null, prov: null, talk: false, start: false, copy } }, { tries: 1, waitMs: 20_000 }));
   }
   /** Before a hand-over: let `target` fetch the chat's files. `arriving`: ask again. `cancelled`: it was closed there. Anything else (ready, refused, an older build, silence) is for the move itself to find out. */
-  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean; press?: string } = {}): Promise<'chat-arriving' | 'cancelled' | 'error' | null> {
+  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean; press?: string; act?: number } = {}): Promise<'chat-arriving' | 'cancelled' | 'error' | 'no-answer' | null> {
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { return null; /* benign: the move reads it again and says so */ }
     if (!owner || owner === 'pending' || owner === target) return null;
     const said = (why: string | null | undefined): 'chat-arriving' | 'cancelled' | 'error' | null => (why === 'chat-arriving' || why === 'cancelled' || why === 'error' ? why : null);
     // WHY the running computer is told of the press now, before the long fetch: a close it learns of must find the press there. Not waited for.
     if (owner !== this.#o.self) void this.call(owner, { id: this.newId(), chat, role: 'press', check: false, wish: { ...(o.press ? { press: o.press } : {}), model: null, prov: null, talk: false, start: false } }, { tries: 2 });
-    const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: true };
+    const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), ...(o.act ? { act: o.act } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: true };
     if (target === this.#o.self) return said(await this.#o.port.prepare?.(chat, wish));
+    const asked = this.now();
     const a = await this.call(target, { id: this.newId(), chat, role: 'prepare', check: false, wish }, { tries: 2 });
-    return a && a !== 'offline' && !a.ok ? said(a.reason) : null;
+    const press = o.press ?? chat;
+    // WHY silence is not a yes: over a slow link the question waits behind the very files it is about, and handing over then leaves the person unable to type anywhere
+    if (a === null) {
+      const since = this.#unansweredSince.get(press) ?? asked;
+      if (this.now() - since >= FILES_SILENCE_MS) { this.#unansweredSince.delete(press); return 'no-answer'; }
+      bounded(this.#unansweredSince, press, since);
+      return 'chat-arriving';
+    }
+    this.#unansweredSince.delete(press);
+    return a !== 'offline' && !a.ok ? said(a.reason) : null;
   }
   /** The person cancelled a move to `target`: tell the device that would give the chat and the one fetching for it. Not waited for. */
   async cancel(target: string, chat: string, press?: string): Promise<void> {
@@ -289,7 +301,7 @@ export class ChatMover {
   private async call(to: string, r: { id: string; chat: string; role: MoveRole; check: boolean; to?: string; num?: string; fin?: FinalCopy; entry?: string; wish: MoveWish }, o: { tries?: number; waitMs?: number; limitMs?: number } = {}): Promise<AnswerBody | null | 'offline'> {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const until = this.now() + (o.limitMs ?? WORKING_LIMIT_MS);
-    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.was ? { was: r.wish.was } : {}), ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}), ...(r.wish.press ? { press: r.wish.press } : {}) };
+    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.act ? { act: r.wish.act } : {}), ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}), ...(r.wish.press ? { press: r.wish.press } : {}) };
     let sentOnce = false; let silent = 0; let unheard = 0; const asked = this.now();
     const said = (event: string): void => { this.#o.log?.(event, { chat: r.chat.slice(-8), role: r.role, ms: this.now() - asked, unanswered: unheard }); };
     while (silent < tries && this.now() < until) {
@@ -322,8 +334,9 @@ export class ChatMover {
   }
   private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
-    if (this.#busy.has(chat)) return no(id, 'busy');
-    this.#busy.add(chat);
+    // WHY a `check` takes no hold: it changes nothing, and a real move pressed while its answer is still out was refused as "busy"
+    if (!check && this.#busy.has(chat)) return no(id, 'busy');
+    if (!check) this.#busy.add(chat);
     try {
       const cur = await p.hostNow(chat);
       if (cur === 'pending') return no(id, 'chat-checking');
@@ -339,13 +352,13 @@ export class ChatMover {
       }
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
-      this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
+      if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
       const fresh = await p.fresh?.(chat);
       return await this.giveHeld(id, chat, to, check, fresh ? { ...wish, fresh } : wish, asker);
     } catch (e) {
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       return no(id, e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error');
-    } finally { this.#busy.delete(chat); this.#leaving.delete(chat); }
+    } finally { if (!check) { this.#busy.delete(chat); this.#leaving.delete(chat); } }
   }
   private async askReady(to: string, chat: string, fin: FinalCopy | null, check: boolean, wish: MoveWish): Promise<MoveRefusal | 'offline' | 'no-answer' | null> {
     const a = await this.call(to, { id: this.newId(), chat, role: 'ready', check, wish, ...(fin ? { fin } : {}) });
@@ -371,7 +384,6 @@ export class ChatMover {
     const off = this.#presses.refusal(wish.press); if (off) return no(id, off);
     const mode = p.modeOf(chat);
     const open = p.runsHere(chat);
-    const was = open ? p.openOf?.(chat) : undefined;   // (read while the program still lives)
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
     // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
@@ -393,7 +405,7 @@ export class ChatMover {
         if (entry) {
           this.#leaving.delete(chat);
           p.gone(chat, to, ended.windowId, ended.sessionId, asker === this.#o.self);
-          const yours = (): Promise<AnswerBody | null | 'offline'> => this.call(to, { id: this.newId(), chat, role: 'yours', check: false, entry, wish: was ? { ...w, was } : w }, { limitMs: START_ANSWER_MS });
+          const yours = (): Promise<AnswerBody | null | 'offline'> => this.call(to, { id: this.newId(), chat, role: 'yours', check: false, entry, wish: w }, { limitMs: START_ANSWER_MS });
           const until = this.now() + SETTLE_LIMIT_MS;
           let a = await yours();
           // WHY asked again and never passed on: the chat HAS moved; "still checking" only says the target has not read or settled the entry yet
@@ -429,7 +441,7 @@ export class ChatMover {
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
     if (a.press) this.#presses.of(a.chat, a.press);
-    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.press ? { press: a.press } : {}), ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.was ? { was: a.was } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}), };
+    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.press ? { press: a.press } : {}), ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.act ? { act: a.act } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}), };
     if (a.role === 'give') {
       if (a.to === NONE) return no(a.id, 'error');
       if (!a.check) {
@@ -476,7 +488,7 @@ export class ChatMover {
     const seen = (state: 'new' | 'working' | 'answered'): void => { this.#o.log?.('move-ask-heard', { chat: a.chat.slice(-8), role: a.role, state }); };
     if (said) { seen('answered'); this.reply(from, said); return; }
     // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
-    if (this.#working.has(key) || (a.role === 'give' && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    if (this.#working.has(key) || (a.role === 'give' && !a.check && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
     seen('new'); const heard = this.now();
     let answer: AnswerBody;

@@ -92,22 +92,22 @@ function appOn(d: string): App {
 }
 
 /** A fresh pair of computers for each case (the store kit removes its folders after every test). */
-async function world(): Promise<void> {
+async function world(names: string[] = ['A', 'B']): Promise<void> {
   tagDevices(); places.clear();
-  W = serviceWorld(['A', 'B']);
-  for (const d of ['A', 'B']) dev[d] = await onDevice(d, () => W.boot(d, { chatInUse: (c) => apps[d]?.live.has(c) ?? false }));
-  for (const d of ['A', 'B']) apps[d] = appOn(d);
+  W = serviceWorld(names);
+  for (const d of names) dev[d] = await onDevice(d, () => W.boot(d, { chatInUse: (c) => apps[d]?.live.has(c) ?? false }));
+  for (const d of names) apps[d] = appOn(d);
   const here = (): App | undefined => apps[deviceNow()];
   bindMeshHost({
     sessionIdForChat: (c: string) => here()?.live.get(c) ?? null, chatIdForSession: (s: string) => [...(here()?.live ?? [])].find(([, id]) => id === s)?.[0] ?? null, instanceOf: () => null,
     open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined,
   } as never);
   bindMoveHost(new Proxy({}, { get: (_t, k: keyof MoveHostApp) => (...a: unknown[]) => (apps[deviceNow()].host[k] as (...x: unknown[]) => unknown)(...a) }) as MoveHostApp);
-  await onDevice('A', () => dev.A.svc.createSet()); await W.pair('A', 'B');
-  await W.until(() => ['A', 'B'].every((d) => dev[d].svc.status().rosterCount >= 3), 'both know both', 60_000);
-  const ids = ['A', 'B'].map((d) => dev[d].svc.status().deviceId);
-  for (const d of ['A', 'B']) {
-    vi.spyOn(dev[d].svc, 'devicesOnline').mockImplementation(async () => (dev[d].carrier.online && dev[d === 'A' ? 'B' : 'A'].carrier.online ? ids : [dev[d].svc.status().deviceId]));
+  await onDevice('A', () => dev.A.svc.createSet()); for (const d of names.slice(1)) await W.pair('A', d);
+  await W.until(() => names.every((d) => dev[d].svc.status().rosterCount >= names.length + 1), 'all know all', 90_000);
+  const ids = names.map((d) => dev[d].svc.status().deviceId);
+  for (const d of names) {
+    vi.spyOn(dev[d].svc, 'devicesOnline').mockImplementation(async () => (dev[d].carrier.online ? ids.filter((_, i) => dev[names[i]].carrier.online) : [dev[d].svc.status().deviceId]));
     vi.spyOn(dev[d].svc, 'projectShared').mockImplementation((f) => [...places].some(([a, p]) => (f === a || f === p.b) && p.synced));
     vi.spyOn(dev[d].svc, 'projectNeedsSync').mockImplementation(async (row) => !!row.project && !places.get(row.project)?.synced);
   }
@@ -506,10 +506,10 @@ describe('closed while it moved, and word of the close comes late', () => {
   /** The opens B was told to end. */
   const closes: string[] = [];
   /** world() with each computer keeping its own opens (session-opens.ts), as the app does. */
-  async function opensWorld(): Promise<Record<string, ReturnType<typeof createSessionOpens>>> {
-    await world();
+  async function opensWorld(names: string[] = ['A', 'B']): Promise<Record<string, ReturnType<typeof createSessionOpens>>> {
+    await world(names);
     const opens: Record<string, ReturnType<typeof createSessionOpens>> = {};
-    for (const d of ['A', 'B']) {
+    for (const d of names) {
       opens[d] = opensOf(d);
       // (a session that ends is no longer that open: the app says so from its session-end handler)
       const live = apps[d].live; const drop = live.delete.bind(live);
@@ -519,14 +519,14 @@ describe('closed while it moved, and word of the close comes late', () => {
     bindMeshHost({
       sessionIdForChat: (c: string) => app()?.live.get(c) ?? null, chatIdForSession: (s: string) => [...(app()?.live ?? [])].find(([, id]) => id === s)?.[0] ?? null,
       instanceOf: (s: string) => o().instanceOf(s), latestOpen: (c: string) => o().latest(c), saidOf: (s: string) => o().saidIn(s), usedSince: (c: string, open: string, n: number, by: string) => o().usedSince(c, open, n, by),
-      takingOver: (c: string, from: string) => o().takingOver(c, from), heirOf: (c: string, named: string[]) => o().heirOf(c, named),
+      takingOver: (c: string, act: number | null) => o().takingOver(c, act), seenClose: (c: string, at: number) => o().seenClose(c, at), outlived: (c: string, at: number[]) => o().outlived(c, at),
       closeChat: async (c: string, named: string[]) => { if (deviceNow() === 'B') closes.push(...named); const s = app().live.get(c); if (s && named.includes(o().instanceOf(s))) app().live.delete(c); },
     } as never);
     return opens;
   }
   /** The app's record on disk (mesh-opens.json): made again, it is the app after a restart. */
   function opensOf(d: string): ReturnType<typeof createSessionOpens> {
-    return createSessionOpens((s) => [...apps[d].live].find(([, id]) => id === s)?.[0] ?? s, fileOpenStore(() => path.join(dev[d].dir, 'mesh-opens.json'), (e) => { throw e; }));
+    return createSessionOpens((s) => [...apps[d].live].find(([, id]) => id === s)?.[0] ?? s, fileOpenStore(() => path.join(dev[d].dir, 'mesh-opens.json'), (e) => { throw e; }), () => W.clock.now());
   }
   /** B's copy of the word "closed" is not taken in until `deliver`; the offers made meanwhile are dropped too. */
   function holdBack(): { deliver(again?: boolean): Promise<void> } {
@@ -612,4 +612,49 @@ describe('closed while it moved, and word of the close comes late', () => {
       expect([apps.A.live.has(chat), apps.B.live.has(chat)]).toEqual([true, false]);
     }
   }, 900_000);
+
+  // Which wins: a close, or the person's later act. C has a tab of the chat as it ran on A, and is out of reach while things happen.
+  for (const kind of ['claude-code', 'native', 'antigravity'] as const) for (const row of ['closed before the move', 'closed after the move', 'closed after two moves', 'closed before being brought back', 'closed after a move of a chat that was not running', 'closed before Continue here while its computer is off'] as const) {
+    it(`${kind}: a stale tab on a third computer, ${row}`, async () => {
+      const opens = await opensWorld(['A', 'B', 'C']);
+      const { chat } = await chatOnA({ action: 'move to', kind, model: 'here', project: 'here', said: true });
+      const stale = onDevice('A', () => opens.A.instanceOf(apps.A.live.get(chat)!));
+      const id = (d: string): string => dev[d].svc.status().deviceId;
+      const move = async (by: string, to: string, press: string): Promise<void> => {
+        expect(await on(by, () => dev[by].svc.moveChatTo(id(to), chat, false, undefined, { press }))).toEqual({ ok: true });
+        await W.until(() => apps[to].live.has(chat), `${to} runs it`, 120_000); await W.inSync(60_000);
+      };
+      const close = async (): Promise<void> => { await on('C', () => dev.C.svc.userClosedChat(chat, stale)); await W.elapse(5_000, 500); };
+      dev.C.carrier.setOnline(false);
+      if (row === 'closed before the move') { await close(); await move('A', 'B', 'm1'); }
+      else if (row === 'closed after the move') { await move('A', 'B', 'm1'); await close(); }
+      else if (row === 'closed after two moves') { await move('A', 'B', 'm1'); await move('B', 'A', 'm2'); await move('A', 'B', 'm3'); await close(); }
+      else if (row === 'closed before being brought back') { await move('A', 'B', 'm1'); await move('B', 'A', 'm2'); await close(); await move('B', 'B', 'm3'); }
+      else if (row === 'closed after a move of a chat that was not running') { apps.A.live.delete(chat); await move('A', 'B', 'm1'); await close(); }
+      else {
+        await close();
+        dev.A.carrier.setOnline(false); await W.elapse(60_000, 2_000);
+        await on('B', async () => { await dev.B.svc.takeOver(chat, { reason: 'host-offline', knowing: true }); expect(await dev.B.svc.startChatHere(chat)).toBe(true); });
+      }
+      dev.C.carrier.setOnline(true); await W.elapse(90_000, 2_000); await W.inSync(60_000);
+      expect(apps.B.live.has(chat)).toBe(row.startsWith('closed before'));
+    }, 900_000);
+  }
+
+  // the word arrives at the new computer while its program for the chat is still coming up
+  for (const kind of ['claude-code', 'native', 'antigravity'] as const) it(`${kind}: the close is read before the program is up there`, async () => {
+    const opens = await opensWorld();
+    const { chat } = await chatOnA({ action: 'move to', kind, model: 'here', project: 'here', said: true });
+    const was = onDevice('A', () => opens.A.instanceOf(apps.A.live.get(chat)!));
+    const start = apps.B.host.startSession.bind(apps.B.host);
+    apps.B.host.startSession = async (a) => {
+      // the close is pressed now, on the computer the chat came from, and read here before the program is up
+      void onDevice('A', () => dev.A.svc.userClosedChat(chat, was));
+      await new Promise<void>((done) => { W.clock.setTimeout(done, 20_000); });
+      return start(a);
+    };
+    await on('A', () => dev.A.svc.moveChatTo(dev.B.svc.status().deviceId, chat, false, undefined, { press: 'p1' }));
+    await W.elapse(90_000, 2_000); await W.inSync(60_000);
+    expect([apps.A.live.has(chat), apps.B.live.has(chat)]).toEqual([false, false]);
+  }, 600_000);
 });

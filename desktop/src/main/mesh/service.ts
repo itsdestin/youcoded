@@ -557,6 +557,8 @@ export class MeshService {
   private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#movedAway.has(chat); }
   /** Close marks (`chat|open`) already acted on in this run. */
   readonly #marksHandled = new Set<string>();
+  /** Per chat, the latest close read from the control log. */
+  readonly #closeRead = new Map<string, number>();
   /** Close mark (`chat|mark`) -> the presses that existed when this computer first saw it. */
   readonly #pressesAtClose = new Map<string, string[]>();
   /** Local sessions whose chat has already been checked for a leftover watch tab (one look per session, not per event). */
@@ -1412,14 +1414,17 @@ export class MeshService {
     const aboutThen = (open: string): string[] => flagged(CLOSED_PREFIX).filter((n) => closeMark(n).open === open).flatMap((n) => this.#pressesAtClose.get(`${chat}|${n}`) ?? []);
     for (const n of flagged(ENDED_PREFIX).filter(fresh)) this.closedByPerson(chat, false, aboutThen(n.slice(ENDED_PREFIX.length)));
     const marks = flagged(CLOSED_PREFIX).filter(fresh);
-    if (marks.length === 0) return;
+    const closedAt = await this.closesRead(chat, flagged(CLOSED_PREFIX), dec.control.flagsAt);
+    // WHY looked at on every change, not once per mark: the word can be read before this computer has an open for the chat
+    const outlived = runsIt && closedAt.length ? await meshHost()?.outlived?.(chat, closedAt) : undefined;
+    const heir = outlived && fresh(`outlived:${outlived}`) ? outlived : undefined;
+    if (marks.length === 0 && !heir) return;
     this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: marks.length });
     const opens: string[] = [];
     for (const n of marks) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
-    if (opens.length === 0) return;
-    // WHY what took over from a closed open ends too: the close was pressed on the computer that gave the chat, and its word can arrive after this one has started it.
-    const heir = runsIt ? await meshHost()?.heirOf?.(chat, opens) : undefined;
+    // WHY the open running here ends too: the close was pressed on an earlier copy of the chat, after the person last asked for it to run
     if (heir) opens.push(heir);
+    if (opens.length === 0) return;
     // (ends only what runs on THIS computer: a session of that open, and its Welcome back offer)
     await meshHost()?.closeChat?.(chat, opens);
     if (!runsIt) return;
@@ -1428,6 +1433,14 @@ export class MeshService {
     // (the views are told; one that slept through this asks on waking and is told then)
     const latest = await meshHost()?.latestOpen?.(chat);
     if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
+  }
+  /** When each close that still counts was made, noting the latest one read. */
+  private async closesRead(chat: string, marks: readonly string[], flagsAt: Record<string, number>): Promise<number[]> {
+    // WHY a close's time is its log entry's: written after anything it had seen is later than it, whatever the clocks say; a clock counts only between two computers that had not heard each other
+    const closedAt: number[] = [];
+    for (const n of marks) if (!await this.usedSince(chat, closeMark(n))) closedAt.push(flagsAt[n] ?? 0);
+    for (const at of closedAt) { this.#closeRead.set(chat, Math.max(at, this.#closeRead.get(chat) ?? 0)); meshHost()?.seenClose?.(chat, at); }
+    return closedAt;
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
    *  WHY unchanged while they are compared: that is no verdict yet, so the chat keeps working where it is open. A reply being written is never cut by this. */
@@ -1926,14 +1939,16 @@ export class MeshService {
     const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : m.startsWith('agy-') ? m.slice(0, m.indexOf(':')) as MoveRefusal : 'error'; };
     /** The chat has moved here by now, so a close that arrives while it starts ends what was started. */
     const startUnlessClosed = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
+      // (the start is the one this press asked for: a close pressed after it ends it, even one that was on its way while the program came up)
+      if (wish.act) meshHost()?.takingOver?.(chat, wish.act);
       const r = await start(chat, from, wish);
+      if (!r.ok) meshHost()?.takingOver?.(chat, null);
       if (this.presses.get(wish.press)?.closed && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
       return r;
     };
     const port: MoveTargetPort = {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
-      openOf: (chat) => { const s = meshHost()?.sessionIdForChat(chat); return s ? meshHost()?.instanceOf?.(s) ?? undefined : undefined; },
       fresh: async (chat) => {
         // (a built-in chat's file has a first line from the start, so it is never "nothing said"; the other two can be started new under the same id)
         if (chat.startsWith('native:') || !(await this.nothingSaid(chat))) return null;
@@ -2025,7 +2040,6 @@ export class MeshService {
         for (const until = this.now() + HELD_WAIT_MS; (await hostNow(chat)) === 'pending' && this.now() < until;) await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
         const at = await hostNow(chat);
         if (at !== selfHex) return { ok: false, reason: at === 'pending' ? 'chat-checking' : 'stale' };
-        if (wish.was) meshHost()?.takingOver?.(chat, wish.was);
         this.#takeOvers++;
         try {
           await this.#endStaleSession(chat);
@@ -2120,8 +2134,9 @@ export class MeshService {
     // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
     if (began && coming?.entry !== began.entry) {
       const ahead = this.#sideAhead.get(chat); this.#sideAhead.delete(chat);
-      // WHY short only when everything came: then this is a last look for what is new since
-      const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
+      // WHY short when everything came (a last look for what is new) or the early fetch used its whole limit: the chat is here now and takes no message until it starts
+      const waitedOut = !!ahead && ahead.doneAt === undefined;
+      const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok || waitedOut ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
       next.gone = this.fetchSideFiles(chat, began.from)
         .then((r) => {
           if (r.ok) return;
@@ -2463,7 +2478,7 @@ export class MeshService {
     return this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? { why: 'closed' } : null;
   }
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
-  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string; /** the screen's id of the person's press: its tries share it */ press?: string } = {}): Promise<MoveOutcome> {
+  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string; /** the screen's id of the person's press: its tries share it */ press?: string; act?: number } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
     if (this.#newer.has(chat)) return { ok: false, reason: 'update-needed' };
     // WHY taken as this device's first: a chat opened here and never typed in is nowhere in the store yet, so there would be nothing to move
@@ -2477,6 +2492,9 @@ export class MeshService {
       if (!check) {
         press = o.press ?? randomBytes(12).toString('hex');
         const p = this.presses.of(chat, press, true); p.to = deviceHex;
+        // (above any close already read here, so a computer whose clock is ahead cannot end what is pressed after its close arrived)
+        p.at ??= Math.max(this.now(), (this.#closeRead.get(chat) ?? 0) + 1);
+        o = { ...o, act: p.at };
         // WHY not for a chat already handed over: it has moved, and a Cancel that came late does not stop it starting
         if (!(this.presses.refusal(press) && await this.handedOver(chat, press))) {
           const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };

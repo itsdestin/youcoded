@@ -315,21 +315,22 @@ describe('direct path: what happens after an address is heard is always said (tw
   it('a dial that is refused, one that is never answered, a second try inside the pause, and a good dial each leave one plain line with the reason', async () => {
     const lines: string[] = [];
     const w = await mk(['A', 'B'], { limits: { handshakeMs: 300 }, log: (n, e, f) => { if (n === 'A') lines.push(`${e} ${f?.why ?? ''}`); } });
+    // (vi.waitFor gives up after 1 s by default, which a busy machine passes before a socket has answered)
     // 1. nothing listens there: refused at once
     const closed = net.createServer(); await new Promise<void>((r) => closed.listen(0, '127.0.0.1', () => r())); const deadPort = (closed.address() as net.AddressInfo).port; await new Promise<void>((r) => closed.close(() => r()));
     w.devs.A.direct.dial('127.0.0.1', deadPort);
-    await vi.waitFor(() => expect(lines).toContain('direct-dial-failed ECONNREFUSED'));
+    await vi.waitFor(() => expect(lines).toContain('direct-dial-failed ECONNREFUSED'), { timeout: 20_000 });
     // 2. a second try inside the pause is not made, and says so
     w.devs.A.direct.dial('127.0.0.1', deadPort);
     expect(lines).toContain('direct-not-dialling waiting-after-failure');
     // 3. something accepts and never answers (what a firewall that drops looks like from outside): ends as no-answer after the handshake time
     const mute = net.createServer((s) => { s.on('error', () => undefined); }); await new Promise<void>((r) => mute.listen(0, '127.0.0.1', () => r()));
     w.devs.A.direct.dial('127.0.0.1', (mute.address() as net.AddressInfo).port);
-    await vi.waitFor(() => expect(lines).toContain('direct-dial-failed no-answer'));
+    await vi.waitFor(() => expect(lines).toContain('direct-dial-failed no-answer'), { timeout: 20_000 });
     mute.close();
     // 4. a real device: connects, and says so
     w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port);
-    await vi.waitFor(() => expect(lines).toContain('direct-dial-succeeded link'));
+    await vi.waitFor(() => expect(lines).toContain('direct-dial-succeeded link'), { timeout: 20_000 });
     expect(lines.filter((l) => l === 'direct-dial-failed ECONNREFUSED')).toHaveLength(1);   // once, not every try
   });
 });

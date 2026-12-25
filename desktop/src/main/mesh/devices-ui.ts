@@ -614,7 +614,9 @@ export class MeshDevicesUi {
         if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason, r.detail) };
       }
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
-      if (!(await this.chatFacts())?.find((c) => c.chatId === chatId)?.isThisDevice) return fail('chat-arriving');
+      const here = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+      // (it came here and a later press on a third device has taken it on since: that is said, not "still arriving")
+      if (!here?.isThisDevice) return here && here.device !== before.device ? { ok: false, failure: { reason: 'chat-moved-first', detail: here.deviceName } } : fail('chat-arriving');
     } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, press }); } catch (e) {
       const m = e instanceof Error ? e.message : '';
       const off = m.startsWith('already-host') ? null : svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };

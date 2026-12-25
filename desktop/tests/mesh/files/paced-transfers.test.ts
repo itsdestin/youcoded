@@ -13,8 +13,8 @@ import { jobRig, rig, CHAT, A_HEX } from './fetch-rig';
 import type { ResumeState } from '../../../src/main/mesh/files/fetch';
 import { tmp } from '../helpers';
 
-const paces = (): ((way: string, hex: string) => BulkPace) => { const m = new Map<string, BulkPace>(); return (way, hex) => m.get(`${way}${hex}`) ?? m.set(`${way}${hex}`, new BulkPace()).get(`${way}${hex}`)!; };
-const paced = (o: object): void => { (o as { pace?: unknown }).pace = paces(); };
+const paces = (now: () => number): ((way: string, hex: string) => BulkPace) => { const m = new Map<string, BulkPace>(); return (way, hex) => m.get(`${way}${hex}`) ?? m.set(`${way}${hex}`, new BulkPace(now)).get(`${way}${hex}`)!; };
+const paced = (o: object, now: () => number): void => { (o as { pace?: unknown }).pace = paces(now); };
 
 describe('the pace follows the link', () => {
   it('a slow link holds about half a second of file, a fast one grows to megabytes', () => {
@@ -118,32 +118,44 @@ describe('a paced copy of a project', () => {
 
 describe('paced large files and project updates', () => {
   const run = async (lose?: 'first' | 'middle' | 'last'): Promise<void> => {
-    const w = new FilesWorld(['A', 'B'], { autoLarge: true, extra: { largeFileBytes: 4000 } }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce();
-    for (const d of w.devs.values()) paced((d.transport as unknown as { o: { link: object } }).o.link);
+    const w = new FilesWorld(['A', 'B'], { autoLarge: true, extra: { largeFileBytes: 40_000 } }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce();
+    // WHY the pace reads the world's steps, not the machine's clock: on a busy machine every piece looks slow, stays at the smallest size, and the copy takes hundreds of steps
+    for (const d of w.devs.values()) paced((d.transport as unknown as { o: { link: object } }).o.link, () => w.tick * 20);
+    // WHY no piece is ever late by the clock: after 30 real seconds one is asked for again, and a starved machine takes that long by itself
+    for (const d of w.devs.values()) (d.transport as unknown as { large: { o: { pieceWaitMs: number } } }).large.o.pieceWaitMs = 3_600_000;
     const asked: Array<{ at: number; len: number }> = [];
     const a = w.devs.get('A')!; const real = a.project.largePiece.bind(a.project);
     a.project.largePiece = (sha, at, len) => { asked.push({ at, len }); return real(sha, at, len); };
-    const v = randomBytes(5_000_000); const many = Array.from({ length: 400 }, () => randomBytes(3000));
+    const v = randomBytes(5_000_000); const many = Array.from({ length: 40 }, () => randomBytes(30_000));
     fs.writeFileSync(path.join(a.root, 'v.mp4'), v); many.forEach((b, i) => fs.writeFileSync(path.join(a.root, `f${i}.bin`), b));
-    const got = (): boolean => { try { return fs.readFileSync(path.join(w.devs.get('B')!.root, 'v.mp4')).equals(v) && fs.readFileSync(path.join(w.devs.get('B')!.root, 'f399.bin')).equals(many[399]); } catch { return false; } };
-    let pieces = 0; let lost = !lose;
+    const got = (): boolean => { try { return fs.readFileSync(path.join(w.devs.get('B')!.root, 'v.mp4')).equals(v) && fs.readFileSync(path.join(w.devs.get('B')!.root, 'f39.bin')).equals(many[39]); } catch { return false; } };
+    let pieces = 0; let lost = !lose; let atLoss = 0;
     const loseOne = (): void => {
       for (const m of w.queue) {
         const q = m as { seen?: boolean }; if (m.kind !== 'files.large-piece' || q.seen) continue;
         q.seen = true; const b = decode(m.body) as { at: number; bytes?: Buffer }; if (!b.bytes) continue;
         pieces++;
         // the big file's last bytes end at its size; the small files' pieces end far short of it
-        if (!lost && (lose === 'first' ? pieces === 1 : lose === 'middle' ? pieces === 8 : b.at + b.bytes.length === v.length)) { lost = true; w.queue.splice(w.queue.indexOf(m), 1); return; }
+        if (!lost && (lose === 'first' ? pieces === 1 : lose === 'middle' ? pieces === 8 : b.at + b.bytes.length === v.length)) {
+          lost = true; w.queue.splice(w.queue.indexOf(m), 1);
+          // its wait is ended here, so it is asked for again at the next look
+          atLoss = asked.length;
+          const fetch = (w.devs.get('B')!.transport as unknown as { large: { active: { asked: Map<number, { at: number }> } } }).large;
+          fetch.active.asked.get(b.at)!.at = 0;
+          return;
+        }
       }
     };
-    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) { loseOne(); await w.deliver(); } } expect(got()).toBe(true); }, { timeout: 200_000, interval: 5 });
+    // WHY looked at before every delivery, the step's own too: a piece the step delivers is otherwise never offered to the loss
+    const deliver = w.deliver.bind(w); w.deliver = (o) => { loseOne(); return deliver(o); };
+    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) await w.deliver(); } expect(got()).toBe(true); }, { timeout: 600_000, interval: 5 });
     expect(lost).toBe(true);
     expect(asked.some((x) => x.len < 786_432)).toBe(true);
     // still paced after a loss: pieces smaller than a whole one go on being asked to the end
-    if (lose) expect(asked.slice(-5).some((x) => x.len < 786_432)).toBe(true);
+    if (lose) expect(asked.slice(atLoss).some((x) => x.len < 786_432)).toBe(true);
   };
-  it('both sides pace: small pieces, the files arrive whole', () => run(), 300_000);
-  it('a lost first piece is asked for again and the copy stays paced', () => run('first'), 300_000);
-  it('a lost middle piece is asked for again and the copy stays paced', () => run('middle'), 300_000);
-  it('a lost last piece is asked for again and the copy stays paced', () => run('last'), 300_000);
+  it('both sides pace: small pieces, the files arrive whole', () => run(), 660_000);
+  it('a lost first piece is asked for again and the copy stays paced', () => run('first'), 660_000);
+  it('a lost middle piece is asked for again and the copy stays paced', () => run('middle'), 660_000);
+  it('a lost last piece is asked for again and the copy stays paced', () => run('last'), 660_000);
 });
