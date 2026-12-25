@@ -228,10 +228,11 @@ describe('two presses waiting for one fetch of the chat\'s files', () => {
     await W.elapse(1_000, 100);
     const pull = onDevice('B', () => ui.continueHere({ chatId: c, press: 'pull' } as never));
     await W.elapse(3_000, 100);
-    await onDevice('A', async () => { w.dev.A.svc.cancelMove(c, 'push'); });
+    // (the press that asked last is cancelled first)
+    await onDevice('B', async () => { await ui.cancelMove({ chatId: c, press: 'pull' }); });
     await W.elapse(1_000, 100);
     expect(fetches.map((f) => f.aborted)).toEqual([false]);
-    await onDevice('B', async () => { await ui.cancelMove({ chatId: c, press: 'pull' }); });
+    await onDevice('A', async () => { w.dev.A.svc.cancelMove(c, 'push'); });
     await W.elapse(1_000, 100);
     expect(fetches.map((f) => f.aborted)).toEqual([true]);
     let done = false; const all = Promise.all([push, pull]).finally(() => { done = true; });
