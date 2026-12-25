@@ -150,7 +150,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { /** which program this is (each start is another) */ program?: number; /** says that it started, if it has not yet */ report?: (() => Promise<void>) | null; wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { /** the record its program was started from */ from?: string; /** which program this is (each start is another) */ program?: number; /** says that it started, if it has not yet */ report?: (() => Promise<void>) | null; wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -237,14 +237,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const launch = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
     // (nor one that would not end and that the chat was since taken past by a computer that could not reach it: nothing can stop it)
-    if (!online(d)) for (const x of live()) if (x !== d && app[x].wasStuck) passed.add(x);
+    passed.delete(d); if (!online(d)) for (const x of live()) if (x !== d) passed.add(x);
     const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)) && !(passed.has(x) && app[x].wasStuck));
     if (other && online(d)) breaks('started-before-old-exited', `${d} starts the chat while ${other} still runs it`);
     if (exited && exited.d !== d) { const has = new Set(given(d, from)); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
     const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
     if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
-    Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
+    app[d].from = from; Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
     // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on.
@@ -263,6 +263,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
   let unslow: (() => void) | null = null;
+  /** A program that dies before it has said it started has written nothing of its own: the record stays the one it was resumed from. */
+  const unborn = (d: string, from: string | undefined): void => {
+    const a = app[d]; if (!a.report) return;
+    a.report = null; if (a.file && from && a.file !== from) { fs.rmSync(a.file, { force: true }); a.file = from; }
+  };
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
   const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
   /** A line the program writes on its way out: a last finished reply. */
@@ -320,7 +325,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
       if (file && !spare) exited = { d, marks: given(d, file) };
-      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
+      // (a program ended before it said it started has started nothing that could write after it)
+      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
     },
@@ -614,7 +620,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       case 'queue': if (writer) app[writer].waiting = true; return;
       case 'die': {
         if (!writer || held(writer) || extra.has(writer) || app[writer].wasStuck || app[writer].closing) return;
-        const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
+        unborn(writer, app[writer].from); const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
         await as(writer, () => dev[writer].svc.chatFeedPoke());
         if (s.settle) await W.elapse(10_000, 1_000);
         // (unless the chat was taken elsewhere while it was down: the app does not start it then)
