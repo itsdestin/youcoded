@@ -47,7 +47,7 @@ export interface LinesBody {
   part?: { index: number; of: number; totalBytes: number };
 }
 export interface HeadEntry { version: Buffer; lines: number; hash: Buffer; conversationHash: Buffer; stamp: number; state: AdvertisedState }
-export interface HeadsBody { page: number; of: number; ask: boolean; heads: HeadEntry[] }
+export interface HeadsBody { page: number; of: number; ask: boolean; heads: HeadEntry[]; /** only the versions that changed since the sender last spoke, not a page of its whole list */ changes?: boolean }
 export interface IntroBody {
   version: Buffer; chatId: string; runtime: MeshChatKind; parent: Buffer | null; forkLine: number | null; forkHash: Buffer | null; token: string | null; writer: Buffer;
   /** Review 2, finding 4: a ROOT version's id is derived from the set, the chat, its writer and this nonce (directory.ts deriveRootId), so an announcement naming another writer for that id is invalid on its face. Null only in legacy (unbound) tests. */
@@ -105,7 +105,7 @@ export function parseSumBody(body: unknown): SumBody {
   });
 }
 export const headsBodyOf = (b: HeadsBody): CborValue => ({
-  page: b.page, of: b.of, ask: b.ask,
+  page: b.page, of: b.of, ask: b.ask, ...(b.changes ? { changes: true } : {}),
   heads: b.heads.map((h) => ({ v: h.version, lines: h.lines, hash: h.hash, conv: h.conversationHash, stamp: h.stamp, state: h.state })),
 });
 export function parseHeadsBody(body: unknown): HeadsBody {
@@ -120,7 +120,7 @@ export function parseHeadsBody(body: unknown): HeadsBody {
       if (typeof e.state === 'string' && !(STATES as readonly string[]).includes(e.state)) return [];
       return [{ version: ver(e.v), lines: asUint(e.lines, 'lines'), hash: hash(e.hash, 'hash'), conversationHash: hash(e.conv, 'conv'), stamp: asUint(e.stamp, 'stamp', 0xffffffff), state: oneOf(e.state, STATES, 'state') }];
     });
-    return { page, of, ask: m.ask, heads };
+    return { page, of, ask: m.ask, heads, ...(m.changes === true ? { changes: true } : {}) };
   });
 }
 

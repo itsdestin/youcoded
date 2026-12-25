@@ -194,9 +194,10 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     const claimedNow = peer.heads.get(wire.toString('hex'));
     // (also for a WRITER, whose own state is `pulling`, not `diverged`, because a nak never marks it so: a batch of lines it already held, answered to an ask that was made because the peer claims more, goes on)
     if ((wasDiverged || !!run.pull) && claimedNow && end < claimedNow.lines && end <= head.lines && end > b.from) { ctx.bump('diverged-ask-continued'); await ctx.want(wire, peer, { haveLines: end }); }
+    const firstCopy = (run.pull?.haveLines ?? b.from) === 0;
     await ctx.reconsider(wire);
     // WHY: an ack no longer refreshes what the writer thinks I hold (review 2, finding 6); the device's own heads do, so once this pull is finished they are sent
-    if (!run.pull) ctx.advertise();
+    if (!run.pull) ctx.advertise(wire, firstCopy);
     return;
   }
   if (res === 'gap') {
@@ -236,13 +237,13 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   if (unsignable) {
     await ctx.fault(wire, 'unsigned-lines-contradicted');
     sendNak(ctx, peer, wire, head.lines, 'not-a-prefix', head.hash);
-    ctx.advertise();
+    ctx.advertise(wire);
     return;
   }
   if (await endorsedByWriter(ctx, wire, v.local, b.from, lines, head.lines, desc.writer)) {
     await ctx.fault(wire, 'writer-signed-two-histories');
     sendNak(ctx, peer, wire, head.lines, 'not-a-prefix', head.hash);
-    ctx.advertise();
+    ctx.advertise(wire);
     return;
   }
   noteFailure(ctx, { what: 'set aside a chat copy no writer signature ever covered (recopied from a peer)', where: 'mesh.replicator' });

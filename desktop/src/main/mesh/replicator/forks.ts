@@ -62,13 +62,13 @@ export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescr
   if (retiredNow) { run.caughtUp = false; run.retiredRecopy = true; run.refill = null; ctx.bump('retired-by-store'); ctx.heads.forget(wire); }
   if (cur.registered) {
     if (!(await folderIsThisVersion(ctx, cur.local, desc))) { run.stuck = 'folder-belongs-to-another-version'; ctx.bump('folder-belongs-to-another-version'); return null; }
-    if (retiredNow) ctx.advertise();
+    if (retiredNow) ctx.advertise(wire);
     return { local: cur.local, incarnation: cur.incarnation };
   }
   const register = async (): Promise<{ local: Buffer; incarnation: number }> => {
     await ctx.store.registerVersion(cur.local, { chatId: desc.chatId, runtime: desc.runtime, parent: desc.parent });
     ctx.link.follow(chatGroup(ctx.setId, desc.chatId));
-    if (retiredNow) ctx.advertise(); // the new copy exists now, so what is advertised is what it holds
+    if (retiredNow) ctx.advertise(wire); // the new copy exists now, so what is advertised is what it holds
     return { local: cur.local, incarnation: cur.incarnation };
   };
   // A child is (re)made by forking from its parent EVERY time, a recopy too (fuzz, review 1): a forked child's first lines were never sent as signed batches of its own (they were copied locally),

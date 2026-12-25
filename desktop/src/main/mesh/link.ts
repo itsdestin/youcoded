@@ -449,7 +449,9 @@ export class Link {
   private pause(ms: number): Promise<void> { return new Promise((resolve) => this.later(resolve, ms)); }
   /** Wait until one more message fits under this device's share (bulk reads wait; nothing is dropped). */
   private roomForMessage(group?: string): Promise<void> | undefined {
-    const room = (): boolean => (group !== undefined && this.#news.has(group) ? this.budget.tryNews() : this.budget.tryMessage());
+    // WHY a chat this device already has lines of goes past a used-up share, like the chat log: the new line is somebody typing, and behind a first copy's reads it waited many seconds
+    const news = group !== undefined && (this.#news.has(group) || (group.startsWith('chat.') && this.position(group) > 0));
+    const room = (): boolean => (news ? this.budget.tryNews() : this.budget.tryMessage());
     if (room()) return undefined;                                         // (room now: no extra turn of the event loop)
     return (async () => { do { if (this.#stopped) return; await this.pause(this.budget.retryInMs()); } while (!room()); })();
   }

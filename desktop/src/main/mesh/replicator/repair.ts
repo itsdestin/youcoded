@@ -49,7 +49,7 @@ export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string, us
   // the new incarnation is registered lazily by localOf; then everything is asked for again from line 0
   await ctx.reconsider(wire); // registers the new, empty incarnation
   // WHY at once (review 1, F2): the other devices still list the retired copy's acknowledgement until they hear what this device holds now; the new copy is empty, and saying so drops it immediately
-  ctx.advertise();
+  ctx.advertise(wire);
 }
 
 /** After any append or at a tick: look at what the store says about this version and act on it. Never throws; a failure is named in the version's status. */
@@ -72,7 +72,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     const end = Math.max(head.partial?.end ?? 0, head.rolledBack?.had ?? 0, head.lines);
     run.refill = { from, end };
     run.stuck = null;
-    ctx.advertise();
+    ctx.advertise(wire);
     await ctx.reconsider(wire);
     return;
   }
@@ -87,7 +87,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
         if (got === 'evicted') break; // (never answered: see store.read)
         await new Promise<void>((res) => setImmediate(res));
       }
-      if (head.lines >= r.end) { run.refill = null; ctx.bump('refill-cleared'); ctx.advertise(); }
+      if (head.lines >= r.end) { run.refill = null; ctx.bump('refill-cleared'); ctx.advertise(wire); }
       else await ctx.reconsider(wire); // reads work but the source's head is not reached yet
     } catch (e) {
       // a corrupt read is the damage signal (store.read note): stay in refill and ask again
