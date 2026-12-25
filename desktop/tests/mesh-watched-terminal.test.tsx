@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WatchedTerminal from '../src/renderer/components/mesh/WatchedTerminal';
+import * as device from '../src/renderer/device';
 
 const calls: Array<[string, unknown[]]> = [];
 const watchTerminal = vi.fn();
@@ -30,6 +31,17 @@ describe('WatchedTerminal', () => {
     expect(calls).toEqual([]);
     for (const [req] of watchTerminal.mock.calls) expect(Object.keys(req).sort()).toEqual(['on', 'sessionId', 'since']);
     expect(r.container.querySelector('textarea, input, .xterm')).toBeNull();
+  });
+  it('a phone says how many columns fit its screen; a computer says nothing about width', async () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 72 } as DOMRect);
+    await mount();
+    expect(watchTerminal.mock.calls[0][0]).not.toHaveProperty('cols');
+    cleanup(); watchTerminal.mockClear();
+    const touch = vi.spyOn(device, 'phoneTerminalLayout').mockReturnValue(true);
+    await mount();
+    expect(watchTerminal.mock.calls[0][0]).toMatchObject({ cols: 50 });
+    box.mockRestore(); rect.mockRestore(); touch.mockRestore();
   });
   it('asks only while open: not when hidden, and says it stopped when it closes', async () => {
     await mount(false);

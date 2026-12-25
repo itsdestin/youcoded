@@ -7,7 +7,6 @@ import { useToastClearance } from '../hooks/useToastClearance';
 import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
-import { pendingQueueSend } from '../state/pending-queue-send';
 import { getWatchState, isWatchedChat, watchedNoticeText } from '../state/watch-state';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
@@ -256,8 +255,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const prevKey = prevKeyRef.current;
     draftStorageSession.current=null;
     if (prev === sessionId && prevKey === draftKey) {
-      const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-      const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+      const recovered=readQueueTransferDraft(sessionId);
       if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:originalFileName(path),isImage:isImagePath(path)})));}
       draftStorageSession.current=sessionId;return;
     }
@@ -287,9 +285,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     }
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
-    const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
     const saved = readComposerDraft(`composer:${draftKey}`);
-    const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+    const recovered=readQueueTransferDraft(sessionId);
     const restored = draftsRef.current.get(draftKey) ?? (saved ? {
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
         ({ path, name: originalFileName(path), isImage: isImagePath(path) })),
@@ -622,21 +619,23 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
   }, [sessionId]);
 
-  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words (never a newer draft).
+  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words and files (never a newer draft).
   useEffect(() => {
     const listener = (e: Event) => {
-      const d = (e as CustomEvent<{ sessionId?: string; text?: string }>).detail;
-      if (!d?.text || !d.sessionId) return;
-      const words = tokenizeComposeRefs(d.text);
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[] }>).detail;
+      if ((!d?.text && !d?.paths?.length) || !d.sessionId) return;
+      const words = tokenizeComposeRefs(d.text ?? '');
+      const sameFiles = (have: readonly (string | { path: string })[] | undefined) => JSON.stringify((have ?? []).map((a) => (typeof a === 'string' ? a : a.path))) === JSON.stringify(d.paths ?? []);
       if (draftKeyOf(d.sessionId) !== draftKeyOf(sessionId)) {
         // the chat is not on screen: its SAVED draft (kept while it is away, and on disk) must not keep words that were delivered, or they could be sent again by accident. Only if it still holds exactly those words.
         const key = draftKeyOf(d.sessionId);
         const kept = draftsRef.current.get(key);
-        if (kept && kept.text === words) { draftsRef.current.delete(key); }
-        if (readComposerDraft(`composer:${key}`)?.text === words) { writeComposerDraft(`composer:${key}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${key}`); }
+        if (kept && kept.text === words && sameFiles(kept.attachments)) { draftsRef.current.delete(key); }
+        const saved = readComposerDraft(`composer:${key}`);
+        if (saved?.text === words && sameFiles(saved.attachments)) { writeComposerDraft(`composer:${key}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${key}`); }
         return;
       }
-      if (words !== (inputRef.current?.value ?? textRef.current)) return;
+      if (words !== (inputRef.current?.value ?? textRef.current) || !sameFiles(attachmentsRef.current)) return;
       setText(''); setAttachments([]);
     };
     window.addEventListener(LATE_DELIVERED_EVENT, listener);
@@ -940,13 +939,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // the host MAY have the message), so an unanswered send is never worded "didn't go anywhere"
           // (submit-outgoing.ts). On a phone with nothing running the bubble goes up before the answer.
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
+          const watched = isWatchedChat(sessionId); // asked before the answer: the tab may be replaced meanwhile
+          const out = await sendToNative({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           noteSendRefused(out.result?.status === 'failed' && out.result.reason === 'moving' ? 'chat-moving' : 'host-refused', sessionId);
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           // WHY (native chats move between devices too): a DEFINITE refusal (the host said the chat is moving, or the send was refused before it left because the tab had ended) hands the words back by the one shared rule
           // (state/submit-outgoing.ts putWordsBack): into the chat's one draft, with the usual sentence. Nothing else counts: what the tab's state is when the answer arrives says nothing about what happened to THIS send (review 2).
-          if (out.result?.status === 'failed' && out.result.reason === 'moving') { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
+          // WHY a watched chat's every refusal too: its tab goes away when the chat moves on, taking a retry bubble (below) with it
+          if (out.result?.status === 'failed' && (watched || out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;

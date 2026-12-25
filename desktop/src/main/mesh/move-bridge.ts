@@ -29,6 +29,8 @@ export interface MoveHostApp {
   offersProject?(project: string): boolean;
   /** Start a NEW chat with these choices and answer once it has its chat id. The caller has passed `canStart`. */
   startNewChat?(wish: MeshNewChatWish): Promise<NewChatStart>;
+  /** Helpers' files arrived under this chat: an open tab of it fills in their cards. */
+  helpersLanded?(chat: string, keys: string[]): void;
   /** Is a live session of this chat open on this device? */
   hasSession(chat: string): boolean;
   /** Is a reply being written in this chat's live session right now (the computer's own record of the session, not a window's guess)? */

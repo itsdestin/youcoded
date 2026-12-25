@@ -23,6 +23,8 @@ export interface MoveHostDeps {
   busy(sessionId: string): { reply: boolean; waiting: boolean };
   /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
   liveSessionIds?(): string[];
+  /** Send an open session the steps of these helpers again (their files have just arrived). */
+  showHelpers?(sessionId: string, runtime: MeshChatKind, keys: string[]): void;
   /** The app's own teardown (the one session:destroy runs). */
   /** `chat` (when the end is a move away) is told to the window so its old tab can offer to open the chat where it runs now. */
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
@@ -147,6 +149,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
     startNewChat,
+    helpersLanded: (chat, keys) => { const id = sessionOf(chat); if (id) d.showHelpers?.(id, kindOfChatId(chat), keys); },
     hasSession: (chat) => sessionOf(chat) !== null,
     needsUpdate: (chat) => { const s = sessionOf(chat); if (s) tellUpdateNeeded(s, chat); },
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },

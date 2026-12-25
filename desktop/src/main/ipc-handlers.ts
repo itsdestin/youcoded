@@ -221,6 +221,8 @@ export function registerIpcHandlers(
   // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
   const handingOver = new Map<string, string>();
   if (remoteServer) remoteServer.handOverOf = (id) => handingOver.get(id);
+  // A visitor's terminal size goes back only while there is a window here to take it (a hidden one counts).
+  if (remoteServer) remoteServer.hasOwnWindow = () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && windowRegistry?.getKind(w.webContents.id) !== 'buddy');
   // WHY the chat's name also on a plain end: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it
   const endedArgs = (sessionId: string, exitCode: number): unknown[] => {
     if (handingOver.has(sessionId)) return [sessionId, exitCode, null, true, handingOver.get(sessionId)];
@@ -1663,6 +1665,7 @@ export function registerIpcHandlers(
     latestOpen: opens.latest, restarting: opens.restarting, forgetOpen: opens.forget, noteSaid: opens.said, saidOf: opens.saidIn, usedSince: opens.usedSince, takingOver: opens.takingOver, seenClose: opens.seenClose, outlived: opens.outlived,
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
+    lendWidth: (id, cols) => sessionManager.lendWidth(id, cols),
     runtime: () => runtime,
     destroySession,
     instanceOf,
@@ -1674,6 +1677,13 @@ export function registerIpcHandlers(
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     holdWaiting: async (id) => claudeQueues?.hold(id),
+    showHelpers: (id, kind, keys) => {
+      const of = (re: RegExp): Set<string> => new Set(keys.flatMap((k) => re.exec(k)?.[1] ?? []));
+      const events = kind === 'claude-code' ? transcriptWatcher.helperEvents(id, of(/(?:^|\/)subagents\/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$/))
+        : runtime?.nativeHost?.helperEventsAsync(id, keys.includes('own/delegations.json') ? null : of(/^helper\/([^/.]+)\.jsonl$/));
+      // Drawn only: the steps are old, so nothing that counts, names or records a reply is told.
+      void events?.then((list) => { for (const e of list) publish(e.sessionId, IPC.TRANSCRIPT_EVENT, e); }).catch((err) => log('WARN', 'ipc', 'arrived helper steps could not be shown', { error: String(err?.message ?? err) }));
+    },
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
     // WHY proof first (rebuild step 3): an ordinary close only ASKS the program to end. If it has not, this throws, the Mesh keeps refusing messages for the chat and tries again (forcing it).
@@ -1774,7 +1784,7 @@ export function registerIpcHandlers(
         for (const w of wins) { w.on('show', done); w.on('restore', done); w.on('closed', done); }
         signal.addEventListener('abort', done, { once: true });
       }),
-      reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
+      reopen: async (version, windowId, replaces) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId, replaces); return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),

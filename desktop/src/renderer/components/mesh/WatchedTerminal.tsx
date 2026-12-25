@@ -43,8 +43,8 @@ const Line = React.memo(function Line({ runs }: { runs: ScreenRun[] }) {
 /** 'scroll' = full size, moved sideways (the app's: a shrunk phone screen cannot be read); 'fit' = shrunk until the whole width shows, in the workbench only (`?watchTerm=fit`). */
 const widthChoice = (): 'fit' | 'scroll' => (isWorkbenchMode() && new URLSearchParams(location.search).get('watchTerm') === 'fit' ? 'fit' : 'scroll');
 
-/** Asks for the screen for as long as the view is on screen, and says when it no longer is. */
-function useWatchedScreen(sessionId: string, visible: boolean): { screen: WatchScreen | null; unsupported: boolean } {
+/** Asks for the screen for as long as the view is on screen, and says when it no longer is. `wanted`: the width a phone would like the terminal. */
+function useWatchedScreen(sessionId: string, visible: boolean, wanted: () => number | undefined): { screen: WatchScreen | null; unsupported: boolean } {
   const [screen, setScreen] = useState<WatchScreen | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const rev = useRef<number | null>(null);
@@ -59,7 +59,8 @@ function useWatchedScreen(sessionId: string, visible: boolean): { screen: WatchS
       if (document.visibilityState === 'hidden') { stop(); return; }
       if (busy) return;
       busy = true; looking = true;
-      void Promise.resolve(ask({ sessionId, on: true, since: rev.current })).then((r) => {
+      const cols = wanted();
+      void Promise.resolve(ask({ sessionId, on: true, since: rev.current, ...(cols ? { cols } : {}) })).then((r) => {
         busy = false;
         if (!live) return;
         if (!r.ok) { if (r.reason !== 'offline') setUnsupported(true); return; }
@@ -71,15 +72,21 @@ function useWatchedScreen(sessionId: string, visible: boolean): { screen: WatchS
     const timer = setInterval(tick, ASK_MS);
     document.addEventListener('visibilitychange', tick);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', tick); stop(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `wanted` reads the live boxes each time; a new one needs no new loop
   }, [sessionId, visible]);
   return { screen, unsupported };
 }
 
 export default function WatchedTerminal({ sessionId, visible, notice }: { sessionId: string; visible: boolean; notice: string }) {
-  const { screen, unsupported } = useWatchedScreen(sessionId, visible);
-  const state = useWatchState(sessionId)?.state;
   const box = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
+  // Only a phone asks: its screen is too narrow for a computer's terminal, as with Remote access. Computers keep the host's width.
+  const { screen, unsupported } = useWatchedScreen(sessionId, visible, () => {
+    const cell = (measure.current?.getBoundingClientRect().width ?? 0) / 10;
+    const room = box.current?.clientWidth ?? 0;
+    return phoneTerminalLayout() && cell > 0 && room > 0 ? Math.floor(room / cell) : undefined;
+  });
+  const state = useWatchState(sessionId)?.state;
   const atEnd = useRef(true);
   const [width, setWidth] = useState(0);
   const base = phoneTerminalLayout() ? 12 : 14;
@@ -110,7 +117,7 @@ export default function WatchedTerminal({ sessionId, visible, notice }: { sessio
         <div
           ref={box}
           onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; }}
-          className={`absolute overflow-auto select-text text-fg ${state && state !== 'live' ? 'opacity-50' : ''}`}
+          className={`scroll-mask absolute overflow-auto select-text text-fg ${state && state !== 'live' ? 'opacity-50' : ''}`}
           style={{ top: 'var(--terminal-top-inset, 0px)', bottom: 'calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px))', left: 'var(--terminal-side-inset, 0px)', right: 'var(--terminal-side-inset, 0px)' }}
         >
           <span ref={measure} aria-hidden className="absolute invisible" style={{ fontFamily: FONT, fontSize: base }}>0000000000</span>

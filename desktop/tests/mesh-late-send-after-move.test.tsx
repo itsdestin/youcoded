@@ -15,7 +15,7 @@ import InputBar, { type InputBarHandle } from '../src/renderer/components/InputB
 import { createHandOverFollow, lingersAtHandOver, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
-import { savePendingQueueSend } from '../src/renderer/state/pending-queue-send';
+import { saveUnconfirmedSend } from '../src/renderer/state/unconfirmed-sends';
 import { resetChatDraftForTests, syncTabs } from '../src/renderer/state/chat-draft';
 import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
 import { raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from '../src/renderer/state/hand-over-follow';
@@ -334,7 +334,7 @@ describe('the sentence shows only where it was typed (rig f46c8ffa0)', () => {
 
 // Rig K4/K5: old words were left in a saved place (a saved send, a saved draft) and came back instead of, or in front of, the words just sent. The words just sent must always win and an old copy must never come back by itself.
 describe('stale saved copies (rig K4, K5): the exact words just sent are what comes back, once', () => {
-  const staleSend = (sid: string) => savePendingQueueSend(sid, { kind: 'enqueue', queueId: 'root', payload: { sendEpoch: 'epoch', sendId: 'stale-send', originalText: 'STALE-K4', attachments: [], displayContent: 'STALE-K4' } } as any);
+  const staleSend = (sid: string) => saveUnconfirmedSend({ sessionId: sid, sendId: 'stale-send', sent: 'STALE-K4', box: 'STALE-K4', paths: [], request: { kind: 'enqueue', queueId: 'root', payload: { sendEpoch: 'epoch', sendId: 'stale-send', originalText: 'STALE-K4', attachments: [], displayContent: 'STALE-K4' } } as any });
   for (const [name, hold] of [['answer before the swap', true], ['answer after the swap', false]] as const) {
     it(`a saved send from an earlier refusal exists: ${name}`, async () => {
       staleSend('X');
