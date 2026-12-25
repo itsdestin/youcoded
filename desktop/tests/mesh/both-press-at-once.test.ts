@@ -108,4 +108,18 @@ describe('two presses at the same moment, through the real services', () => {
     answer(); await together([() => question]);
     await settle([A, B, C], 'B');
   }, 600_000);
+
+  it('B\'s "Continue here" succeeds and C takes the chat on before B\'s screen has its answer: B is told it moved to C, not that it is still arriving', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const real = B.svc.moveChatTo.bind(B.svc);
+    vi.spyOn(B.svc, 'moveChatTo').mockImplementation(async (...a) => {
+      const r = await real(...a);
+      expect(await uiOf(C).continueHere({ chatId: CHAT })).toMatchObject({ ok: true });
+      await W.inSync(60_000);
+      return r;
+    });
+    const [r] = await together([() => uiOf(B).continueHere({ chatId: CHAT })]);
+    expect(r).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
+    await settle([A, B, C], 'C');
+  }, 600_000);
 });
