@@ -1450,6 +1450,8 @@ export function registerIpcHandlers(
     automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
     automationsListed: true,
     inboxListed: true,
+    // An unpackaged Electron is a dev copy; the Android backend is unpackaged too but shares nothing.
+    inboxPinUnsaved: !app.isPackaged && !!process.versions.electron,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
     // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.

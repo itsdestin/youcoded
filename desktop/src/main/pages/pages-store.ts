@@ -91,6 +91,9 @@ export interface PagesStoreDeps {
   automationsListed?: boolean;
   /** Whether the built-in Inbox is listed: true wherever the app keeps one. */
   inboxListed?: boolean;
+  /** A dev copy shares the installed app's pins file: there the Inbox's pin is held in memory and never written,
+   *  or a dev run would take one of the installed app's four places. */
+  inboxPinUnsaved?: boolean;
   /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
    *  app, before the page is read, so a half-swapped page is never listed or opened. */
   recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
@@ -146,7 +149,7 @@ export class PagesStore {
       seenHomes.add(real);
       homes.push({ root: path.join(p.path, PAGES_DIR), home: { kind: 'project', path: p.path, name: p.name }, prefix: `project:${p.name}` });
     }
-    if (this.deps.inboxListed) await this.offerInboxPin();
+    if (this.deps.inboxListed && !this.deps.inboxPinUnsaved) await this.offerInboxPin();
     const ctx = await this.summaryContext();
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: ctx.pinned.has(OFFICE_PAGE_ID) }]
@@ -198,6 +201,10 @@ export class PagesStore {
 
   private async summaryContext(): Promise<SummaryContext> {
     const pinned = new Set(await this.readPins());
+    if (this.deps.inboxPinUnsaved) {
+      if (this.unsavedInboxPin && (pinned.has(INBOX_PAGE_ID) || pinned.size < MAX_PINNED_PAGES)) pinned.add(INBOX_PAGE_ID);
+      else pinned.delete(INBOX_PAGE_ID);
+    }
     // An unreadable file reads as "nothing approved".
     let saved: ConnectionsSnapshot = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} };
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} }; }
@@ -581,6 +588,7 @@ export class PagesStore {
   }
 
   private inboxOffer: Promise<void> | null = null;
+  private unsavedInboxPin = true;
 
   private offerInboxPin(): Promise<void> {
     this.inboxOffer ??= this.pinInboxOnce()
@@ -616,11 +624,17 @@ export class PagesStore {
       || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsListed)
       || (id === INBOX_PAGE_ID && !!this.deps.inboxListed)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
+    if (id === INBOX_PAGE_ID && this.deps.inboxPinUnsaved) {
+      this.unsavedInboxPin = pinned;
+      return this.list();
+    }
     if (pinnable) {
+      // The unsaved Inbox pin holds a place the file does not show.
+      const held = this.deps.inboxPinUnsaved && this.unsavedInboxPin ? 1 : 0;
       await this.editPins(this.pinsPath(), (set) => {
         if (!pinned) return set.delete(id);
         // The cap is enforced here too, not only in the UI.
-        if (set.has(id) || set.size >= MAX_PINNED_PAGES) return false;
+        if (set.has(id) || set.size + (set.has(INBOX_PAGE_ID) ? 0 : held) >= MAX_PINNED_PAGES) return false;
         set.add(id);
         return true;
       });

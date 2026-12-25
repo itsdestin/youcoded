@@ -474,5 +474,47 @@ describe('the built-in Inbox', () => {
     const lists = await Promise.all([s.list(), s.list(), s.list()]);
     for (const l of lists) expect(l.find((p) => p.id === INBOX_PAGE_ID)!.pinned).toBe(true);
   });
-});
 
+  // A dev copy reads and writes the installed app's pins file; its automatic pin must never reach it.
+  describe('in a copy that shares the installed app\'s pins file', () => {
+    const dev = () => new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'devdata'),
+      inboxListed: true, inboxPinUnsaved: true,
+    });
+    const pinFile = () => path.join(personal, 'Pages', '.pins', 'dev-1.json');
+    const filed = async () => JSON.parse(await fs.readFile(pinFile(), 'utf8')).pinned as string[];
+
+    it('shows the Inbox pinned and writes no pins file', async () => {
+      expect((await listed(dev()))!.pinned).toBe(true);
+      await expect(fs.stat(pinFile())).rejects.toBeTruthy();
+    });
+
+    it('leaves an existing pins file byte for byte, through unpinning and pinning the Inbox', async () => {
+      await make(1);
+      await store.setPinned('personal:p0', true);
+      const before = await fs.readFile(pinFile(), 'utf8');
+      const s = dev();
+      expect((await listed(s))!.pinned).toBe(true);
+      await s.setPinned(INBOX_PAGE_ID, false);
+      expect((await listed(s))!.pinned).toBe(false);
+      await s.setPinned(INBOX_PAGE_ID, true);
+      expect((await listed(s))!.pinned).toBe(true);
+      expect(await fs.readFile(pinFile(), 'utf8')).toBe(before);
+    });
+
+    it('never adds the Inbox to the file when another page is pinned, and counts it as a place', async () => {
+      await make(MAX_PINNED_PAGES);
+      const s = dev();
+      for (let i = 0; i < MAX_PINNED_PAGES; i++) await s.setPinned(`personal:p${i}`, true);
+      expect(await filed()).not.toContain(INBOX_PAGE_ID);
+      expect((await s.list()).filter((p) => p.pinned)).toHaveLength(MAX_PINNED_PAGES);
+    });
+
+    it('leaves the Inbox unpinned when the installed app already has four pins', async () => {
+      await make(MAX_PINNED_PAGES);
+      await store.list();
+      for (let i = 0; i < MAX_PINNED_PAGES; i++) await store.setPinned(`personal:p${i}`, true);
+      expect((await listed(dev()))!.pinned).toBe(false);
+    });
+  });
+});
