@@ -365,7 +365,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     forgetLastComputer();
     setResume('none');
     // Lets go of an attempt still waiting on the computer, which would hold the phone's own connection back until it gave up.
-    await shim?.disconnectFromHost().catch(() => { /* the phone's assistant is not up yet: the shim keeps trying */ });
+    await shim?.disconnectFromHost().catch(() => { /* benign: the phone's assistant is not up yet, and the shim keeps trying */ });
   }, [shim]);
 
   useEffect(() => () => { const t = computerRetry.current.timer; if (t) clearTimeout(t); }, []);

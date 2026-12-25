@@ -15,7 +15,7 @@ const LOOK_MS = 50;
 
 interface Session { id: string; resumeSessionId?: string }
 
-export function conversationIdOf(sessionId: string, sessions: Session[]): string {
+function conversationIdOf(sessionId: string, sessions: Session[]): string {
   if (isPastTabId(sessionId)) return sessionId.slice(pastTabId('').length);
   return conversationOf(sessionId) ?? sessions.find((s) => s.id === sessionId)?.resumeSessionId ?? sessionId;
 }

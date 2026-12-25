@@ -298,6 +298,7 @@ describe("AccountProvider", () => {
   });
 
   it("deleteAccount success clears signedIn + user", async () => {
+    const phone = vi.fn(); (window as any).YouCodedHost = { invoke: phone };
     (globalThis as any).window.claude = {
       account: {
         signedIn: vi.fn().mockResolvedValue(true),
@@ -323,6 +324,9 @@ describe("AccountProvider", () => {
 
     expect(getByTestId("state").textContent).toBe("out");
     expect(getByTestId("user").textContent).toBe("");
+    const forgot = phone.mock.calls.some((c) => c.includes('android:forget-last-chat'));
+    delete (window as any).YouCodedHost;
+    expect(forgot).toBe(true);
   });
 
   it("setHandle 401 clears the session — context flips signed-out AND surfaces the error", async () => {
@@ -363,6 +367,7 @@ describe("AccountProvider", () => {
   });
 
   it("deleteAccount failure throws and leaves state unchanged", async () => {
+    const phone = vi.fn(); (window as any).YouCodedHost = { invoke: phone };
     (globalThis as any).window.claude = {
       account: {
         signedIn: vi.fn().mockResolvedValue(true),
@@ -389,6 +394,9 @@ describe("AccountProvider", () => {
     expect(getByTestId("err").textContent).toBe("server error");
     expect(getByTestId("state").textContent).toBe("in");
     expect(getByTestId("user").textContent).toBe("u");
+    const forgot = phone.mock.calls.some((c) => c.includes('android:forget-last-chat'));
+    delete (window as any).YouCodedHost;
+    expect(forgot).toBe(false);
   });
 
   // ── signInError, epoch cancellation, refresh() ──────────────────────────────

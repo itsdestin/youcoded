@@ -4,6 +4,7 @@
 // (invokeAndroidHost), whichever backend the socket points at.
 
 import { setPhoneBackend } from './phone-backend';
+import { reportFailure } from './utils/report-failure';
 
 /** The backend's address. Port comes from the `bridgePort` query param the app injects. */
 export function localBridgeUrl(): string {
@@ -89,16 +90,16 @@ export function askPhoneBackend(): void {
   void invokeAndroidHost('android:backend-state').then(setPhoneBackend, () => { /* an answer that never comes leaves it "starting"; every change is pushed */ });
 }
 /** Start the phone's assistant again after a failure. */
-export const retryPhoneBackend = (): void => { void invokeAndroidHost('android:retry-backend').catch(() => {}); };
+export const retryPhoneBackend = (): void => { void invokeAndroidHost('android:retry-backend').catch((cause) => reportFailure({ what: "start the phone's assistant again", cause, where: 'retryPhoneBackend', show: 'log-only' })); };
 /** The app's own failure screen, which holds the details and the bug report. */
-export const showStartFailure = (): void => { void invokeAndroidHost('android:show-start-failure').catch(() => {}); };
+export const showStartFailure = (): void => { void invokeAndroidHost('android:show-start-failure').catch((cause) => reportFailure({ what: "open the start-up details", cause, where: 'showStartFailure', show: 'toast' })); };
 /** Setup just ended: the app asks for notifications now, not over setup. */
-export const tellSetupFinished = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:setup-finished').catch(() => {}); };
+export const tellSetupFinished = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:setup-finished').catch((cause) => reportFailure({ what: "tell the app setup ended", cause, where: 'tellSetupFinished', show: 'log-only' })); };
 
 /** The private copy of the chat last on screen (saved-chat/), kept in the app's own files. */
-export const keepLastChat = (html: string): void => { if (hasAndroidHost()) void invokeAndroidHost('android:save-last-chat', { html }).catch(() => {}); };
+export const keepLastChat = (html: string): void => { if (hasAndroidHost()) void invokeAndroidHost('android:save-last-chat', { html }).catch((cause) => reportFailure({ what: "keep a copy of the last chat", cause, where: 'keepLastChat', show: 'log-only' })); };
 /** A chat was closed, a computer was left or an account signed out: its words must not stay behind. */
-export const forgetLastChat = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:forget-last-chat').catch(() => {}); };
+export const forgetLastChat = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:forget-last-chat').catch((cause) => reportFailure({ what: "delete this phone's saved copy of the last chat", cause, where: 'forgetLastChat', show: 'toast' })); };
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';

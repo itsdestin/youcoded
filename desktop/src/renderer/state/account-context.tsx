@@ -231,6 +231,7 @@ export function AccountProvider({
       await reloadFromStore();
       throw new Error(res.message ?? "couldn't delete account");
     }
+    forgetLastChat();
     setSignedIn(false);
     setUser(null);
   }, [reloadFromStore]);
