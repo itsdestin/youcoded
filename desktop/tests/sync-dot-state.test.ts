@@ -21,12 +21,25 @@ describe('findSpaceFor', () => {
   });
 });
 
+describe('the chip every project has', () => {
+  const root = '/p/notes';
+  const space = (extra: Record<string, unknown>) => status({ spaces: [{ id: 'project:notes', root, state: 'active', kind: 'project', remote: null, ...extra }] as never });
+  it('says "Only on this device" for one that never left it, on a paired device too', () => {
+    expect(syncPillFor('/elsewhere', status())?.short).toBe('Only on this device');
+    expect(syncPillFor(root, { ...space({}), enabled: false, meshPaired: true })?.short).toBe('Only on this device');
+  });
+  it('does not say it for a project that may have copies elsewhere', () => {
+    expect(syncPillFor(root, space({ state: 'stopped' }))?.short).toBe('Not synced');
+    expect(syncPillFor(root, { ...space({ remote: 'r' }), enabled: false, meshPaired: true })?.short).toBe('Sync off');
+  });
+});
+
 describe('syncDotFor', () => {
   it('returns null when status is unavailable (no dot rendered)', () => {
     expect(syncDotFor('C:\\anything', null)).toBeNull();
   });
-  it('gray "Only on this computer" for unmanaged folders', () => {
-    expect(syncDotFor('C:\\Users\\x\\elsewhere', status())).toEqual({ color: 'gray', label: 'Only on this computer' });
+  it('gray "Only on this device" for unmanaged folders', () => {
+    expect(syncDotFor('C:\\Users\\x\\elsewhere', status())).toEqual({ color: 'gray', label: 'Only on this device' });
   });
   it('gray with the sync-off wording for managed folders while Sync is off', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({ enabled: false }));
@@ -51,12 +64,12 @@ describe('syncDotFor', () => {
     }));
     expect(d).toEqual({ color: 'green', label: 'Syncs across your devices' });
   });
-  it('a stopped project reads like one never synced, even while Sync is on', () => {
+  it('a stopped project says so, never that it is only here, even while Sync is on', () => {
     const s = status();
     s.spaces = s.spaces.map((sp) =>
       sp.id === 'project:budget-app' ? { ...sp, state: 'stopped' as const } : sp);
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', s);
-    expect(d).toEqual({ color: 'gray', label: 'Only on this computer' });
+    expect(d).toEqual({ color: 'gray', label: 'Sync stopped' });
   });
   it('ignores other spaces\' events', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({

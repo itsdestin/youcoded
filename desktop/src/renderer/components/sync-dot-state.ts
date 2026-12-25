@@ -47,17 +47,21 @@ function latestEventFor(spaceId: string, status: SyncStatusData) {
 
 export const failingSave = (folderPath: string, status: SyncStatusData | null) => status?.failing?.find((f) => norm(f.folder) === norm(folderPath)) ?? null;
 
+/** The words for a project no other device has. */
+export const ONLY_HERE = 'Only on this device';
+
 export function syncDotFor(folderPath: string, status: SyncStatusData | null): SyncDot | null {
   if (!status) return null; // status() rejected (e.g. Android): no dot
   const space = findSpaceFor(folderPath, status);
   // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
   if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
-  // a stopped project is offered and turned on like one never synced, so it reads the same
-  if (!space || space.state === 'stopped') return { color: 'gray', label: 'Only on this computer' };
+  if (!space) return { color: 'gray', label: ONLY_HERE };
+  // WHY not "only here": Stop syncing leaves a copy on every device that had the project
+  if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
-  // WHY no mark at all for paired devices: "Sync is turned off" would be false (their projects travel without GitHub sync), and nothing here knows more
-  if (!status.enabled && status.meshPaired) return null;
+  // a paired device shares nothing from here while GitHub sync is off, unless an earlier set-up left it a copy elsewhere
+  if (!status.enabled && status.meshPaired && !space.remote) return { color: 'gray', label: ONLY_HERE };
   if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you turn on Sync in Settings' };
   const last = latestEventFor(space.id, status);
   if (last?.type === 'error') return { color: 'red', label: "Sync isn't working — open Manage projects" };
@@ -72,8 +76,8 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   if (!dot) return null;
   if (dot.color === 'green') return { tone: 'ok', short: 'Synced', detail: dot.label };
   if (dot.color === 'red') return { tone: 'danger', short: 'Sync problem', detail: dot.label };
-  const space = findSpaceFor(folderPath, status);
-  if (!space || space.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
+  if (dot.label === ONLY_HERE) return { tone: 'neutral', short: ONLY_HERE, detail: dot.label };
+  if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };
 }
 

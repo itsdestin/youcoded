@@ -127,9 +127,9 @@ describe('the strip for a chat that moved here and cannot run', () => {
 
 describe('the "Sync is turned off" mark', () => {
   const status = { enabled: false, spaces: [{ id: 'p', root: '/a' }], recentEvents: [] } as never;
-  it('is not drawn for a paired device, and is for one on its own', () => {
-    expect(syncDotFor('/a', status)).not.toBeNull();
-    expect(syncDotFor('/a', { ...(status as object), meshPaired: true } as never)).toBeNull();
+  it('is not said of a paired device\'s project that never left it, and is for a device on its own', () => {
+    expect(syncDotFor('/a', status)?.label).toMatch(/turned off/);
+    expect(syncDotFor('/a', { ...(status as object), meshPaired: true } as never)?.label).toBe('Only on this device');
   });
 });
 

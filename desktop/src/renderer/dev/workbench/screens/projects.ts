@@ -46,7 +46,7 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/switcher#many', 'dialog'), params: { projects: 'many' } },
   // Pointer, not arrow keys: CSS :hover beside the highlight state once lit two rows.
   { ...pr('projects/switcher#pointed', 'dialog'), open: [{ do: 'hover', target: { role: 'button', label: 'recipes, Not synced' } }] },
-  { ...pr('projects/files#not-synced', 'view'), open: ['youcoded', 'wecoded-marketplace, Not synced'] },
+  { ...pr('projects/files#not-synced', 'view'), open: ['youcoded', 'wecoded-marketplace, Only on this device'] },
   pr('projects/remove', 'dialog'),
   pr('projects/remove/synced', 'dialog'),
   { ...pr('projects/remove/synced#devices', 'dialog'), params: { sync: 'mesh' } },
