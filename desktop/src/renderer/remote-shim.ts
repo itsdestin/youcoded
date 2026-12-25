@@ -946,7 +946,7 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'engine:install-progress', 'engine:status-changed', 'models:download-progress',
   'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
   // Android's hardware back.
-  'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
+  'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'inbox:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
   'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
   // The phone's own backend runs this device's setup.
   'first-run:state',
@@ -2111,6 +2111,13 @@ export function installShim(): void {
     pageShare: remotePageShare,
         // Task 20: a phone's browser and the Android app's own backend frame the host's second-port listener (remote-wall.ts).
     wall: makeRemoteWallBridge(invoke, wallHostEnv),
+    // The Inbox — the same shape as preload.ts's `inbox`.
+    inbox: {
+      list: (itemId?: string) => invoke('inbox:list', { itemId }),
+      snooze: (itemId: string, until: number) => invoke('inbox:snooze', { itemId, until }),
+      unsnooze: (itemId: string) => invoke('inbox:unsnooze', { itemId }),
+      onChanged: subscribe('inbox:changed'),
+    },
     // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
     automations: {
       // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small

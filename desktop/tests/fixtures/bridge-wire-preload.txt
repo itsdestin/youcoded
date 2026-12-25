@@ -497,6 +497,16 @@ github.disconnect | invoke github:disconnect  | = | = | =
 github.installGh | invoke github:install-gh  | = | = | =
 github.onConnectDone |  | fn | fn | fn
 github.status | invoke github:status  | = | = | =
+inbox.list#0 | invoke inbox:list {"itemId":"<undefined>"} | = | = | =
+inbox.list#1 | invoke inbox:list {"itemId":"s0"} | = | = | =
+inbox.list#2 | invoke inbox:list {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+inbox.onChanged |  | fn | fn | fn
+inbox.snooze#0 | invoke inbox:snooze {"itemId":"<undefined>","until":"<undefined>"} | = | = | =
+inbox.snooze#1 | invoke inbox:snooze {"itemId":"s0","until":"s1"} | = | = | =
+inbox.snooze#2 | invoke inbox:snooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"until":{"raw":true}} | = | = | =
+inbox.unsnooze#0 | invoke inbox:unsnooze {"itemId":"<undefined>"} | = | = | =
+inbox.unsnooze#1 | invoke inbox:unsnooze {"itemId":"s0"} | = | = | =
+inbox.unsnooze#2 | invoke inbox:unsnooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 integrations.configure#0 | invoke integrations:configure {"slug":"<undefined>","settings":"<undefined>"} | = | = | =
 integrations.configure#1 | invoke integrations:configure {"slug":"s0","settings":"s1"} | = | = | =
 integrations.configure#2 | invoke integrations:configure {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"settings":{"raw":true}} | = | = | =

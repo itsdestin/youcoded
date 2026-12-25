@@ -143,6 +143,8 @@ import { createHandoffAttempts } from './conversations/handoff-attempt';
 import { createHandoffTransport } from './conversations/handoff-transport';
 import { bindHandoffRoute } from './ipc/handoff';
 import { bindPermissionHooks } from './ipc/permissions';
+import { wireInbox } from './inbox/inbox-wiring';
+import { getInboxService } from './inbox/inbox-service';
 import { createTransferredExitGate } from './conversations/handoff-exit';
 import { hubLeaseRequest, syncSpacesSyncNowAwaited } from './sync-spaces/service';
 import type { RequesterTakeoverType } from './conversations/takeover';
@@ -696,7 +698,9 @@ export function registerIpcHandlers(
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
+      getInboxService()?.chatClosed(sessionId, conversationId);
     } else if (crashedChats.delete(sessionId)) {
+      getInboxService()?.chatClosed(sessionId, storeIdOf(sessionId));
       // Closing a chat that already crashed: the person is done with it, on every screen still showing it. To every
       // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
       send(IPC.SESSION_DESTROYED, sessionId, 0);
@@ -850,7 +854,10 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
-  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
+  setUntrackClosedChat((id) => { // main.ts's window close (app-signals.ts)
+    untrackWelcomeBack(id);
+    getInboxService()?.chatClosed(id, sessionIdMap.get(id) ?? id);
+  });
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),
@@ -986,7 +993,8 @@ export function registerIpcHandlers(
       destroyNative: (id) => nativeHost.destroy(id),
       endQuiesceNative: (id) => nativeHost.endQuiesce(id),
       // A taken-over chat is no longer open here.
-      untrackWelcomeBack: (id) => untrackWelcomeBack(id),
+      // Also forgets what it asked: the chat carries on where it went.
+      untrackWelcomeBack: (id) => { untrackWelcomeBack(id); getInboxService()?.chatClosed(id, sessionIdMap.get(id) ?? id); },
     });
     // Fire-and-forget from a hub event — the handler never throws (each step is
     // try/caught inside createHolderTakeover), so void is safe.
@@ -1192,6 +1200,7 @@ export function registerIpcHandlers(
   function broadcastRename(desktopId: string, name: string) {
     const session = sessionManager.getSession(desktopId);
     if (session) session.name = name;
+    getInboxService()?.schedule();
     remoteServer?.broadcast({ type: 'session:renamed', payload: { sessionId: desktopId, name } });
     remoteServer?.setLastTopic(desktopId, name);
     // The buddy and other session lists read names from the window directory, which 'changed' rebuilds and pushes.
@@ -1517,12 +1526,13 @@ export function registerIpcHandlers(
   };
   const cleanup = function cleanup(): Promise<void> {
     limitResume.stop(); // first: chats closing on quit must not erase a saved wait
+    const inboxSaved = inbox.stop(); // likewise before any chat closes, or saved questions are erased
     stopClaudeControlReceipts();
     stopThemeWatcher();
     statusFeed.stop();
     transcriptWatcher.stopAll();
     // Returns the engine-stop promise so quit can await it.
-    return (async () => { await claudeQueues?.close(); await stopMediaRelay(); await runtime.cleanup(); })();
+    return (async () => { await inboxSaved; await claudeQueues?.close(); await stopMediaRelay(); await runtime.cleanup(); })();
   };
   // What first-run needs for a key, a model app or a download. `installed` is the registry's own answer.
   const firstRunDeps: FirstRunNativeDeps = {
@@ -1539,6 +1549,17 @@ export function registerIpcHandlers(
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
     destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, storeIdOf, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
+  });
+  // The Inbox: one list of what is waiting, for every screen (main/inbox/).
+  const inbox = wireInbox({
+    userData: app.getPath('userData'), records: runtime.records, sessions: sessionManager, claudeIds: sessionIdMap, screens,
+    claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
+    nativeHost, agy: runtime.agy,
+    createSession: (opts) => createSession(null, opts),
+    push: (snapshot) => {
+      remoteServer?.broadcast({ type: IPC.INBOX_CHANGED, payload: snapshot });
+      broadcastToAllWindows(IPC.INBOX_CHANGED, snapshot);
+    },
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {

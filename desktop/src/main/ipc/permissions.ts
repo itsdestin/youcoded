@@ -5,6 +5,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { takeCommentAnswer } from '../cc-outside-comments';
+import { getInboxService } from '../inbox/inbox-service';
 import { cleanNote, declinedResult } from '../../shared/declined-result';
 
 let hookRelay: HookRelay | undefined;
@@ -30,12 +31,17 @@ export const permissionsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.PERMISSION_RESPOND, kind: 'handle',
     handler: ({ requestId, decision }, ctx) => {
-      if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
+      // A question remembered from before a restart: no engine holds it, the Inbox answers it by message.
+      const inbox = getInboxService();
+      const saved = inbox?.answerSaved(requestId, decision);
+      if (saved) return saved;
+      const taken = (ok: boolean): boolean => { if (ok) inbox?.noteAnswered(requestId); return ok; };
+      if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return taken(true);
       // Antigravity asks ('agy:<chat id>:<ask id>', unique across chats, so routing is exact) answer through their own manager before the hook relay is tried.
-      if (ctx.runtime?.agy.respondPermission(requestId, decision as Record<string, unknown>)) return true;
+      if (ctx.runtime?.agy.respondPermission(requestId, decision as Record<string, unknown>)) return taken(true);
       // An outside-file comment answer may carry "Allow for this chat"; it is recorded and stripped here, since
       // Claude Code's hook answer has no such field.
-      return hookRelay ? hookRelay.respond(requestId, withDeclineReason(takeCommentAnswer(requestId, decision as object))) : false;
+      return taken(hookRelay ? hookRelay.respond(requestId, withDeclineReason(takeCommentAnswer(requestId, decision as object))) : false);
     },
   }),
   // list READS the store directly: it only reports what is on disk. No runtime means no grants to show.

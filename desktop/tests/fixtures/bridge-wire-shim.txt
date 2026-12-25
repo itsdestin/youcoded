@@ -460,6 +460,16 @@ github.disconnect | github:disconnect "<undefined>" wait 30000 | = | = | reject 
 github.installGh | github:install-gh "<undefined>" wait 30000 | = | = | reject unsupported
 github.onConnectDone |  | fn | fn | fn
 github.status | github:status "<undefined>" wait 30000 | = | = | reject unsupported
+inbox.list#0 | inbox:list {} wait 30000 | = | = | reject unsupported
+inbox.list#1 | inbox:list {"itemId":"s0"} wait 30000 | = | = | reject unsupported
+inbox.list#2 | inbox:list {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+inbox.onChanged |  | fn | fn | fn
+inbox.snooze#0 | inbox:snooze {} wait 30000 | = | = | reject unsupported
+inbox.snooze#1 | inbox:snooze {"itemId":"s0","until":"s1"} wait 30000 | = | = | reject unsupported
+inbox.snooze#2 | inbox:snooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"until":{"raw":true}} wait 30000 | = | = | reject unsupported
+inbox.unsnooze#0 | inbox:unsnooze {} wait 30000 | = | = | reject unsupported
+inbox.unsnooze#1 | inbox:unsnooze {"itemId":"s0"} wait 30000 | = | = | reject unsupported
+inbox.unsnooze#2 | inbox:unsnooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 integrations.configure#0 | integrations:configure {} wait 30000 | = | = | reject unsupported
 integrations.configure#1 | integrations:configure {"slug":"s0","settings":"s1"} wait 30000 | = | = | reject unsupported
 integrations.configure#2 | integrations:configure {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"settings":{"raw":true}} wait 30000 | = | = | reject unsupported

@@ -30,8 +30,9 @@ export interface ClaudeContinueDeps {
  * Type "continue" into an idle Claude Code chat, or do nothing and say so. It never answers anything on screen:
  * a menu, a permission question or a half-typed message each refuse. Goes through the chat's own send queue
  * (which waits for proof the line arrived); typed directly only where there is no queue.
+ * The Inbox sends a late answer (`text`) through the same guards.
  */
-export async function continueClaude(sessionId: string, deps: ClaudeContinueDeps): Promise<boolean> {
+export async function continueClaude(sessionId: string, deps: ClaudeContinueDeps, text: string = CONTINUE): Promise<boolean> {
   const idle = () => {
     if (deps.working(sessionId) || !deps.inputSafe(sessionId)) return false;
     const box = messageBoxText(deps.screen(sessionId) ?? '');
@@ -44,14 +45,14 @@ export async function continueClaude(sessionId: string, deps: ClaudeContinueDeps
     if (identity.status === 'identity') {
       if (!idle()) return false;
       const reply = await deps.queue(sessionId, { kind: 'enqueue', queueId: identity.identity.queueId,
-        payload: { sendEpoch: identity.identity.sendEpoch, sendId: randomUUID(), originalText: CONTINUE, displayContent: CONTINUE, attachments: [] } });
+        payload: { sendEpoch: identity.identity.sendEpoch, sendId: randomUUID(), originalText: text, displayContent: text, attachments: [] } });
       // 'unknown' may have been taken: counted as sent, so it can never go twice.
       return reply.status === 'queued' || reply.status === 'unknown';
     }
     if (identity.status !== 'unavailable') return false;
     if (!idle()) return false;
   }
-  return deps.write(sessionId, `${CONTINUE}\r`);
+  return deps.write(sessionId, `${text}\r`);
 }
 
 export interface LimitResumeWiring {

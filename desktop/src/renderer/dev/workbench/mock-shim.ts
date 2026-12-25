@@ -109,6 +109,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).
     automations: createAutomationsMock(activeScenario),
+    // Nothing draws the Inbox yet; an empty list.
+    inbox: {
+      list: async () => ({ items: [], dot: false, closed: {} }),
+      snooze: async () => true,
+      unsnooze: async () => true,
+      onChanged: () => () => {},
+    },
     // Pages sharing: every pageshare:* channel answers with sample states (page-share-mock.ts).
     pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),

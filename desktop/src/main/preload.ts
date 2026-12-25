@@ -1196,6 +1196,17 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener('artifacts:changed', handler);
     },
   },
+  // The Inbox. Shape: shared/inbox-types.ts InboxBridge.
+  inbox: {
+    list: (itemId?: string) => ipcRenderer.invoke(IPC.INBOX_LIST, { itemId }),
+    snooze: (itemId: string, until: number) => ipcRenderer.invoke(IPC.INBOX_SNOOZE, { itemId, until }),
+    unsnooze: (itemId: string) => ipcRenderer.invoke(IPC.INBOX_UNSNOOZE, { itemId }),
+    onChanged: (cb: (snapshot: any) => void) => {
+      const handler = (_e: any, snapshot: any) => cb(snapshot);
+      ipcRenderer.on(IPC.INBOX_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC.INBOX_CHANGED, handler);
+    },
+  },
   // Automations (pages-finish step 4). Shape: shared/automation-types.ts AutomationsBridge. Every change
   // answers with the fresh list, and `onChanged` carries it to every window when a run starts, waits or ends.
   automations: {

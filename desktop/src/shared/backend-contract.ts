@@ -3,6 +3,7 @@
 // Requests both bridges share are in ./bridge-methods.ts, typed from ChannelTypes below. Imports from main/ and renderer/
 // are type-only, so nothing crosses the process boundary.
 
+import type { InboxBridge, InboxChannelTypes } from './inbox-types';
 import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
 import type { McpBridge, McpChannelTypes } from './mcp-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
@@ -618,6 +619,11 @@ export const IPC = {
   AUTOMATIONS_CHANGED: 'automations:changed',
   AUTOMATIONS_PROPOSED: 'automations:proposed', // push: a draft the assistant proposed, for the check popup
   AUTOMATIONS_PAGE_START: 'automations:page-start', // a page's own button or event
+  // The Inbox (main/inbox/): one list for every screen.
+  INBOX_LIST: 'inbox:list',
+  INBOX_SNOOZE: 'inbox:snooze',
+  INBOX_UNSNOOZE: 'inbox:unsnooze',
+  INBOX_CHANGED: 'inbox:changed',
   // Saved "Always allow" rules: list, remove, remove-project. Keyed by PROJECT SLUG, not cwd: permissions.json does not store
   // the cwd for older entries and the slug is lossy.
   // fs:read-head: first bytes of a user-chosen file for a preview tile, capped in main (shared/read-head.ts); sensitive paths refused.
@@ -937,7 +943,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes, InboxChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1566,6 +1572,8 @@ interface ClaudeApi {
   wall?: WallBridge;
   // Automations (pages-finish step 4). Shape: shared/automation-types.ts.
   automations?: AutomationsBridge;
+  // The Inbox. Shape: shared/inbox-types.ts.
+  inbox?: InboxBridge;
   // Office (build plan Task 5). Optional: absent in any host with no Office channels, and the file panels then keep their
   // usual buttons. The remote client and the phone carry it, but their hosts refuse every call (desktop only).
   // Shape: shared/office-types.ts.

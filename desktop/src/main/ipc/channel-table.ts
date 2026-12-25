@@ -71,6 +71,7 @@ import { socialChannels } from './social';
 import { officeChannels } from './office';
 import { networkChannels } from './network';
 import { usageChannels } from './usage';
+import { inboxChannels } from './inbox';
 import { chatImportChannels } from './chat-import';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
@@ -142,6 +143,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...chatImportChannels,
   ...networkChannels,
   ...usageChannels,
+  ...inboxChannels,
 ];
 
 let indexed: { size: number; byName: Map<string, MainChannelDef> } | null = null;
