@@ -11,6 +11,8 @@ interface Press {
   at?: number;
   /** This computer has said it can run the chat this press hands it. */
   ready: boolean;
+  /** What that yes was about (model, folder, sign-in were asked then): the same question is not asked twice for one press. */
+  can?: string;
   dead: boolean;
   /** Dead by the person's own act here, which needs no words. */
   silent: boolean;

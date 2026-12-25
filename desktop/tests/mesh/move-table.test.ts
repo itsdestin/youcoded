@@ -52,6 +52,7 @@ interface Start { chat: string; opts: Record<string, unknown>; own?: Record<stri
 interface App { live: Map<string, string>; starts: Start[]; records: SessionRecords; host: MoveHostApp; /** ipc-handlers' createSession for a resume: the real start gate */ resume(id: string, chat: string, opts: Start['opts']): Promise<unknown> }
 disk.timer = (fn, ms) => W.clock.setTimeout(fn, ms);
 const apps: Record<string, App> = {};
+let signIns = 0;
 const dev: Record<string, SDev> = {};
 let W: ReturnType<typeof serviceWorld>;
 /** Recorded folder (A's) -> B's own place for it, and whether the two are kept in step. */
@@ -72,7 +73,7 @@ function appOn(d: string): App {
   };
   const chatOf = (s: string): string | null => [...live].find(([, id]) => id === s)?.[0] ?? null;
   const deps: Partial<MoveHostDeps> = {
-    claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
+    claudeSignIn: async () => { signIns++; return 'signed-in'; }, antigravityRefusal: async () => null,
     modelsFor: async (rt) => ({
       provider: rt === 'claude-code' ? 'claude' : rt, claudeAliases: rt === 'claude-code' ? ['sonnet', 'haiku'] : [], providerLabels: {}, binding: null,
       ...(rt === 'claude-code' ? { claudeOwn: { any: false, names: [MODELS['claude-code'].own], allowed: null } } : {}),
@@ -339,6 +340,20 @@ async function atAQuestion(title: string, said: boolean): Promise<{ chat: string
   apps.A.records.note(id, 'session:live', { sessionId: id, kind: 'prompt-show', promptId: 'p1', title, buttons: [] });
   return { chat, id, folderA };
 }
+// Each sign-in check runs the Claude program. A press pays for one before anything moves and one in the start itself, which
+// every start makes; the rest are the popup's own questions, asked before the person presses.
+describe('how often the other computer is asked whether Claude is signed in', () => {
+  it.each([['move to', 1], ['continue here', 2]] as const)('%s', async (action, popup) => {
+    await world();
+    const c: Case = { action, kind: 'claude-code', model: 'here', project: 'here', said: true };
+    const { chat, folderA } = await chatOnA(c);
+    signIns = 0;
+    const out = action === 'move to' ? await moveAway(c, chat, folderA) : await bringHere(c, chat, folderA);
+    expect([out.failed, apps.B.starts.length]).toEqual([undefined, 1]);
+    expect(signIns).toBe(popup + 2);
+  }, 120_000);
+});
+
 describe('a chat waiting at a question asked before it starts', () => {
   const STARTING = ['Trust This Folder?', 'Security notes', 'Allow External Imports?', 'New MCP Server Found', 'Choose a Theme', 'Select Login Method', 'Skip Permissions Warning', 'Resume Session'];
   const cases = STARTING.flatMap((title) => [false, true].flatMap((said) => (['continue here', 'move to'] as const).map((action) => ({ title, said, action }))));

@@ -488,9 +488,11 @@ export function registerIpcHandlers(
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     // WHY the talk-only chat's project path (not its scratch folder): the transcript stays filed under the chat's own project (Claude Code resumes by id from any folder and
     // appends to that same file), so the page boundary, and the file the watcher follows (chooseTranscriptPath), must name THAT file.
+    const boundaryAt = Date.now();
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
       ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? await findResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
+    if (resumeBoundary) log('INFO', 'Start', 'start-file-read', { ms: Date.now() - boundaryAt });
     let keptMode: string | null = null;
     // WHY (re-review N2): when the chat's mode could not be read, what this start uses is only the device's default and is never saved as the chat's
     let modeUnread = false;
@@ -1035,7 +1037,7 @@ export function registerIpcHandlers(
     welcomeBackStore?.untrack(desktopId);
   };
   const resumeAdmission = createResumeAdmission<SessionInfo>({
-    acquire: (id) => leaseWiring!.client.acquire(id),
+    acquire: async (id) => { const at = Date.now(); try { return await leaseWiring!.client.acquire(id); } finally { log('INFO', 'Start', 'start-lock', { ms: Date.now() - at }); } },
     release: (id) => leaseWiring!.client.release(id),
     // "Is this conversation open here": the id map, a native session by its own id (before the map is written), or a
     // Claude resume still waiting for its first hook.
@@ -1752,7 +1754,7 @@ export function registerIpcHandlers(
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
-    claudeSignIn: async () => { claudeAccount.invalidate(); return signInForTakeover(await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))); },
+    claudeSignIn: async () => { const at = Date.now(); claudeAccount.invalidate(); const s = await claudeAccount.status().catch(() => ({ state: 'unknown' as const })); log('INFO', 'Start', 'sign-in-check', { ms: Date.now() - at }); return signInForTakeover(s); },
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     // WHY the kept value for Claude Code (review F3): this one is sealed into a take-over and launched on the other device
     modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.moveMode(id, runtime?.records.facts(id)?.permissionMode ?? null)),

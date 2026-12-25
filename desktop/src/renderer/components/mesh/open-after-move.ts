@@ -1,8 +1,8 @@
 // open-after-move.ts — show a chat on the device it just moved to. Shared by the Move popup (MoveChat.tsx) and by a hand-back after a failed start (start-failed.ts), which both have to wait for the other device to be ready.
 
 /** How many times the window asks "is the chat on the other device yet?" before it says so: the other device's claim reaches this one a moment after its answer. */
-const OPEN_TRIES = 12;
-const OPEN_GAP_MS = 1500;
+const OPEN_TRIES = 36;
+const OPEN_GAP_MS = 500;
 // WHY copy-not-here-yet too (Y3): the other device's copy can be announced a moment after the move; giving up on that first answer lost the person's only view of the chat
 const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed', 'copy-not-here-yet']);
 
