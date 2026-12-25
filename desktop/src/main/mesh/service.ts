@@ -301,6 +301,8 @@ const UNDO = 'u-';
 const SETTLE_MS = 5_000;
 /** A device that sent us data this recently is on, whatever a late presence answer says. */
 const HEARD_MS = 5_000;
+/** While something here waits on a device, who is on is asked again at most this often: the relay only drops a silent device when somebody asks. */
+const ASK_WHILE_WAITING_MS = 15_000;
 /** A question keeps waiting for a device that sent us data this recently: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
 const SENDING_MS = 30_000;
 /** Keep-alives, questions and answers are small; a piece of a copy is at least 31 KiB (bulk-pace.ts). */
@@ -1829,7 +1831,8 @@ export class MeshService {
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
-      client: { reachable: (hex) => this.isOn(hex) },
+      // WHY asked from here: the watching side calls this only while it waits for that computer (no first picture, or late heartbeats)
+      client: { reachable: (hex) => { this.askAgainWhileWaiting(); return this.isOn(hex); } },
     });
     this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
@@ -4267,6 +4270,14 @@ export class MeshService {
   /** When each device last sent us a piece of something big (a copy's piece). Real time: it measures the link. */
   readonly #heardAt = new Map<string, number>();
   private heardFrom(device: string, within: number): boolean { const at = this.#heardAt.get(device); return (at !== undefined && Date.now() - at < within) || !!this.#fetchClient?.sendingUs(device, within); }
+  #askedWaitingAt = -Infinity;
+  /** WHY: a frozen or sleeping computer stays on the relay's list until somebody asks and the relay finds it silent (70 s without a ping). */
+  private askAgainWhileWaiting(): void {
+    const now = this.now();
+    if (now - this.#askedWaitingAt < ASK_WHILE_WAITING_MS || !this.#base?.connected) return;
+    this.#askedWaitingAt = now;
+    this.bg('look again at who is on while waiting for another computer (the next wait asks again)', this.devicesOnline());
+  }
   /** Is that device on, without asking: the relay's list, a same-wifi link, or data it is sending. The one rule `devicesOnline` answers by. */
   isOn(device: string): boolean {
     const c = this.#pathCarrier ?? this.#base;   // (with no connection of our own its list is old news)
