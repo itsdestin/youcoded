@@ -25,6 +25,10 @@ import { bindCopySession, dismissCopy, getCopy, setSwitching, whenCopyEnds } fro
 import { takeOverWhenCopied } from './project-copy-takeover';
 import { SignInHere } from './MoveChat';
 import { listTabs } from './session-chat';
+import { isWait, startPending, usePending, type PendingAttempt } from './pending-move';
+import { MoveWaits } from './MoveWaits';
+import { getWatchState } from '../../state/watch-state';
+import { moveWords as M } from './mesh-words';
 
 /** Told to the watched tab when the chat could not move here after its project copied because this device has no Claude sign-in. WHY an event: the offer's own popup is gone by then; the tab is what stays. */
 export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
@@ -153,6 +157,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   // Cancel is usable while the chat is on its way here, and greys only once there is nothing left to cancel
   const [tooLate, setTooLate] = useState(true);
   const stopWaiting = useRef(stopFlag());
+  const watchedAtPress = useRef(false);
   const leave = useCallback(() => { stopWaiting.current.stopped = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
   const continueOnce = useCallback(async (press: string): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
@@ -166,18 +171,33 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     if (alive.current) { setWaiting(false); setTooLate(true); }
     return r;
   }, [continueOnce]);
+  // One try at "Continue without project files". `retry`: a reply is still being written where the chat runs, so it waits like any other move (pending-move.ts).
+  const attempt: PendingAttempt = useCallback(async () => {
+    // a waiting try whose chat arrived by another route has nothing left to ask
+    if (watchedAtPress.current && !getWatchState(sessionId!)) return 'finished';
+    const r = await continueChat();
+    if (r === 'stopped') return 'finished';
+    if (!r.ok && r.failure.reason === 'cancelled') return 'finished';
+    if (!r.ok && sessionId && isWait(r.failure)) return 'retry';
+    // WHY the popup is NOT closed for a missing sign-in (two-computer run 5): the Move popup (offline strip) closes by removing this whole component, so closing first lost the sign-in sentence silently. It closes when the sentence is answered.
+    // (a popup already closed on a waiting try says it the way other failures are said, which carries the Sign in button)
+    if (!r.ok && needsClaude(r.failure.reason) && alive.current) { setSignInStop(r.failure.reason); return 'finished'; }
+    // WHY only while mounted: the caller's close would shut a popup opened since
+    if (alive.current) onClose();
+    if (r.ok) onStarted(r); else onFailed(r.failure);
+    return 'finished';
+  }, [continueChat, onClose, onStarted, onFailed, sessionId]);
   const go = useCallback(async () => {
     if (!target) return;
     setBusy(true);
-    const r = await continueChat();
-    if (r === 'stopped') return;
+    watchedAtPress.current = !!sessionId && !!getWatchState(sessionId);
+    const r = await attempt();
     if (alive.current) setBusy(false);
-    if (!r.ok && r.failure.reason === 'cancelled') return;
-    // WHY the popup is NOT closed for a missing sign-in (two-computer run 5): the Move popup (offline strip) closes by removing this whole component, so closing first lost the sign-in sentence silently. It closes when the sentence is answered.
-    if (!r.ok && needsClaude(r.failure.reason)) { setSignInStop(r.failure.reason); return; }
-    onClose();
-    if (r.ok) onStarted(r); else onFailed(r.failure);
-  }, [target, continueChat, onClose, onStarted, onFailed]);
+    if (r !== 'retry') return;
+    const flag = stopWaiting.current; const key = target.chatId ?? target.version!;
+    startPending(sessionId!, attempt, undefined, () => { flag.stopped = true; holdPick(key, null); });
+  }, [target, attempt, sessionId]);
+  const pending = usePending(sessionId ?? '');
 
   // Enable sync and download: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
   const copy = useCallback(async (existing?: 'combine' | 'apart') => {
@@ -227,6 +247,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
   const open = !!target;
+  if (pending && sessionId && open) return <MoveWaits chatKey={sessionId} title={M.here} onOk={onClose} />;
   if (signInStop) return <SignInHere missing={signInStop === 'claude-missing'} onClose={() => { setSignInStop(false); onClose(); }} />;
   if (step === 'confirm' && facts.kind === 'ok' && facts.facts.existing) {
     const f = error ? copyFailure(error, facts.facts.holderName) : null;

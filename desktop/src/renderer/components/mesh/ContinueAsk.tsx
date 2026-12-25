@@ -1,7 +1,7 @@
 // "Continue this chat here?" for a chat that is OPEN in this window but may take no message (another device has it, or
 // the device it ran on was removed): the Resume list hides open chats, so the question is asked over the chat itself.
 import { useEffect, useRef, useState } from 'react';
-import { useWatchState } from '../../state/watch-state';
+import { getWatchState, useWatchState } from '../../state/watch-state';
 import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatBits';
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
@@ -12,6 +12,9 @@ import { confirmStarted } from './confirm-started';
 import { continueWhenArrived, stopFlag } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
+import { isWait, startPending, usePending, type PendingAttempt } from './pending-move';
+import { MoveWaits } from './MoveWaits';
+import { moveWords } from './mesh-words';
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
 export default function ContinueAsk() {
@@ -59,6 +62,7 @@ export default function ContinueAsk() {
     const resume = r.resume;
     if (await resumeHere(r.sessionId, resume, tab)) confirmStarted({ chatId }, r.sessionId, () => resumeHere(r.sessionId, resume));
   };
+  const pending = usePending(asked?.sessionId ?? '');
   if (choose) {
     if (choose.claude) {
       return <ResumeModelDialog layer={3} binding={null} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async () => undefined}
@@ -73,8 +77,25 @@ export default function ContinueAsk() {
   }
   if (!asked) return null;
   const { sessionId, prompt } = asked;
+  // one wait per chat: asked again while it waits, the wait is what shows
+  if (pending && !prompt.busy) return <MoveWaits chatKey={sessionId} title={moveWords.here} onOk={() => setAsked(null)} />;
   const chat = { chatId: prompt.fact.chatId };
   const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
+  // The tries after the first, with no popup: the chat starts by itself, and only a real failure is said.
+  const again = (flag: ReturnType<typeof stopFlag>, wasThere: boolean): PendingAttempt => async () => {
+    // a chat that arrived by another route has nothing left to ask
+    if (wasThere && !getWatchState(sessionId)) return 'finished';
+    const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
+      flag, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press, look }), waiting: () => undefined,
+    });
+    if (r === 'stopped' || (r && !r.ok && r.failure.reason === 'cancelled')) return 'finished';
+    if (r && !r.ok && isWait(r.failure)) return 'retry';
+    setAsked((a) => (a?.sessionId === sessionId ? null : a));
+    if (!r?.ok && r?.failure?.reason === 'project-missing') setOffer({ sessionId, chatId: chat.chatId });
+    else if (!r?.ok) reportContinueFailure(r?.failure ?? { reason: 'error' }, 'ContinueAsk');
+    else await restart(sessionId, chat.chatId, r);
+    return 'finished';
+  };
   const go = async () => {
     const mine = press.current = stopFlag();
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
@@ -88,6 +109,11 @@ export default function ContinueAsk() {
     if (overtaken.current === mine && !r?.ok) return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setAsked(null); return; }
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
+    if (r && !r.ok && isWait(r.failure)) {
+      setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: undefined } });
+      startPending(sessionId, again(mine, !!getWatchState(sessionId)), undefined, () => { mine.stopped = true; holdPick(chat.chatId, null); });
+      return;
+    }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
     setAsked(null);
     await restart(sessionId, chat.chatId, r);
