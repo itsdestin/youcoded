@@ -7,8 +7,8 @@ import React, { useState } from 'react';
 import { Button, Chip, Pill, TextInput } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
-import { NEEDS_YOU, NOTES, STOPPED, WORKING, type InboxItem } from './inbox-drawing';
-import { Bar, Glyph, Heading } from './InboxParts';
+import { NEEDS_YOU, NOTES, WORKING, type InboxItem } from './inbox-drawing';
+import { Bar, Glyph, Heading, Working } from './InboxParts';
 import { ColdCards } from './ColdCards';
 
 function Top({ item }: { item: InboxItem }) {
@@ -73,22 +73,6 @@ function ShortRow({ item, on = false, onOpen }: { item: InboxItem; on?: boolean;
     </button>
   );
 }
-function Working({ rows }: { rows: typeof WORKING }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <Heading count={rows.length}>Working</Heading>
-      <div className="bg-panel border border-edge rounded-lg px-4 py-1 card-raised">
-        {rows.map((w) => (
-          <div key={w.chat} className="flex items-center gap-3 py-2.5 text-sm min-w-0">
-            <span className="w-2 h-2 rounded-full bg-green-400 shrink-0" aria-hidden="true" />
-            <span className="text-fg truncate">{w.chat}</span>
-            <span className="flex-1 min-w-0 text-xs text-fg-muted truncate text-right">{w.doing}</span>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
 function Notes() {
   const card = 'bg-panel border border-edge rounded-lg p-4 flex flex-col gap-2 card-raised text-sm';
   const Head = ({ t, add }: { t: string; add?: boolean }) => <div className="flex items-center gap-2 min-h-7"><span className="text-sm font-medium text-fg flex-1">{t}</span>{add && <Button variant="secondary" size="sm">Edit</Button>}</div>;
@@ -106,6 +90,12 @@ function Notes() {
         <div className={card}><Head t="Chats" />{NOTES.chats.map((c) => <div key={c.name}><div className="text-fg">{c.name}</div><div className="text-xs text-fg-2">{c.note}</div></div>)}</div>
         <div className={card}><Head t="What it did for you" />{NOTES.did.map((c) => <div key={c.what}><div className="text-fg-2">{c.what}</div><div className="text-xs text-fg-muted">{c.when}</div></div>)}</div>
       </div>
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-0.5"><Heading count={NOTES.archived.length}>Archived</Heading><span className="px-1 text-xs text-fg-muted">Finished work, kept for you. The manager doesn't use these unless you ask about them.</span></div>
+        <div className="bg-panel border border-edge rounded-lg px-4 py-1">
+          {NOTES.archived.map((a) => <div key={a.what} className="flex items-center gap-3 py-2.5 text-sm min-w-0"><span className="text-fg-2 truncate flex-1">{a.what}</span><span className="text-xs text-fg-muted shrink-0">Finished {a.when}</span></div>)}
+        </div>
+      </section>
     </>
   );
 }
@@ -124,9 +114,7 @@ export function InboxView({ chatRoom = 0 }: { chatRoom?: number }) {
     <div className="scroll-mask absolute inset-0 overflow-y-auto" style={chatRoom ? { paddingRight: chatRoom } : undefined}>
       <ScreenMark name="inbox" />
       <div className={`w-full ${wide} mx-auto px-4 py-6 flex flex-col gap-6`}>
-        {v && ['full', 'short', 'jobs', 'away', 'snooze', 'snoozed', 'reset'].includes(v) ? <ColdCards view={v} /> : v === 'notes' ? <Notes /> : v === 'stopped' ? (
-          <section className="flex flex-col gap-3">{STOPPED.map((i) => <FullCard key={i.id} item={i} />)}</section>
-        ) : (
+        {v && ['full', 'short', 'jobs', 'away', 'snooze', 'snoozed', 'reset', 'stopped'].includes(v) ? <ColdCards view={v} /> : v === 'notes' ? <Notes /> : (
           <>
             <div className="-mb-3"><Bar count={items.length} /></div>
             {v === 'split' ? (

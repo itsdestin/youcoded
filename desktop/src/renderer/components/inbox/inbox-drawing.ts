@@ -35,14 +35,14 @@ export const NEEDS_YOU: InboxItem[] = [
 ];
 
 /** One for each way a chat stops (manager-chat: "when would this actually be encountered?"). */
-export const STOPPED: InboxItem[] = [
-  { id: 's1', kind: 'stopped', chat: 'Monthly report', project: 'Budget', waited: '20 min', status: 'Stopped', tone: 'warning',
+export const STOPPED: (InboxItem & { job: string })[] = [
+  { id: 's1', job: 'Get the monthly budget report', kind: 'stopped', chat: 'Monthly report', project: 'Budget', waited: '20 min', status: 'Stopped', tone: 'warning',
     ask: 'The connection dropped partway through.', actions: [{ label: 'Continue' }] },
-  { id: 's2', kind: 'stopped', chat: 'Faster photo search', project: 'Photo sorter', waited: '1 hr', status: 'Stopped', tone: 'warning',
+  { id: 's2', job: 'Find photos faster', kind: 'stopped', chat: 'Faster photo search', project: 'Photo sorter', waited: '1 hr', status: 'Stopped', tone: 'warning',
     ask: 'Your plan reached its limit. It resets at 3:00 PM.', actions: [{ label: 'Continue at 3:00 PM' }] },
-  { id: 's3', kind: 'stopped', chat: 'Plant reminders', project: 'Garden planner', waited: '9 hr', status: 'Stopped', tone: 'warning',
+  { id: 's3', job: 'Remind members to water their plants', kind: 'stopped', chat: 'Plant reminders', project: 'Garden planner', waited: '9 hr', status: 'Stopped', tone: 'warning',
     ask: 'YouCoded closed while this chat was working.', actions: [{ label: 'Continue' }] },
-  { id: 's4', kind: 'stopped', chat: 'Recipe import', project: 'Cookbook', waited: '15 min', status: 'May be stuck', tone: 'warning',
+  { id: 's4', job: 'Bring in recipes from the old site', kind: 'stopped', chat: 'Recipe import', project: 'Cookbook', waited: '15 min', status: 'May be stuck', tone: 'warning',
     ask: 'Nothing has happened for 15 minutes.', actions: [{ label: 'Stop it' }] },
 ];
 
@@ -59,6 +59,7 @@ export const NOTES = {
   chats: [{ name: 'Sign-up page', note: 'Built. Waiting for your answer about phone numbers.' }, { name: 'Plant reminders', note: 'Building the calendar.' }],
   likes: ['Designs come to you before building', 'Short sign-up forms', 'Nothing goes public without your yes'],
   did: [{ when: 'Today, 9:10', what: 'Started Plant reminders' }, { when: 'Yesterday, 16:40', what: 'Closed Seed list, finished' }],
+  archived: [{ what: 'Make a seed list members can print', when: 'December 21' }, { what: 'Put the garden map on the website', when: 'December 3' }],
 };
 
 /** A card written for someone who remembers nothing (Destin, manager-chat E-1: "literally no context … on vacation for 5 weeks").

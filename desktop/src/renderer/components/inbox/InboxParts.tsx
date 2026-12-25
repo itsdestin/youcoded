@@ -1,7 +1,7 @@
 // The Inbox drawings' shared bits (see InboxView.tsx): the card's kind mark, a group heading, the tools row.
 import React, { useState } from 'react';
 import { Button, Select } from '../ui';
-import type { InboxKind } from './inbox-drawing';
+import type { InboxKind, WORKING } from './inbox-drawing';
 
 const PATHS: Record<InboxKind, string> = {
   question: 'M9.2 9a2.8 2.8 0 1 1 4 2.6c-.8.4-1.2 1-1.2 1.9M12 17h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
@@ -31,5 +31,22 @@ export function Bar({ count }: { count: number }) {
         options={[{ value: 'all', label: 'All projects' }, { value: 'garden', label: 'Garden planner' }, { value: 'photo', label: 'Photo sorter' }]} />
       <Button variant="secondary" size="sm">Notes</Button>
     </div>
+  );
+}
+
+export function Working({ rows }: { rows: typeof WORKING }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <Heading count={rows.length}>Working</Heading>
+      <div className="bg-panel border border-edge rounded-lg px-4 py-1 card-raised">
+        {rows.map((w) => (
+          <div key={w.chat} className="flex items-center gap-3 py-2.5 text-sm min-w-0">
+            <span className="w-2 h-2 rounded-full bg-green-400 shrink-0" aria-hidden="true" />
+            <span className="text-fg truncate">{w.chat}</span>
+            <span className="flex-1 min-w-0 text-xs text-fg-muted truncate text-right">{w.doing}</span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

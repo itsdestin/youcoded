@@ -7,8 +7,8 @@
 import React, { useState } from 'react';
 import { Button, Chip, Menu, MenuItem, Pill, TextInput } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
-import { Bar, Glyph, Heading } from './InboxParts';
-import { COLD, type ColdCard } from './inbox-drawing';
+import { Bar, Glyph, Heading, Working } from './InboxParts';
+import { COLD, STOPPED, WORKING, type ColdCard } from './inbox-drawing';
 
 const Labelled = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div><div className="text-xs text-fg-muted">{label}</div><div className="text-fg-2 mt-0.5">{children}</div></div>
@@ -93,9 +93,28 @@ function Row({ c, job }: { c: ColdCard; job: boolean }) {
   );
 }
 
+/** A stopped chat: what happened in plain words, and one way on. */
+function StoppedCards() {
+  return (
+    <>
+      <div className="-mb-3"><Bar count={STOPPED.length} /></div>
+      {STOPPED.map((s) => (
+        <section key={s.id} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-0.5"><Heading>{s.job}</Heading><span className="px-1 text-xs text-fg-muted">{s.project}</span></div>
+          <div className="bg-panel border border-edge rounded-lg p-4 flex flex-col gap-3 card-raised">
+            <div className="flex items-center gap-3"><Glyph kind="stopped" /><span className="min-w-0 flex-1 text-sm text-fg">{s.ask}</span><Pill tone={s.tone} dot>{s.status}</Pill><span className="shrink-0 text-2xs text-fg-muted">{s.waited}</span></div>
+            <div className="flex items-center gap-2"><Button variant="secondary" size="sm">Open chat</Button><span className="flex-1" /><Snooze open={false} /><Button size="sm">{s.actions[0].label}</Button></div>
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
 export function ColdCards({ view }: { view: string }) {
+  if (view === 'stopped') return <StoppedCards />;
   const jobs = [...new Set(COLD.map((c) => c.job))];
-  const grouped = view === 'jobs' || view === 'snooze' || view === 'snoozed' || view === 'reset';
+  const grouped = view === 'jobs' || view === 'snooze' || view === 'snoozed' || view === 'reset' || view === 'away';
   const hidden = (c: ColdCard) => (view === 'snoozed' || view === 'reset') && c.id === 'c1';
   return (
     <>
@@ -113,7 +132,7 @@ export function ColdCards({ view }: { view: string }) {
         return (
           <section key={j} className="flex flex-col gap-3">
             <div className="flex flex-col gap-0.5"><Heading>{j}</Heading><span className="px-1 text-xs text-fg-muted">{cards[0].project}</span></div>
-            {cards.map((c) => (c === COLD[0] ? <OpenCard key={c.id} c={c} story job={false} snoozing={view === 'snooze'} /> : <Row key={c.id} c={c} job={false} />))}
+            {cards.map((c) => (c === COLD[0] && view !== 'away' ? <OpenCard key={c.id} c={c} story job={false} snoozing={view === 'snooze'} /> : <Row key={c.id} c={c} job={false} />))}
           </section>
         );
       }) : (
@@ -121,6 +140,7 @@ export function ColdCards({ view }: { view: string }) {
           {COLD.map((c, i) => (i === 0 && view !== 'away' ? <OpenCard key={c.id} c={c} story={view === 'full'} job /> : <Row key={c.id} c={c} job />))}
         </section>
       )}
+      {grouped && <Working rows={WORKING} />}
       {view === 'snoozed' && (
         <section className="flex flex-col gap-3">
           <Heading count={1}>Snoozed</Heading>

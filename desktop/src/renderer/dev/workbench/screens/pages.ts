@@ -186,6 +186,7 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   // Drawn options for the manager and Inbox design round (components/inbox/): nothing behind them works.
   ...['list', 'cards', 'split', 'stopped', 'notes', 'full', 'short', 'jobs', 'away', 'snooze', 'snoozed'].map((v) => ({ ...pg(`inbox#${v}`, 'view', 'manager'), params: { inbox: v }, newIn: 'after' as const })),
   { ...pg('inbox#phone', 'view', 'manager', 'narrow'), params: { inbox: 'list' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg('inbox#jobs-phone', 'view', 'manager', 'narrow'), params: { inbox: 'jobs' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('inbox#full-phone', 'view', 'manager', 'narrow'), params: { inbox: 'full' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('inbox#reset', 'view', 'manager', 'page-chat'), params: { inbox: 'reset', pageChat: 'open', seed: 'bubbles-manager-fresh-cc' }, newIn: 'after' as const },
   { ...pg('inbox#manager', 'view', 'manager', 'page-chat'), params: { inbox: 'list', pageChat: 'open', seed: 'bubbles-manager-cc' }, newIn: 'after' as const },
