@@ -219,7 +219,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return marksOf(native ? JSON.stringify(rebuildHistory(store(d).readEvents(SESSION, folder[d]))) : fs.readFileSync(file, 'utf8'));
   };
   const write = async (d: string, lines: Line[]): Promise<void> => {
+    const died = dead.has(d);
     await app[d].report?.();
+    // (the app was killed while it heard the program had started: its program is gone with it and writes nothing)
+    if (!died && dead.has(d)) { for (const id of marksOf(native ? JSON.stringify(lines) : Buffer.concat(lines as Buffer[]).toString())) exempt.add(id); return; }
     if (!native) { fs.appendFileSync(app[d].file!, Buffer.concat(lines as Buffer[])); return; }
     for (const e of lines as TranscriptEvent[]) await store(d).append(folder[d], e);
   };
@@ -717,7 +720,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         cut = true; removed.add(d);
         // what only the removed device ever held goes with it
         gone(d);
-        await outOfMesh(d, s.settle);
+        // (the remover killed in the middle of it may have told nobody: there is no removal to learn of yet)
+        if (!dead.has(by)) await outOfMesh(d, s.settle);
         Object.assign(app[d], { open: false, replying: false });
         await dev[d].svc.stop(); dev[d].carrier.setOnline(false);
         return;
