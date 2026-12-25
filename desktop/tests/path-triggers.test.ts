@@ -19,25 +19,89 @@ function write(root: string, rel: string, body: string): void {
   fs.writeFileSync(p, body, 'utf8');
 }
 
+/** What the assistant is shown once work touches `file`. */
+async function hitsFor(root: string, file: string) {
+  const triggers = await buildTriggerIndex(root);
+  await triggers.prepare!([file]);
+  return triggers.match(file);
+}
+
 describe('nested project instructions', () => {
-  // Guard: chat start waits on this search; one check per name per folder took seconds in a big Home folder.
-  it('reads folder listings instead of asking for each instruction file by name', async () => {
+  // Guard: a chat in the home folder waited half a minute while every folder, internet drives included, was searched.
+  it('opening a chat looks in no folder below its own; a touched path looks only along its own way', async () => {
     const root = tmpRepo();
-    for (let i = 0; i < 20; i++) write(root, `pkg${i}/src/x.ts`, 'x');
+    for (let i = 0; i < 5; i++) write(root, `pkg${i}/src/x.ts`, 'x');
     write(root, 'pkg3/CLAUDE.md', 'three');
-    const access = vi.spyOn(fs.promises, 'access');
+    const spies = (['readdir', 'access', 'lstat', 'readFile'] as const).map((name) => vi.spyOn(fs.promises, name));
+    const looked = () => spies.flatMap((s) => s.mock.calls.map(([p]) => path.relative(root, String(p)))).filter((p) => p.startsWith('pkg'));
     const triggers = await buildTriggerIndex(root);
-    const asked = access.mock.calls.filter(([p]) => /(AGENTS|CLAUDE)\.md$/.test(String(p)));
-    access.mockRestore();
-    expect(asked).toEqual([]);
-    expect(triggers.match(path.join(root, 'pkg3', 'x.ts')).map((h) => h.body)).toEqual(['three']);
+    const atStart = looked();
+    await triggers.prepare!([path.join(root, 'pkg3', 'src', 'x.ts')]);
+    const afterTouch = looked();
+    spies.forEach((s) => s.mockRestore());
+    expect(atStart).toEqual([]);
+    expect(afterTouch.length).toBeGreaterThan(0);
+    expect(afterTouch.filter((p) => !p.startsWith('pkg3'))).toEqual([]);
+    expect(triggers.match(path.join(root, 'pkg3', 'src', 'x.ts')).map((h) => h.body)).toEqual(['three']);
+  });
+
+  it('finds instructions however deep the touched file is', async () => {
+    const root = tmpRepo();
+    write(root, 'a/b/c/d/e/f/CLAUDE.md', 'deep');
+    expect((await hitsFor(root, path.join(root, 'a/b/c/d/e/f/x.ts'))).map((h) => h.body)).toEqual(['deep']);
+  });
+
+  it('picks up an instructions file added during the chat', async () => {
+    const root = tmpRepo();
+    write(root, 'pkg/x.ts', 'x');
+    const file = path.join(root, 'pkg', 'x.ts');
+    const triggers = await buildTriggerIndex(root);
+    await triggers.prepare!([file]);
+    expect(triggers.match(file)).toEqual([]);
+    write(root, 'pkg/CLAUDE.md', 'new');
+    await triggers.prepare!([file]);
+    expect(triggers.match(file).map((h) => h.body)).toEqual(['new']);
+  });
+
+  it('a folder that is slow to answer is asked once however often it is touched, and again after it answers', async () => {
+    const root = tmpRepo();
+    write(root, 'pkg/x.ts', 'x');
+    const file = path.join(root, 'pkg', 'x.ts');
+    const triggers = await buildTriggerIndex(root);
+    let answer!: () => void;
+    const slow = new Promise<void>((resolve) => { answer = resolve; });
+    const real = fs.promises.lstat;
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (p: string) => { await slow; return real(p); }) as any);
+    const touches = Promise.all([1, 2, 3, 4].map(() => triggers.prepare!([file])));
+    await vi.waitFor(() => expect(lstat).toHaveBeenCalled());
+    expect(lstat).toHaveBeenCalledTimes(1);
+    answer();
+    await touches;
+    write(root, 'pkg/CLAUDE.md', 'pkg');
+    await triggers.prepare!([file]);
+    lstat.mockRestore();
+    expect(triggers.match(file).map((h) => h.body)).toEqual(['pkg']);
+  });
+
+  it('a file about to be created still gets the instructions of the folders that exist', async () => {
+    const root = tmpRepo();
+    write(root, 'pkg/CLAUDE.md', 'pkg');
+    expect((await hitsFor(root, path.join(root, 'pkg/new/deeper/x.ts'))).map((h) => h.body)).toEqual(['pkg']);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a linked folder out of the project', async () => {
+    const root = tmpRepo();
+    const outside = tmpRepo();
+    write(outside, 'CLAUDE.md', 'outside');
+    fs.symlinkSync(outside, path.join(root, 'linked'));
+    expect(await hitsFor(root, path.join(root, 'linked', 'x.ts'))).toEqual([]);
   });
 
   it.skipIf(process.platform === 'win32')('a broken AGENTS.md link does not hide the CLAUDE.md beside it', async () => {
     const root = tmpRepo();
     write(root, 'packages/api/CLAUDE.md', 'claude');
     fs.symlinkSync(path.join(root, 'nowhere.md'), path.join(root, 'packages', 'api', 'AGENTS.md'));
-    const hits = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts'));
+    const hits = (await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts')));
     expect(hits.map((h) => h.body)).toEqual(['claude']);
   });
 
@@ -45,7 +109,7 @@ describe('nested project instructions', () => {
     const root = tmpRepo();
     write(root, 'CLAUDE.md', 'root rules');
     write(root, 'packages/api/CLAUDE.md', 'api package rules');
-    const hits = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'server.ts'));
+    const hits = (await hitsFor(root, path.join(root, 'packages', 'api', 'server.ts')));
     expect(hits.map((h) => h.body)).toContain('api package rules');
   });
 
@@ -53,14 +117,14 @@ describe('nested project instructions', () => {
     const root = tmpRepo();
     write(root, 'CLAUDE.md', 'root rules');
     write(root, 'packages/api/CLAUDE.md', 'api package rules');
-    const hits = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'server.ts'));
+    const hits = (await hitsFor(root, path.join(root, 'packages', 'api', 'server.ts')));
     expect(hits.map((h) => h.body)).not.toContain('root rules');
   });
 
   it('a file outside the nested package triggers nothing', async () => {
     const root = tmpRepo();
     write(root, 'packages/api/CLAUDE.md', 'api package rules');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'README.md'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'README.md')))).toEqual([]);
   });
 
   it('AGENTS.md wins over CLAUDE.md in the same directory', async () => {
@@ -68,7 +132,7 @@ describe('nested project instructions', () => {
     const root = tmpRepo();
     write(root, 'packages/api/AGENTS.md', 'agents wins');
     write(root, 'packages/api/CLAUDE.md', 'claude loses');
-    const bodies = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts')).map((h) => h.body);
+    const bodies = (await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts'))).map((h) => h.body);
     expect(bodies).toContain('agents wins');
     expect(bodies).not.toContain('claude loses');
   });
@@ -79,26 +143,26 @@ describe('nested project instructions', () => {
     const root = tmpRepo();
     write(root, 'packages/CLAUDE.md', 'all packages');
     write(root, 'packages/api/CLAUDE.md', 'api only');
-    const bodies = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts')).map((h) => h.body);
+    const bodies = (await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts'))).map((h) => h.body);
     expect(bodies).toEqual(['all packages', 'api only']);
   });
 
   it('a repo with no nested instructions yields an empty index, not a crash', async () => {
     const root = tmpRepo();
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'x.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'x.ts')))).toEqual([]);
   });
 
   it('skips node_modules — a dependency\'s CLAUDE.md is not this project\'s rules', async () => {
     const root = tmpRepo();
     write(root, 'node_modules/some-dep/CLAUDE.md', 'dependency rules');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'node_modules', 'some-dep', 'index.js'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'node_modules', 'some-dep', 'index.js')))).toEqual([]);
   });
 
   it('an empty instructions file is not a trigger', async () => {
     // Injecting an empty <project-rule> block wastes window and says nothing.
     const root = tmpRepo();
     write(root, 'packages/api/CLAUDE.md', '   \n  ');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts')))).toEqual([]);
   });
 
   it('a directory PREFIX that is not a path boundary does not match', async () => {
@@ -106,13 +170,13 @@ describe('nested project instructions', () => {
     // without the separator would.
     const root = tmpRepo();
     write(root, 'packages/api/CLAUDE.md', 'api only');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api-client', 'x.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'packages', 'api-client', 'x.ts')))).toEqual([]);
   });
 
   it('each trigger carries a stable id and a readable source', async () => {
     const root = tmpRepo();
     write(root, 'packages/api/CLAUDE.md', 'api only');
-    const [hit] = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts'));
+    const [hit] = (await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts')));
     expect(hit.id).toBeTruthy();
     expect(hit.source).toBe(path.join('packages', 'api', 'CLAUDE.md'));
   });
@@ -125,14 +189,14 @@ describe('path-scoped rules', () => {
   it('a rule whose glob matches the touched file is triggered', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/api.md', RULE);
-    const bodies = (await buildTriggerIndex(root)).match(path.join(root, 'src', 'api', 'users.ts')).map((h) => h.body);
+    const bodies = (await hitsFor(root, path.join(root, 'src', 'api', 'users.ts'))).map((h) => h.body);
     expect(bodies.join()).toContain('Always validate input');
   });
 
   it('a rule whose glob does not match stays out of the conversation', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/api.md', RULE);
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'src', 'ui', 'Button.tsx'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'src', 'ui', 'Button.tsx')))).toEqual([]);
   });
 
   it('a rule with NO paths: is ignored, never treated as global', async () => {
@@ -141,13 +205,13 @@ describe('path-scoped rules', () => {
     // `paths:` a mistake ("omitting it makes the rule EAGER").
     const root = tmpRepo();
     write(root, '.claude/rules/loose.md', 'No frontmatter here.');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'anything.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'anything.ts')))).toEqual([]);
   });
 
   it('a rule with frontmatter but an empty paths: list is ignored too', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/empty.md', '---\npaths:\nlast_verified: 2026-01-01\n---\nBody.');
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'anything.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'anything.ts')))).toEqual([]);
   });
 
   it('multiple globs in one rule all match', async () => {
@@ -205,7 +269,7 @@ describe('path-scoped rules', () => {
   it('the rule BODY is injected, never its frontmatter', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/api.md', '---\npaths:\n  - "src/**"\nlast_verified: 2026-07-28\n---\nThe actual rule.');
-    const [hit] = (await buildTriggerIndex(root)).match(path.join(root, 'src', 'x.ts'));
+    const [hit] = (await hitsFor(root, path.join(root, 'src', 'x.ts')));
     expect(hit.body).toBe('The actual rule.');
     expect(hit.body).not.toContain('last_verified');
   });
@@ -215,7 +279,7 @@ describe('path-scoped rules', () => {
     const root = tmpRepo();
     write(root, '.claude/rules/api.md', '---\npaths:\n  - "packages/**"\n---\nRule text.');
     write(root, 'packages/api/CLAUDE.md', 'Nested text.');
-    const bodies = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts')).map((h) => h.body);
+    const bodies = (await hitsFor(root, path.join(root, 'packages', 'api', 'x.ts'))).map((h) => h.body);
     expect(bodies).toContain('Rule text.');
     expect(bodies).toContain('Nested text.');
   });
@@ -251,7 +315,7 @@ describe('path-scoped rules', () => {
     const alias = path.join(root, 'pkg', '.claude', 'rules', 'alias.md');
     fs.mkdirSync(path.dirname(alias), { recursive: true });
     fs.linkSync(original, alias);
-    const hits = (await buildTriggerIndex(path.join(root, 'pkg'))).match(path.join(root, 'pkg', 'src', 'a.ts'));
+    const hits = (await hitsFor(path.join(root, 'pkg'), path.join(root, 'pkg', 'src', 'a.ts')));
     expect(hits.map(h => h.body)).toEqual(['Shared rule.']);
   });
 
@@ -325,7 +389,7 @@ describe('path-scoped rules', () => {
 
   it('a repo with no .claude/rules directory is fine', async () => {
     const root = tmpRepo();
-    expect((await buildTriggerIndex(root)).match(path.join(root, 'x.ts'))).toEqual([]);
+    expect((await hitsFor(root, path.join(root, 'x.ts')))).toEqual([]);
   });
 });
 
