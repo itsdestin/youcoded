@@ -22,6 +22,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { clampUploadName } from '../../../shared/upload-name';
 import { checkPeerCall, PeerRegistry, PUT_LIMITS, type PeerContext } from './policy';
+import { isTypedMessage } from './needs-program';
 import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_STATUS_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
 
 interface WatchLinkOut {
@@ -62,6 +63,9 @@ export interface RouterOptions {
 
 /** A call may name a heartbeat at most this many beats old (design: "more than a few beats old"). */
 const MAX_BEAT_LAG = 3;
+// WHY more for a typed message alone (30 s of beats): the watcher names the last beat it HEARD, so a slow link's delay counts against every call, and a computer busy catching up had each message refused.
+// A late Stop, approval or setting would act on something else than what the person saw; a late message only says what they said.
+const MAX_TYPED_BEAT_LAG = 15;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
 import { TermFeed } from './term-feed';
 import type { TermBody } from './wire';
@@ -127,7 +131,7 @@ export class SessionRouter {
     this.#beat++;
     for (const s of this.#starts) for (const d of s.devices) this.send(d, K.no, { version: s.version, reason: 'starting' } satisfies NoBody);
     // forget call ids older than the window: they are refused by beat count from here on
-    for (const [id, b] of this.#seen) if (this.#beat - b > MAX_BEAT_LAG + 1) this.#seen.delete(id);
+    for (const [id, b] of this.#seen) if (this.#beat - b > MAX_TYPED_BEAT_LAG + 1) this.#seen.delete(id);
     // a status that had to wait its turn goes out now that the turn has come
     for (const [v, s] of this.#status) if (s.held !== null && this.#clock.now() - s.sentAt >= STATUS_MIN_MS) { const held = s.held; s.held = null; try { this.pushStatus(v, JSON.parse(held)); } catch { this.log('status-bad-json'); } }
     for (const v of new Set([...this.#served.keys(), ...this.#waiting.keys()])) this.followChat(v);
@@ -299,13 +303,15 @@ export class SessionRouter {
   }
 
   private async onCall(from: string, c: CallBody): Promise<void> {
-    const refuse = (refusal: string): void => { this.send(from, K.result, { callId: c.callId, ok: false, refusal }); };
+    const refuse = (refusal: string): void => { this.log('call-refused', { channel: c.channel, why: refusal }); this.send(from, K.result, { callId: c.callId, ok: false, refusal }); };
     // a peer may only call for a chat it has open (S-9)
     if (!this.#watchers.get(c.version)?.has(from)) return refuse('not-watching');
     // aimed at the current host entry of THIS process, and a recent heartbeat
     if (this.#o.port.hostEntryOf(c.version) !== c.hostEntry) return refuse('host-changed');
     if (c.bootId !== this.bootId) return refuse('host-restarted');
-    if (c.afterBeat > this.#beat || this.#beat - c.afterBeat > MAX_BEAT_LAG) return refuse('stale');
+    let asked: unknown;
+    try { asked = JSON.parse(c.json); } catch { asked = null; } // benign: not readable is not a typed message, and is refused by name below
+    if (c.afterBeat > this.#beat || this.#beat - c.afterBeat > (isTypedMessage(c.channel, asked) ? MAX_TYPED_BEAT_LAG : MAX_BEAT_LAG)) return refuse('stale');
     if (this.#seen.has(c.callId)) return refuse('repeat');
     this.#seen.set(c.callId, this.#beat);
     let payload: unknown;
