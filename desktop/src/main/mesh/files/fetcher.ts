@@ -89,6 +89,7 @@ export interface FetcherOptions {
   freeBytes?: (near: string) => Promise<number>;
   /** How often a cut copy looks for its other device again (default 5 s), and how old a waiting copy may get before it is given up and removed (default 7 days). Test seams: `now`. */
   retryMs?: number; maxAgeMs?: number; now?: () => number; /** How long a holder may keep answering busy / no room before the copy gives up with that reason (default 1 hour). */ busyMaxMs?: number;
+  /** How long a person's press is held while the other device only answers busy (default 20 s: the window gives a start 30 s, project-copy-actions.ts). */ pressWaitMs?: number;
   /** Is this project folder whole and on this device? Default: a folder that exists and has no in-progress marker. (A test seam: in a test both devices share one disk.) */
   folderIsHere?: (folder: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -174,7 +175,8 @@ export class ProjectFetcher {
   /** Ask every device that is on. Several that name different projects are never chosen between. */
   private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; info: InfoBody } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
-    const answers = await Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
+    const round = () => Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
+    const answers = await this.whileBusy(round, (all) => !all.some((a) => a.r.ok) && all.some((a) => !a.r.ok && a.r.reason === 'busy'), signal);
     if (signal?.aborted) return fail('cancelled');
     const yes = answers.filter((a): a is { h: string; r: { ok: true; info: InfoBody } } => a.r.ok);
     if (yes.length > 0) {
@@ -243,7 +245,7 @@ export class ProjectFetcher {
     const dest = f.destination;
     this.progress(job, 'preparing', 0, 0, emit);
     // WHY a begin that is released at once: it is the request that makes the other device start sharing its folder (its person's opt-in is the press here)
-    const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
+    const b = await this.whileBusy(() => this.#o.client.begin(f.holder, f.project, chat, ctl.signal), (r) => !r.ok && r.reason === 'busy', ctl.signal);
     if (!b.ok) return failed(ctl.signal.aborted ? { reason: 'cancelled' } : b.reason === 'offline' || b.reason === 'no-answer' ? { reason: 'holder-offline' } : this.fromBegin(b.reason, b.need, b.free, b.why));
     this.#o.client.release(f.holder, b.id);
     if (ctl.signal.aborted) return failed({ reason: 'cancelled' });
@@ -381,6 +383,19 @@ export class ProjectFetcher {
   cancel(job: string): boolean { const j = this.#jobs.get(job); if (!j) return false; j.ctl.abort(); return true; }
   /** This device is stopping: copies in progress stop but KEEP what arrived (they continue at the next launch). Only `cancel` (a person's Stop) removes a copy. */
   suspendAll(): void { this.#stopping = true; this.#queue.length = 0; for (const j of this.#jobs.values()) j.ctl.abort('suspend'); }
+  /**
+   * Ask again while the other device only answers that it is occupied (it looks at four requests at once: listing its projects' sizes alone fills them). WHY: a person pressed a
+   * button, and "busy" a moment after is a press thrown away. The window shows the press as under way meanwhile. Counted in waits, not by the app clock.
+   */
+  private async whileBusy<T>(ask: () => Promise<T>, busy: (r: T) => boolean, signal?: AbortSignal): Promise<T> {
+    let r = await ask();
+    for (let spent = 0, wait = 250; busy(r) && !signal?.aborted && spent < (this.#o.pressWaitMs ?? 20_000); spent += wait, wait = Math.min(wait * 2, 2000)) {
+      await new Promise<void>((done) => { const t = setTimeout(done, wait); signal?.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true }); });
+      if (!signal?.aborted) r = await ask();
+    }
+    return r;
+  }
+
   private now(): number { return (this.#o.now ?? Date.now)(); }
   /** Resolves when every copy has ended (tests, shutdown). */
   async idle(): Promise<void> { await Promise.all([...this.#jobs.values()].map((j) => j.done)); }
@@ -431,7 +446,8 @@ export class ProjectFetcher {
       for (;;) {
         if (!waited) this.progress(job, 'preparing', 0, 0, emit);   // after a wait the window keeps showing `waiting` with the real numbers
         const tb = Date.now();
-        const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
+        // (a copy that already waited once, or was resumed, has its own much longer wait below)
+        const b = await this.whileBusy(() => this.#o.client.begin(f.holder, f.project, chat, ctl.signal), (r) => !r.ok && r.reason === 'busy' && !o.resumed && !waited, ctl.signal);
         tm.beginMs += Date.now() - tb;
         if (!b.ok) {
           if (b.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
