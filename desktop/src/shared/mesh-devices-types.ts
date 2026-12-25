@@ -481,6 +481,7 @@ export interface MeshChannelTypes {
   'mesh:visit-started': { request: { chatId: string }; response: MeshContinueResult };
   'mesh:visit-send-back': { request: { chatId: string }; response: MeshMoveResult };
   'mesh:open-chat': { request: { chatId: string; look?: boolean }; response: MeshOpenChatResult };
+  'mesh:cancel-open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
   'mesh:resume-second-version': { request: MeshResumePickRequest; response: MeshContinueResult };
@@ -554,6 +555,8 @@ export interface MeshBridge {
   /** Show a chat that runs on another device that is on, in this window. */
   /** `look`: the window shows the chat by itself (after a move), so a chat closed meanwhile is not started again. */
   openChat(chatId: string, look?: boolean): Promise<MeshOpenChatResult>;
+  /** The person closed what they opened it from: an answer that comes later shows no tab. */
+  cancelOpenChat?(chatId: string): Promise<MeshOpenChatResult>;
   /** "Continue here": make this device the chat's device and say which id to resume it under. The caller names the chat by `chatId` (the Resume list) or by the `version` it is watching (the chat view's strip). */
   continueHere(req: MeshContinueRequest): Promise<MeshContinueResult>;
   unsent(req: MeshUnsentRequest): Promise<MeshUnsentRow[]>;

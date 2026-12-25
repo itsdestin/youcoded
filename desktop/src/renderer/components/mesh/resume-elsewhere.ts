@@ -2,6 +2,7 @@
 // that device on = the chat opens here as a view of it; off = "<computer> is offline" is asked over whatever is on screen (ContinueAsk.tsx), and only "Continue here" moves on to the Resume list,
 // which does the continuing. Anything else = the Resume list opens and runs its own Resume for that row.
 import { holdPick } from './model-ask';
+import { beginOpening } from './chat-opening';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 
 let wanted: string | null = null;
@@ -17,14 +18,20 @@ export function setElsewhereAsker(fn: typeof asker): void { asker = fn; }
 let answered: string | null = null;
 
 /** `showList` opens the Resume list; `leave` closes the screen this was pressed on, when that is needed. Answers true when the chat opened here as a view. */
-export async function openWhereItRuns(chat: string, openChat: ((chat: string) => Promise<{ ok?: boolean } | undefined>) | undefined, showList: () => void, leave?: () => void): Promise<boolean> {
-  const r = await openChat?.(chat).catch(() => undefined /* benign: the list below says why */);
-  if (r?.ok) { holdPick(chat, null); leave?.(); return true; }   // opened to watch: that resume is over
-  const onward = (): void => { leave?.(); wanted = chat; showList(); listeners.forEach((l) => l()); };
-  const fact = asker ? (await window.claude.mesh?.chats?.(chat).catch(() => undefined /* benign: the list below says why */))?.find((f) => f.chatId === chat) : undefined;
-  if (fact && asker?.({ fact, go: () => { answered = chat; onward(); }, cancel: () => holdPick(chat, null) }) !== false) return false;
-  onward();
-  return false;
+export async function openWhereItRuns(chat: string, openChat: ((chat: string) => Promise<{ ok?: boolean; reason?: string } | undefined>) | undefined, showList: () => void, leave?: () => void): Promise<boolean> {
+  const run = beginOpening(chat);
+  if (!run) return false;   // pressed again while it waits
+  try {
+    const r = await openChat?.(chat).catch(() => undefined /* benign: the list below says why */);
+    // 'id-clash': an open of this chat got there first, so it IS open
+    if (r?.ok || r?.reason === 'id-clash') { holdPick(chat, null); leave?.(); return true; }   // opened to watch: that resume is over
+    const onward = (): void => { leave?.(); wanted = chat; showList(); listeners.forEach((l) => l()); };
+    const fact = asker && !run.stopped ? (await window.claude.mesh?.chats?.(chat).catch(() => undefined /* benign: the list below says why */))?.find((f) => f.chatId === chat) : undefined;
+    if (run.stopped) { holdPick(chat, null); return false; }
+    if (fact && asker?.({ fact, go: () => { answered = chat; onward(); }, cancel: () => holdPick(chat, null) }) !== false) return false;
+    onward();
+    return false;
+  } finally { run.done(); }
 }
 /** For the Resume list: the row it was asked to resume, taken once. `confirmed`: "Continue here" has been pressed already. */
 export function takeWanted<T extends { mesh?: { chatId: string } }>(rows: T[]): (T & { confirmed?: boolean }) | null {

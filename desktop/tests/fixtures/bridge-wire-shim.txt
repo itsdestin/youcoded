@@ -478,6 +478,9 @@ mesh.cancelFetchProject#2 | mesh:fetch-project-cancel {"sessionId":"s","id":"i",
 mesh.cancelMove#0 | mesh:cancel-move "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.cancelMove#1 | mesh:cancel-move "s0" wait 30000 | = | = | reject unsupported
 mesh.cancelMove#2 | mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#0 | mesh:cancel-open-chat {} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#1 | mesh:cancel-open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#2 | mesh:cancel-open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.chats#0 | mesh:chats "<undefined>" wait 30000 | [] | [] | []
 mesh.chats#1 | mesh:chats {"chatId":"s0"} wait 30000 | [] | [] | []
 mesh.chats#2 | mesh:chats {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | [] | [] | []
