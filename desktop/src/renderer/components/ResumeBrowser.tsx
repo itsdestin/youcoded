@@ -1074,9 +1074,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       const here = (await mesh?.state?.())?.devices?.find((d: { isThis?: boolean }) => d.isThis);
       const facts = here ? await mesh?.moveFacts?.({ chatId: p.fact.chatId, to: here.id }) : null;
       const why = facts?.ok ? facts.facts?.targetRefuses : null;
-      if (why) holdPick(p.fact.chatId, null);   // this press ends here
-      if (why === 'signed-out' || why === 'claude-missing') { setMeshPrompt(null); setSignInStop(why); return; }
-      if (why?.startsWith('agy-')) { setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
+      // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
+      if (why === 'signed-out' || why === 'claude-missing') { holdPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
+      if (why?.startsWith('agy-')) { holdPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
     const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
       stopped: () => mine.stopped, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
