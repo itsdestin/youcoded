@@ -1,3 +1,4 @@
+import { updateEngineSettings } from '../src/main/engine/engine-config';
 import { DEFAULT_ENGINE_SPEED } from '../src/shared/engine-types';
 // EngineManager against a faked llama-server router: per-model settings, engine config switches, slot count,
 // vision flag. Needs child_process.spawn mocked, hence separate from engine-manager.test.ts.
@@ -611,12 +612,104 @@ describe('per-model settings', () => {
       await plantConfig({ alpha: { topK: 5, lastChange: { at: 1, before: { topK: null } } } });
       mgr = makeManager(makeFetch());
       const saved = await mgr.setModelSettings('alpha', { topK: 5, temperature: 0.3 });
-      expect(saved.lastChange?.before).toEqual({ temperature: null });
+      // Merged with what was already waiting to be undone: the oldest value of each field.
+      expect(saved.lastChange?.before).toEqual({ temperature: null, topK: null });
       const undone = await mgr.undoLastChange('alpha');
       expect(undone.temperature).toBeNull();
-      expect(undone.topK).toBe(5);
+      expect(undone.topK).toBeNull();
       expect(undone.lastChange).toBeUndefined();
       await expect(mgr.undoLastChange('alpha')).rejects.toThrow('nothing to undo');
+    });
+
+    it('keeps the oldest value across saves, and an engine-changing save drops the old failure note', async () => {
+      plantInstall();
+      await plantConfig({ alpha: { lastLoadError: 'old words' } });
+      mgr = makeManager(makeFetch());
+      const first = await mgr.setModelSettings('alpha', { contextLength: 8_192 });
+      expect(first.lastLoadError).toBeUndefined();
+      await mgr.setModelSettings('alpha', { contextLength: 4_096 });
+      const third = await mgr.setModelSettings('alpha', { temperature: 0.4 });
+      expect(third.lastChange?.before).toEqual({ contextLength: null, temperature: null });
+      const undone = await mgr.undoLastChange('alpha');
+      expect(undone.contextLength).toBeNull();
+      expect(undone.temperature).toBeNull();
+      expect(undone.lastChange).toBeUndefined();
+    });
+
+    it('two saves at once both land, and neither writes over the other', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch(), {
+        checkFlags: async () => { await new Promise((r) => setTimeout(r, 20)); return { ok: true as const }; },
+      });
+      await Promise.all([mgr.setModelSettings('alpha', { temperature: 0.3 }), mgr.setModelSettings('alpha', { topK: 9 })]);
+      expect(storedFor('alpha')).toMatchObject({ temperature: 0.3, topK: 9 });
+      expect(storedFor('alpha').lastChange.before).toEqual({ temperature: null, topK: null });
+    });
+
+    it('a check the engine never answers saves nothing and says so', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch(), {
+        checkFlags: async () => ({ ok: false as const, unanswered: true as const, message: 'no answer after 15 seconds' }),
+      });
+      const words = 'The local engine did not answer the check, so nothing was changed. (no answer after 15 seconds)';
+      await expect(mgr.setModelSettings('alpha', { topK: 9 })).rejects.toThrow(words);
+      await expect(mgr.setConfig({ contextSize: 8_192 })).rejects.toThrow(words);
+      expect(storedFor('alpha')).toBeUndefined();
+      expect(engineSection().contextSize).toBe(32_768);
+    });
+
+    it('refuses a context length above the cap', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch());
+      await expect(mgr.setModelSettings('alpha', { contextLength: 3_000_000_000 })).rejects.toThrow('at most 1048576 tokens');
+      await expect(mgr.setConfig({ contextSize: 3_000_000_000 })).rejects.toThrow('at most 1048576 tokens');
+      expect(storedFor('alpha')).toBeUndefined();
+    });
+
+    it('without an engine, typed options are refused and the other controls still save', async () => {
+      await plantConfig();
+      mgr = makeManager(makeFetch());
+      await expect(mgr.setModelSettings('alpha', { extraFlags: '--mlock' })).rejects.toThrow("isn't installed");
+      await mgr.setModelSettings('alpha', { topK: 9 });
+      expect(storedFor('alpha')).toMatchObject({ topK: 9 });
+    });
+
+    it('a saved chip the engine no longer lists does not block other every-model changes', async () => {
+      plantInstall();
+      await plantConfig();
+      await home.mutateJson('config.json', (c: any) => ({ ...c, engine: { ...c.engine, speed: { device: 'CUDA0' } } }));
+      const seen: (readonly string[] | undefined)[] = [];
+      mgr = makeManager(makeFetch(), {
+        listDevices: async () => ({ devices: [{ backend: 'Vulkan0', name: 'Chip', isGpu: true }] }),
+        checkFlags: async (o: { args?: readonly string[] }) => { seen.push(o.args); return { ok: true as const }; },
+      });
+      await mgr.setConfig({ contextSize: 8_192 });
+      expect(seen[0]).not.toContain('--device');
+      expect((await mgr.engineSettingsFacts()).storedDevice).toBe('CUDA0');
+      await mgr.registryHook().ensureRunning();
+      expect(mockSpawn.mock.calls.at(-1)![1]).not.toContain('--device');
+    });
+
+    it('marks a speed test stale when an every-model setting is saved during it, warm-up first', async () => {
+      plantInstall();
+      await plantConfig();
+      const bodies: string[] = [];
+      const fetchImpl: any = makeFetch();
+      fetchImpl.streamFor = (url: string, init: any) => {
+        if (!url.includes('/chat/completions')) return undefined;
+        bodies.push(String(init.body));
+        // The every-model save lands while the measured request is out.
+        if (bodies.length === 2) void updateEngineSettings(home, { speed: { chunk: 'large' } });
+        return new Response(JSON.stringify({ timings: { prompt_per_second: 1, predicted_per_second: 1 } }), { status: 200 });
+      };
+      mgr = makeManager(fetchImpl);
+      const saved = await mgr.speedTest('alpha');
+      expect(bodies).toHaveLength(2);
+      expect(JSON.parse(bodies[0]).messages[0].content).not.toBe(JSON.parse(bodies[1]).messages[0].content);
+      expect(saved.speedTest?.settingsChanged).toBe(true);
     });
 
     it('a speed test keeps the previous result only across a settings change', async () => {

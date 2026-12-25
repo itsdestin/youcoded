@@ -95,16 +95,18 @@ function rate(n: number | null): string { return n == null ? '—' : `${Math.rou
 
 /** `stale`: a setting was saved since `latest`, so it is the "before" figure and there is no "now" yet. */
 function SpeedTable({ latest, previous, stale }: { latest: SpeedTestResult; previous?: SpeedTestResult; stale: boolean }) {
+  // Memory is only measurable for a model running on the processor; with no reading the column is left out.
+  const memory = latest.memoryBytes != null || previous?.memoryBytes != null;
   const line = (label: string, r: SpeedTestResult, tone: string) => (<>
     <span className={tone}>{label}</span>
     <span className={tone}>{rate(r.readPerSecond)}</span>
     <span className={tone}>{rate(r.writePerSecond)}</span>
-    <span className={tone}>{r.memoryBytes == null ? '—' : formatGb(r.memoryBytes)}</span>
+    {memory && <span className={tone}>{r.memoryBytes == null ? '—' : formatGb(r.memoryBytes)}</span>}
   </>);
   return (
-    <div className="mt-1.5 grid grid-cols-4 gap-x-4 gap-y-0.5 text-2xs tabular-nums" data-testid="speed-test-result">
+    <div className={`mt-1.5 grid ${memory ? 'grid-cols-4' : 'grid-cols-3'} gap-x-4 gap-y-0.5 text-2xs tabular-nums`} data-testid="speed-test-result">
       <span />
-      <span className="text-fg-muted">Reads a second</span><span className="text-fg-muted">Writes a second</span><span className="text-fg-muted">Memory</span>
+      <span className="text-fg-muted">Reads a second</span><span className="text-fg-muted">Writes a second</span>{memory && <span className="text-fg-muted">Memory</span>}
       {stale
         ? line('Before your last change', latest, 'text-fg-muted')
         : <>{line('Now', latest, 'text-fg')}{previous && line('Before your last change', previous, 'text-fg-muted')}</>}
@@ -382,7 +384,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             </p>
             <div className="mt-1.5 flex items-center gap-1.5">
               <div className="flex-1 min-w-0">
-                <TextInput id={`flags-${modelId}`} aria-label="Extra engine flags" size="sm" placeholder="e.g. --mlock" disabled={off}
+                <TextInput id={`flags-${modelId}`} aria-label="Extra engine flags" size="sm" placeholder="e.g. --load-mode mlock" disabled={off}
                   value={flagsText ?? current.extraFlags}
                   onChange={(e) => { setFlagsText(e.target.value); set('extraFlags', e.target.value); }}
                   className="w-full" />

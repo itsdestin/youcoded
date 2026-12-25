@@ -132,8 +132,8 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
         ? {
           ...DEFAULT_MODEL_SETTINGS, draftAhead: 3,
           speedTest: {
-            latest: { at: Date.now() - 30_000, readPerSecond: 412, writePerSecond: 61, memoryBytes: 15_247_000_000 },
-            previous: { at: Date.now() - 600_000, readPerSecond: 398, writePerSecond: 49, memoryBytes: 15_247_000_000 },
+            latest: { at: Date.now() - 30_000, readPerSecond: 412, writePerSecond: 61, memoryBytes: null },
+            previous: { at: Date.now() - 600_000, readPerSecond: 398, writePerSecond: 49, memoryBytes: null },
           },
         }
         : settingsState === 'tuned'
@@ -266,7 +266,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       const cur = modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS;
       modelSettings[modelId] = {
         ...cur,
-        speedTest: { latest: { at: Date.now(), readPerSecond: 412, writePerSecond: 61, memoryBytes: 15_247_000_000 }, previous: cur.speedTest?.previous },
+        speedTest: { latest: { at: Date.now(), readPerSecond: 412, writePerSecond: 61, memoryBytes: null }, previous: cur.speedTest?.previous },
       };
       return { ...modelSettings[modelId] };
     },

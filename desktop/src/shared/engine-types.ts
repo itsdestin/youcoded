@@ -64,6 +64,8 @@ export interface EngineSettingsFacts {
   devices: { id: string; name: string }[];
   /** Whether compressing both halves is safe here (flash attention works on the chip in use). */
   canCompressBoth: boolean;
+  /** The chip in the saved settings, if any. Not in `devices` = not used until it is back. */
+  storedDevice?: string;
   /** Processor cores, for the threads list. */
   cores: number;
   /** This computer's name, for a phone or browser managing it. */

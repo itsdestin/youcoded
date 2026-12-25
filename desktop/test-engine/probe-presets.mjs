@@ -35,7 +35,6 @@ const RESERVED_KEYS = [
   'ui-mcp-proxy', 'api-key-file', 'api-prefix',
   'cache-disk', 'service-sock',
   'spec-draft-n-max', 'cpu-moe', 'temperature', 'top-k', 'top-p', 'min-p', 'repeat-penalty',
-  'batch-size', 'ubatch-size', 'parallel', 'threads', 'device',
 ];
 // Options the standard pin does not have yet (our own build's newer base does): checked where present.
 const NEWER_ONLY = ['cache-disk', 'service-sock'];
@@ -117,7 +116,7 @@ function runEngine(iniPath, modelsDir) {
   const ini = path.join(tmp, 'controls.ini');
   fs.writeFileSync(ini, [
     '[*]', 'ubatch-size = 1024', '',
-    `[${modelId}]`, 'temp = 0.3', 'top-k = 7', 'top-p = 0.5', 'min-p = 0.1', 'repeat-penalty = 1.2',
+    `[${modelId}]`, 'parallel = 2', 'threads = 3', 'ubatch-size = 256', 'temp = 0.3', 'top-k = 7', 'top-p = 0.5', 'min-p = 0.1', 'repeat-penalty = 1.2',
     'spec-draft-n-max = 4', 'cpu-moe = 1', '',
   ].join('\n'));
   const run = await runEngine(ini, cacheDir);
@@ -128,11 +127,12 @@ function runEngine(iniPath, modelsDir) {
     run.child.kill();
     const args = rows.find((r) => r.id === modelId)?.status?.args ?? [];
     const want = [['--temperature', '0.3'], ['--top-k', '7'], ['--top-p', '0.5'], ['--min-p', '0.1'],
-      ['--repeat-penalty', '1.2'], ['--spec-draft-n-max', '4'], ['--ubatch-size', '1024']];
+      ['--repeat-penalty', '1.2'], ['--spec-draft-n-max', '4'],
+      ['--parallel', '2'], ['--threads', '3'], ['--ubatch-size', '256']]; // a model's own value beats [*]
     const missing = want.filter(([name, value]) => args[args.indexOf(name) + 1] !== value).map(([name]) => name);
     if (!args.includes('--cpu-moe')) missing.push('--cpu-moe');
     if (missing.length) fail(`these settings did not reach the model child: ${missing.join(', ')} (args: ${args.join(' ')})`);
-    else pass('the reply, draft-length, expert and reading-size keys reach the model child');
+    else pass('the reply, draft-length, expert and per-model speed keys reach the model child');
   }
 }
 

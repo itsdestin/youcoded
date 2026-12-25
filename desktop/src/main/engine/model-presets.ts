@@ -41,7 +41,6 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
   ['ctx-size', 'controls'], ['n-gpu-layers', 'controls'], ['sleep-idle-seconds', 'controls'],
   ['spec-draft-n-max', 'controls'], ['cpu-moe', 'controls'], ['temperature', 'controls'], ['top-k', 'controls'],
   ['top-p', 'controls'], ['min-p', 'controls'], ['repeat-penalty', 'controls'],
-  ['batch-size', 'controls'], ['ubatch-size', 'controls'],
   ['host', 'managed'], ['port', 'managed'], ['model', 'managed'],
   ['models-dir', 'managed'], ['models-preset', 'managed'], ['models-max', 'managed'],
   ['mmproj', 'managed'], ['alias', 'managed'],
@@ -50,7 +49,6 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
   // The router's command line is merged over every preset, so a per-model value here
   // would be accepted and silently overridden.
   ['cache-type-k', 'engine-wide'], ['cache-type-v', 'engine-wide'],
-  ['parallel', 'engine-wide'], ['threads', 'engine-wide'], ['device', 'engine-wide'],
 
   // --- Fetches over the network --------------------------------------------
   // llama.cpp does not strip these from presets; each could start a multi-gigabyte
@@ -95,7 +93,6 @@ export const RESERVED_KEYS: ReadonlySet<string> = new Set(RESERVED.keys());
 /** Reserved only because a control exists now: a config saved earlier may still hold them in extra options. */
 const SAVED_BEFORE_CONTROLS: ReadonlySet<string> = new Set([
   'spec-draft-n-max', 'cpu-moe', 'temperature', 'top-k', 'top-p', 'min-p', 'repeat-penalty',
-  'batch-size', 'ubatch-size', 'parallel', 'threads', 'device',
 ]);
 
 const RESERVED_SENTENCE: Record<ReservedReason, string> = {
@@ -162,7 +159,7 @@ export type ExtraFlagsResult =
 
 /** `--key value` → `key = value`, bare `--key` → `key = 1`; reserved or unwritable keys refused.
  *  Splitting on whitespace also keeps newlines out of values. */
-export function parseExtraFlags(raw: string, opts: { alreadySaved?: boolean } = {}): ExtraFlagsResult {
+export function parseExtraFlags(raw: string, opts: { alreadySaved?: boolean; saved?: string } = {}): ExtraFlagsResult {
   const tokens = (raw ?? '').split(/\s+/).filter((t) => t.length > 0);
   // A Map: keys are typed text, and may be `__proto__` or `constructor`.
   const entries = new Map<string, string>();
@@ -174,7 +171,11 @@ export function parseExtraFlags(raw: string, opts: { alreadySaved?: boolean } = 
     pendingKey = null;
   };
 
-  for (const token of tokens) {
+  // What is already in the box may stay there; only adding or changing it is refused.
+  const parsedSaved = opts.saved ? parseExtraFlags(opts.saved, { alreadySaved: true }) : null;
+  const kept = new Map(parsedSaved?.ok ? parsedSaved.entries.map((e) => [e.key, e.value]) : []);
+
+  for (const [index, token] of tokens.entries()) {
     if (token.startsWith('--')) {
       flush();
       if (!FLAG_TOKEN_RE.test(token)) {
@@ -187,7 +188,9 @@ export function parseExtraFlags(raw: string, opts: { alreadySaved?: boolean } = 
       }
       let match = reservedMatch(canonical);
       // Rendering what was saved before the control existed: one refusal would drop EVERY extra option.
-      if (match && opts.alreadySaved && SAVED_BEFORE_CONTROLS.has(canonical.replace(/^no-/, ''))) match = null;
+      const value = tokens[index + 1]?.startsWith('--') === false ? tokens[index + 1] : '1';
+      if (match && SAVED_BEFORE_CONTROLS.has(canonical.replace(/^no-/, ''))
+        && (opts.alreadySaved || kept.get(canonical) === value)) match = null;
       if (match) {
         // For an alias, also name the canonical option, which the user can look up.
         const via = canonical === token.slice(2) ? '' : ` (another name for --${canonical})`;
@@ -434,7 +437,8 @@ export function writePresetFile(filePath: string, contents: string): void {
   fs.renameSync(tmp, filePath);
 }
 
-export type BinaryCheckResult = { ok: true } | { ok: false; message: string };
+/** `unanswered`: the engine gave no verdict; `message` then says why. */
+export type BinaryCheckResult = { ok: true } | { ok: false; message: string; unanswered?: true };
 
 export interface BinaryCheckOptions {
   /** The installed llama-server. */
@@ -454,9 +458,13 @@ export interface BinaryCheckOptions {
   tmpRoot?: string;
 }
 
+function unanswered(why: unknown): BinaryCheckResult {
+  return { ok: false, unanswered: true, message: why instanceof Error ? why.message : String(why) };
+}
+
 /** Runs the binary against a throwaway preset: only it knows its options, and one typo saved
- *  means no local models. Only a NON-ZERO EXIT rejects; with no verdict (timeout, spawn
- *  failure) accept rather than invent a cause. */
+ *  means no local models. A non-zero exit is a refusal; a timeout, spawn or file failure is `unanswered`.
+ *  Neither is accepted. */
 export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise<BinaryCheckResult> {
   const { binaryPath, modelId, entries, globalEntries = [], args = [] } = opts;
   if (entries.length === 0 && globalEntries.length === 0 && args.length === 0) return { ok: true };
@@ -469,8 +477,8 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
   let dir: string;
   try {
     dir = fs.mkdtempSync(path.join(opts.tmpRoot ?? os.tmpdir(), 'youcoded-preset-'));
-  } catch {
-    return { ok: true }; // no verdict, no rejection
+  } catch (e) {
+    return unanswered(e);
   }
 
   try {
@@ -512,24 +520,24 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
         resolve(outcome);
       };
 
-      timer = setTimeout(() => finish({ ok: true }), timeoutMs);
+      timer = setTimeout(() => finish(unanswered(`no answer after ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
       child.stderr?.on('data', (chunk: Buffer | string) => {
         stderr = `${stderr}${chunk}`.slice(-8000); // bounded: llama-server is chatty
         // The preset is parsed before this prints, so "listening" means accepted.
         if (stderr.includes('listening on')) finish({ ok: true });
       });
-      child.on('error', () => finish({ ok: true })); // could not run it — no verdict
+      child.on('error', (e) => finish(unanswered(e)));
       child.on('exit', (code) => {
-        // `null` = killed by a signal: never a rejection.
-        if (code === 0 || code === null) return finish({ ok: true });
+        // `null` = killed by a signal, and 0 before listening says nothing either.
+        if (code === 0 || code === null) return finish(unanswered('it stopped without saying why'));
         finish({ ok: false, message: engineErrorLine(stderr, code) });
       });
     });
     // Wait for the child to exit before its temp directory is deleted.
     if (child) await killAndWait(child, opts.killGraceMs);
     return result;
-  } catch {
-    return { ok: true };
+  } catch (e) {
+    return unanswered(e);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

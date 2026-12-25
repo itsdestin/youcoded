@@ -362,6 +362,19 @@ no usable preset file:
 - **The router does NOT validate preset VALUES.** `temp = abc` and `ubatch-size = abc` start the
   router; only an unknown KEY is fatal at startup. Ranges are checked by the app before a save.
   The save-time dry run therefore catches bad option names and bad command-line values only.
+- **A refusal and no answer both save nothing.** The save-time check treats a timeout (15 s),
+  a spawn or temp-file failure and a signal exit as unanswered, never as accepted. With no
+  engine installed there is nothing to check, so new extra options are refused.
+- **A bad command-line VALUE is printed with no log level** (`error while handling argument
+  "--ctx-size": stoi`, prefixed only by the child's port), and a missing add-on file the same
+  way or as an ` E ` line. `load-failure.ts` reads both; only `failed to open GGUF file` means
+  the model file itself is missing. A context above the model's trained length is lowered
+  silently, so the app refuses it at save.
+- **Undo and Apply only unload the model;** it reloads with the restored settings on the next
+  message.
+- **The speed test sends the task twice and times the second** (a cold first run read 713
+  tokens/s, the next 3712), each with a fresh nonce at the start and `cache_prompt: false`.
+  Memory is reported only for a processor-only run.
 - **Settings keys in the preset.** Per model: `temp`, `top-k`, `top-p`, `min-p`,
   `repeat-penalty`, `spec-draft-n-max` (only with `spec-type = draft-mtp`), `cpu-moe = 1`. In
   `[*]`: `sleep-idle-seconds` (-1 = never) and `ubatch-size` 1024 / 2048 for reading size
@@ -431,10 +444,12 @@ below PROBED on b10665, 2026-09-05.
   server-models.cpp). It does NOT strip `model`, `mmproj`, `alias`, `hf-repo`,
   `model-url`, `docker-repo` or `rpc` — so the app keeps its own reserved denylist, and
   `probe-presets.mjs` asserts every key on it is a real option on the pinned build
-  (59 today; the probe prints the count it checked, so this number cannot drift).
+  (54 today; the probe prints the count it checked, so this number cannot drift).
 - **The router's own command line merges OVER every preset**, so `cache-type-k` and
-  `cache-type-v` are settable-looking and would do nothing per model. The same holds for
-  `parallel`, `threads` and `device`, which are refused in the extra-options box.
+  `cache-type-v` are settable-looking and would do nothing per model. `parallel`, `threads`
+  and `device` ARE valid per model and stay allowed in a model's extra options: they reach the
+  child when the every-model setting is Automatic, and the command line wins when it is set.
+  A per-model `batch-size` / `ubatch-size` beats the `[*]` reading size. (Probed on b13146.)
 - **`GET /props?model=<id>` is REQUIRED to read a model's real context window.** Bare
   `/props` is the ROUTER's dummy and answers `n_ctx: 0` even while a model is loaded
   and serving. The id is a filename, so it is URL-encoded.

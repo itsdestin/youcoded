@@ -165,7 +165,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
                 {(devices.length > 1 || cur.device != null) && (
                   <TunedRow title="Graphics chip" disabled={busy}
                     tip="This computer has more than one graphics chip. Left alone the engine uses every chip it finds; choose one to keep models on the stronger chip."
-                    description="Which chip models run on."
+                    description={cur.device != null && !devices.some((x) => x.id === cur.device) ? 'The chosen chip is not connected, so every chip is used.' : 'Which chip models run on.'}
                     changed={!isDefault('device')} defaultWords="every chip" onReset={resetTo('device')}
                     control={<Choice wide label="Graphics chip" disabled={busy} value={cur.device ?? 'all'}
                       options={[{ value: 'all', label: 'Every chip' }, ...devices.map((d) => ({ value: d.id, label: d.name })),

@@ -212,9 +212,11 @@ export interface StoredModelSettings extends ModelSettings {
   lastLoadError?: string;
   /** MTP drafting stopped this model loading here (engine/mtp-fallback.ts); it runs without MTP from then on. */
   noMtp?: boolean;
-  /** The values the last settings save replaced, so a model that then stops loading can be put back. Only the
-   *  fields that save changed. Cleared once the model loads, or by the undo itself. */
+  /** For each field changed since the model last loaded, the value it had then, so a model that stops loading
+   *  can be put back. Cleared once the model loads, or by the undo itself. */
   lastChange?: { at: number; before: Partial<ModelSettings> };
+  /** When an engine setting of this model was last saved; a speed test compares it across its run. */
+  settingsChangedAt?: number;
   /** The newest speed test, and the one before the last settings change. */
   /** `settingsChanged`: an engine setting was saved since `latest`, so the next test moves it to `previous`. */
   speedTest?: { latest: SpeedTestResult; previous?: SpeedTestResult; settingsChanged?: true };

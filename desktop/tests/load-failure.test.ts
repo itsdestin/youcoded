@@ -101,3 +101,24 @@ describe('the load-failure classifier, on the engine\'s real sentences', () => {
     expect(loadFailureText(f)).toBe("This model needs a newer version of the local engine than YouCoded has. (error loading model vocabulary: unknown pre-tokenizer type: 'qwen4')");
   });
 });
+
+describe('an option the engine cannot read (b13146 output, printed with no log level)', () => {
+  const output = [
+    '0.45.589.796 I srv          load:   --model',
+    '[37495] error while handling argument "--ctx-size": stoi',
+    '[37495] ',
+    '[37495] usage:',
+    '0.45.605.970 I srv           run: instance name=m exited with status 1',
+  ].join('\n');
+
+  it('keeps the engine words', () => {
+    expect(engineLoadReason(output, 'm')).toBe('error while handling argument "--ctx-size": stoi');
+  });
+
+  it('does not blame the model file for a missing add-on file', () => {
+    const lora = "failed to open '/nonexistent.gguf': No such file or directory";
+    const f = classifyLoadFailure({ status: 500, routerMessage: 'model name=m failed to load', engineReason: lora });
+    expect(f.plain).toBe(lora);
+    expect(f.code).toBe('unknown-load-failure');
+  });
+});

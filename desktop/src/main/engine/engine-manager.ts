@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 // The composition root ipc-handlers talks to: one EngineAcquisition and a lazy EngineSupervisor, engine config
 // from ~/.youcoded/config.json, the engine:* surface, registryHook() for ProviderRegistry and
 // catalogModels() for the model picker.
@@ -7,7 +8,7 @@ import * as fs from 'fs';
 import { NativeHome } from '../native-home';
 import { EngineAcquisition, InstalledEngine, EngineInstallDeferred, EngineAssetError, listDevices } from './engine-acquisition';
 import type { EngineDevice } from './engine-acquisition';
-import { SPEED_TEST_REQUEST, readSpeedTimings, wholeModelBytes } from './speed-test';
+import { speedTestRequest, readSpeedTimings, wholeModelBytes } from './speed-test';
 import { makerSamplingFor } from './maker-sampling';
 import { OwnEngine } from './own-engine';
 import { EngineSupervisor, STOPPED_WHILE_STARTING, requestModelId, wasForceKilled, speedArgs } from './engine-supervisor';
@@ -15,7 +16,7 @@ import type { EngineSpawnConfig } from './engine-supervisor';
 import { ENGINE_VERSION, OWN_ENGINE_VERSION, pickAsset, defaultBackend, assetVersion, isOwnVersion } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
-  readEngineConfig, updateEngineConfig, updateEngineSettings, removeModelSettings,
+  readEngineConfig, updateEngineConfig, updateEngineSettings, nextStamp, settingsStamp, removeModelSettings,
   updateModelSettings, modelSettingsFor, updateModelFolders, migrateExtraFlags, modelFieldValue,
   cpuCores, readSpeed, ENGINE_MODEL_FIELDS, REPLY_FIELDS,
 } from './engine-config';
@@ -156,6 +157,8 @@ const PORT_TAKEN = /couldn't bind|address already in use/i;
 
 // A quantized V cache is fatal whenever flash attention resolves off, and the engine decides that per model
 // at load: nothing readable beforehand says it is safe here.
+/** Above any model's trained length; the engine cannot even read far larger numbers. */
+const MAX_CONTEXT = 1_048_576;
 const CAN_COMPRESS_BOTH: boolean = false;
 
 const sleepSeconds = (speed: EngineSpeedSettings): number =>
@@ -541,13 +544,26 @@ export class EngineManager extends EventEmitter {
 
   /** One engine-wide settings write (`engine:set-config`). Everything is checked before anything is saved;
    *  APPLYING waits on `settingsApply`, so no reply is interrupted. */
-  async setConfig(patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> }): Promise<void> {
-    const cfg = readEngineConfig(this.home);
+  setConfig(patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> }): Promise<void> {
+    return this.queued('engine', () => this.saveConfig(patch));
+  }
+
+  private saveQueues = new Map<string, Promise<unknown>>();
+  /** One save at a time per target: a save reads, waits on the engine's check, then writes. */
+  private queued<T>(target: string, job: () => Promise<T>): Promise<T> {
+    const next = (this.saveQueues.get(target) ?? Promise.resolve()).then(job);
+    this.saveQueues.set(target, next.catch(() => {})); // benign: the caller of `next` gets the failure
+    return next;
+  }
+
+  private async saveConfig(patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> }): Promise<void> {
+    let cfg = readEngineConfig(this.home);
     let contextSize: number | undefined;
     if (patch.contextSize !== undefined) {
       if (!Number.isFinite(patch.contextSize) || patch.contextSize < 1024) {
         throw new Error('Context length must be at least 1024 tokens.');
       }
+      if (patch.contextSize > MAX_CONTEXT) throw new Error(`Context length must be at most ${MAX_CONTEXT} tokens.`);
       contextSize = Math.floor(patch.contextSize);
     }
     const speed = await this.checkedSpeed(patch.speed ?? {});
@@ -560,13 +576,16 @@ export class EngineManager extends EventEmitter {
     if (contextSize === undefined && Object.keys(speed).length === 0) return;
 
     if (reload || restart) {
+      // A chip that is gone is left off the command line, or no every-model change could ever be saved.
+      const usable = await this.usableDevice(next.device);
       await this.dryRun({
         modelId: 'model', entries: [],
         globalEntries: globalSectionEntries({
           contextSize: contextSize ?? cfg.contextSize, sleepIdleSeconds: sleepSeconds(next), chunk: next.chunk,
         }),
-        args: speedArgs(next),
+        args: speedArgs({ ...next, device: usable }),
       });
+      cfg = readEngineConfig(this.home);
     }
     await updateEngineSettings(this.home, { contextSize, speed });
     this.emit('status-changed');   // the saved value is visible at once
@@ -614,7 +633,7 @@ export class EngineManager extends EventEmitter {
     if (patch.device !== undefined) {
       if (patch.device !== null) {
         const devices = await this.devices();
-        if (!devices.some((d) => d.id === patch.device)) {
+        if (!devices?.some((d) => d.id === patch.device)) {
           throw new Error('That graphics chip is not one the engine can use on this computer.');
         }
       }
@@ -623,26 +642,28 @@ export class EngineManager extends EventEmitter {
     return out;
   }
 
-  /** Only the binary knows what it will start with; a refusal is thrown in its words, no verdict accepts. */
+  /** Only the binary knows what it will start with: nothing it has not accepted is saved. */
   private async dryRun(opts: Omit<BinaryCheckOptions, 'binaryPath'>): Promise<void> {
     const binaryPath = this.currentInstall()?.binaryPath;
     if (!binaryPath) return;
     const verdict = await (this.opts.checkFlags ?? checkFlagsAgainstBinary)({ binaryPath, ...opts });
-    if (!verdict.ok) throw new Error(verdict.message);
+    if (verdict.ok) return;
+    if (!verdict.unanswered) throw new Error(verdict.message);
+    throw new Error(`The local engine did not answer the check, so nothing was changed. (${verdict.message})`);
   }
 
-  private deviceCache: { binaryPath: string; devices: Promise<{ id: string; name: string }[]> } | null = null;
+  private deviceCache: { binaryPath: string; devices: Promise<{ id: string; name: string }[] | null> } | null = null;
 
-  /** The graphics chips `--list-devices` names, asked once per binary. */
-  private devices(): Promise<{ id: string; name: string }[]> {
+  /** The graphics chips `--list-devices` names, asked once per binary unless `fresh`; null = it could not say. */
+  private devices(fresh = false): Promise<{ id: string; name: string }[] | null> {
     const binaryPath = this.currentInstall()?.binaryPath;
-    if (!binaryPath) return Promise.resolve([]);
-    if (this.deviceCache?.binaryPath !== binaryPath) {
+    if (!binaryPath) return Promise.resolve(null);
+    if (fresh || this.deviceCache?.binaryPath !== binaryPath) {
       const list = this.opts.listDevices ?? listDevices;
       this.deviceCache = {
         binaryPath,
         devices: list(binaryPath).then((r) => {
-          if (r.error) this.deviceCache = null;   // ask again next time
+          if (r.error) { this.deviceCache = null; return null; }   // ask again next time
           return r.devices.filter((d) => d.isGpu).map((d) => ({ id: d.backend, name: d.name }));
         }),
       };
@@ -650,9 +671,19 @@ export class EngineManager extends EventEmitter {
     return this.deviceCache.devices;
   }
 
+  /** The saved chip, or null once the engine no longer lists it (unplugged, or another backend's name).
+   *  Asked afresh: a chip can go while the app runs. */
+  private async usableDevice(device: string | null): Promise<string | null> {
+    if (!device) return null;
+    const list = await this.devices(true);
+    return list && !list.some((d) => d.id === device) ? null : device;
+  }
+
   async engineSettingsFacts(): Promise<EngineSettingsFacts> {
+    const stored = readEngineConfig(this.home).speed.device;
     return {
-      devices: await this.devices(),
+      ...(stored ? { storedDevice: stored } : {}),
+      devices: (await this.devices(stored !== null)) ?? [],
       canCompressBoth: CAN_COMPRESS_BOTH,
       cores: cpuCores(),
       computerName: (this.computerName ??= os.hostname()),
@@ -747,21 +778,21 @@ export class EngineManager extends EventEmitter {
   /** Save one model's settings. The preset file is NOT rewritten here: any `?reload=1` unloads a changed
    *  model mid-reply, so the change is marked `pendingApply` and lands when the model is quiet.
    *  `dismissMemoryWarning` is a signal: main stamps the resolved context length itself. */
-  async setModelSettings(
+  setModelSettings(
     // The named shared type: every surface sends this one patch.
     modelId: string,
     patch: ModelSettingsWrite,
   ): Promise<StoredModelSettings> {
-    return this.saveModelSettings(modelId, patch, { undo: false });
+    return this.queued(`model:${modelId}`, () => this.saveModelSettings(modelId, patch, { undo: false }));
   }
 
-  /** Put back what the last save replaced, so a model that then stopped loading can load again. */
-  async undoLastChange(modelId: string): Promise<StoredModelSettings> {
-    const before = this.modelSettings(modelId).lastChange?.before;
-    if (!before) throw new Error('There is nothing to undo for this model.');
-    await this.saveModelSettings(modelId, before, { undo: true });
-    await this.noteLoadError(modelId, null);
-    return this.modelSettings(modelId);
+  /** Put back everything changed since the model last loaded, so it can load again. */
+  undoLastChange(modelId: string): Promise<StoredModelSettings> {
+    return this.queued(`model:${modelId}`, () => {
+      const before = this.modelSettings(modelId).lastChange?.before;
+      if (!before) throw new Error('There is nothing to undo for this model.');
+      return this.saveModelSettings(modelId, before, { undo: true });
+    });
   }
 
   private async saveModelSettings(
@@ -792,30 +823,45 @@ export class EngineManager extends EventEmitter {
       take(key, `${REPLY_WORDS[key]} must be a ${whole ? 'whole ' : ''}number from ${min} to ${max}.`);
     }
 
+    // With no engine there is nothing to check typed options against.
+    if (clean.extraFlags && clean.extraFlags !== current.extraFlags && !this.currentInstall()?.binaryPath) {
+      throw new Error("The local engine isn't installed, so these extra options couldn't be checked. Nothing was changed.");
+    }
+
     // Undo restores what was there, which may hold options a control has since taken over.
     if (clean.extraFlags !== undefined && !undo) {
-      const parsed = parseExtraFlags(clean.extraFlags);
+      const parsed = parseExtraFlags(clean.extraFlags, { saved: current.extraFlags });
       // The parser's message is the user's — it names the option they typed.
       if (!parsed.ok) throw new Error(parsed.message);
     }
 
+    if (!undo && typeof clean.contextLength === 'number' && clean.contextLength !== current.contextLength) {
+      const file = await this.modelFile(modelId);
+      const max = (file && (await this.localHeader(file))?.contextLength) || MAX_CONTEXT;
+      if (clean.contextLength > max) throw new Error(`Context length for this model must be at most ${max} tokens.`);
+    }
+
     // A save changing no engine field (a dismissal, the same values) must not mark pending:
     // applying ends in an unload the user did not ask for.
-    const changed = ENGINE_MODEL_FIELDS.filter((k) => clean[k] !== undefined && clean[k] !== current[k]);
-    const changesEngine = changed.length > 0;
-    const after: StoredModelSettings = { ...current, ...(clean as Partial<ModelSettings>) };
+    const differing = (from: StoredModelSettings) => ENGINE_MODEL_FIELDS.filter((k) => clean[k] !== undefined && clean[k] !== from[k]);
 
-    if (changesEngine) {
+    if (differing(current).length > 0) {
       // The router refuses to START on a bad line in ANY section, so one bad save takes every local model down.
       const cfg = readEngineConfig(this.home);
       await this.dryRun({
         modelId,
-        entries: modelSectionEntries(after, {
+        entries: modelSectionEntries({ ...current, ...(clean as Partial<ModelSettings>) }, {
           mtp: cfg.speed.speculative && this.mtpModelIds.has(modelId),
           maker: this.makerSampling.get(modelId),
         }),
       });
     }
+
+    // Read again: a finished speed test or a successful load may have written during the check.
+    const latest = this.modelSettings(modelId);
+    const changed = differing(latest);
+    const changesEngine = changed.length > 0;
+    const after: StoredModelSettings = { ...latest, ...(clean as Partial<ModelSettings>) };
 
     if (patch.dismissMemoryWarning !== undefined) {
       if (patch.dismissMemoryWarning) {
@@ -833,18 +879,24 @@ export class EngineManager extends EventEmitter {
 
     if (changesEngine) {
       clean.pendingApply = true;
-      clean.lastChange = undo ? null : {
-        at: Date.now(),
-        before: Object.fromEntries(changed.map((k) => [k, current[k]])) as Partial<ModelSettings>,
+      clean.settingsChangedAt = nextStamp(latest.settingsChangedAt);
+      // The oldest value of each field wins: Undo goes back to what last loaded, not one save.
+      const before: Record<string, unknown> = {
+        ...Object.fromEntries(changed.map((k) => [k, latest[k]])), ...latest.lastChange?.before,
       };
-      if (current.speedTest) clean.speedTest = { ...current.speedTest, settingsChanged: true };
+      for (const [k, v] of Object.entries(before)) if (after[k as keyof ModelSettings] === v) delete before[k];
+      clean.lastChange = undo || Object.keys(before).length === 0 ? null
+        : { at: Date.now(), before: before as Partial<ModelSettings> };
+      if (latest.speedTest) clean.speedTest = { ...latest.speedTest, settingsChanged: true };
     } else if (undo) {
       clean.lastChange = null;
     }
-    const saved = await updateModelSettings(this.home, modelId, clean);
+    await updateModelSettings(this.home, modelId, clean);
+    // The old failure was the old settings'; the next load writes its own.
+    if (changesEngine) await this.noteLoadError(modelId, null);
     this.emit('status-changed');    // the saved value is visible at once
     if (changesEngine) this.settingsApply.noteModel(modelId);
-    return saved;
+    return this.modelSettings(modelId);
   }
 
   /** What the settings window needs to draw one model's controls; null = no such model on disk. */
@@ -884,6 +936,24 @@ export class EngineManager extends EventEmitter {
     } catch { return null; } // benign: an unreadable file has no facts
   }
 
+  /** One speed-test request; its whole answer, or the failure in plain words. */
+  private async speedRun(modelId: string, maxTokens?: number): Promise<string> {
+    const res = await this.supervisor!.trackedFetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: modelId, ...speedTestRequest(randomUUID().slice(0, 8), maxTokens), ...slotField(this.slotPins.slotFor(modelId)),
+      }),
+      signal: AbortSignal.timeout(SPEED_TEST_TIMEOUT_MS),
+    });
+    const text = await res.text();   // read in full, or the engine stays "busy"
+    if (!res.ok) {
+      const failure = await this.explainLoadFailure(modelId, res.status, text);
+      throw new Error(failure ? failure.plain : routerErrorText(res.status, text));
+    }
+    return text;
+  }
+
   /** One fixed task against one model, timed by the engine itself. */
   async speedTest(modelId: string): Promise<StoredModelSettings> {
     const inst = this.currentInstall();
@@ -893,34 +963,29 @@ export class EngineManager extends EventEmitter {
     }
     const before = this.modelSettings(modelId);
     if (before.pendingApply || this.settingsApply.pending) throw new Error(NOT_APPLIED);
+    const stamp = settingsStamp(this.home, modelId);
     await this.startEngine(inst);
     await this.supervisor!.ensureServable(modelId);
-    const res = await this.supervisor!.trackedFetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelId, ...SPEED_TEST_REQUEST, ...slotField(this.slotPins.slotFor(modelId)) }),
-      signal: AbortSignal.timeout(SPEED_TEST_TIMEOUT_MS),
-    });
-    const text = await res.text();   // read in full, or the engine stays "busy"
-    if (!res.ok) {
-      const failure = await this.explainLoadFailure(modelId, res.status, text);
-      throw new Error(failure ? failure.plain : routerErrorText(res.status, text));
-    }
+    await this.speedRun(modelId, 16);   // warm-up, not timed
+    const text = await this.speedRun(modelId);
     const rss = await this.supervisor!.modelMemoryBytes(modelId).catch(() => undefined); // benign: memory is optional in a result
     const size = (await this.liveModels().catch(() => [])).find((m) => m.id === modelId)?.sizeBytes ?? null; // benign: without a size no memory figure is shown
-    const now = this.modelSettings(modelId);
-    const latest = { at: Date.now(), ...readSpeedTimings(text), memoryBytes: wholeModelBytes(rss, size) };
-    const previous = before.speedTest?.settingsChanged ? before.speedTest.latest : now.speedTest?.previous;
-    const saved = await updateModelSettings(this.home, modelId, {
-      speedTest: {
-        latest,
-        ...(previous ? { previous } : {}),
-        // Saved while the test ran: this result predates it.
-        ...(now.pendingApply ? { settingsChanged: true as const } : {}),
-      },
+    return this.queued(`model:${modelId}`, async () => {
+      const now = this.modelSettings(modelId);
+      const gpu = now.gpuLayers !== 0 && ((await this.devices())?.length ?? 1) > 0;
+      const latest = { at: Date.now(), ...readSpeedTimings(text), memoryBytes: wholeModelBytes(rss, size, gpu) };
+      const previous = before.speedTest?.settingsChanged ? before.speedTest.latest : now.speedTest?.previous;
+      const saved = await updateModelSettings(this.home, modelId, {
+        speedTest: {
+          latest,
+          ...(previous ? { previous } : {}),
+          // Saved while the test ran, for this model or for all: this result predates it.
+          ...(settingsStamp(this.home, modelId) !== stamp ? { settingsChanged: true as const } : {}),
+        },
+      });
+      this.emit('status-changed');
+      return saved;
     });
-    this.emit('status-changed');
-    return saved;
   }
 
   /** Put these models' saved settings into force: clear pending flags, write the preset, reload, then
@@ -1231,7 +1296,8 @@ export class EngineManager extends EventEmitter {
     const engine = (this.home.readJson('config.json') as { engine?: Record<string, any> } | null)?.engine;
     const speed = readSpeed(engine?.speed);
     // A chip the installed build does not name (another backend's ids) would stop it starting.
-    if (speed.device && this.supervisorDevices && !this.supervisorDevices.some((d) => d.backend === speed.device)) {
+    if (speed.device && ((this.supervisorDevices && !this.supervisorDevices.some((d) => d.backend === speed.device))
+      || this.goneDevice === speed.device)) {
       speed.device = null;
     }
     const models = engine?.models;
@@ -1253,6 +1319,8 @@ export class EngineManager extends EventEmitter {
   }
 
   private supervisorDevices: EngineDevice[] | null = null;
+  /** The saved chip when the last pre-start listing did not name it. */
+  private goneDevice: string | null = null;
 
   /** Ids of models whose file header carries MTP heads, refreshed before every spawn and preset rewrite.
    *  Read from the file, never the name: the same model ships with and without them, and MTP on a file
@@ -1276,6 +1344,7 @@ export class EngineManager extends EventEmitter {
     remember: async (id) => { await updateModelSettings(this.home, id, { noMtp: true }); },
     restore: () => this.refreshModels(),
   });
+  private expertModelIds = new Set<string>();
   private async refreshMtpModels(): Promise<void> {
     const { cacheDir, models } = readEngineConfig(this.home);
     const next = new Set<string>();
@@ -1283,6 +1352,7 @@ export class EngineManager extends EventEmitter {
     const consider = async (id: string, filePath: string) => {
       const header = await this.localHeader({ path: filePath });
       if (!header) return;   // unreadable file: no MTP and no maker values for it
+      if ((header.expertCount ?? 0) > 0) this.expertModelIds.add(id);
       const values = makerSamplingFor(path.basename(filePath), header.sampling);
       if (values) maker.set(id, values);
       if (models[id]?.noMtp || this.mtpFallback.excluded(id)) return;   // MTP stopped it loading here
@@ -1347,8 +1417,10 @@ export class EngineManager extends EventEmitter {
       beforeSpawn: async () => {
         await this.refreshFolders(5000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
         await this.refreshMtpModels();
+        const device = readEngineConfig(this.home).speed.device;
+        this.goneDevice = device && !(await this.usableDevice(device)) ? device : null;
         // Options typed before their control existed move into it, ahead of the preset that would drop them.
-        await migrateExtraFlags(this.home, (id) => this.mtpModelIds.has(id))
+        await migrateExtraFlags(this.home, (id) => ({ draftAhead: this.mtpModelIds.has(id), experts: this.expertModelIds.has(id) }))
           .catch(() => {}); // benign: left where they are, and still written from there
       },
       externalModels: () => this.externalEngineModels(),

@@ -226,9 +226,9 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       byReason.set(reason!, (byReason.get(reason!) ?? 0) + 1);
     }
     expect(Object.fromEntries(byReason)).toEqual({
-      controls: 12,    // every key a settings control writes
+      controls: 10,    // every key a per-model control writes
       managed: 8,      // the rest of the design's signed list, with no control to point at
-      'engine-wide': 5, // cache-type-k/-v, parallel, threads, device — set for every model on the router CLI
+      'engine-wide': 2, // cache-type-k/-v — set for every model on the router CLI
       network: 18,     // anything that fetches: hf-*, model-url, docker-repo, mmproj-url, 11 model presets
       remote: 1,       // rpc — the model's work leaves the computer
       writes: 5,       // log-file, log-prompts-dir, slot-save-path, lookup-cache-dynamic
@@ -451,18 +451,18 @@ describe('model-presets — asking the binary whether a flag is real', () => {
     const promise = checkFlagsAgainstBinary({
       binaryPath: '/fake/llama-server', modelId: 'm', entries, spawnImpl, timeoutMs: 10, killGraceMs: 20,
     });
-    await expect(promise).resolves.toEqual({ ok: true });
+    await expect(promise).resolves.toMatchObject({ ok: false, unanswered: true });
     expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
   });
 
   it('reads an exit with no code as our own kill, never as a rejection', async () => {
     const { promise } = run((c) => c.emit('exit', null));
-    await expect(promise).resolves.toEqual({ ok: true });
+    await expect(promise).resolves.toEqual({ ok: false, unanswered: true, message: 'it stopped without saying why' });
   });
 
-  it('accepts when the check could not run at all — a verdict we did not reach is not a rejection', async () => {
-    await expect(run((c) => c.emit('error', new Error('ENOENT'))).promise).resolves.toEqual({ ok: true });
-    await expect(run(() => { /* silence until the timeout */ }).promise).resolves.toEqual({ ok: true });
+  it('says it got no answer, with the reason, when the check could not run at all', async () => {
+    await expect(run((c) => c.emit('error', new Error('ENOENT'))).promise).resolves.toEqual({ ok: false, unanswered: true, message: 'ENOENT' });
+    await expect(run(() => { /* silence until the timeout */ }).promise).resolves.toMatchObject({ unanswered: true, message: 'no answer after 0 seconds' });
   });
 
   it('does not spawn anything when there is nothing to check', async () => {
@@ -627,9 +627,22 @@ describe('model-presets — the lines each settings control writes', () => {
 
   it('refuses the new control keys typed into the extra box', () => {
     for (const flag of ['--temp 1', '--top-k 1', '--top-p 1', '--min-p 0', '--repeat-penalty 1', '--cpu-moe',
-      '--spec-draft-n-max 2', '-b 64', '-ub 64', '-np 2', '-t 2', '--device Vulkan0']) {
+      '--spec-draft-n-max 2']) {
       expect(parseExtraFlags(flag).ok, flag).toBe(false);
     }
+  });
+
+  it('allows per-model reading size, replies at once, threads and chip: the engine takes each per model', () => {
+    for (const flag of ['--batch-size 64', '--ubatch-size 64', '--parallel 2', '--threads 2', '--device Vulkan0']) {
+      expect(parseExtraFlags(flag).ok, flag).toBe(true);
+    }
+  });
+
+  it('never refuses an edit because of what the box already holds', () => {
+    const saved = '--top-p 7 --mlock';
+    expect(parseExtraFlags('--top-p 7 --mlock --no-mmap', { saved }).ok).toBe(true);
+    expect(parseExtraFlags('--top-p 8 --mlock', { saved }).ok).toBe(false);
+    expect(parseExtraFlags('--top-k 3', { saved }).ok).toBe(false);
   });
 
   it('writes reading size into [*] only when it is not standard', () => {

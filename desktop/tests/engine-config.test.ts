@@ -271,12 +271,21 @@ describe('new settings fields', () => {
     await home.writeJson('config.json', { v: 1, engine: { models: {
       m: { extraFlags: '--temp 0.5 --top-p 7 --mlock' },
     } } });
-    await migrateExtraFlags(home, () => false);
+    const none = () => ({ draftAhead: false, experts: false });
+    await migrateExtraFlags(home, none);
     const once = readEngineConfig(home).models.m;
     expect(once.temperature).toBe(0.5);
     expect(once.topP).toBeNull();
     expect(once.extraFlags).toBe('--top-p 7 --mlock');
-    await migrateExtraFlags(home, () => false);
+    await migrateExtraFlags(home, none);
     expect(readEngineConfig(home).models.m).toEqual(once);
+  });
+
+  it('leaves --cpu-moe in the text box of a model that has no switch for it', async () => {
+    await home.writeJson('config.json', { v: 1, engine: { models: { m: { extraFlags: '--cpu-moe' } } } });
+    await migrateExtraFlags(home, () => ({ draftAhead: false, experts: false }));
+    expect(readEngineConfig(home).models.m).toMatchObject({ extraFlags: '--cpu-moe', expertsOnCpu: false });
+    await migrateExtraFlags(home, () => ({ draftAhead: false, experts: true }));
+    expect(readEngineConfig(home).models.m).toMatchObject({ extraFlags: '', expertsOnCpu: true });
   });
 });

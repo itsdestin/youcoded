@@ -156,6 +156,7 @@ export function modelSettingsFor(
   // failed" line in the dialog, which reads as a bug rather than as silence.
   if (typeof e?.lastLoadError === 'string' && e.lastLoadError.trim()) out.lastLoadError = e.lastLoadError;
   if (e?.noMtp === true) out.noMtp = true;
+  if (typeof e?.settingsChangedAt === 'number' && Number.isFinite(e.settingsChangedAt)) out.settingsChangedAt = e.settingsChangedAt;
   const lastChange = readLastChange(e?.lastChange);
   if (lastChange) out.lastChange = lastChange;
   const test = e?.speedTest && typeof e.speedTest === 'object' ? (e.speedTest as Record<string, unknown>) : null;
@@ -328,9 +329,12 @@ const MOVED_FLAGS: ReadonlyMap<string, keyof ModelSettings> = new Map<string, ke
   ['repeat-penalty', 'repeatPenalty'], ['cpu-moe', 'expertsOnCpu'], ['spec-draft-n-max', 'draftAhead'],
 ]);
 
+/** Which controls a model's settings window draws; an option without one stays in the text box. */
+type ModelAbilities = { draftAhead: boolean; experts: boolean };
+
 /** One model's extra options with every movable one taken out, or null when nothing moves. An option moves only
  *  into an unset field with a valid value; anything else stays exactly as typed. */
-function movedFlags(entry: Record<string, unknown>, canDraftAhead: boolean): Record<string, unknown> | null {
+function movedFlags(entry: Record<string, unknown>, has: ModelAbilities): Record<string, unknown> | null {
   if (typeof entry.extraFlags !== 'string') return null;
   const groups: { flag: string | null; tokens: string[] }[] = [];
   for (const token of entry.extraFlags.split(/\s+/).filter(Boolean)) {
@@ -344,7 +348,8 @@ function movedFlags(entry: Record<string, unknown>, canDraftAhead: boolean): Rec
   for (const [flag, field] of MOVED_FLAGS) {
     const last = groups.filter((g) => g.flag === flag).pop();   // the engine takes the last one
     if (!last) continue;
-    if (field === 'draftAhead' && (!canDraftAhead || otherDrafter)) continue;
+    if (field === 'draftAhead' && (!has.draftAhead || otherDrafter)) continue;
+    if (field === 'expertsOnCpu' && !has.experts) continue;   // no switch to show it on
     const unset = field === 'expertsOnCpu' ? next[field] !== true : modelFieldValue(field, next[field]) == null;
     if (!unset) continue;
     const raw = last.tokens[1];
@@ -361,10 +366,10 @@ function movedFlags(entry: Record<string, unknown>, canDraftAhead: boolean): Rec
 }
 
 /** Idempotent, under the config file lock, and writes nothing when there is nothing to move. */
-export async function migrateExtraFlags(home: NativeHome, canDraftAhead: (modelId: string) => boolean): Promise<void> {
+export async function migrateExtraFlags(home: NativeHome, abilities: (modelId: string) => ModelAbilities): Promise<void> {
   const pending = (models: unknown) => (models && typeof models === 'object'
     ? Object.entries(models as Record<string, any>).flatMap(([id, m]) => {
-      const next = m && typeof m === 'object' ? movedFlags(m, canDraftAhead(id)) : null;
+      const next = m && typeof m === 'object' ? movedFlags(m, abilities(id)) : null;
       return next ? [[id, next] as const] : [];
     })
     : []);
@@ -391,6 +396,17 @@ function storedSpeed(raw: unknown): Partial<EngineSpeedSettings> {
   return out as Partial<EngineSpeedSettings>;
 }
 
+/** A time that always moves forward, so two saves in one millisecond still differ. */
+export function nextStamp(previous: unknown): number {
+  return Math.max(Date.now(), typeof previous === 'number' && Number.isFinite(previous) ? previous + 1 : 0);
+}
+
+/** Changes whenever a setting that reaches this model is saved, the every-model ones included. */
+export function settingsStamp(home: NativeHome, modelId: string): string {
+  const engine = (home.readJson(FILE) as { engine?: { settingsChangedAt?: unknown } } | null)?.engine;
+  return `${String(engine?.settingsChangedAt ?? '')}/${modelSettingsFor((engine as any)?.models, modelId).settingsChangedAt ?? ''}`;
+}
+
 /** One locked write for a whole every-model save. It also marks every speed test as taken before this change. */
 export async function updateEngineSettings(
   home: NativeHome, patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> },
@@ -400,6 +416,7 @@ export async function updateEngineSettings(
     if (typeof file.v !== 'number') file.v = 1;
     const engine = { ...(file.engine ?? {}) } as any;
     if (patch.contextSize !== undefined) engine.contextSize = patch.contextSize;
+    engine.settingsChangedAt = nextStamp(engine.settingsChangedAt);
     if (patch.speed && Object.keys(patch.speed).length > 0) engine.speed = { ...storedSpeed(engine.speed), ...patch.speed };
     if (engine.models && typeof engine.models === 'object') {
       engine.models = Object.fromEntries(Object.entries(engine.models as Record<string, any>).map(([id, m]) => (

@@ -10,14 +10,18 @@ const PROMPT = `Here is a workshop stock list.\n${Array.from({ length: 48 }, (_,
   + `with ${(i * 13) % 41 + 2} left and a reorder point of ${(i * 5) % 11 + 4}.`).join('\n')}
 \nWrite a detailed report of at least 300 words: group the items by where they are kept and say which need reordering.`;
 
-export const SPEED_TEST_REQUEST = {
-  messages: [{ role: 'user', content: PROMPT }],
-  max_tokens: 200,
-  temperature: 0,
-  seed: 1,
-  cache_prompt: false,
-  stream: false,
-} as const;
+/** `nonce` opens the prompt, so no earlier reading of it can be reused. A run is sent twice: the first is
+ *  not timed, because a cold engine reads several times slower. */
+export function speedTestRequest(nonce: string, maxTokens = 200) {
+  return {
+    messages: [{ role: 'user', content: `Stock take ${nonce}. ${PROMPT}` }],
+    max_tokens: maxTokens,
+    temperature: 0,
+    seed: 1,
+    cache_prompt: false,
+    stream: false,
+  };
+}
 
 /** The engine's own rates; a missing one is null, never worked out here. */
 export function readSpeedTimings(body: string): { readPerSecond: number | null; writePerSecond: number | null } {
@@ -27,9 +31,9 @@ export function readSpeedTimings(body: string): { readPerSecond: number | null; 
   return { readPerSecond: rate(timings?.prompt_per_second), writePerSecond: rate(timings?.predicted_per_second) };
 }
 
-/** Resident memory, only when it can be the model's real footprint: a GPU build keeps the weights outside it
- *  (measured: 0.16 GB resident for a 31 GB model), and that number would mislead. */
-export function wholeModelBytes(rss: number | undefined, fileBytes: number | null): number | null {
-  if (rss === undefined || fileBytes === null) return null;
+/** Resident memory is the model's footprint only when it runs on the processor. A graphics build keeps the
+ *  weights outside it (0.16 GB resident for a 31 GB model), and what stays mapped varies run to run. */
+export function wholeModelBytes(rss: number | undefined, fileBytes: number | null, onGraphicsChip: boolean): number | null {
+  if (onGraphicsChip || rss === undefined || fileBytes === null) return null;
   return rss >= fileBytes * 0.9 ? rss : null;
 }
