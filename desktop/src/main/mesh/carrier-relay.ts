@@ -21,11 +21,24 @@ export function relayCarrier(client: RelayClient): Carrier {
   // WHY: between signing in and the presence answer the set is empty without meaning anyone is off.
   let heard = false;
   client.on('presence-change', (m: { device: string; state: string }) => { if (m.state === 'on') on.add(m.device); else on.delete(m.device); changed(); });
-  client.on('ready', () => { void client.presence().then((l) => { on.clear(); for (const d of l) on.add(d); heard = true; changed(); }).catch(() => undefined /* benign: the next presence-change or reconnect refreshes it; "unknown" only means no offer is tried */); });
-  client.on('state', (st: string) => { if (st !== 'ready' && (on.size > 0 || heard)) { heard = false; on.clear(); changed(); } });
+  const ask = async (): Promise<string[]> => {
+    const l = await client.presence();
+    if (client.state !== 'ready') return l;
+    const was = heard ? [...on].sort().join() : null;
+    on.clear(); for (const d of l) on.add(d); heard = true; clearTimeout(again);
+    // WHY only on a change: a screen told of a change asks again, and that asking comes back here
+    if (was !== [...on].sort().join()) changed();
+    return l;
+  };
+  // WHY asked again until answered: one slow moment while connecting would otherwise leave this device unable to say who is on until it reconnects, which can be days
+  let again: ReturnType<typeof setTimeout> | undefined;
+  const askUntilAnswered = (wait: number): void => { void ask().catch(() => { if (client.state !== 'ready' || heard) return; clearTimeout(again); again = setTimeout(() => askUntilAnswered(Math.min(wait * 2, 60_000)), wait); again.unref?.(); }); };
+  client.on('ready', () => askUntilAnswered(1_000));
+  client.on('state', (st: string) => { if (st === 'ready') return; clearTimeout(again); if (on.size > 0 || heard) { heard = false; on.clear(); changed(); } });
   return {
     peersOn: () => [...on],
     heard: () => heard,
+    askWhoIsOn: ask,
     onPresence: (cb) => { presCbs.push(cb); },
     setHolding: (v) => client.setHolding(v),
     holding: () => client.holding,

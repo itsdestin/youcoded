@@ -101,6 +101,8 @@ export interface Carrier {
   setAcceptor?(accept: (group: string, wire: Buffer, writerHex: string) => Promise<boolean>): void;
   /** OPTIONAL (super-host path): hex ids of the OTHER devices connected to the relay right now, and a signal that the answer changed. Omitted: unknown (no keeper path). */
   peersOn?(): string[];
+  /** Ask the relay who is on now. The answer goes into `peersOn`'s list (and marks it heard) even when it comes late. */
+  askWhoIsOn?(): Promise<string[]>;
   onPresence?(cb: () => void): void;
   /** Has `peersOn` been answered on this connection? Omitted: the same as `connected`. */
   heard?(): boolean;
