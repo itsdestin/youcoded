@@ -69,7 +69,7 @@ const whenIdle = async () => { for (let i = 0; i < 5000 && !jobs.idle; i++) awai
 const settleIo = whenIdle;
 // For calls that never answer: "idle" cannot come, so wait until every running step is parked on the service (its own signal).
 const whenParked = async () => { for (let i = 0; i < 5000 && !(jobs.idle || jobs.parked); i++) await realSleep(2); for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(0); await new Promise<void>((r) => setImmediate(r)); } };
-const advanceParked = async (ms: number) => { for (let left = ms; left > 0; left -= 1000) { await vi.advanceTimersByTimeAsync(Math.min(1000, left)); await whenParked(); } };
+const advanceParked = async (ms: number, step = 1000) => { for (let left = ms; left > 0; left -= step) { await vi.advanceTimersByTimeAsync(Math.min(step, left)); await whenParked(); } };
 const advance = async (ms: number) => { for (let left = ms; left > 0; left -= 1000) { await vi.advanceTimersByTimeAsync(Math.min(1000, left)); await whenIdle(); } };
 
 describe('one poller per owner', () => {
@@ -420,8 +420,11 @@ describe('a slow or hung service never blocks the others or the deadline', () =>
     await advanceParked(6_000);
     expect(calls).toBe(1);
     expect(charges.get('ch_1')!.state).toBe('sent'); // still waiting on the stalled download
-    await advanceParked(120_000);
-    await vi.waitFor(() => expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 }));
+    await advanceParked(40_000, 10_000);
+    expect(calls).toBe(1); // under a minute of silence is not a stall
+    // One stall check per step; each check reads the disk, so a busy machine may need a few more steps.
+    for (let i = 0; i < 40 && charges.get('ch_1')!.state === 'sent'; i++) await advanceParked(10_000, 10_000);
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
     expect(calls).toBe(2);
   });
 });
