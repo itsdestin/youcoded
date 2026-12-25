@@ -1,6 +1,7 @@
 // "Resume conversation" on a chat's other version: its lines become a chat of its own, with its own id, chat file, helper files and attached
 // files, so nothing of it reads the old version afterwards (which may then be erased). The id is made from the version, so pressing on two
 // devices makes one chat. Nothing that exists is ever written over, so a press cut off half way finishes when pressed again.
+import { byKind } from '../../shared/mesh-chat-kind';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -85,7 +86,8 @@ export async function writeResumedChat(c: ResumedChat): Promise<string> {
 
   const file = path.join(dir, `${c.newId}.jsonl`);
   const out = c.lines.map((l) => text(l.toString('utf8')));
-  if (c.runtime === 'native' && c.title !== null && out.length) {
+  // YouCoded keeps a chat's title in its first line
+  if (byKind(c.runtime, { 'claude-code': false, native: true, antigravity: false }) && c.title !== null && out.length) {
     const head = JSON.parse(out[0]) as Record<string, unknown>;
     out[0] = `${JSON.stringify({ ...head, title: c.title })}\n`;
   }

@@ -3,6 +3,7 @@
 //   1. PEER_CHANNELS  - the allow-list of what a paired device may ask a host to do. Anything not listed is refused (fails closed).
 //   2. WATCHER_LIMITS - what a device that is only watching cannot do (the phone's limits, on a computer too).
 //   3. peer context   - who a peer is when the host serves its call.
+import { byKind, isMeshChatKind } from '../../../shared/mesh-chat-kind';
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
@@ -338,13 +339,15 @@ const NEW_CHAT_MODES: Record<MeshNewChatWish['kind'], readonly string[]> = {
 export function newChatWish(v: unknown): MeshNewChatWish | null {
   if (!plain(v) || !onlyKeys(v, NEW_CHAT_KEYS)) return null;
   const { kind, project, model, provider, preset, effort, fast, mode } = v as Record<string, unknown>;
-  if (kind !== 'claude-code' && kind !== 'native' && kind !== 'antigravity') return null;
+  if (!isMeshChatKind(kind)) return null;
   const optional = (x: unknown, re: RegExp): x is string | null => x === null || (typeof x === 'string' && re.test(x));
   if (!(project === null || (typeof project === 'string' && project.length >= 1 && project.length <= 4096 && !project.includes('\0')))) return null;
   // (no leading dash: the value goes on a program's command line)
   if (!optional(model, /^(?!-)[A-Za-z0-9._:/[\] ()-]{1,128}$/) || !optional(provider, /^[A-Za-z0-9._:/-]{1,80}$/) || !optional(preset, /^[A-Za-z0-9_-]{1,60}$/)) return null;
   if (!(effort === null || ['low', 'medium', 'high', 'max', 'auto'].includes(effort as string))) return null;
   if (!(fast === null || typeof fast === 'boolean') || !(mode === null || NEW_CHAT_MODES[kind].includes(mode as string))) return null;
-  if (kind === 'native' && (!model || !provider)) return null;
-  return { kind, project, model, provider, preset: kind === 'native' ? preset : null, effort: kind === 'claude-code' ? effort as MeshNewChatWish['effort'] : null, fast: kind === 'claude-code' ? fast : null, mode: mode as MeshNewChatWish['mode'] };
+  // What only one kind of chat takes: YouCoded's names its model's provider and may name a preset; Claude Code has effort and fast.
+  const own = byKind(kind, { 'claude-code': { providerModel: false, effortAndFast: true }, native: { providerModel: true, effortAndFast: false }, antigravity: { providerModel: false, effortAndFast: false } });
+  if (own.providerModel && (!model || !provider)) return null;
+  return { kind, project, model, provider, preset: own.providerModel ? preset : null, effort: own.effortAndFast ? effort as MeshNewChatWish['effort'] : null, fast: own.effortAndFast ? fast : null, mode: mode as MeshNewChatWish['mode'] };
 }

@@ -4,6 +4,7 @@ import type { ToastAction } from '../components/ui/Toast';
 import { createQueuedEditActions } from './queued-edit-actions';
 import { queueEditStorage } from './queue-transfer-storage';
 import { RESTORE_UNSENT_EVENT, sendToClaudeCode, sendToNative } from './submit-outgoing';
+import { sendsThroughNativeChannel } from '../../shared/session-capabilities';
 import { forgetUnsent, unsentRow, UNSENT_PREFIX } from './unsent-here';
 import { getWatchState } from './watch-state';
 import { noteNotSent } from './watch-not-sent';
@@ -36,7 +37,7 @@ export function createConversationQueueActions(o: Options) {
   if(getWatchState(sid)?.state!=='live'){noteNotSent(sid,'host-offline');return;}
   // WHY the kept message's own id: the computer that runs the chat may hold a copy of it too, and must send it once (main/mesh/waiting-words.ts).
   const send={sessionId:sid,sendId:row.id,provider:o.provider(sid) as SessionProvider|undefined,ptyText:row.text,originalText:row.text,content:row.content,paths:row.attachments,dispatch:o.dispatch};
-  if(o.provider(sid)==='native'){if((await sendToNative(send)).status==='failed')return;}else sendToClaudeCode(send);
+  if(sendsThroughNativeChannel(o.provider(sid))){if((await sendToNative(send)).status==='failed')return;}else sendToClaudeCode(send);
   await forgetUnsent(sid,id);
  };
  return {

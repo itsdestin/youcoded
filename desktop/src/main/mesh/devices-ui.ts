@@ -28,7 +28,7 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
-import { kindOfChatId, providerOfKind, type MeshChatKind, byKind } from '../../shared/mesh-chat-kind';
+import { kindOfChatId, providerOfKind, type MeshChatKind, byKind, needsModelSetUpHere } from '../../shared/mesh-chat-kind';
 import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -681,7 +681,7 @@ export class MeshDevicesUi {
     if ((await svc.bindingHere?.(chatId, pick, pick ? undefined : version))?.state === 'missing') return { ok: false, failure: { reason: 'model-missing' } };
     const r = await svc.resumeVersion(chatId, version, chosen);
     if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
-    const own = r.runtime === 'native' ? await svc.bindingHere(chatId, pick, pick ? undefined : version) : null;
+    const own = needsModelSetUpHere(r.runtime) ? await svc.bindingHere(chatId, pick, pick ? undefined : version) : null;
     return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } };
   }
 
@@ -826,10 +826,10 @@ export class MeshDevicesUi {
     if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere) {
       const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
       if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
-      else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
+      else if (row && needsModelSetUpHere(row.runtime) && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
       else if (row?.runtime === 'claude-code' && why === 'model-missing') refuses = why;
     }
-    if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'native' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
+    if (!refuses && projectMissingHere && t.target.isThis && row && needsModelSetUpHere(row.runtime) && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     // (with the project missing too, the model is still asked first: the project window cannot ask it)
     if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'claude-code' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: claims nothing */)) === 'model-missing') refuses = 'model-missing';
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;

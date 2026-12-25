@@ -151,7 +151,7 @@ import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
 import { SendLedger, withSendLedger } from './watch/send-ledger';
 import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onTranscriptStart } from './watch/app-bridge';
-import { kindOfChatId, type MeshChatKind, byKind, writtenByYouCoded } from '../../shared/mesh-chat-kind';
+import { kindOfChatId, type MeshChatKind, byKind, writtenByYouCoded, helpersSitAmongChats } from '../../shared/mesh-chat-kind';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
@@ -3836,7 +3836,7 @@ export class MeshService {
       },
       chatFiles: own,
       backupFiles: async (chat) => {
-        const p = splitChatId(chat); const base = await this.o.transcriptCopies?.(); const lane = p?.runtime === 'claude-code' ? 'claude' : p?.runtime === 'native' ? 'native' : null;
+        const p = splitChatId(chat); const base = await this.o.transcriptCopies?.(); const lane = p ? byKind(p.runtime, { 'claude-code': 'claude', native: 'native', antigravity: null }) : null;
         if (!p) return [];
         const ids = [p.id, ...this.localIdsOf(chat)]; const out: string[] = [];
         const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no copies */);
@@ -3853,7 +3853,7 @@ export class MeshService {
       },
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
       helperFiles: async (chat, ids) => {
-        const out = new Map<string, string>(); const p = splitChatId(chat); const root = p?.runtime === 'native' ? roots.find((r) => r.runtime === 'native') : undefined;
+        const out = new Map<string, string>(); const p = splitChatId(chat); const root = p && helpersSitAmongChats(p.runtime) ? roots.find((r) => r.runtime === p.runtime) : undefined;
         if (!root) return out;
         const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: not a folder */);
         for (const slug of await list(root.dir)) for (const sub of ['', 'specialist-reports']) for (const f of await list(path.join(root.dir, slug, sub))) {
@@ -3962,7 +3962,7 @@ export class MeshService {
   private async withoutHelperCopies(rows: ChatRow[]): Promise<ChatRow[]> {
     for (const r of rows) {
       const v = r.versions.find((x) => x.lines > 0);
-      if (r.runtime !== 'native' || this.#helperCopies.has(r.chatId) || !v) continue;
+      if (!helpersSitAmongChats(r.runtime) || this.#helperCopies.has(r.chatId) || !v) continue;
       try { this.#helperCopies.set(r.chatId, isHelperHeader((await this.chatLines(v.version, 0, 1))[0])); }
       catch { /* benign: the first line is not held here just now: listed, and asked again next time */ }
     }
