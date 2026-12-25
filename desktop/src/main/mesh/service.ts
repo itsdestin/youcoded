@@ -1414,10 +1414,7 @@ export class MeshService {
     const aboutThen = (open: string): string[] => flagged(CLOSED_PREFIX).filter((n) => closeMark(n).open === open).flatMap((n) => this.#pressesAtClose.get(`${chat}|${n}`) ?? []);
     for (const n of flagged(ENDED_PREFIX).filter(fresh)) this.closedByPerson(chat, false, aboutThen(n.slice(ENDED_PREFIX.length)));
     const marks = flagged(CLOSED_PREFIX).filter(fresh);
-    // WHY a close's time is its log entry's: written after anything it had seen is later than it, whatever the clocks say; a clock counts only between two computers that had not heard each other
-    const closedAt: number[] = [];
-    for (const n of flagged(CLOSED_PREFIX)) if (!await this.usedSince(chat, closeMark(n))) closedAt.push(dec.control.flagsAt[n] ?? 0);
-    for (const at of closedAt) { this.#closeRead.set(chat, Math.max(at, this.#closeRead.get(chat) ?? 0)); meshHost()?.seenClose?.(chat, at); }
+    const closedAt = await this.closesRead(chat, flagged(CLOSED_PREFIX), dec.control.flagsAt);
     // WHY looked at on every change, not once per mark: the word can be read before this computer has an open for the chat
     const outlived = runsIt && closedAt.length ? await meshHost()?.outlived?.(chat, closedAt) : undefined;
     const heir = outlived && fresh(`outlived:${outlived}`) ? outlived : undefined;
@@ -1436,6 +1433,14 @@ export class MeshService {
     // (the views are told; one that slept through this asks on waking and is told then)
     const latest = await meshHost()?.latestOpen?.(chat);
     if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
+  }
+  /** When each close that still counts was made, noting the latest one read. */
+  private async closesRead(chat: string, marks: readonly string[], flagsAt: Record<string, number>): Promise<number[]> {
+    // WHY a close's time is its log entry's: written after anything it had seen is later than it, whatever the clocks say; a clock counts only between two computers that had not heard each other
+    const closedAt: number[] = [];
+    for (const n of marks) if (!await this.usedSince(chat, closeMark(n))) closedAt.push(flagsAt[n] ?? 0);
+    for (const at of closedAt) { this.#closeRead.set(chat, Math.max(at, this.#closeRead.get(chat) ?? 0)); meshHost()?.seenClose?.(chat, at); }
+    return closedAt;
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
    *  WHY unchanged while they are compared: that is no verdict yet, so the chat keeps working where it is open. A reply being written is never cut by this. */
