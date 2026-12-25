@@ -32,7 +32,7 @@ export interface PromptDetectorOptions {
 * Per screen on every host: settling a "kept" (hook closed) card once its menu is gone, and
 * reporting unreadable dialogs while a session starts.
 */
-/** How long a footerless startup question must stand unchanged before the cover says so. */
+/** How long a footerless startup question must stand unchanged before the startup notice says so. */
 export const UNSURE_SETTLE_MS = 1500;
 
 export function usePromptDetector(options: PromptDetectorOptions = {}) {
@@ -150,8 +150,8 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
       const screen = getVisibleScreenText(sid);
       if (!screen) return;
 
-      // While starting, report a dialog the parser cannot turn into buttons, so the Initializing
-      // screen does not hang silently.
+      // While starting, report a dialog the parser cannot turn into buttons, so the chat
+      // does not wait silently.
       const starting = optionsRef.current.isStarting?.(sid) ?? false;
       let readable = true;
       if (starting) {

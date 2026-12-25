@@ -22,6 +22,7 @@ function replyScriptName(): string {
   if (typeof location === 'undefined') return 'demo';
   return new URLSearchParams(location.search).get('reply') ?? 'demo';
 }
+const startWait = (): number => (typeof location !== 'undefined' && Number(new URLSearchParams(location.search).get('startWait'))) || 50;
 
 // Channels in preload.ts but absent from useIpc.ts's contract, so the compiler cannot check them: flag/tag/note,
 // openDetached, `tags` and sessionMetaChanged. The contract test is the only guard; do not delete it.
@@ -167,7 +168,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
       made = Math.max(made, store.getState().sessions.length) + 1;
       const id = `wb-new-${made}`;
       // A resume is created as "Resuming..." and main renames it on the first hook. With no main, take the Resume
-      // row's title and send that hook, or the pill and "Initializing session..." stick. Ids from the chatsearch
+      // row's title and send that hook, or the pill and the starting state stick. Ids from the chatsearch
       // index need it too.
       const ref = opts.resumeSessionId ? resolveFixture(opts.resumeSessionId) : undefined;
       const resumedRow = store.getState().past.find((p) => p.sessionId === opts.resumeSessionId)
@@ -197,13 +198,17 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
         harnessId: (opts as any).harnessId,
         model: opts.model,
         ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+        ...((opts.provider ?? 'claude') === 'claude' ? { awaitingStart: true } : {}), // as main: until the first hook
       };
       store.setState((s) => ({ ...s, sessions: [...s.sessions, created as any] }));
       // The renderer doesn't poll; it re-fetches on `on.sessionCreated`.
       subs.created.forEach((f) => f(created));
-      // The first hook event lifts "Initializing session…". Deferred so App has run SESSION_INIT first.
+      // The first hook event marks the chat started. Deferred so App has run SESSION_INIT first. `?startWait=<ms>` draws a slow start.
       if (created.provider === 'claude') {
-        setTimeout(() => subs.hook.forEach((f) => f({ type: 'SessionStart', sessionId: id, payload: {} })), 50);
+        setTimeout(() => {
+          store.setState((st) => ({ ...st, sessions: st.sessions.map((x) => (x.id === id ? { ...x, awaitingStart: undefined } : x)) as any }));
+          subs.hook.forEach((f) => f({ type: 'SessionStart', sessionId: id, payload: {} }));
+        }, startWait());
       }
       return created;
     },

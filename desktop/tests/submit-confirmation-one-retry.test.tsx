@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
+import { holdForStartingChat, resetHeldMessages, takeFirstMessage } from '../src/renderer/state/past-chat-reader';
 import { useSubmitConfirmation } from '../src/renderer/hooks/useSubmitConfirmation';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as any).claude; });
@@ -23,6 +24,18 @@ function mount() {
 }
 
 describe('lost-Enter recovery', () => {
+  it('waits while the message is held for a chat still starting, then covers its real send', () => {
+    vi.useFakeTimers();
+    const { sendInput, dispatch } = mount();
+    holdForStartingChat('s', 's', { words: 'early', paths: [], sendId: 'h1' });
+    dispatch({ type: 'USER_PROMPT', sessionId: 's', content: 'early', timestamp: 1, sendId: 'h1', noTurn: true });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sendInput).not.toHaveBeenCalled();
+    takeFirstMessage('s');
+    act(() => { vi.advanceTimersByTime(9_000); });
+    expect(sendInput).toHaveBeenCalledTimes(1);
+    resetHeldMessages();
+  });
   it('never presses Enter for a message kept as "didn\'t send": it was never typed into Claude Code', () => {
     vi.useFakeTimers();
     const { sendInput, dispatch } = mount();

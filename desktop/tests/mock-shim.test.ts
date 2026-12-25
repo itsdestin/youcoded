@@ -943,14 +943,14 @@ describe('promo fakes', () => {
   });
 
   describe('resuming a Resume row in the workbench', () => {
-    it('names the new session after the row and sends the first hook event that lifts "Initializing session…"', async () => {
+    it('names the new session after the row and sends the first hook event that marks it started', async () => {
       const c = await shim('?scenario=site&student=1');
       const hooks: any[] = [];
       c.on.hookEvent((e: any) => hooks.push(e));
       const created = await c.session.create({ name: 'Resuming...', cwd: '/home/you/School/Econ 201', resumeSessionId: 'wb-past-0' });
       expect(created.name).toBe('econ midterm brief');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ type: 'SessionStart', sessionId: created.id })]));
-      // A plain create keeps its name and leaves "Initializing".
+      // A plain create keeps its name and counts as started.
       const plain = await c.session.create({ name: 'fresh', cwd: '/home/you' });
       expect(plain.name).toBe('fresh');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ sessionId: created.id }), expect.objectContaining({ type: 'SessionStart', sessionId: plain.id })]));

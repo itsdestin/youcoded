@@ -48,7 +48,7 @@ export type BootSide = 'Main' | 'Headless';
 
 /** Hook relay wiring and the skill services, built before anything else can start a session. */
 export function startCoreServices(sessionManager: SessionManager, hookRelay: HookRelay, skillProvider: LocalSkillProvider): CommandProvider {
-  // A deleted socket file would leave new sessions on "Initializing session…": re-create it per session.
+  // A deleted socket file would leave new sessions starting forever: re-create it per session.
   sessionManager.on('session-created', () => { void hookRelay.ensureListening(); });
   // Never type /reload-plugins into a live permission or question menu: it would answer the prompt.
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));

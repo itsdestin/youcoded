@@ -357,7 +357,7 @@ export async function mountBusyApp(
   await act(async () => { view = render(strict ? <React.StrictMode><App /></React.StrictMode> : <App />, { container: root }); });
   await wait(500);
 
-  // A Claude Code session is "Initializing…" until its first hook event.
+  // A Claude Code session is starting until its first hook event.
   const ready = (id: string) => act(async () => {
     fire('hookEvent', () => true, { type: 'SessionStart', sessionId: id, payload: {} });
   });

@@ -8,12 +8,12 @@ const arrive = (id: string): SessionRegistryAction => ({
 });
 /** A chat with every value held. */
 const full = (id: string): SessionRegistryState => run(arrive(id),
-  { type: 'nativeMode', id, mode: 'ask' }, { type: 'quiet', id }, { type: 'moved', id, info: { device: 'd' } });
+  { type: 'nativeMode', id, mode: 'ask' }, { type: 'moved', id, info: { device: 'd' } });
 /** Which of a chat's values are still held. */
 const held = (s: SessionRegistryState, id: string) => [
   s.sessions.some((x) => x.id === id) && 'tab', s.views.has(id) && 'view', s.permissionModes.has(id) && 'permission',
   s.nativeModes.has(id) && 'native', s.models.has(id) && 'model', s.started.has(id) && 'started',
-  s.quiet.has(id) && 'quiet', s.moved.has(id) && 'moved',
+  s.moved.has(id) && 'moved',
 ].filter(Boolean);
 
 describe('session registry: what each way of leaving forgets', () => {

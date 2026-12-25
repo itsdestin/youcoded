@@ -87,6 +87,15 @@ export function claimFirstMessage(conversationId: string, tabId: string): void {
   tabListeners.forEach((l) => l());
 }
 
+/** A chat that is open but still starting: its first Send waits here until it is ready. One at a time: false when one is
+ *  already waiting. */
+export function holdForStartingChat(tabId: string, conversationId: string, message: HeldMessage): boolean {
+  if (byTab.has(tabId)) return false;
+  holdFirstMessage(conversationId, message);
+  claimFirstMessage(conversationId, tabId);
+  return true;
+}
+
 /** The tab's message box takes the message, once. */
 export function takeFirstMessage(tabId: string): HeldMessage | undefined {
   const m = byTab.get(tabId);

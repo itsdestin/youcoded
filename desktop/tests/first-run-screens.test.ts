@@ -1,5 +1,5 @@
 // Claude Code's FIRST-RUN screens (theme picker, security notes). It waits on these before starting, so without
-// a card the chat sits on "Initializing session…". Screen text is from
+// a card the chat never finishes starting. Screen text is from
 // tests/fixtures/popup-corpus/slash-theme.json plus observed first-run wording: re-check after a Claude Code update.
 import { describe, it, expect } from 'vitest';
 import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';

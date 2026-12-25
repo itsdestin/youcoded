@@ -28,7 +28,7 @@ import { guardDirtyEditor, guardProjectEditor } from './components/artifact-view
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { PageSummary } from '../shared/pages-types';
-import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, takeFirstMessage, holdForStartingChat, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
@@ -40,9 +40,9 @@ import WallpaperBackdrop from './components/WallpaperBackdrop';
 import { PhoneFirstSessionFrame, phoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer } from './state/chat-notice-store';
-import { raiseCommandNotHere } from './state/raise-notice';
+import { raiseCommandNotHere, raiseNotice } from './state/raise-notice';
 import { commandRunsByName } from './utils/drawer-availability';
-import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
+import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, STILL_STARTING } from './utils/notice-words';
 import { sayPickRefused } from './state/refused-pick';
 import { sendClaudeCommand } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
@@ -125,8 +125,9 @@ import { useChromeMeasurements } from './hooks/useChromeMeasurements';
 import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
-import { InitializingCover } from './components/InitializingCover';
-import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
+import { useStartupNotice } from './hooks/useStartupNotice';
+import { useStaysTrue } from './hooks/useStaysTrue';
+import { composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate, { EndedGate } from './components/MovedGate';
 import { getVisibleScreenText, lastLines } from './hooks/terminal-registry';
 import { readBuddyStyle } from './components/BuddyStyleRow';
@@ -247,6 +248,9 @@ const OPENED_ON_DEMAND = [GamePanel, MarketplaceScreen, LibraryScreen];
 
 const startFailedText = (why: string) => (why ? `Couldn't start the session: ${why}` : "Couldn't start the session.");
 
+/** A chat that has not opened by now gets "Starting your session…". */
+const START_SAID_AFTER_MS = 600;
+
 function AppInner() {
   // Dev-only: counts AppInner's own renders (see AppInnerProfiler). No deps, so a child re-rendering by itself is not counted.
   // The hook call is unconditional (rules of hooks).
@@ -260,7 +264,7 @@ function AppInner() {
   // registry.get(), which is current; the render reads the fields below.
   const [chats, registry] = useSessionRegistry();
   const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
-    started: initializedSessions, quiet: quietStarts, moved: movedSessions, ended: endedSessions } = chats;
+    started: initializedSessions, moved: movedSessions, ended: endedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -357,6 +361,8 @@ function AppInner() {
   // A start the person asked for that the computer has not answered yet. WHY: over remote access the announcement waits behind
   // a catch-up, and without this the closed form drops straight back to the no-chat screen.
   const [startingSession, setStartingSession] = useState(false);
+  // Said only when it takes a while: a chat normally opens before anyone could read it.
+  const startingSlow = useStaysTrue(startingSession, START_SAID_AFTER_MS);
   const [startFailed, setStartFailed] = useState<string | null>(null);
   const startArgsRef = useRef<unknown[] | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -638,6 +644,8 @@ function AppInner() {
     // bails actually fire for native/destroyed sessions and skip optimistic writes.
     if (!canPtySend(registry.find(sid), chatStore.getState().get(sid))) return false;
     if (notifyIfPtyBlocked(sid)) return false;
+    // Nothing listens yet: the text would be lost, or land in a startup question.
+    if (!registry.get().started.has(sid)) { raiseNotice(sid, 'warn', 'still-starting', STILL_STARTING); return false; }
     sendClaudeCommand(sid, text, notice);
     return true;
   }, [notifyIfPtyBlocked]);
@@ -767,6 +775,9 @@ function AppInner() {
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: EndedInfo['resume']) => {
       forgetNativeStartup(id);
+      // It ended before its assistant was up: the message waiting for it was never sent, so its words go back in the box.
+      const unsent = takeFirstMessage(id);
+      if (unsent) { dispatch({ type: 'SEND_DISCARD', sessionId: id, sendId: unsent.sendId }); returnWords(id, unsent); }
       const refused = unansweredRef.current.get(id);
       unansweredRef.current.delete(id);
       if (refused?.shown) {
@@ -1010,7 +1021,7 @@ function AppInner() {
     }
   }, [sessions, sessionListLoaded, moveWords, returnWords]);
 
-  // The computer's list of chats, taken in. One still on its startup dialogs keeps the "Initializing" cover
+  // The computer's list of chats, taken in. One still on its startup dialogs stays marked as starting
   // (SessionInfo.awaitingStart). session:created never fired for these, so their model and mode are learned here.
   const addListed = useCallback((list: any[]) => {
     for (const s of list) dispatch({ type: 'SESSION_INIT', sessionId: s.id });
@@ -1276,7 +1287,6 @@ function AppInner() {
     if (carried !== 'unknown' && (registry.get().models.get(info.id) ?? 'unknown') === 'unknown') registry.dispatch({ type: 'model', id: info.id, model: carried });
     registry.dispatch({ type: 'model', id: t.tabId, model: undefined });
     holdHistoryUntilPage(info.id);
-    registry.dispatch({ type: 'quiet', id: info.id });
     setPastTab(null);
     setSessionId((id) => (id === t.tabId ? info.id : id));
   };
@@ -1507,6 +1517,7 @@ function AppInner() {
       stayedHere();
       window.claude?.detach?.openDetached?.({ sessionId: info.id });
     }
+    return info?.id ? { opened: info.id as string } : undefined;
   }, [currentModel]);
 
   // Removes a chat the computer has already ended (Moved screen Exit/Resume, where destroy() would do nothing): the usual
@@ -1885,12 +1896,14 @@ function AppInner() {
   const { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission, pageChatPermission } =
     usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow, toast: setToast });
 
-  // No "trust gate passed = started" shortcut: it would switch the startup safety net off for every later dialog. The cover
-  // steps aside for any waiting prompt; the first real hook event marks the start.
+  // No "trust gate passed = started" shortcut: it would switch the startup safety net off for every later dialog. The first
+  // real hook event marks the start.
   const pendingPromptActive = usePendingPromptActive(sessionId);
 
   // A past tab has nothing to start until its first Send (state/past-chat-reader.ts), so its box is ready.
   const sessionInitialized = sessionId ? (initializedSessions.has(sessionId) || isPastTabId(sessionId)) : true;
+  // Open and usable, but its assistant is not up yet: the first Send waits (holdForStartingChat).
+  const starting = !sessionInitialized;
   // A taken-over chat's details: <MovedGate> is drawn over its dead views.
   const movedGate = sessionId ? movedSessions.get(sessionId) : undefined;
   const endedGate = sessionId ? endedSessions.get(sessionId) : undefined;
@@ -1908,16 +1921,20 @@ function AppInner() {
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
         if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id); else removeSessionLocally(id);
         const r = info.resume;
-        if (!info.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider); }
+        if (!info.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider).then((next) => { if (typeof next === 'object') moveWords(id, next.opened); }); }
         else if (r) void handleResumeSession(r.claudeSessionId, r.projectSlug, r.projectPath, undefined, undefined, undefined, was?.provider);
         else setResumeRequested(true); // no ids here: the person picks it from the list
       },
     };
   };
 
-  // The init warning's button is a one-way door: switching to terminal view also
-  // hides the overlay that named the toggle. This coach mark is the way back.
+  // The startup notice's button is a one-way door: terminal view has no such strip. This coach mark is the way back.
   const [backToChatHint, setBackToChatHint] = useState(false);
+  useStartupNotice(starting && !movedGate && !endedGate && !pendingPromptActive ? sessionId : null, (id) => { setBackToChatHint(true); showTerminalView(id); });
+  const holdWhileStarting = useCallback((m: HeldMessage): boolean => {
+    const chat = sessionId ? registry.find(sessionId) : undefined;
+    return !!chat && holdForStartingChat(chat.id, chat.resumeSessionId ?? chat.id, m);
+  }, [sessionId, registry]);
 
   // `hasResumable` null = not asked yet, which keeps Resume visible: a synced device may hold chats this one has not pulled.
   useOnRemoteReconnect(() => setResumeProbe((n) => n + 1));
@@ -2314,7 +2331,8 @@ function AppInner() {
                       // Only the shown chat gets the game pane, so there is one GamePanel; in terminal view TerminalRightSlot places it.
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       {...chatViewProps}
-                      filling={remoteWatch.isFilling(s.id)}
+                      // A resumed chat's messages land a moment after it opens; until then it must not look empty.
+                      filling={remoteWatch.isFilling(s.id) || (!!s.resumeSessionId && !initializedSessions.has(s.id))}
                       ended={endedActions(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
@@ -2353,14 +2371,6 @@ function AppInner() {
                   drawerOpen={activeDrawerOpen}
                   expanded={artifactState.drawerExpanded}
                 />
-              )}
-              {/* Initializing cover — chat view only (terminal view stays usable during
-                 init), and never over a waiting prompt card. */}
-              {!sessionInitialized && sessionId && !quietStarts.has(sessionId) && currentViewMode !== 'terminal' && !movedGate && !endedGate && !pendingPromptActive && (
-                <InitializingCover sessionId={sessionId} onOpenTerminal={() => { setBackToChatHint(true); handleToggleView('terminal'); }}>
-                  {/* select-none: a status line, not content (ast-grep chrome-root-select-none-app). */}
-                  <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
-                </InitializingCover>
               )}
               {backToChatHint && currentViewMode === 'terminal' && (
                 <ViewToggleHint onDismiss={() => setBackToChatHint(false)} />
@@ -2415,16 +2425,18 @@ function AppInner() {
               {/* Always mounted so draft text survives chat↔terminal switches.
                  inert disables focus/keyboard/paste when hidden so keystrokes
                  reach xterm instead of the buried textarea. */}
-              <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
+              <div ref={bottomBarRef} data-chat-starting={starting || undefined /* read by perf-lab and tests */} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker), except on a phone: the terminal
                     there is look-only, so the box and its keys are the only way to type. The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {(!isShellSession || isTerminalTouch) && (
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={isShellSession ? undefined : handleOpenDrawer /* "/usr/bin" is a path there, not a command */} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={isShellSession ? undefined : handleOpenDrawer /* "/usr/bin" is a path there, not a command */} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={!!movedGate || !!endedGate} disabledReason={composerDisabledReason({ ended: !!endedGate })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} folder={pastTab && sessionId === pastTab.tabId ? pastTab.chat.projectPath : currentSession?.cwd} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} folder={pastTab && sessionId === pastTab.tabId ? pastTab.chat.projectPath : currentSession?.cwd} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} starting={starting}
+                // Not in a phone's terminal view: there the box is the terminal's keyboard, which answers the startup question itself.
+                onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : starting && !isTerminalTouch ? holdWhileStarting : undefined} />
                 )}
                 {!isShellSession && (
                 <StatusBar
@@ -2502,9 +2514,8 @@ function AppInner() {
               <ConnectionStrip sessionId="" noDraft {...phoneConnection} />
             ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
               <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
-            ) : startingSession ? (
-              /* The wait between the tap and the session existing. The Initializing screen
-                 takes over the moment it does; on a phone this covers the round trip. */
+            ) : startingSlow ? (
+              /* A slow wait between the tap and the session existing. */
               <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
             ) : startFailed !== null && agyErrorCopy(startFailed) ? (
               // WHY a branch of its own: an Antigravity start failure carries a stable code (shared/agy-errors.ts); its copy says only what the code proves.
@@ -2540,18 +2551,18 @@ function AppInner() {
               </div>
             )}
             {/* Welcome screen: New session (expandable) + Resume session */}
-            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
+            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSlow && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
               {welcomeFormOpen || phoneFirstSession ? (
                 /* Expanded new-session form with toggles.
                    data-guide-anchor: the tour's "sessions" stop rings the form.
                    phoneFirstSession: the same fields inside the Sessions tab's look (PhoneFirstSession). */
                 <PhoneFirstSessionFrame on={phoneFirstSession} firstEver={hasResumable === false} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>
                 {/* The phone's own starting / failed states, inside its card (the desktop strips above are skipped on a phone). */}
-                {phoneFirstSession && startingSession && (
+                {phoneFirstSession && startingSlow && (
                   <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
                 )}
                 {phoneFirstSession && !startingSession && startFailed !== null && startFailedNotice}
-                <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
+                <div className={phoneFirstSession ? (startingSlow ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
                   {sharedNote}
                   <NewSessionFields
@@ -2573,7 +2584,7 @@ function AppInner() {
                     {/* Filled danger on purpose, identical to "Remove project". */}
                     <Button
                       onClick={() => welcomeForm.create((pick) => {
-                        const { cwd, runtime, agyModel } = welcomeForm;
+                        const { cwd, runtime } = welcomeForm;
                         const started = createSession(
                           cwd,
                           pick.skipPermissions,
@@ -2583,20 +2594,18 @@ function AppInner() {
                           pick.binding,
                           pick.preset,
                         );
-                        setWelcomeFormOpen(false);
-                        // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise
-                        // last one chat. The saved default goes back on top for the same reason.
-                        setWelcomeRuntime(defaultRuntime());
-                        if (sessionDefaults.startModel) welcomeForm.applyModelChoice(sessionDefaults.startModel);
-                        // WHY not openWelcomeForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was
-                        // filled in (the folder and the other fields were never reset). Not over a chat that opened meanwhile.
-                        if (runtime === 'antigravity') void started.then((answer) => {
-                          if (answer !== 'declined' || registry.get().sessions.length > 0) return;
-                          welcomeForm.applyModelChoice({ runtime: 'antigravity', modelId: agyModel });
-                          setWelcomeFormOpen(true);
+                        // The form stands as filled in until the chat takes its place, so nothing flashes between them. Cancel on the
+                        // Antigravity notice leaves it standing.
+                        void started.then((answer) => {
+                          if (answer === 'declined' && registry.get().sessions.length === 0) return;
+                          setWelcomeFormOpen(false);
+                          // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise
+                          // last one chat. The saved default goes back on top for the same reason.
+                          setWelcomeRuntime(defaultRuntime());
+                          if (sessionDefaults.startModel) welcomeForm.applyModelChoice(sessionDefaults.startModel);
                         });
                       }, gateAgyNotice)}
-                      disabled={welcomeForm.createBlocked}
+                      disabled={welcomeForm.createBlocked || startingSession}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"

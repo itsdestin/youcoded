@@ -1,7 +1,7 @@
 name: Claude Code startup-dialog drift
 
 # Has the latest Claude Code changed its startup or first-install dialogs? A reshaped dialog leaves
-# new sessions on "Initializing session..." (test-conpty/check-startup-drift.mjs). No secrets:
+# new chats never finishing their start (test-conpty/check-startup-drift.mjs). No secrets:
 # every dialog appears before sign-in.
 on:
   schedule:

@@ -6,6 +6,7 @@ import { REMOTE_RECONNECTED_EVENT, OUTCOME_UNKNOWN_EVENT } from '../remote-event
 import { reconcileSends, SEND_CHECK_EVENT } from '../state/send-reconcile';
 import { settleSavedQueueSends } from '../state/submit-outgoing';
 import { KEPT_ID_PREFIX } from '../state/send-ids';
+import { peekFirstMessage } from '../state/past-chat-reader';
 
 export function useSendReconcile(): void {
   const dispatch = useChatDispatch();
@@ -27,7 +28,8 @@ export function useSendReconcile(): void {
             unconfirmed: () => {
               const out: Array<{ sessionId: string; sendId: string }> = [];
               for (const [sessionId, session] of store.getState()) {
-                for (const e of session.timeline) if (e.kind === 'user' && e.pending === true && e.sendId && !e.sendId.startsWith(KEPT_ID_PREFIX)) out.push({ sessionId, sendId: e.sendId });
+                const held = peekFirstMessage(sessionId)?.sendId; // waits for the chat to start: never sent, so there is nothing to ask
+                for (const e of session.timeline) if (e.kind === 'user' && e.pending === true && e.sendId && e.sendId !== held && !e.sendId.startsWith(KEPT_ID_PREFIX)) out.push({ sessionId, sendId: e.sendId });
               }
               return out;
             },

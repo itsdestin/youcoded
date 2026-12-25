@@ -50,7 +50,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       // First hook event = Claude is initialized.
       if (event.sessionId && !registry.get().started.has(event.sessionId)) {
         registry.dispatch({ type: 'started', ids: [event.sessionId] });
-        // So other devices leave Initializing too.
+        // So other devices know it started too.
         window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
       }
     });
