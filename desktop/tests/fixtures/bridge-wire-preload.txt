@@ -520,7 +520,9 @@ mesh.cancelFetchProject#2 | invoke mesh:fetch-project-cancel {"sessionId":"s","i
 mesh.cancelMove#0 | invoke mesh:cancel-move  | = | = | =
 mesh.cancelMove#1 | invoke mesh:cancel-move "s0" | = | = | =
 mesh.cancelMove#2 | invoke mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
-mesh.chats | invoke mesh:chats  | = | = | =
+mesh.chats#0 | invoke mesh:chats  | = | = | =
+mesh.chats#1 | invoke mesh:chats {"chatId":"s0"} | = | = | =
+mesh.chats#2 | invoke mesh:chats {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.continueHere#0 | invoke mesh:continue-here  | = | = | =
 mesh.continueHere#1 | invoke mesh:continue-here "s0" | = | = | =
 mesh.continueHere#2 | invoke mesh:continue-here {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

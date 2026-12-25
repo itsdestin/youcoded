@@ -183,6 +183,8 @@ export interface MoverOptions {
   tries?: number;
   newId?: () => string;
   log?: (event: string, fields?: Record<string, string | number>) => void;
+  /** Is `device` sending us something? Its answer then waits in line behind that (a slow link), so silence is not counted against it. */
+  sending?: (device: string) => boolean;
 }
 
 const REMEMBER = 200;
@@ -289,7 +291,8 @@ export class ChatMover {
     // WHY silence is not a yes: over a slow link the question waits behind the very files it is about, and handing over then leaves the person unable to type anywhere
     if (a === null) {
       const since = this.#unansweredSince.get(press) ?? asked;
-      if (this.now() - since >= FILES_SILENCE_MS) { this.#unansweredSince.delete(press); return 'no-answer'; }
+      // (a target that is still sending is waited for longer: its answer is in line behind that)
+      if (this.now() - since >= (this.#o.sending?.(target) ? WORKING_LIMIT_MS : FILES_SILENCE_MS)) { this.#unansweredSince.delete(press); return 'no-answer'; }
       bounded(this.#unansweredSince, press, since);
       return 'chat-arriving';
     }
@@ -331,7 +334,7 @@ export class ChatMover {
       sentOnce = true;
       const a = await answer;
       // WHY logged on both sides (and every ask at the other end): a question that went unanswered says which side lost it only when the two logs can be compared
-      if (!a) { silent++; unheard++; said('move-ask-unanswered'); continue; }
+      if (!a) { if (!this.#o.sending?.(to)) silent++; unheard++; said('move-ask-unanswered'); continue; }
       if (a.reason !== WORKING) { if (unheard) said('move-ask-answered-late'); return a; }
       silent = 0;
       // WHY listened through the gap and not only slept: the answer is sent once, whenever the work ends
