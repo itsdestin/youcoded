@@ -204,7 +204,9 @@ describe('fitting a small model', () => {
 it('a nested instructions file brings its imports along', async () => {
   write(work, 'pkg/CLAUDE.md', 'PKG @notes.md');
   write(work, 'pkg/notes.md', 'PKG NOTES');
-  const hits = (await buildTriggerIndex(work)).match(path.join(work, 'pkg', 'x.ts'));
+  const triggers = await buildTriggerIndex(work);
+  await triggers.prepare!([path.join(work, 'pkg', 'x.ts')]);
+  const hits = triggers.match(path.join(work, 'pkg', 'x.ts'));
   expect(hits.map((h) => h.body).join('\n')).toContain('PKG NOTES');
 });
 

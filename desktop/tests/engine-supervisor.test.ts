@@ -265,6 +265,21 @@ describe('EngineSupervisor', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(2);
   });
 
+  it('reports a model process the router says ended, once, even when the line arrives in two pieces', async () => {
+    const child = makeFakeChild();
+    mockSpawn.mockReturnValueOnce(child);
+    sup = makeSupervisor(healthAfter(0));
+    await sup.ensureRunning();
+    const exits = vi.fn();
+    sup.on('model-exit', exits);
+    (child as any).stderr.emit('data', Buffer.from('srv operator(): instance name=m exited with '));
+    (child as any).stderr.emit('data', Buffer.from('status 1\nmore\n'));
+    expect(exits.mock.calls).toEqual([[{ modelId: 'm', code: 1 }]]);
+    await sup.stop();
+    (child as any).stderr.emit('data', Buffer.from('instance name=m exited with status 1\n'));
+    expect(exits).toHaveBeenCalledTimes(1);
+  });
+
   it('strikes out after 3 crashes in 5 minutes: ensureRunning refuses until resetStrikes()', async () => {
     mockSpawn.mockImplementation(() => makeFakeChild());
     sup = makeSupervisor(healthAfter(0));
