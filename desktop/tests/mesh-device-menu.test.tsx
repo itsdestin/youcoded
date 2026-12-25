@@ -110,8 +110,8 @@ describe('moving a chat that runs here to another device', () => {
     await pick(); await ready();
     expect(screen.queryByText(/always allow/i)).toBeNull();
   });
-  const projectWindow = (o: Partial<MeshMoveFacts>) => async () => {
-    const fetchProjectFacts = vi.fn(async () => ({ ok: true, facts: { chat: 'claude-code:abc', name: 'thesis', holderName: 'x', needBytes: 5, freeBytes: 50, enough: true, existing: false } }));
+  const projectWindow = (o: Partial<MeshMoveFacts>, holderNames?: string[]) => async () => {
+    const fetchProjectFacts = vi.fn(async () => ({ ok: true, facts: { chat: 'claude-code:abc', name: 'thesis', holderName: 'x', holderNames, needBytes: 5, freeBytes: 50, enough: true, existing: false } }));
     const fetchProject = vi.fn(async (r: { status?: boolean }) => (r.status ? { ok: true, job: '', event: { type: 'done', job: 'j1', chat: 'claude-code:abc', folder: '/h/thesis', held: [] } } : { ok: true, job: 'j1' }));
     Object.assign((window as any).claude.mesh, { fetchProjectFacts, fetchProject });
     moveFacts.mockResolvedValue(facts(o));
@@ -126,8 +126,8 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: SID, to: 'phone', talk: true }));
   });
   it('when this device and another both have it, the window says so, this device first', async () => {
-    const { fetchProjectFacts } = await projectWindow({ targetRefuses: 'project-missing' })();
-    fetchProjectFacts.mockResolvedValue({ ok: true, facts: { chat: 'claude-code:abc', name: 'thesis', holderName: 'Laptop', holderNames: ['Laptop', 'Desktop'], needBytes: 5, freeBytes: 50, enough: true, existing: false } } as any);
+    // given before the window opens: it asks as soon as it loads
+    await projectWindow({ targetRefuses: 'project-missing' }, ['Laptop', 'Desktop'])();
     await waitFor(() => expect(screen.getByRole('button', { name: /Enable sync/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Enable sync/ }));
     expect(await screen.findByText('Files for “thesis” are stored only on this device and Laptop. Enable sync to access project files on Phone.')).toBeInTheDocument();

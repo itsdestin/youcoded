@@ -278,7 +278,7 @@ describe('oversizeNotice', () => {
 
 describe('a shared project that keeps failing to save here', () => {
   it('shows the problem mark even when GitHub sync is off or never held the folder', () => {
-    const status = { enabled: false, meshPaired: true, spaces: [], recentEvents: [], failing: [{ folder: '/home/me/Budget', why: 'disk full' }] };
+    const status = { enabled: false, spaces: [], recentEvents: [], failing: [{ folder: '/home/me/Budget', why: 'disk full' }] };
     expect(syncPillFor('/home/me/Budget', status)?.short).toBe('Sync problem');
     expect(syncPillFor('/home/me/Budget', { ...status, failing: [] })?.short).not.toBe('Sync problem');
   });
