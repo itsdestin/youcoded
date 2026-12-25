@@ -2,7 +2,7 @@
 // Probe: --models-preset behaves as model-presets.ts assumes: [*] applies, a section overrides and
 // reports source "preset", an unknown key is fatal, every denylisted key is real. Re-run on engine bumps.
 //   node test-engine/probe-presets.mjs --binary <llama-server>  (needs a small .gguf in cache/)
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -33,7 +33,10 @@ const RESERVED_KEYS = [
   'slot-save-path', 'lookup-cache-dynamic', 'tools', 'tools-runtime', 'agent',
   'mcp-servers-config', 'mcp-servers-json', 'video-ffmpeg-dir', 'media-path', 'path',
   'ui-mcp-proxy', 'api-key-file', 'api-prefix',
+  'cache-disk', 'service-sock',
 ];
+// Options the standard pin does not have yet (our own build's newer base does): checked where present.
+const NEWER_ONLY = ['cache-disk', 'service-sock'];
 
 let ok = true;
 const fail = (msg) => { console.error(`FAIL: ${msg}`); ok = false; };
@@ -131,13 +134,15 @@ for (const [where, body] of [
 {
   // A denylist entry that is not a real option means the real one's name moved and is unprotected.
   const ini = path.join(tmp, 'reserved.ini');
-  fs.writeFileSync(ini, ['[probe]', ...RESERVED_KEYS.map((k) => `${k} = 1`), ''].join('\n'));
+  const help = spawnSync(binary, ['--help'], { encoding: 'utf8' }).stdout ?? '';
+  const keys = RESERVED_KEYS.filter((k) => !NEWER_ONLY.includes(k) || help.includes(`--${k} `));
+  fs.writeFileSync(ini, ['[probe]', ...keys.map((k) => `${k} = 1`), ''].join('\n'));
   const run = await runEngine(ini, emptyDir);
   if (!run.listening && /not recognized in preset/.test(run.stderr)) {
     fail(`a reserved key is not a real option on this build: ${/option '(.*?)' not recognized/.exec(run.stderr)?.[1]}`);
   } else {
     if (run.child) run.child.kill();
-    pass(`all ${RESERVED_KEYS.length} reserved keys are real options on this build`);
+    pass(`all ${keys.length} reserved keys are real options on this build`);
   }
 }
 
