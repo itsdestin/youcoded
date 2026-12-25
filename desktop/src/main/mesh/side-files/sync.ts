@@ -51,7 +51,7 @@ export interface SideFilesOptions {
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
   isMember(deviceHex: string): boolean; online(deviceHex: string): boolean; nameOf(deviceHex: string): string | null;
   phone: boolean;
-  /** the person's "Keep helpers’ work from old chats" choice */
+  /** the person's "Keep specialists’ work from old chats" choice */
   keepsOld?(): Promise<boolean>; superHost(): string | null;
   /** Is this device's own program for the chat running? Nothing in the runtime's folders is written then. */
   running(chat: string): boolean;
@@ -180,7 +180,7 @@ export class SideFiles {
   }
 
   // ---------------------------------------------------------------- the choice
-  /** "Keep helpers’ work from old chats" as this computer has it now (the service owns the choice). Never on a phone. */
+  /** "Keep specialists’ work from old chats" as this computer has it now (the service owns the choice). Never on a phone. */
   async keepsOldChats(): Promise<boolean> { return !this.#o.phone && (await this.#o.keepsOld?.()) === true; }
   /** The switch was turned: on starts fetching at once; off stops what is being fetched. Nothing already saved is deleted. */
   keepOldChanged(on: boolean): void {

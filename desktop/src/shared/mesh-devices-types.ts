@@ -169,7 +169,7 @@ export interface MeshState {
   pairAgain?: 'away';
   /** "Enable cloud caching?": one value for all the person's devices. */
   cloudCaching?: boolean;
-  /** "Keep helpers’ work from old chats": this computer's own choice. Absent on a phone. */
+  /** "Keep specialists’ work from old chats": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
   /** Stored here for chats that only that switch keeps. Absent: nothing stored, or not measured yet. */
   keepOldChatsBytes?: number;

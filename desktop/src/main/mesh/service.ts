@@ -3861,15 +3861,15 @@ export class MeshService {
     if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
     if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
   }
-  /** What this computer stores now for chats that only "Keep helpers’ work from old chats" keeps. Reads many files: never wait for it on a screen. */
+  /** What this computer stores now for chats that only "Keep specialists’ work from old chats" keeps. Reads many files: never wait for it on a screen. */
   async oldChatsBytes(): Promise<number> {
     return oldChatsBytes(path.join(this.dir, 'side'), (await this.chats()).map((r) => ({ chat: r.chatId, lastMs: r.lastMessageMs ?? null })), this.#clock.now());
   }
-  /** "Keep helpers’ work from old chats" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
+  /** "Keep specialists’ work from old chats" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
   async keepsOldChatsInFull(): Promise<boolean> {
     const raw = await readFileIfExists(path.join(this.dir, 'keep-old-chats.json'));
     if (raw) {
-      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Keep helpers’ work from old chats" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
+      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Keep specialists’ work from old chats" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
     }
     return this.holdsRole();
   }

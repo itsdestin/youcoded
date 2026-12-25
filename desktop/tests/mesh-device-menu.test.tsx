@@ -345,7 +345,7 @@ describe('the lines of the popup', () => {
   it('a chat running here: its commands and helpers stop', () => {
     expect(moveLines({ ...base, commandsRunning: 2, helpersRunning: 1 })).toEqual([
       '2 commands running in the background will stop.',
-      '1 helper still working will stop.',
+      '1 specialist still working will stop.',
     ]);
   });
   it('a chat on another device: the same facts, now about that device (its session is ended when the chat moves)', () => {
