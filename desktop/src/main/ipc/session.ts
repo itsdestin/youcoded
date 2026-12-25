@@ -51,7 +51,7 @@ import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
 export interface SessionOps {
   queueAction?: import('../../shared/conversation-queue-channel-types').ConversationQueueBridge['action'];
   // createSession is here for engine:run-in-terminal's plain shell.
-  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'> & Partial<Pick<SessionManager, 'talkOnlyBlocks'>>;
+  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'terminalLooked' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'> & Partial<Pick<SessionManager, 'talkOnlyBlocks'>>;
   /** desktop session id -> conversation id (session-state.ts): the ONE copy. */
   sessionIdMap: Map<string, string>;
   nativeHost: NativeSessionHost;
@@ -444,6 +444,11 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.TERMINAL_REPAINT, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId }, ctx) => { ops().requestTerminalRepaint(sessionId, ctx.sender?.id); },
+  }),
+  // Desktop only: a visitor's screen is not somebody at the computer.
+  defineChannel({
+    name: IPC.TERMINAL_LOOKED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
+    handler: ({ sessionId, looking }, ctx) => { if (ctx.sender) ops().sessionManager.terminalLooked(ctx.sender.id, sessionId, looking === true); },
   }),
   // WHY a channel: the window's console never reaches desktop.log. Only a known reason is written, never message text.
   defineChannel({

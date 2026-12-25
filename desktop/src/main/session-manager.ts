@@ -202,6 +202,8 @@ interface ManagedSession {
   wantSize?: { cols: number; rows: number };
   /** A Remote access visitor's size, while it is the one set last. `wantSize` stays the window's own. */
   visit?: { cols: number; rows: number };
+  /** The visit is over but its size stays until somebody here looks (endVisit). */
+  visitOver?: boolean;
   /** The width a device watching the chat still wants; a size set here or by a visitor ends the wish. */
   wantsWidth?: number;
   /** The PTY is narrowed for it now. */
@@ -281,6 +283,8 @@ export class SessionManager extends EventEmitter {
 
   /** Current PTY size per session, so a headless copy wraps text at the same width. */
   private readonly ptySizes = new Map<string, { cols: number; rows: number }>();
+  /** window -> the terminal somebody is looking at in it. */
+  private readonly lookedAt = new Map<number, string>();
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
@@ -867,6 +871,10 @@ export class SessionManager extends EventEmitter {
     if (!session || !session.worker) return false;
     if (session.ptyReady === false) { session.pendingResize = { cols, rows, visit }; return false; } // native sessions have no PTY
     // Whoever sets a size takes the width back from a watching device (last one wins, as with Remote access).
+    const over = session.visitOver;
+    session.visitOver = false;
+    // A visitor back at the size still in place: nothing to send (Windows redraws even for the same size).
+    if (visit && over && session.visit?.cols === cols && session.visit.rows === rows) return true;
     // Before the first visit, the size now is the one to go back to when no window has set one.
     if (visit) { session.wantSize ??= this.ptySizes.get(id); session.visit = { cols, rows }; }
     else { session.wantSize = { cols, rows }; session.visit = undefined; this.emit('own-resize', id); }
@@ -888,12 +896,24 @@ export class SessionManager extends EventEmitter {
     if (cols === null) this.sendWidth(id, session, undefined); else this.fitWanted(id, session);
   }
 
-  /** The last visitor stopped looking: back to the window's own size. In any display mode: once, then. */
+  /**
+   * The last visitor stopped looking: back to the window's own size. WHY not yet for Claude Code outside full screen:
+   * each new width prints its history again, so a sleeping phone would pile up repeats. It waits for a look here.
+   */
   endVisit(id: string): void {
     const session = this.sessions.get(id);
     if (!session?.visit) return;
+    session.visitOver = session.info.provider === 'claude' && !session.fullScreen && ![...this.lookedAt.values()].includes(id);
+    if (session.visitOver) return;
     session.visit = undefined; session.widthLent = true;   // so it is sent even with no width to lend
     this.sendWidth(id, session, session.fullScreen ? session.wantsWidth : undefined);
+  }
+
+  /** A window's word that `id` is (not) on screen in front of somebody. */
+  terminalLooked(windowId: number, id: string, looking: boolean): void {
+    if (!looking) { if (this.lookedAt.get(windowId) === id) this.lookedAt.delete(windowId); return; }
+    this.lookedAt.set(windowId, id);
+    if (this.sessions.get(id)?.visitOver) this.endVisit(id);
   }
 
   /** WHY only full screen: there a new width redraws one screen. Outside it Claude Code prints its history again, doubling it. */

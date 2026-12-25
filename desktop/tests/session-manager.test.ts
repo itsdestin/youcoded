@@ -715,16 +715,38 @@ describe('SessionManager', () => {
       const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
       return { id: info.id, screen, sizes, lend: (cols: number | null) => manager.lendWidth(info.id, cols) };
     }
-    it('a visitor’s size is lent: ending the visit restores the window’s own, in either display mode', () => {
-      const t = lending('$ ');
+    it('a visitor’s size is lent: ending the visit restores the window’s own', () => {
+      const t = lending();
       manager.resizeSession(t.id, 138, 39);
       manager.resizeSession(t.id, 50, 47, true);
       manager.endVisit(t.id); manager.endVisit(t.id);
       expect(t.sizes()).toEqual(['138x39', '50x47', '138x39']);
       // no window ever sized it: back to what it was before the first visit
-      const u = lending('$ ');
+      const u = lending();
       manager.resizeSession(u.id, 50, 47, true); manager.resizeSession(u.id, 60, 40, true); manager.endVisit(u.id);
       expect(u.sizes()).toEqual(['50x47', '60x40', '120x30']);
+    });
+    it('outside full screen, sleeping and returning resizes nothing until somebody here looks, then once', () => {
+      const t = lending('$ ');
+      manager.resizeSession(t.id, 138, 39);
+      manager.resizeSession(t.id, 50, 47, true);
+      mockWorker.send.mockClear();
+      for (let i = 0; i < 10; i++) { manager.endVisit(t.id); manager.resizeSession(t.id, 50, 47, true); }
+      expect(t.sizes()).toEqual([]);
+      manager.terminalLooked(1, t.id, true); manager.terminalLooked(1, t.id, false); // the visitor is still there
+      manager.endVisit(t.id);
+      expect(t.sizes()).toEqual([]);
+      manager.terminalLooked(1, t.id, true); manager.terminalLooked(1, t.id, false); manager.terminalLooked(1, t.id, true);
+      expect(t.sizes()).toEqual(['138x39']);
+      // already being looked at when the visitor leaves: at once
+      manager.resizeSession(t.id, 50, 47, true); manager.endVisit(t.id);
+      expect(t.sizes()).toEqual(['138x39', '50x47', '138x39']);
+    });
+    it('a plain shell tab gets its size back without anybody looking', () => {
+      const t = lending('$ ');
+      manager.getSession(t.id)!.provider = 'shell'; // a real shell needs its private start token
+      manager.resizeSession(t.id, 50, 47, true); manager.endVisit(t.id);
+      expect(t.sizes()).toEqual(['50x47', '120x30']);
     });
     it('a watching phone’s width sits on top of a visit, and each gives back only its own', () => {
       const t = lending();

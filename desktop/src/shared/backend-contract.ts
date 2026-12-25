@@ -91,6 +91,8 @@ export const IPC = {
   NOTE_SEND_REFUSED: 'session:note-send-refused',
   // Fire-and-forget, renderer -> main: a hidden window's backlog was cut; ask the program to repaint (worker size nudge).
   TERMINAL_REPAINT: 'session:terminal-repaint',
+  // A window says whether this terminal is on screen in front of somebody (session-manager.ts terminalLooked).
+  TERMINAL_LOOKED: 'session:terminal-looked',
   // Main -> Renderer
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
@@ -1028,6 +1030,8 @@ interface SessionBridge {
   noteSendRefused(sessionId: string, reason: import('./send-refusal').SendRefusal): void;
   /** Ask the program to repaint once after a hidden window's backlog was cut. Desktop window only; a no-op for remote clients. */
   requestRepaint(sessionId: string): void;
+  /** This terminal is (or no longer is) on screen in a focused window. Desktop window only. */
+  terminalLooked(sessionId: string, looking: boolean): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
   /** Will resuming this Claude Code chat skip permissions, with the switch left alone? null = the device default applies. */
   resumeMode(req: { sessionId: string; projectPath: string }): Promise<{ skipPermissions: boolean | null }>;

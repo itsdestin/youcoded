@@ -1094,6 +1094,9 @@ session.stopWorkflow#2 | invoke session:workflow-stop {"sessionId":{"sessionId":
 session.switch#0 | invoke session:switch {"sessionId":"<undefined>"} | = | = | =
 session.switch#1 | invoke session:switch {"sessionId":"s0"} | = | = | =
 session.switch#2 | invoke session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.terminalLooked#0 | send session:terminal-looked {"sessionId":"<undefined>","looking":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.terminalLooked#1 | send session:terminal-looked {"sessionId":"s0","looking":"s1"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.terminalLooked#2 | send session:terminal-looked {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"looking":{"raw":true}} | "<undefined>" | "<undefined>" | "<undefined>"
 session.unwatch#0 | invoke session:unwatch {"sessionId":"<undefined>"} | = | = | =
 session.unwatch#1 | invoke session:unwatch {"sessionId":"s0"} | = | = | =
 session.unwatch#2 | invoke session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
