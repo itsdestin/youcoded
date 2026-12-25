@@ -701,9 +701,11 @@ describe('per-model settings', () => {
       fetchImpl.streamFor = (url: string, init: any) => {
         if (!url.includes('/chat/completions')) return undefined;
         bodies.push(String(init.body));
-        // The every-model save lands while the measured request is out.
-        if (bodies.length === 2) void updateEngineSettings(home, { speed: { chunk: 'large' } });
-        return new Response(JSON.stringify({ timings: { prompt_per_second: 1, predicted_per_second: 1 } }), { status: 200 });
+        const reply = () => new Response(JSON.stringify({ timings: { prompt_per_second: 1, predicted_per_second: 1 } }), { status: 200 });
+        // The every-model save lands while the measured request is out: the reply waits for it, or the order is a race.
+        return bodies.length === 2
+          ? Promise.resolve(updateEngineSettings(home, { speed: { chunk: 'large' } })).then(reply)
+          : reply();
       };
       mgr = makeManager(fetchImpl);
       const saved = await mgr.speedTest('alpha');
