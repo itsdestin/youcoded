@@ -17,8 +17,11 @@ export function useAwayProjects(on: boolean, poll: boolean, reload: unknown): Me
     void call().then((list) => { if (live.current) setAway(Array.isArray(list) ? list : []); }, () => { if (live.current) setAway((was) => was ?? []); });
   }, []);
   useEffect(() => { if (on) ask(); }, [on, ask, reload]);
+  // a device coming or going changes a row at once, not at the next ask
+  useEffect(() => (on ? window.claude?.mesh?.onNoticesChanged?.(ask) : undefined), [on, ask]);
   useEffect(() => {
     if (!on || !poll) return undefined;
+    ask();
     const t = setInterval(ask, AGAIN_MS);
     return () => clearInterval(t);
   }, [on, poll, ask]);

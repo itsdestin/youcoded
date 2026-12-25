@@ -142,7 +142,7 @@ import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
-import { setMeshRoot, setMeshStopped, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
+import { setMeshRoot, setMeshStopped, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId, meshStoppedPaths } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import type { SyncSpace } from '../sync-spaces/types';
@@ -994,7 +994,7 @@ export class MeshService {
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
-    carrier.onPresence?.(() => this.nudgeProjectWatchers());
+    carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); });
     carrier.onPresence?.(() => this.tellWhere());
     // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
     if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
@@ -2946,7 +2946,7 @@ export class MeshService {
       setMeshStopped(space.root, false);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention(), oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       await p.init();
@@ -2955,6 +2955,7 @@ export class MeshService {
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
       if (this.#unsynced.delete(projectId)) this.#tellAttention();
+      this.lookAtProjects();
       if (!INTERNAL_PROJECT_IDS.has(projectId)) this.#clock.setTimeout(() => { if (!this.#stopped) this.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       await p.hello(); this.armAbsent();
       // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
@@ -3098,6 +3099,7 @@ export class MeshService {
     // WHY the gathering of packs is waited for before the project is let go (review): it rewrites the history's own store, and what follows may delete the hidden folder
     await held?.project.storeIdle();
     if (sp) { this.#files?.unregister(sp); await this.#link?.unfollow(sp.id); }
+    this.lookAtProjects();
   }
   /** Start the folder watcher of a shared folder (once). */
   private startWatcher(folder: string): void {
@@ -3114,6 +3116,13 @@ export class MeshService {
   onFailingSaves: (() => void) | null = null;
   /** Shared project folders whose saves keep failing here. */
   failingProjects(): Array<{ folder: string; why: string }> { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why })); }
+  /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
+  lookAtProjects(): void {
+    if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects()]);
+    if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
+  }
+  #shown = '';
   /** Projects whose join is up to a device that is off (no question while it is: nothing could answer it). */
   waitingProjects(): Array<{ folder: string; device: string }> {
     return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device' })));
@@ -3345,6 +3354,7 @@ export class MeshService {
     for (const folder of stopped) await this.stopHere(folder);
     await this.followMoved(this.#projectIds);
     await this.markDamaged(damaged);
+    this.lookAtProjects();
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
       // WHY: while a "stopped" record cannot be read, nothing starts that was not already syncing (a project this device syncs is still on its own list; a stopped one is not)

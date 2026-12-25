@@ -126,7 +126,7 @@ describe('a stopped project synced again', () => {
   }, 600_000);
 
   it('one side changed and that device goes off: no question, it shows as waited for, and joins when it is back', async () => {
-    const { A, B, ra, rb, reboot } = await pair();
+    const p = await pair(); const { B, ra, rb, reboot } = p; let { A } = p;
     await stopBoth(A, B, ra, rb);
     write(rb, 'new.txt', 'new on B\n');
     let off = false;   // B has said what it has, and has done nothing about A's yet
@@ -138,13 +138,28 @@ describe('a stopped project synced again', () => {
     const asked = async () => (await A.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
     await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); await A.svc.sharedProject(ra)?.pump(); return Object.keys((await A.svc.sharedProject(ra)!.status()).peers).length > 0; }, 'A has heard of B', 60_000, 1000);
     expect(A.svc.waitingProjects()).toEqual([]);   // B is on
+    let told: unknown[] = [];   // what the screen would read each time it is told to look again
+    const listen = (d: Dev) => { d.svc.onFailingSaves = () => { told.push(d.svc.waitingProjects()); }; d.svc.lookAtProjects(); };
+    listen(A);
     await W.stop('B'); off = true;
+    // no screen asked, nothing pumped by hand: the screen is told by itself
+    await W.until(() => JSON.stringify(told.at(-1)) === JSON.stringify([{ folder: fs.realpathSync(ra), device: 'B' }]), 'told it waits', 10_000, 500);
     let everAsked = false;
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); everAsked ||= await asked(); return false; }, 'a long while', 60_000, 2000).catch(() => undefined);
     expect(everAsked).toBe(false);
     expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
     spy.mockRestore();
+    // and straight after A itself restarts
+    await W.stop('A');
+    p.lists.A = { on: [ra], off: [], all: [ra] };
+    const A2 = await reboot('A');
+    expect(A2.svc.projectShared(ra)).toBe(true);
+    told = []; listen(A2);
+    // (real time: what runs the round after a start is the folder watch)
+    await vi.waitFor(async () => { await W.until(() => JSON.stringify(told.at(-1)) === JSON.stringify([{ folder: fs.realpathSync(ra), device: 'B' }]), 'told again after a restart', 1_000, 200); }, { timeout: 20_000, interval: 100 });
+    A = A2; told = []; listen(A);
     const back = await reboot('B');
+    await W.until(() => told.length > 0 && JSON.stringify(told.at(-1)) === '[]', 'told it no longer waits', 10_000, 500);
     await W.until(async () => { await look(back); await A.svc.sharedProject(ra)?.pump(); await back.svc.sharedProject(rb)?.pump(); everAsked ||= await asked(); return fs.existsSync(path.join(ra, 'new.txt')); }, 'joined', 120_000, 500);
     expect([everAsked, A.svc.waitingProjects()]).toEqual([false, []]);
   }, 600_000);
