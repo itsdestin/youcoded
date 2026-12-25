@@ -62,7 +62,7 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
   // a paired device shares nothing from here while GitHub sync is off, unless an earlier set-up left it a copy elsewhere
   if (!status.enabled && status.meshPaired && !space.remote) return { color: 'gray', label: ONLY_HERE };
-  if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you turn on Sync in Settings' };
+  if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you enable Sync in Settings' };
   const last = latestEventFor(space.id, status);
   if (last?.type === 'error') return { color: 'red', label: "Sync isn't working — open Manage projects" };
   return { color: 'green', label: 'Syncs across your devices' };

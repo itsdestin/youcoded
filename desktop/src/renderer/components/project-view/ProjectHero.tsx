@@ -44,7 +44,7 @@ interface HeroSync {
   errorMessage: string | null;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
-  // Stop syncing on this project (until Turn on sync is pressed again), unlike the global "Sync is off".
+  // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
   stopped: boolean;
 }
 
@@ -505,7 +505,7 @@ export function ProjectHero({
         document.body,
       )}
 
-      {/* Sync popover, at every width: the only place for the real error and "Turn on sync". On <body>,
+      {/* Sync popover, at every width: the only place for the real error and "Enable sync". On <body>,
           so the project card never cuts it off. */}
       {syncPill && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel

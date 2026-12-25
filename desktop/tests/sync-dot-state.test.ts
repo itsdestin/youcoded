@@ -44,7 +44,7 @@ describe('syncDotFor', () => {
   it('gray with the sync-off wording for managed folders while Sync is off', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({ enabled: false }));
     expect(d?.color).toBe('gray');
-    expect(d?.label).toMatch(/turn on Sync in Settings/);
+    expect(d?.label).toMatch(/enable Sync in Settings/);
   });
   it('red when the space\'s LATEST event is an error', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({

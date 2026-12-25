@@ -73,7 +73,7 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
   const paired = useMeshPaired();
   const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
-      Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
+      Sync is currently turned off. This project will start syncing once you enable Sync in Settings.
     </Callout>
   );
 

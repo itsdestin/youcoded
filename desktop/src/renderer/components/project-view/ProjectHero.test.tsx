@@ -162,13 +162,13 @@ describe('ProjectHero on desktop', () => {
 
   // The state whose action had no home in the refresh-icon shape. Pinned so a
   // later trim can't strand "Turn on sync" behind the narrow cog again.
-  it('offers Turn on sync for an unsynced project, without saying "Only on this device" twice', () => {
+  it('offers Enable sync for an unsynced project, without saying "Only on this device" twice', () => {
     renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: null, lastSynced: null, errorMessage: null, stopped: false },
     });
     fireEvent.click(screen.getByLabelText('Sync status: Only on this device'));
-    expect(screen.getByText('Turn on sync')).toBeTruthy();
+    expect(screen.getByText('Enable sync')).toBeTruthy();
     expect(screen.getAllByText(/Only on this device/)).toHaveLength(1);
   });
 
@@ -212,7 +212,7 @@ describe('ProjectHero on desktop', () => {
   });
 
   // Copies stay on the other devices, so it never claims "Only on this device".
-  it('once stopped it reads Not synced, offers Turn on sync, and never Stop syncing', () => {
+  it('once stopped it reads Not synced, offers Enable sync, and never Stop syncing', () => {
     const { props } = renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: true },
@@ -220,7 +220,7 @@ describe('ProjectHero on desktop', () => {
     fireEvent.click(screen.getByLabelText('Sync status: Not synced'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
     expect(screen.getByText('Sync stopped. Each device keeps its copy.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Turn on sync'));
+    fireEvent.click(screen.getByText('Enable sync'));
     expect(props.onTurnOnSync).toHaveBeenCalled();
   });
 
@@ -298,7 +298,7 @@ describe('ProjectHero action collapse (narrow)', () => {
   it.each([
     ['green', 'sp', 'Sync now', 'Sync now'],
     ['red', 'sp', 'Try syncing again', 'Try again'],
-    ['gray', null, 'Turn on sync for this project', 'Turn on sync'],
+    ['gray', null, 'Enable sync for this project', 'Enable sync'],
   ])('does not offer the %s-state sync action from the cog, but the pill popover does', (color, spaceId, cogLabel, popoverLabel) => {
     renderHero({
       canRemove: false,

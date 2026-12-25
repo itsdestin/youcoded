@@ -20,8 +20,8 @@ function Line({ text, action, onClick }: { text: string; action: string; onClick
 
 export function SyncBox({ state }: { state: SyncBoxState }) {
   if (state.kind === 'off') return <Line text="Sync is turned off." action="Open Settings" onClick={state.onOpenSettings} />;
-  if (state.kind === 'not-synced') return <Button variant="primary" size="sm" onClick={state.onTurnOn}>Turn on sync</Button>;
-  if (state.kind === 'stopped') return <Line text="Sync stopped. Each device keeps its copy." action="Turn on sync" onClick={state.onTurnOn} />;
+  if (state.kind === 'not-synced') return <Button variant="primary" size="sm" onClick={state.onTurnOn}>Enable sync</Button>;
+  if (state.kind === 'stopped') return <Line text="Sync stopped. Each device keeps its copy." action="Enable sync" onClick={state.onTurnOn} />;
   if (state.kind === 'synced') {
     return (
       <div className="flex justify-end gap-2">
