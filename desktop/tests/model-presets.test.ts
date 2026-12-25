@@ -233,9 +233,9 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       'engine-wide': 2, // cache-type-k/-v — the app sets them for every model on the router CLI
       network: 18,     // anything that fetches: hf-*, model-url, docker-repo, mmproj-url, 11 model presets
       remote: 1,       // rpc — the model's work leaves the computer
-      writes: 4,       // log-file, log-prompts-dir, slot-save-path, lookup-cache-dynamic
+      writes: 5,       // log-file, log-prompts-dir, slot-save-path, lookup-cache-dynamic
       runs: 6,         // tools, tools-runtime, agent, the two mcp-servers-*, video-ffmpeg-dir
-      exposes: 3,      // media-path, path, ui-mcp-proxy
+      exposes: 4,      // media-path, path, ui-mcp-proxy
       connection: 2,   // api-key-file, api-prefix
     });
   });

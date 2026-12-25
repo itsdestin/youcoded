@@ -312,7 +312,7 @@
     "sendSyncEventToWindows": 1
   },
   "main/engine/engine-acquisition.ts": {
-    "installed": 1,
+    "usable": 1,
     "pruneOthers": 1,
     "install": 2,
     "headContentLength": 1,
@@ -617,8 +617,7 @@
     "set": 1
   },
   "main/models/gpu-detector.ts": {
-    "readLinuxVendor": 1,
-    "readLinuxGfxTarget": 1
+    "readLinuxVendor": 1
   },
   "main/models/manifest-backfill.ts": {
     "kick": 1,

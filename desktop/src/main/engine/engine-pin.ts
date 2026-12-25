@@ -18,6 +18,11 @@ export interface EngineAsset {
   // AMD targets this ROCm build was compiled for (upstream release workflow); other chips die
   // at the first token. Re-check on every bump.
   gfxTargets?: string[];
+  // Absent on upstream's rows: their version is ENGINE_VERSION and they come from ggml-org's release.
+  version?: string;
+  releaseUrl?: string;
+  // Installed only on this AMD chip (pickOwnAsset); pickAsset never returns such a row.
+  requiresGfx?: string;
 }
 
 export const ENGINE_ASSETS: EngineAsset[] = [
@@ -34,6 +39,31 @@ export const ENGINE_ASSETS: EngineAsset[] = [
   { platform: 'linux', arch: 'arm64', backend: 'vulkan', assetName: 'llama-b13146-bin-ubuntu-vulkan-arm64.tar.gz', sha256: '7b801007e62dfe3bf4849838155e053adde77183c9f53cf0df4b6ece77999c17', binaryRelPath: 'llama-b13146/llama-server' },
   { platform: 'linux', arch: 'arm64', backend: 'cpu', assetName: 'llama-b13146-bin-ubuntu-arm64.tar.gz', sha256: 'e3548c865b0e9f6d74b62b5c171909a1cfeeb06d9d304c771c6ec10d82122b9b', binaryRelPath: 'llama-b13146/llama-server' },
 ];
+
+// Our own llama.cpp build for AMD Strix Halo, from the public fork (docs/engine-dependencies.md →
+// "Our own build"). Everywhere else, and whenever it fails, the app uses the rows above.
+export const OWN_ENGINE_VERSION = 'yc-strix-halo-1';
+// The standard pin ours was last compared with: bumping ENGINE_VERSION fails a test until this is looked at.
+export const OWN_ENGINE_REVIEWED_AGAINST = 'b13146';
+export const OWN_ENGINE_ASSETS: EngineAsset[] = [
+  { platform: 'linux', arch: 'x64', backend: 'vulkan', version: OWN_ENGINE_VERSION, requiresGfx: 'gfx1151', releaseUrl: `https://github.com/itsdestin/llama.cpp/releases/download/${OWN_ENGINE_VERSION}`, assetName: `llama-${OWN_ENGINE_VERSION}-bin-ubuntu-vulkan-x64.tar.gz`, sha256: '67c75d1285501d119eb2503612df6b0b3f24656e8042c9c648d8ad86a830e872', binaryRelPath: `llama-${OWN_ENGINE_VERSION}/llama-server` },
+];
+
+export function isOwnVersion(version: string): boolean {
+  return version.startsWith('yc-');
+}
+
+export function assetVersion(a: EngineAsset): string {
+  return a.version ?? ENGINE_VERSION;
+}
+
+export function pickOwnAsset(
+  platform: NodeJS.Platform | string, arch: string, backend: EngineBackend, gfxTarget: string | null,
+): EngineAsset | null {
+  return OWN_ENGINE_ASSETS.find(
+    (a) => a.platform === platform && a.arch === arch && a.backend === backend && a.requiresGfx === gfxTarget,
+  ) ?? null;
+}
 
 // Alias table generated from `llama-server --help`. The preset file accepts short, long and env
 // spellings; read as `ARG_ALIASES[key] ?? key`. `no-` names are kept: folding would invert them.
@@ -168,6 +198,16 @@ export const ARG_ALIASES: Record<string, string> = Object.assign(Object.create(n
   'webui-mcp-proxy': 'ui-mcp-proxy',
 });
 
+// Spellings only our build's newer base has (compared with its `--help`, yc-strix-halo-1). Added to the
+// one table: none of them renames or collides with a standard spelling. Re-compare on every re-pin.
+Object.assign(ARG_ALIASES, {
+  LLAMA_ARG_CACHE_DISK: 'cache-disk', cdisk: 'cache-disk',
+  LLAMA_ARG_CACHE_DISK_MAX_SIZE: 'cache-disk-max-size',
+  LLAMA_ARG_CACHE_DISK_MIN_TOKENS: 'cache-disk-min-tokens',
+  LLAMA_ARG_CHAT_INPUT_SPECIAL: 'chat-input-special', LLAMA_ARG_KV_UNIFIED_PREEMPT: 'kv-unified-preempt',
+  LLAMA_ARG_MOE_CACHE_FIT: 'moe-cache-fit', LLAMA_ARG_SERVICE_SOCK: 'service-sock',
+});
+
 export function pickAsset(
   platform: NodeJS.Platform | string, arch: string, backend: EngineBackend
 ): EngineAsset | null {
@@ -177,7 +217,7 @@ export function pickAsset(
 }
 
 export function assetUrl(a: EngineAsset): string {
-  return `https://github.com/ggml-org/llama.cpp/releases/download/${ENGINE_VERSION}/${a.assetName}`;
+  return `${a.releaseUrl ?? `https://github.com/ggml-org/llama.cpp/releases/download/${ENGINE_VERSION}`}/${a.assetName}`;
 }
 
 /** CUDA and ROCm are never a default: they need vendor drivers. CPU is the fallback. */
