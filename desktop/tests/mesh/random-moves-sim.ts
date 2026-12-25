@@ -163,6 +163,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const W = serviceWorld(names);
   // what the relay did, in order, for the report of a failure (times are the test's own clock; a device's clock is that plus its `skew`)
   const traffic: string[] = [];
+  // (for a lost tab, which fails about once in 300 tries: kept so that run explains itself)
+  const tabHistory: string[] = [];
   W.hub.watch = (what, from, to, group, note) => { traffic.push(`${W.clock.now()} ${what} ${from}->${to} ${group.slice(0, 12)} ${note}`); };
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
@@ -282,9 +284,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: folder[d] }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()]));
   };
   /** The window's copy on `d` is closed: it is no longer the one left open from pairing. */
-  const shut = (d: string): void => { Object.assign(app[d], { open: false, replying: false, tab: null, wants: false }); extra.delete(d); };
+  const shut = (d: string): void => { why(`${d} window closed`); Object.assign(app[d], { open: false, replying: false, tab: null, wants: false }); extra.delete(d); };
   /** The program of `d`'s tab is ended because the chat moved: the tab is there with nothing in it until it shows the chat where it went. */
-  const emptied = (d: string): void => { Object.assign(app[d], { open: false, replying: false, tab: app[d].tab === 'watch' ? 'watch' : null }); extra.delete(d); };
+  const why = (what: string): void => { tabHistory.push(`  ${W.clock.now()} ${what} ${new Error().stack!.split('\n').slice(2, 5).map((l) => l.trim().replace(/\(.*\//, '(')).join(' < ')}`); };
+  const emptied = (d: string): void => { why(`${d} program ended (tab ${app[d].tab}, extra ${extra.has(d)})`); Object.assign(app[d], { open: false, replying: false, tab: app[d].tab === 'watch' ? 'watch' : null }); extra.delete(d); };
   const end = (): void => { const d = who.getStore(); if (d && app[d]) shut(d); };
   /** The record a program on `d` resumes. A built-in chat with none under this folder is started EMPTY under the same id, as the app does, and the history promise then says what it cost. */
   const record = async (d: string, id: string): Promise<string | undefined> => {
@@ -365,7 +368,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await drive(by, `the window of ${by} follows its move`, () => followMove({
       moveChat: async () => ({ ok: true as const, chatId: CHAT }), oldSessionId: old, gapMs: 1, tries: 3,
       openChat: async (c) => { const r = await new MeshDevicesUi(dev[by].svc).openChat(c); if (r.ok) opened = r.sessionId; return r; },
-      destroyOld: () => { if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
+      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
       onOpenFailed: () => undefined, onDone: () => undefined,
     }, { chatId: CHAT }));
   };
@@ -500,8 +503,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d)));
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
   };
-  // (for a lost tab, which once failed and would not fail again: kept so the next time explains itself)
-  const tabHistory: string[] = [];
   const breaksNow = (kind: string, detail: string): void => { throw new Broken(kind, detail); };
 
   const show = async (): Promise<void> => {
@@ -604,6 +605,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         }),
       ]);
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)} | ${c instanceof Error ? c.message : JSON.stringify(c).slice(0, 80)}`);
+      tabHistory.push(`  move by ${holder}: ${JSON.stringify(r)} | continue on ${d2}: ${JSON.stringify(c).slice(0, 80)}`);
       if (!(r instanceof Error) && (r as { ok?: boolean }).ok) await follow(holder);
       claim = null; told = null;   // (either press may be the last: what is promised is one program, nothing lost, and a tab on each)
       return;
