@@ -308,6 +308,35 @@ describe.skipIf(process.platform !== 'linux')('our own engine build on a Strix H
     expect(versions(mgr)).toEqual([ENGINE_VERSION, ENGINE_VERSION]);
   });
 
+  it('two requests at once both get the standard engine, with no spare on disk', async () => {
+    plant(OWN);
+    const mgr = manager();
+    fakeSupervisors(mgr, new Set([OWN]));
+    const hook = mgr.registryHook();
+    await expect(Promise.all([hook.ensureRunning(), hook.ensureRunning()])).resolves.toEqual(Array(2).fill(`url-of-${ENGINE_VERSION}`));
+    expect(downloaded).toEqual([`${ENGINE_VERSION}-vulkan`]);
+  });
+
+  it('ours stops starting while the spare is already downloading after crashes: that download is used', async () => {
+    plant(OWN);
+    const failing = new Set<string>();
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, failing);
+    await mgr.registryHook().ensureRunning();
+    let finish: () => void = () => {};
+    const fetched = vi.spyOn(inner.acquisition, 'install').mockImplementation(async () => {
+      await new Promise<void>((r) => { finish = r; });
+      plant(ENGINE_VERSION);
+    });
+    fetched.mockClear();
+    await crashes(mgr, 3);
+    failing.add(OWN);
+    const next = mgr.registryHook().ensureRunning();
+    finish();
+    await expect(next).resolves.toBe(`url-of-${ENGINE_VERSION}`);
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
   it('ours failing to start with no spare downloads the standard one', async () => {
     plant(OWN);
     const mgr = manager();

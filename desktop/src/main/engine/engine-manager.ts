@@ -1168,9 +1168,11 @@ export class EngineManager extends EventEmitter {
     } catch (e: any) {
       const why = String(e?.message ?? '');
       // Not during an install: its test boot has its own fallback.
-      if (this.installing || !isOwnVersion(this.supervisorVersion ?? '') || !START_FAILURE.test(why)) throw e;
-      if (PORT_TAKEN.test(why) || this.own.memoryKill()) throw e;
-      const url = await this.moveToStandard(SLOW_START.test(why));
+      const moving = this.abandoning ?? null; // another request that failed with this one is already on it
+      if (!moving && (this.installBusy() || !isOwnVersion(this.supervisorVersion ?? ''))) throw e;
+      if (!START_FAILURE.test(why)) throw e;
+      if (!moving && (PORT_TAKEN.test(why) || this.own.memoryKill())) throw e;
+      const url = await (moving ?? this.moveToStandard(SLOW_START.test(why)));
       if (url === null) throw e;
       return url;
     }
@@ -1202,7 +1204,14 @@ export class EngineManager extends EventEmitter {
 
   /** The standard engine on disk beside ours, downloaded if needed. False if it could not be had. It stays
    *  there even if it will not start, so it is fetched once. */
-  private async fetchSpare(): Promise<boolean> {
+  private fetchSpare(): Promise<boolean> {
+    return (this.spareFetch ??= this.fetchSpareNow().finally(() => { this.spareFetch = null; }));
+  }
+  private spareFetch: Promise<boolean> | null = null;
+  /** An install someone asked for, as opposed to our own fetch of the spare, which a move can join. */
+  private installBusy(): boolean { return this.installing && !this.spareFetch; }
+
+  private async fetchSpareNow(): Promise<boolean> {
     if (this.acquisition.standard('vulkan')) return true;
     const asset = pickAsset(process.platform, process.arch, 'vulkan');
     if (!asset || this.installing || this.quitting || Date.now() - this.standardFailedAt < STANDARD_RETRY_MS) return false;
@@ -1221,7 +1230,7 @@ export class EngineManager extends EventEmitter {
   private moveToStandard(doubtful = false): Promise<string | null> {
     if (this.abandoning) return this.abandoning;
     const version = this.supervisorVersion;
-    if (this.installing || this.quitting || !version || !isOwnVersion(version)) return Promise.resolve(null);
+    if (this.installBusy() || this.quitting || !version || !isOwnVersion(version)) return Promise.resolve(null);
     this.abandoning = (async () => {
       let url: string | null = null;
       if (!(await this.fetchSpare())) return null;
@@ -1235,16 +1244,16 @@ export class EngineManager extends EventEmitter {
           await this.rebuildSupervisorNow(spare);
           if (!this.quitting) url = await this.supervisor!.ensureRunning();
         }
-      } catch { /* benign: ours stays, and the caller reports its own error */ }
-      if (url === null) this.own.takeBack(version);
-      else {
-        this.own.giveUp(version, doubtful);
-        const inst = this.currentInstall();
-        if (inst && !doubtful) this.acquisition.discard({ ...inst, dir: this.acquisition.installDir(version, 'vulkan') });
+        if (url !== null) {
+          this.own.giveUp(version, doubtful);
+          if (spare && !doubtful) this.acquisition.discard({ ...spare, dir: this.acquisition.installDir(version, 'vulkan') });
+        }
+      } catch { /* benign: ours stays, and the caller reports its own error */ } finally {
+        if (url === null) this.own.takeBack(version);
+        this.installing = false;
+        this.swapGate = null;
+        release();
       }
-      this.installing = false;
-      this.swapGate = null;
-      release();
       this.emit('status-changed');
       return url;
     })().finally(() => { this.abandoning = null; });
