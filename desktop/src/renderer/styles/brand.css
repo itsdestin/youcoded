@@ -148,17 +148,7 @@
 /* Phones: brand near the top so both sign-in buttons fit without scrolling. */
 @media (max-width: 640px) { .brand-stage { gap: 20px; padding: max(20px, 5vh) 16px 20px; } }
 
-/* DRAFT: phone setup layouts for the design deck. */
-.brand-stage--phone { box-sizing: border-box; }
-.brand-stage--phone .brand-stage-body { flex: 1; }
-.brand-stage--phone .brand-stage-body::before, .brand-stage--phone .brand-stage-body::after { content: ''; flex: 1 0 0; }
-.brand-stage--centre { padding-top: max(20px, 11vh); }
-.brand-stage--centre .brand-stage-body::before { flex-grow: 1; }
-.brand-stage--centre .brand-stage-body::after { flex-grow: 5; }
-/* Fixed offsets, not a share of the leftover space: opening a choice must not move the heading.
-   Both shrink on short phones so an opened choice still fits. */
-.brand-stage--low { padding-top: clamp(32px, 58px + (100vh - 640px) * 0.34, 17vh); }
-.brand-stage--low .brand-stage-body::before { flex: none; height: clamp(0px, (100vh - 640px) * 0.44, 14vh); }
-.brand-stage--thumb { padding-top: max(20px, 17vh); }
-.brand-stage--thumb .brand-stage-body::before { flex-grow: 6; }
-.brand-stage--thumb .brand-stage-body::after { flex-grow: 1; }
+/* The phone apps: choices within thumb reach. Fixed offsets, not a share of the leftover space: opening a choice must not
+   move the heading. Both shrink on short phones so an opened choice still fits. */
+.brand-stage--phone { box-sizing: border-box; padding-top: clamp(32px, 58px + (100vh - 640px) * 0.34, 17vh); }
+.brand-stage--phone .brand-stage-body::before { content: ''; flex: none; height: clamp(0px, (100vh - 640px) * 0.44, 14vh); }

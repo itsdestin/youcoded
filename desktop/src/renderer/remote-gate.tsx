@@ -4,6 +4,9 @@
 // imports it dynamically so the desktop bundle never evaluates it.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
+import FirstRunView from './components/FirstRunView';
+import { askPhoneBackend } from './android-local-bridge';
+import { drawsBeforeBackend, onPhoneBackend, phoneBackend, startsOnSetup } from './phone-backend';
 import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
@@ -20,7 +23,7 @@ function GateShell({ children, loading = false, low = false }: { children: React
   return (
     <div className="brand-surface absolute inset-0">
       <div className="scroll-mask absolute inset-0 overflow-y-auto">
-        <div className={`brand-stage${low ? ' brand-stage--phone brand-stage--low' : ''}`}>
+        <div className={`brand-stage${low ? ' brand-stage--phone' : ''}`}>
           <BrandWordmark size="clamp(40px, min(8vh, 14vw), 64px)" tagline="stack" />
           <div className="brand-stage-body flex flex-col items-center gap-4 w-full max-w-sm">{children}</div>
         </div>
@@ -55,6 +58,7 @@ export interface RemoteGateShim {
   connect(passwordOrToken: string, isToken?: boolean): Promise<string>;
   onConnectionStateChange(cb: (state: RemoteConnectionState) => void): void;
   retryLocalBridge(): void;
+  retryLocalBridgeNow(): void;
   startSavedKeySignIn(listener: (e: SavedKeySignInEvent) => void): boolean;
   retrySavedKeyNow(): void;
   stopSavedKeySignIn(): void;
@@ -272,6 +276,13 @@ function BootSpinner({ label }: { label: string }) {
   );
 }
 
+/** The Android app before setup is finished: setup itself, drawn while the assistant starts. App draws it again once
+ *  connected, and carries on from here (components/first-run/early-setup.ts). */
+function SetupFirst() {
+  useEffect(() => markBootReady(), []);
+  return <div className="h-screen flex flex-col bg-canvas"><FirstRunView beforeBackend onComplete={() => {}} /></div>;
+}
+
 /** `pending` until the shim has loaded; then whether a saved key is being tried, and how it went. */
 type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 
@@ -293,7 +304,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   const [slow, setSlow] = useState(false);
   // Android only: returning to the last computer. The app waits for the answer, or it would
   // show the phone's own conversations and could send a message to the wrong place.
-  const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid ? 'pending' : 'none');
+  const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid && !startsOnSetup() ? 'pending' : 'none');
   const [computerTrouble, setComputerTrouble] = useState<'unreachable' | 'paused' | null>(null);
   const [computerAttempting, setComputerAttempting] = useState(false);
   const computerRetry = useRef<{ timer: ReturnType<typeof setTimeout> | null; n: number; cancelled: boolean }>({ timer: null, n: 0, cancelled: false });
@@ -357,9 +368,9 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     return () => clearTimeout(timer);
   }, [returning, tailscaleOff]);
 
-  // The phone's own runtime answered: is there a computer to go back to?
+  // Is there a computer to go back to? The Android app itself knows, so this does not wait for the phone's assistant.
   useEffect(() => {
-    if (!isAndroid || !shim || !connected || resume !== 'pending') return;
+    if (!isAndroid || !shim || !(connected || drawsBeforeBackend()) || resume !== 'pending') return;
     void findLastComputer().then((c) => {
       if (!c) { setResume('none'); return; }
       setResume(c);
@@ -390,12 +401,19 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         setNotice(reason === 'replaced' ? OTHER_TAB_NOTICE : reason === 'unsupported-version' ? OLD_PAGE_NOTICE : reason === 'expired' ? DEVICE_EXPIRED_NOTICE : KEY_REFUSALS.has(reason) ? KEY_REFUSED_NOTICE : null);
       });
       setShim(s);
-      // Android: the local bridge may not be listening yet; retry with backoff.
+      // The phone's own assistant. The Android app says when it is up, so nothing knocks before that; it says so again
+      // after every restart, and the page then connects at once instead of on its next try.
       if (isAndroid) {
-        s.connect('android-local', false).catch((err) => {
-          console.error('Android auto-connect failed:', err);
-          s.retryLocalBridge();
-        });
+        if (drawsBeforeBackend()) {
+          const connectWhenReady = () => { if (phoneBackend().state === 'ready') s.retryLocalBridgeNow(); };
+          onPhoneBackend(connectWhenReady);
+          askPhoneBackend();
+        } else {
+          s.connect('android-local', false).catch((err) => {
+            console.error('Android auto-connect failed:', err);
+            s.retryLocalBridge();
+          });
+        }
         setSavedKey('none');
         return;
       }
@@ -454,6 +472,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
       </div>
     );
   }
+  if (isAndroid && shim && startsOnSetup()) return <SetupFirst />;
   if (!shim || savedKey === 'pending') return <BootSpinner label="Loading YouCoded" />;
 
   // Android never shows the password screen. Do not mount App before auth completes: calls made

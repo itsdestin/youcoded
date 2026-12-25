@@ -134,7 +134,7 @@ object AppWebView {
         }
     }
 
-    /** The backend's port, set by MainActivity once it is ready (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
+    /** The backend's port, set by MainActivity before the page loads (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
     @Volatile var backendPort: Int? = null
 
     /** MUST equal WALL_PORT_OFFSET in desktop/src/main/wall/wall-http-server.ts (a desktop test reads this file and pins it). */
@@ -144,8 +144,9 @@ object AppWebView {
     const val PAGE_HOST = "appassets.androidplatform.net"
     const val PAGE_ORIGIN = "https://$PAGE_HOST"
 
-    fun pageUrl(port: Int, token: String): String =
-        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port"
+    /** [setup]: nobody has finished setup on this phone, so the page draws setup without waiting for the backend. */
+    fun pageUrl(port: Int, token: String, setup: Boolean): String =
+        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port" + if (setup) "&setup=1" else ""
 
     /** Serves only paths under web/ (no ".."), and gives the file types the page's scripts and workers need their correct names. */
     private class PageAssetsHandler(private val inner: WebViewAssetLoader.PathHandler) : WebViewAssetLoader.PathHandler {

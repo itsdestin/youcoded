@@ -35,7 +35,8 @@ import { NOT_CONNECTED } from './utils/notice-words';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { setThemeFilesBase } from './themes/theme-file-address';
-import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
+import { startsOnSetup } from './phone-backend';
+import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -1548,6 +1549,7 @@ let localRetryTimer: ReturnType<typeof setTimeout> | null = null;
 export function retryLocalBridgeNow(): void {
   if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
   localRetryCount = 0;
+  if (targetUrl || connectionState === 'connected' || connectionState === 'authenticating') return;
   connect('android-local', false).catch(() => retryLocalBridge());
 }
 
@@ -1810,7 +1812,8 @@ export function installShim(): void {
   getIncognito: shared.getIncognito,
   setIncognito: shared.setIncognito,
     // Conservative until auth:ok says more.
-    capabilities: { ...REMOTE_SCREEN_CAPABILITIES },
+    // The Android app draws setup before its own assistant can say what it offers.
+    capabilities: { ...(startsOnSetup() ? ANDROID_LOCAL_CAPABILITIES : REMOTE_SCREEN_CAPABILITIES) },
     protocolVersion: 0,
     // Always null: the label describes the local dev instance.
     devLabel: null,

@@ -17,6 +17,10 @@ import { gateAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
+import { earlySetup, setEarlySetup, useEarlySetup } from './first-run/early-setup';
+import { retryPhoneBackend, showStartFailure } from '../android-local-bridge';
+import { startsOnSetup, usePhoneBackend } from '../phone-backend';
+import { inPhoneApp } from '../device';
 import { useEasedProgress } from '../hooks/use-eased-progress';
 import { WindowStrip } from './WindowStrip';
 
@@ -81,6 +85,21 @@ function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRu
 }
 
 
+/** "Log in" pressed while the phone's assistant is still starting. */
+function GettingReadyCard({ browser, onCancel }: { /** The way pressed opens the browser. */ browser: boolean; onCancel: () => void }) {
+  const backend = usePhoneBackend();
+  const reported = backend.state === 'ready' ? 80 : backend.state === 'starting' && backend.percent !== null ? 5 + backend.percent * 0.55 : 60;
+  const pct = useEasedProgress(reported, Math.min(98, reported + 18));
+  return (
+    <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
+      <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{browser ? 'Getting ready to sign in…' : 'Getting ready…'}</p>
+      <ProgressBar percent={pct} eased />
+      <p className="text-xs text-fg-muted">{browser ? 'Your browser opens to sign in as soon as it finishes.' : 'You can enter your key as soon as it finishes.'}</p>
+      <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
+    </div>
+  );
+}
+
 function AuthScreen({
   authMode,
   claudeInstalling,
@@ -92,7 +111,10 @@ function AuthScreen({
   onApiKey,
   onCancel,
   offline,
+  failed,
 }: {
+  /** The last sign-in ended in a problem, which shows above the choices. */
+  failed: boolean;
   authMode: FirstRunState['authMode'];
   /** The last sign-in found no internet: the login buttons give way to the notice. */
   offline?: boolean;
@@ -123,19 +145,45 @@ function AuthScreen({
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
-  const draftWait = new URLSearchParams(location.search).get('setupWait');
-  if (draftWait === 'card') {
-    return (
-      <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
-        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />Getting ready to sign in…</p>
-        <ProgressBar percent={62} />
-        <p className="text-xs text-fg-muted">Your browser opens to sign in as soon as it finishes.</p>
-        <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
-      </div>
-    );
-  }
-  if (draftWait === 'full') {
-    return <SetupStopped sentence="Your phone is out of storage space." detail="Free some space, then try again." plain busy={false} onRetry={() => {}} />;
+  const pick = (w: WayIn) => {
+    setLastWay(w);
+    if (earlySetup().waiting) { setEarlySetup({ pressed: w }); return; }
+    if (w === 'antigravity') leaveAgyWait(false);
+    if (w === 'claude') onOAuth();
+    else if (w === 'chatgpt') onChatGpt();
+    else if (w === 'openrouter') onOpenRouter();
+    else if (w === 'antigravity') {
+      // The Antigravity notice comes before handing Google an account (useAgyInstall asks it before
+      // installing). Where YouCoded cannot install it, Google's page opens.
+      if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
+      // Still downloading after a Cancel: back to that wait, not a second install.
+      else if (agyInstall.installing) return;
+      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); if (!agyCancelled.current) gateAgyNotice(onAntigravity); } });
+      else gateAgyNotice(onAntigravity);
+    }
+    // Neither opens a sign-in, so an earlier one's failure notice is cleared here.
+    else if (w === 'local') { onCancel(); setLocalOpen(true); }
+    else { onCancel(); setKeyOpen(true); }
+  };
+  // Pressed before sign-in could start: it runs by itself as soon as it can. The card stays up until that sign-in shows.
+  const early = useEarlySetup();
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    if (early.waiting || !early.pressed) return;
+    const way = early.pressed;
+    setEarlySetup({ pressed: null });
+    setStarting(true);
+    pick(way);
+  }, [early.waiting, early.pressed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A press can also end without a sign-in starting (its notice declined), so the card gives up by itself.
+  useEffect(() => {
+    if (!starting) return undefined;
+    if (authMode !== 'none' || failed) { setStarting(false); return undefined; }
+    const t = setTimeout(() => setStarting(false), 4_000);
+    return () => clearTimeout(t);
+  }, [starting, authMode, failed]);
+  if ((early.waiting && early.pressed) || (starting && !localOpen && !keyOpen && authMode === 'none')) {
+    return <GettingReadyCard browser={(early.pressed ?? lastWay) !== 'apikey'} onCancel={() => { setStarting(false); setEarlySetup({ pressed: null }); if (!early.waiting) onCancel(); }} />;
   }
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
@@ -192,30 +240,11 @@ function AuthScreen({
     );
   }
 
-  const pick = (w: WayIn) => {
-    setLastWay(w);
-    if (w === 'antigravity') leaveAgyWait(false);
-    if (w === 'claude') onOAuth();
-    else if (w === 'chatgpt') onChatGpt();
-    else if (w === 'openrouter') onOpenRouter();
-    else if (w === 'antigravity') {
-      // The Antigravity notice comes before handing Google an account (useAgyInstall asks it before
-      // installing). Where YouCoded cannot install it, Google's page opens.
-      if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
-      // Still downloading after a Cancel: back to that wait, not a second install.
-      else if (agyInstall.installing) return;
-      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); if (!agyCancelled.current) gateAgyNotice(onAntigravity); } });
-      else gateAgyNotice(onAntigravity);
-    }
-    // Neither opens a sign-in, so an earlier one's failure notice is cleared here.
-    else if (w === 'local') { onCancel(); setLocalOpen(true); }
-    else { onCancel(); setKeyOpen(true); }
-  };
   return (
     <div className="w-full flex flex-col gap-3">
       {/* Above the choices: under them the reason is off the window, and the press looks like it did nothing. */}
       {agyInstall.error !== null && !agyWaitLeft && <ErrorState mode="recoverable" variant="inline" message={`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()} onRetry={() => pick('antigravity')} />}
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} waitingFor={draftWait === 'button' ? 'claude' : null} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );
@@ -224,7 +253,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, plain, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; /** `detail` is a sentence written for the person: shown, not folded. */ plain?: boolean; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
+function SetupStopped({ sentence, detail, plain, busy, onRetry, onWithoutGit, onReport }: { onReport?: () => void; sentence: string; detail: string; /** `detail` is a sentence written for the person: shown, not folded. */ plain?: boolean; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -242,6 +271,7 @@ function SetupStopped({ sentence, detail, plain, busy, onRetry, onWithoutGit }: 
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
       {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
+      {onReport && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onReport}>Report bug</Button>}
       {!plain && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
       </button>}
@@ -269,15 +299,26 @@ function CompletionCard({ reopened }: { reopened: boolean }) {
 interface FirstRunViewProps {
   /** `reopened`: an existing install signing in again, not a new one. */
   onComplete: (reopened?: boolean) => void;
+  /** Drawn by the gate while the phone's assistant is still starting: nothing here may ask it anything yet. */
+  beforeBackend?: boolean;
 }
 
-export default function FirstRunView({ onComplete }: FirstRunViewProps) {
+/** What setup shows while nothing is known yet: its sign-in choices, which is where a phone always lands. */
+const CHOICES_FIRST: FirstRunState = { currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 0, statusMessage: '', authMode: 'none', authComplete: false };
+
+export default function FirstRunView({ onComplete, beforeBackend = false }: FirstRunViewProps) {
   // Photo-only build: the step comes from `?firstRun=`, so opening is a no-op.
   useScreenOpen('first-run', () => {});
-  const [state, setState] = useState<FirstRunState | null>(null);
-
-  // DRAFT for the design deck.
-  const draftLayout = new URLSearchParams(location.search).get('setupLayout');
+  const [told, setState] = useState<FirstRunState | null>(null);
+  // The Android app opens on the choices and leaves them up while the assistant starts and checks its tools; a press
+  // meanwhile waits (early-setup.ts). Everything else draws only what setup has said.
+  const early = useEarlySetup();
+  const checking = !told || told.currentStep === 'DETECT_PREREQUISITES' || told.currentStep === 'INSTALL_PREREQUISITES';
+  const waiting = early.waiting && checking && !(told && isStopped(told));
+  const state = waiting ? CHOICES_FIRST : told;
+  useEffect(() => { if (early.waiting && !waiting) setEarlySetup({ waiting: false, open: null }); }, [early.waiting, waiting]);
+  const backend = usePhoneBackend();
+  const startFailed = startsOnSetup() && backend.state === 'failed' ? backend : null;
 
   // First launch has no theme: the screen paints the brand palette, and the page under it is
   // held on Light until ThemeProvider takes over.
@@ -292,6 +333,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   }, []);
 
   useEffect(() => {
+    if (beforeBackend) return undefined;
     const api = (window as any).claude.firstRun;
 
     api.getState().then((s: FirstRunState) => setState(s));
@@ -301,7 +343,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     return () => {
       window.claude.off('first-run:state', handler);
     };
-  }, []);
+  }, [beforeBackend]);
 
   // Wait 1.5s on a terminal step before handing off to the main app.
   useEffect(() => {
@@ -372,7 +414,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     <div className="scroll-mask absolute inset-0 overflow-y-auto">
       {state && <ScreenMark name="first-run" />}
       {/* Fixed top, not centred: centring moved the logo whenever a step's height changed. */}
-      <div className={`brand-stage${draftLayout ? ` brand-stage--phone brand-stage--${draftLayout}` : ''}`}>
+      <div className={`brand-stage${inPhoneApp() ? ' brand-stage--phone' : ''}`}>
         {/* The wordmark size follows the window so each step stays in view. */}
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
@@ -414,7 +456,12 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
               </FieldError>
             )}
 
-            {state?.currentStep === 'AUTHENTICATE' && (
+            {/* The assistant could not start: said here, where the choices were, never hidden behind them. */}
+            {startFailed && (startFailed.outOfSpace
+              ? <SetupStopped sentence="Your phone is out of storage space." detail="Free some space, then try again." plain busy={false} onRetry={retryPhoneBackend} />
+              : <SetupStopped sentence="YouCoded couldn’t start its assistant." detail={startFailed.detail} busy={false} onRetry={retryPhoneBackend} onReport={showStartFailure} />)}
+
+            {!startFailed && state?.currentStep === 'AUTHENTICATE' && (
               <AuthScreen
                 authMode={state.authMode}
                 onOAuth={handleOAuth}
@@ -424,6 +471,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onApiKey={handleApiKey}
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
+                failed={!!state.lastError}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
                 claudeInstall={state.claudeInstall}
               />
@@ -433,7 +481,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
       </div>
 
       {/* Its own copy: App shows this screen instead of itself. brand-tokens: keeps it light. */}
-      <AgyNoticeDialog className="brand-tokens" />
+      {!beforeBackend && <AgyNoticeDialog className="brand-tokens" />}
 
     </div>
     <WindowStrip />

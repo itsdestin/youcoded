@@ -186,7 +186,8 @@ export function createSystemMocks(ctx: MockContext) {
         : null),
     resumeLocalDownload: async () => true,
     continueWithoutGit: async () => {},
-    getState: async () => ({
+    // With `phoneBackend` pinned the assistant is not up, so it never answers.
+    getState: async () => (firstRunParams.get('phoneBackend') ? new Promise<never>(() => {}) : {
       currentStep: firstRunStep,
       prerequisites: setupChecklist?.prerequisites ?? (firstRunParams.get('claudeInstall') === 'installing'
         ? [{ name: 'claude', displayName: 'Claude Code', status: 'installing' }]

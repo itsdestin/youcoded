@@ -17,6 +17,7 @@ function fakeShim(opts: { savedKey: boolean }) {
     onConnectionStateChange: vi.fn((cb) => { stateCb = cb as any; }),
     connect: vi.fn(async () => 'token'),
     retryLocalBridge: vi.fn(),
+    retryLocalBridgeNow: vi.fn(),
     startSavedKeySignIn: vi.fn((l: Listener) => { listener = l; return opts.savedKey; }),
     retrySavedKeyNow: vi.fn(),
     stopSavedKeySignIn: vi.fn(),

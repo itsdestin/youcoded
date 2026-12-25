@@ -40,10 +40,10 @@ class RuntimeInstaller(private val context: Context) {
     /** True when files/ already matches this build (the common, instant case). */
     fun isCurrent(): Boolean = stampFile.isFile && stampFile.readText() == stamp() && File(backend, "dist/main/headless/headless-main.js").isFile
 
-    /** Lay everything out. Safe to repeat: each step replaces what it owns. [progress] gets plain sentences. */
-    fun install(progress: (String) -> Unit) {
+    /** Lay everything out. Safe to repeat: each step replaces what it owns. [progress] gets 0..100. */
+    fun install(progress: (Int) -> Unit) {
         val startedAt = System.currentTimeMillis() // logged at the end: how long an update keeps the user on this screen
-        progress("Setting up YouCoded…")
+        progress(0)
         listOf(bin, lib, File(usr, "libexec/git-core"), etc, home, tmp, userData).forEach { it.mkdirs() }
 
         // Libraries and the loader: usr/lib/<soname> → native-lib folder.
@@ -63,7 +63,6 @@ class RuntimeInstaller(private val context: Context) {
         // git runs its own subcommands as git-core/git. (usr/bin/claude is the launcher, from binmap.)
         link(File(nativeLibDir, "libgit.so"), File(usr, "libexec/git-core/git"))
 
-        progress("Unpacking the assistant…")
         File(etc, "ssl/certs").mkdirs()
         copyAsset("runtime/ca-certificates.crt", File(etc, "ssl/certs/ca-certificates.crt"))
         val staging = File(files, "backend.new")
@@ -76,7 +75,7 @@ class RuntimeInstaller(private val context: Context) {
             },
             {
                 staging.deleteRecursively()
-                untarGz(context.assets.open("backend.tgz"), staging, stopAt = "legal")
+                untarGz(context.assets.open("backend.tgz").counting(progress), staging, stopAt = "legal")
                 // node-pty's native part is a library in the native-lib folder; Node loads it from the real path.
                 val ptyDir = File(staging, "node_modules/node-pty/build/Release").apply { mkdirs() }
                 File(nativeLibDir, "libptynode.so").copyTo(File(ptyDir, "pty.node"), overwrite = true)
@@ -95,6 +94,20 @@ class RuntimeInstaller(private val context: Context) {
 
     /** Delete the copies updates replaced. Slow, so it runs once the assistant is up. */
     fun removeLeftovers() { files.listFiles { f -> f.name.startsWith(OLD_BACKEND) }?.forEach { it.deleteRecursively() } }
+
+    /** Reports how much of this archive has been read. available() is its whole size, before the first read. */
+    private fun InputStream.counting(progress: (Int) -> Unit): InputStream {
+        val total = available().coerceAtLeast(1)
+        return object : java.io.FilterInputStream(this) {
+            private var read = 0L
+            private var last = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
+                if (n > 0) read += n
+                val now = (read * 100 / total).toInt().coerceAtMost(100)
+                if (now != last) { last = now; progress(now) }
+            }
+        }
+    }
 
     private fun inParallel(vararg jobs: () -> Unit) {
         val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()

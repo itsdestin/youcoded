@@ -14,6 +14,7 @@ function fakeShim(gate: Gate): RemoteGateShim {
     // The phone's own runtime connects at once; the Android gate waits for that before trying its computer.
     onConnectionStateChange(cb) { if (gate !== 'tab' && gate !== 'login') setTimeout(() => cb('connected' as never), 0); },
     retryLocalBridge() {},
+    retryLocalBridgeNow() {},
     startSavedKeySignIn() { return false; },
     retrySavedKeyNow() {},
     stopSavedKeySignIn() {},

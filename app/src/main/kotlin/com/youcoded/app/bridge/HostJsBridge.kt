@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.ShareOut
 import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.runtime.PairedDeviceStore
@@ -37,6 +38,14 @@ class HostJsBridge(
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
         /** Show the system "save as" box and write [text] there; [done] gets whether it was saved, or why it could not be. */
         fun saveTextFile(name: String, text: String, done: (saved: Boolean, error: String?) -> Unit)
+        /** What the backend is doing, for a page that draws before it is up (see [backendJson]). */
+        fun backendState(): JSONObject
+        /** Try to start the backend again after a failure. */
+        fun retryBackend()
+        /** Show the app's own failure screen, which holds the details and the bug report. */
+        fun showStartFailure()
+        /** Setup just ended: the app may now ask for what it holds back until then (notifications). */
+        fun setupFinished()
         /** Whether the page has an overlay open (the back button closes it) or not (back leaves the app). */
         fun setBackStackEmpty(empty: Boolean)
     }
@@ -73,6 +82,10 @@ class HostJsBridge(
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 reply(id, JSONObject().put("version", info.versionName ?: "unknown").put("build", info.longVersionCode.toString()))
             }
+            "android:backend-state" -> reply(id, ui.backendState())
+            "android:retry-backend" -> { main.post { ui.retryBackend() }; reply(id, true) }
+            "android:show-start-failure" -> { main.post { ui.showStartFailure() }; reply(id, true) }
+            "android:setup-finished" -> { main.post { ui.setupFinished() }; reply(id, true) }
             "android:get-paired-devices" -> reply(id, JSONObject().put("devices", readDevices()))
             "android:save-paired-device" -> {
                 val host = p.optString("host"); val port = p.optInt("port", 9900)
@@ -216,6 +229,9 @@ class HostJsBridge(
     /** Something was shared into the app while the page is up; it asks for it. A page not loaded yet asks by itself. */
     fun shareArrived() = push("system:share", JSONObject())
 
+    /** The backend's state changed. A page not loaded yet asks by itself (android:backend-state). */
+    fun backendChanged(state: JSONObject) = push("system:backend", state)
+
     /** A hardware back press, for the page's overlay stack. */
     fun pressBack() = push("system:back", JSONObject())
 
@@ -241,7 +257,7 @@ class HostJsBridge(
 
     // Values reach the page as JSON text inside a JS string literal (JSONObject.quote), never as code.
     private fun reply(id: String, value: Any?, error: String? = null) {
-        val json = when (value) { null -> "null"; is JSONObject, is JSONArray -> value.toString(); else -> JSONObject.wrap(value).toString() }
+        val json = when (value) { null -> "null"; is JSONObject, is JSONArray -> value.toString(); else -> JSONObject.wrap(value)?.toString() ?: "null" }
         val js = "window.__youcodedHost&&window.__youcodedHost.reply(${JSONObject.quote(id)},${JSONObject.quote(json)}${if (error != null) "," + JSONObject.quote(error) else ""})"
         main.post { ui.evaluate(js) }
     }
@@ -256,10 +272,17 @@ class HostJsBridge(
         fun tokenAccepted(want: String, given: String?): Boolean =
             want.isNotEmpty() && given != null && java.security.MessageDigest.isEqual(want.toByteArray(), given.toByteArray())
 
+        /** The wire form of the backend's state (desktop renderer/phone-backend.ts reads it). */
+        fun backendJson(s: BackendService.State): JSONObject = when (s) {
+            is BackendService.State.Starting -> JSONObject().put("state", "starting").put("percent", s.percent ?: JSONObject.NULL)
+            BackendService.State.Ready -> JSONObject().put("state", "ready")
+            is BackendService.State.Failed -> JSONObject().put("state", "failed").put("outOfSpace", s.outOfSpace).put("detail", s.message)
+        }
+
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
-            "android:get-about", "android:get-paired-devices",
+            "android:get-about", "android:backend-state", "android:retry-backend", "android:show-start-failure", "android:setup-finished", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
             "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",

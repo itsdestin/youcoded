@@ -382,20 +382,13 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' } },
   { name: 'first-run#claude-tools-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'tools' } },
   { name: 'first-run#authenticate-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' } },
-  // DRAFTS for the design deck (removed with the build).
-  ...['centre', 'low', 'thumb'].flatMap((l) => [
-    { name: `first-run#draft-${l}`, params: { setupLayout: l } as Record<string, string> },
-    { name: `first-run#draft-${l}-plan`, params: { setupLayout: l, signInPick: 'plan' } as Record<string, string> },
-  ]).concat([
-    { name: 'first-run#draft-wait-button', params: { setupLayout: 'low', signInPick: 'plan', setupWait: 'button' } },
-    { name: 'first-run#draft-wait-card', params: { setupLayout: 'low', setupWait: 'card' } },
-    { name: 'first-run#draft-full', params: { setupLayout: 'low', setupWait: 'full' } },
-  ]).flatMap((d) => [
-    { name: d.name, tags: ['first-run', 'view', 'narrow'], viewport: { width: 412, height: 890 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
-    { name: `${d.name}-flip`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 790 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
-    { name: `${d.name}-small`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 640 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
+  // The Android app's setup before its assistant is up (`setup=1`, phone-backend.ts), and an opened choice, at a common
+  // size and on a short phone: opening one must not move the heading.
+  ...([['plan', { signInPick: 'plan' }], ['getting-ready', { signInPick: 'plan', setup: '1', phoneBackend: 'starting' }], ['no-room', { setup: '1', phoneBackend: 'full' }],
+    ['cannot-start', { setup: '1', phoneBackend: 'failed' }]] as [string, Record<string, string>][]).flatMap(([n, params]) => [
+    { name: `first-run#phone-${n}`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 790 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...params } },
+    { name: `first-run#phone-${n}-short`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 640 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...params } },
   ]),
-  { name: 'first-run#today-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 412, height: 890 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' } },
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },
   { name: 'first-run#authenticate-chatgpt', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'chatgpt' } },

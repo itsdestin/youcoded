@@ -3,6 +3,8 @@
 // things (voice, saved computers, QR, app version) go to the app through `YouCodedHost`
 // (invokeAndroidHost), whichever backend the socket points at.
 
+import { setPhoneBackend } from './phone-backend';
+
 /** The backend's address. Port comes from the `bridgePort` query param the app injects. */
 export function localBridgeUrl(): string {
   const port = new URLSearchParams(location.search).get('bridgePort') || '9901';
@@ -76,10 +78,22 @@ const hostReceiver = {
     try { payload = json ? JSON.parse(json) : undefined; } catch { return; }
     // Only a nudge: the page asks for the session id (takePendingSession), so an early tap is kept.
     if (type === 'system:open-session') { window.dispatchEvent(new CustomEvent(OPEN_SESSION_NUDGE)); return; }
+    if (type === 'system:backend') { setPhoneBackend(payload); return; }
     if (type === 'system:share') { window.dispatchEvent(new CustomEvent(SHARE_NUDGE)); return; }
     hostEventSink?.(type, payload);
   },
 };
+
+/** Asks once what the assistant is doing: a change before the page listened was missed. */
+export function askPhoneBackend(): void {
+  void invokeAndroidHost('android:backend-state').then(setPhoneBackend, () => { /* an answer that never comes leaves it "starting"; every change is pushed */ });
+}
+/** Start the phone's assistant again after a failure. */
+export const retryPhoneBackend = (): void => { void invokeAndroidHost('android:retry-backend').catch(() => {}); };
+/** The app's own failure screen, which holds the details and the bug report. */
+export const showStartFailure = (): void => { void invokeAndroidHost('android:show-start-failure').catch(() => {}); };
+/** Setup just ended: the app asks for notifications now, not over setup. */
+export const tellSetupFinished = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:setup-finished').catch(() => {}); };
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
