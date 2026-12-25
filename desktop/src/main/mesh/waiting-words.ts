@@ -48,7 +48,12 @@ async function carry(o: Carry, heard: import('../../shared/mesh-devices-types').
   // (one already marked as this computer's was taken in before: sent or removed since, it must not come back)
   const rows = heard.filter((r) => !owners.get(r.id)?.some((d) => d === me || d === DONE));
   if (!rows.length || !app.takeInWaiting) return;
-  const here = await Promise.all(rows.map(async (r) => ({ ...r, attachments: await Promise.all(r.attachments.map(async (f) => await o.copyOf(f) ?? f)) })));
+  // WHY the words change too: they begin with the file's path, and a path that differs from the attached one is drawn as a second file
+  const here = await Promise.all(rows.map(async (r) => {
+    const attachments = await Promise.all(r.attachments.map(async (f) => await o.copyOf(f) ?? f));
+    const moved = (words: string) => r.attachments.reduce((out, from, i) => out.split(from).join(attachments[i]), words);
+    return { ...r, attachments, text: moved(r.text), content: moved(r.content) };
+  }));
   await app.takeInWaiting(kind, own, here);
   // kept first, marked second: a kill between the two takes them in again under the same ids
   for (const r of rows) {

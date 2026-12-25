@@ -60,5 +60,8 @@ export function boundPendingIndex(timeline: TimelineEntry[], uuid: string | unde
 /** A recorded user message as a timeline message; a queue send's "Attached:" files draw as chips. */
 export function recordedUserMessage(id: string, action: { text: string; timestamp: number; attachedFiles?: string[] }) {
   const files = action.attachedFiles?.length ? action.attachedFiles : undefined;
-  return { id, role: 'user' as const, content: files ? [...files, action.text].filter(Boolean).join(' ') : action.text, timestamp: action.timestamp, ...(files ? { attachments: files } : {}) };
+  // WHY the check: built-in and Antigravity lines record text that already begins with the paths; only Claude Code's queue takes them out
+  const lead = files?.join(' ');
+  const named = !lead || action.text === lead || action.text.startsWith(`${lead} `);
+  return { id, role: 'user' as const, content: named ? action.text : [...files!, action.text].filter(Boolean).join(' '), timestamp: action.timestamp, ...(files ? { attachments: files } : {}) };
 }

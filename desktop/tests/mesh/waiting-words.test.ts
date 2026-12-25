@@ -7,6 +7,7 @@ import { nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { carryWaiting } from '../../src/main/mesh/waiting-words';
 import type { MeshUnsentRow } from '../../src/shared/mesh-devices-types';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -31,6 +32,13 @@ function app() {
 const row: MeshUnsentRow = { id: 'waiting-one', content: 'the words', text: 'the words', attachments: ['/theirs/photo.png'], timestamp: 1 };
 
 describe('a waiting message and a chat continued on another computer', () => {
+  it('names an attached file by the path of the copy kept here, in the words as well, so it is one file and not two', async () => {
+    const got: MeshUnsentRow[] = [];
+    const sent: MeshUnsentRow = { ...row, content: '/theirs/photo.png look', text: '/theirs/photo.png look' };
+    await carryWaiting({}, { chat: CHAT, flags: async () => ({}), hostHere: true, self: 'b'.repeat(64), ids: () => [], setFlag: async () => {},
+      copyOf: async () => '/here/photo.png', app: { watchedWaiting: () => [sent], takeInWaiting: async (_k, _id, rows) => { got.push(...rows); } } });
+    expect(got).toEqual([{ ...sent, content: '/here/photo.png look', text: '/here/photo.png look', attachments: ['/here/photo.png'] }]);
+  });
   it('is kept where the chat now is, forgotten on the other when it returns, and never comes back once sent or removed', async () => {
     W = serviceWorld(['A', 'B']);
     const apps = { A: app(), B: app() };
