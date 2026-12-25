@@ -212,7 +212,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // WHY waited out and not refused: a window's start of this conversation is the same start. One that is still not up after it is reported.
       if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) {
         for (const until = Date.now() + (d.newChatWaitMs ?? NEW_CHAT_WAIT_MS); d.startingFor(a.sessionId) && !sessionOf(a.chat) && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
-        return sessionOf(a.chat) || d.startingFor(a.sessionId) ? true : failed('A window on this device was already starting this chat.');
+        return sessionOf(a.chat) ? true : failed('A window on this device was already starting this chat.');
       }
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
