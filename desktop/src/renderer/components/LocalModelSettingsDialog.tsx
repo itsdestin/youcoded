@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_LEVEL_1, FieldError, Callout, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, FoldRow } from './ui';
 import type { ModelSettingsWrite, StoredModelSettings } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
-import { localSettingsDraft, ModelSettingsDraft, draftModelSubtitle } from './LocalSettingsDraft';
+import { localSettingsDraft, ModelSettingsDraft, draftModelSubtitle, modelSettingsFooter } from './LocalSettingsDraft';
 
 
 // How often an open dialog re-asks main. Settable so tests need not wait.
@@ -102,7 +102,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
   const draft = localSettingsDraft();
   if (draft) {
     return (
-      <Dialog open={open} onClose={onClose} title="Model settings" subtitle={draftModelSubtitle(draft, name)} size="document" layer={3} screen="settings/assistant/local/model-settings">
+      <Dialog open={open} onClose={onClose} title="Model settings" subtitle={draftModelSubtitle(draft, name)} size="document" layer={3} screen="settings/assistant/local/model-settings" footer={modelSettingsFooter(draft, name)}>
         <ModelSettingsDraft d={draft} name={name} />
       </Dialog>
     );

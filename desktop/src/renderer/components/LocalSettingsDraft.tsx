@@ -18,6 +18,8 @@ export type DraftChoices = {
   mark: 'dot' | 'pill' | null;
   /** Whether a change saves at once or waits for Apply. */
   apply: 'now' | 'bar';
+  /** The Apply line: always at the bottom, or only once something changed. */
+  bar: 'pinned' | 'appears';
   state: 'failed' | 'speed' | null;
   /** A phone or browser managing another computer. */
   remote: boolean;
@@ -37,6 +39,7 @@ export function localSettingsDraft(): DraftChoices | null {
     model: pick(q.get('lsModel'), ['fold', 'tabs', 'groups'] as const) ?? 'fold',
     mark: pick(q.get('lsMark'), ['dot', 'pill'] as const),
     apply: pick(q.get('lsApply'), ['now', 'bar'] as const) ?? 'now',
+    bar: pick(q.get('lsBar'), ['pinned', 'appears'] as const) ?? 'pinned',
     state: pick(q.get('lsState'), ['failed', 'speed'] as const),
     remote: q.get('lsRemote') === '1',
   };
@@ -134,19 +137,32 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function ApplyBar({ words }: { words: string }) {
+/** The popup's bottom line: what Apply will disturb, then the buttons. Null when the design has none to show. */
+function applyFooter(d: DraftChoices, waiting: string): React.ReactNode {
+  if (d.apply !== 'bar') return null;
+  const changed = d.mark !== null;
+  if (!changed && d.bar === 'appears') return null;
   return (
-    <Callout
-      tone="info"
-      className="mt-1"
-      actions={(<>
-        <Button variant="secondary" size="sm">Discard</Button>
-        <Button size="sm">Apply</Button>
-      </>)}
-    >
-      {words}
-    </Callout>
+    <div className="space-y-2">
+      {changed && <p className="text-2xs text-fg-2">{waiting}</p>}
+      <div className="flex items-center justify-between gap-2">
+        {d.bar === 'pinned' ? <Button variant="ghost" size="md">Reset all to defaults</Button> : <span />}
+        <span className="flex gap-2">
+          <Button variant="secondary" size="md" disabled={!changed}>Discard</Button>
+          <Button size="md" disabled={!changed}>Apply</Button>
+        </span>
+      </div>
+    </div>
   );
+}
+
+/** "Reset all" in the body, for designs whose bottom line does not carry it. */
+function ResetAll({ d }: { d: DraftChoices }) {
+  if (d.apply === 'bar' && d.bar === 'pinned') return null;
+  if (d.apply === 'bar') {
+    return <SettingRow variant="item" title="Reset all" description="Puts every setting here back to its default." control={<Button variant="secondary" size="sm">Reset all</Button>} />;
+  }
+  return d.mark !== null ? <div className="flex justify-end"><Button variant="ghost" size="sm">Reset all to defaults</Button></div> : null;
 }
 
 const CONTEXT_SIZES = ['16k · about 2 GB', '32k · about 4 GB', '64k · about 8 GB', '128k · about 16 GB', '256k · about 32 GB'] as const;
@@ -225,10 +241,7 @@ function EngineBody({ d }: { d: DraftChoices }) {
           </Group>
         </div>
       </FoldRow>
-      {d.apply === 'bar' && d.mark !== null && (
-        <ApplyBar words="2 changes waiting. Applying restarts the engine, which unloads every model." />
-      )}
-      {d.mark !== null && <div className="flex justify-end"><Button variant="ghost" size="sm">Reset all to defaults</Button></div>}
+      <ResetAll d={d} />
     </div>
   );
 }
@@ -246,7 +259,8 @@ export function EngineSettingsInCard({ d }: { d: DraftChoices }) {
 /** The all-models settings as a window of their own, opened from the engine card. */
 export function EngineSettingsWindow({ d, open, onClose, screen }: { d: DraftChoices; open: boolean; onClose: () => void; screen: string }) {
   return (
-    <Dialog open={open} onClose={onClose} title="Engine settings" subtitle={`Every model${d.remote ? ` on ${REMOTE_NAME}` : ''}`} size="document" layer={3} screen={screen}>
+    <Dialog open={open} onClose={onClose} title="Engine settings" subtitle={`Every model${d.remote ? ` on ${REMOTE_NAME}` : ''}`} size="document" layer={3} screen={screen}
+      footer={applyFooter(d, '2 changes waiting. Applying restarts the engine, which unloads every model.')}>
       <EngineBody d={d} />
     </Dialog>
   );
@@ -404,9 +418,8 @@ export function ModelSettingsDraft({ d, name }: { d: DraftChoices; name: string 
   );
   const tail = (
     <>
-      {d.apply === 'bar' && d.mark !== null && <ApplyBar words={`3 changes waiting. Applying reloads ${name}; its next reply starts a little slower.`} />}
       {d.apply === 'now' && d.mark !== null && <p className="text-3xs text-fg-muted pt-1">Applies after the current reply.</p>}
-      {d.mark !== null && <div className="flex justify-end"><Button variant="ghost" size="sm">Reset all to defaults</Button></div>}
+      <ResetAll d={d} />
     </>
   );
 
@@ -454,6 +467,10 @@ export function ModelSettingsDraft({ d, name }: { d: DraftChoices; name: string 
       {tail}
     </div>
   );
+}
+
+export function modelSettingsFooter(d: DraftChoices, name: string): React.ReactNode {
+  return applyFooter(d, `3 changes waiting. Applying reloads ${name}; its next reply starts a little slower.`);
 }
 
 export function draftModelSubtitle(d: DraftChoices, name: string): string {
