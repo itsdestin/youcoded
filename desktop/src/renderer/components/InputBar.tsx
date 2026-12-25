@@ -622,21 +622,23 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
   }, [sessionId]);
 
-  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words (never a newer draft).
+  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words and files (never a newer draft).
   useEffect(() => {
     const listener = (e: Event) => {
-      const d = (e as CustomEvent<{ sessionId?: string; text?: string }>).detail;
-      if (!d?.text || !d.sessionId) return;
-      const words = tokenizeComposeRefs(d.text);
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[] }>).detail;
+      if ((!d?.text && !d?.paths?.length) || !d.sessionId) return;
+      const words = tokenizeComposeRefs(d.text ?? '');
+      const sameFiles = (have: readonly (string | { path: string })[] | undefined) => JSON.stringify((have ?? []).map((a) => (typeof a === 'string' ? a : a.path))) === JSON.stringify(d.paths ?? []);
       if (draftKeyOf(d.sessionId) !== draftKeyOf(sessionId)) {
         // the chat is not on screen: its SAVED draft (kept while it is away, and on disk) must not keep words that were delivered, or they could be sent again by accident. Only if it still holds exactly those words.
         const key = draftKeyOf(d.sessionId);
         const kept = draftsRef.current.get(key);
-        if (kept && kept.text === words) { draftsRef.current.delete(key); }
-        if (readComposerDraft(`composer:${key}`)?.text === words) { writeComposerDraft(`composer:${key}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${key}`); }
+        if (kept && kept.text === words && sameFiles(kept.attachments)) { draftsRef.current.delete(key); }
+        const saved = readComposerDraft(`composer:${key}`);
+        if (saved?.text === words && sameFiles(saved.attachments)) { writeComposerDraft(`composer:${key}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${key}`); }
         return;
       }
-      if (words !== (inputRef.current?.value ?? textRef.current)) return;
+      if (words !== (inputRef.current?.value ?? textRef.current) || !sameFiles(attachmentsRef.current)) return;
       setText(''); setAttachments([]);
     };
     window.addEventListener(LATE_DELIVERED_EVENT, listener);
@@ -940,7 +942,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // the host MAY have the message), so an unanswered send is never worded "didn't go anywhere"
           // (submit-outgoing.ts). On a phone with nothing running the bubble goes up before the answer.
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
+          const out = await sendToNative({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           noteSendRefused(out.result?.status === 'failed' && out.result.reason === 'moving' ? 'chat-moving' : 'host-refused', sessionId);
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast

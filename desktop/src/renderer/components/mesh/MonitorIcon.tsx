@@ -9,3 +9,13 @@ export function MonitorIcon({ className = 'w-3 h-3 shrink-0' }: { className?: st
     </svg>
   );
 }
+
+// The handset of Remote access's settings row, without its signal arcs: a device known to be a phone.
+export function PhoneIcon({ className = 'w-3 h-3 shrink-0' }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+      <line x1="11" y1="18" x2="13" y2="18" />
+    </svg>
+  );
+}

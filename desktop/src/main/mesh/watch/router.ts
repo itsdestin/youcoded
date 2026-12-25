@@ -63,13 +63,11 @@ export interface RouterOptions {
 
 /** A call may name a heartbeat at most this many beats old (design: "more than a few beats old"). */
 const MAX_BEAT_LAG = 3;
-// WHY more for a typed message alone (30 s of beats): the watcher names the last beat it HEARD, so a slow link's delay counts against every call, and a computer busy catching up had each message refused.
-// A late Stop, approval or setting would act on something else than what the person saw; a late message only says what they said.
-const MAX_TYPED_BEAT_LAG = 15;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
 import { TermFeed } from './term-feed';
 import type { TermBody } from './wire';
 import type { WatchScreen } from '../../../shared/watch-screen';
+import { BEAT_MS, TYPED_LATE_BEATS } from './times';
 const SETTLED_MAX = 2000;
 /** The least time between two status pushes of one chat. */
 const STATUS_MIN_MS = 4000;
@@ -109,7 +107,7 @@ export class SessionRouter {
     this.#o = o;
     this.#clock = o.clock ?? realClock;
     this.bootId = o.bootId ?? randomBytes(8).toString('hex');
-    this.beatMs = o.beatMs ?? 2000;
+    this.beatMs = o.beatMs ?? BEAT_MS;
     this.#peers = new PeerRegistry(o.nameOf ?? ((d) => d.slice(0, 8)));
     this.#terms = new TermFeed({
       clock: this.#clock,
@@ -131,7 +129,7 @@ export class SessionRouter {
     this.#beat++;
     for (const s of this.#starts) for (const d of s.devices) this.send(d, K.no, { version: s.version, reason: 'starting' } satisfies NoBody);
     // forget call ids older than the window: they are refused by beat count from here on
-    for (const [id, b] of this.#seen) if (this.#beat - b > MAX_TYPED_BEAT_LAG + 1) this.#seen.delete(id);
+    for (const [id, b] of this.#seen) if (this.#beat - b > TYPED_LATE_BEATS + 1) this.#seen.delete(id);
     // a status that had to wait its turn goes out now that the turn has come
     for (const [v, s] of this.#status) if (s.held !== null && this.#clock.now() - s.sentAt >= STATUS_MIN_MS) { const held = s.held; s.held = null; try { this.pushStatus(v, JSON.parse(held)); } catch { this.log('status-bad-json'); } }
     for (const v of new Set([...this.#served.keys(), ...this.#waiting.keys()])) this.followChat(v);
@@ -311,7 +309,7 @@ export class SessionRouter {
     if (c.bootId !== this.bootId) return refuse('host-restarted');
     let asked: unknown;
     try { asked = JSON.parse(c.json); } catch { asked = null; } // benign: not readable is not a typed message, and is refused by name below
-    if (c.afterBeat > this.#beat || this.#beat - c.afterBeat > (isTypedMessage(c.channel, asked) ? MAX_TYPED_BEAT_LAG : MAX_BEAT_LAG)) return refuse('stale');
+    if (c.afterBeat > this.#beat || this.#beat - c.afterBeat > (isTypedMessage(c.channel, asked) ? TYPED_LATE_BEATS : MAX_BEAT_LAG)) return refuse('stale');
     if (this.#seen.has(c.callId)) return refuse('repeat');
     this.#seen.set(c.callId, this.#beat);
     let payload: unknown;
@@ -353,7 +351,7 @@ export class SessionRouter {
     if (this.#o.port.hostEntryOf(b.version) !== b.hostEntry) return fail('host-changed');
     if (b.bootId !== this.bootId) return fail('host-restarted');
     // (a file is part of the message it is attached to, and one that arrives late does nothing by itself)
-    if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > MAX_TYPED_BEAT_LAG) return fail('stale');
+    if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > TYPED_LATE_BEATS) return fail('stale');
     const seenKey = `put:${key}:${b.index}`;
     // WHY answered, not failed: a duplicated piece (the link delivering twice) must not destroy an honest upload that is part-way; it is told 'repeat' and the upload carries on
     if (this.#seen.has(seenKey)) return answer('repeat');

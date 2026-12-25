@@ -328,7 +328,12 @@ export default function SessionStrip({
         setShowNewForm(true); setMenuOpen(true);
       });
     }
-  }, (go) => gateAgyNotice(go, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) }));
+  }, (go) => gateAgyNotice(go, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) }), () => {
+    // started on another device: close the menu and forget what was filled in, as after a chat started here
+    setMenuOpen(false);
+    setShowNewForm(false);
+    form.setDangerous(defaultSkipPermissions || false);
+  });
 
   // Android always forces single-session mode (no room for siblings on mobile chrome).
   // The phone layout's bar shows ONLY the current session's name, as Android already does.

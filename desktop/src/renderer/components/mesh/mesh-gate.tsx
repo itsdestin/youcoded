@@ -3,7 +3,8 @@
 // WHY (review F9, performance rule 2): users with the Mesh switched off must not load the QR library, the word list, the bug-report popup or any
 // of the Devices screens, and must not pay for them on every render of the app. The answer is asked ONCE per session and remembered (a visiting browser's call is refused by the
 // computer, which reads as "off" without a second trip). The screens themselves load lazily after a "yes".
-import { lazy, memo, Suspense, useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from 'react';
+import type { NewSessionFormState } from '../NewSessionForm';
 import { isRemoteMode } from '../../platform';
 
 /** 'failed' = switched on but the engine could not start (`startFailed`): only the Devices row says so (DevicesStartFailed); every other surface treats it as 'off'. */
@@ -20,6 +21,7 @@ function meshAnswer(): Promise<Answer> {
 /** Tests only: forget the remembered answer. */
 export function forgetMeshAnswer(): void { asked = null; }
 
+const Runs = lazy(() => import('./RunsOn'));
 const Failed = lazy(() => import('./DevicesStartFailed'));
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
 const Notices = lazy(() => import('./DeviceNotices'));
@@ -105,4 +107,10 @@ export function MeshCopySwitchGate() {
   // WHY not in a remote browser or phone (review S3): the switch closes and opens tabs of a computer's chats; only a window that holds the chat runs it
   const on = useOn(!isRemoteMode());
   return on ? <Suspense fallback={null}><CopySwitcher /></Suspense> : null;
+}
+
+/** "Runs on" above the new-chat form's rows. With the Mesh off, exactly the rows it was given. */
+export function MeshRunsOn({ form, children }: { form: NewSessionFormState; children: ReactNode }) {
+  const on = useOn(true);
+  return on ? <Suspense fallback={children}><Runs form={form}>{children}</Runs></Suspense> : <>{children}</>;
 }

@@ -16,6 +16,7 @@ import { SEND_CHECK_EVENT } from './send-reconcile';
 import { runPending, optimisticScreen } from './pending-action';
 import { requestClaudeControl } from './claude-control';
 import { screenInputBlock } from './pty-input-gate';
+import { allUnconfirmedSends, unconfirmedSendId, saveUnconfirmedSend, forgetUnconfirmedSend, type UnconfirmedSend } from './unconfirmed-sends';
 import { pendingQueueSend, savePendingQueueSend, clearPendingQueueSend, allPendingQueueSends } from './pending-queue-send';
 import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
@@ -259,8 +260,24 @@ function assertNativeChannel(provider: SessionProvider | undefined): void {
   if (!sendsThroughNativeChannel(provider)) throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
 }
 
+const inFlightNativeSends = new Set<string>();
+/** For a chat another computer runs, the number stays with the words until that computer confirms them (state/unconfirmed-sends.ts). */
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
-  const sendId = o.sendId ?? newSendId();
+  if (!isWatchedChat(o.sessionId)) return sendNativeAs(o, o.sendId ?? newSendId());
+  const again = o.sendId ? undefined : unconfirmedSendId(o.sessionId, o.ptyText, o.paths, inFlightNativeSends);
+  const sendId = o.sendId ?? again ?? newSendId();
+  // the earlier try's "didn't send" bubble goes: this is the same message
+  if (again) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId });
+  saveUnconfirmedSend({ sessionId: o.sessionId, sendId, sent: o.ptyText, box: o.originalText ?? o.ptyText, paths: [...o.paths] });
+  inFlightNativeSends.add(sendId);
+  try {
+    const out = await sendNativeAs(o, sendId);
+    if (out.status === 'sent' || out.status === 'queued') forgetUnconfirmedSend(sendId);
+    return out;
+  } finally { inFlightNativeSends.delete(sendId); }
+}
+
+async function sendNativeAs(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   // WHY (native chats, same gap as Claude Code chats: a tab the engine has ended while the chat moves has no session to take a message): refused as moving, nothing is written, the caller puts the words back. Same rule as sendViaHostQueue.
   if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: isUpdateNeededTab(o.sessionId) ? 'update-needed' : 'moving' }, sendId };
@@ -430,6 +447,7 @@ let settling: Promise<void> | null = null;
 export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
   if (settling) return settling;
   settling = (async () => {
+    await settleUnconfirmedNativeSends(onlySessionId);
     const queue = (window.claude?.session as { queue?: { action?: (s: string, a: unknown) => Promise<any> } } | undefined)?.queue;
     if (typeof queue?.action !== 'function') return;
     for (const { sessionId, request } of allPendingQueueSends()) {
@@ -456,6 +474,21 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
     }
   })().finally(() => { settling = null; });
   return settling;
+}
+
+const deliveredAfterAll = (sessionId: string, text: string, paths: string[]): void => { window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId, text, paths: [...paths] } })); };
+
+async function settleUnconfirmedNativeSends(onlySessionId?: string): Promise<void> {
+  const ask = (window.claude?.session as { sendOutcomes?: (s: string, i: string[]) => Promise<{ outcomes?: Record<string, string> } | undefined> } | undefined)?.sendOutcomes;
+  const open: UnconfirmedSend[] = allUnconfirmedSends().filter((r) => (!onlySessionId || r.sessionId === onlySessionId) && !inFlightNativeSends.has(r.sendId));
+  if (!ask || !open.length) return;
+  for (const r of open) {
+    let outcome: string | undefined;
+    try { outcome = (await ask(r.sessionId, [r.sendId]))?.outcomes?.[r.sendId]; } catch { continue; } // benign: no answer, ask again next time
+    if (outcome !== 'received') continue;
+    forgetUnconfirmedSend(r.sendId);
+    deliveredAfterAll(r.sessionId, r.box, r.paths);
+  }
 }
 
 /**
@@ -521,19 +554,20 @@ export function sendAgain(args: {
 // ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
 /** The host of a chat this window only watches confirmed a send AFTER this window had given up waiting and put the words back in the box: they are delivered. InputBar listens and empties the box if it still holds exactly those words. */
 export const LATE_DELIVERED_EVENT = 'youcoded:late-delivered-text';
-// WHY here: the saved send (same id) is what stops a second delivery; once the host's queue says it HAS the send, forget the saved copy and take the words back out of the box, so the person never sends the same message twice by hand.
+// The late answer IS the computer saying it took the message (mesh-remote-chats.ts onLate reads it first). WHY nothing is asked again: on the slow link that made it late, a question can be refused as too old.
 if (typeof window !== 'undefined') {
   onLateDelivered((sessionId, sendIds) => {
     clearNotSent(sessionId);
-    const mine = allPendingQueueSends().filter((p) => p.sessionId === sessionId && sendIds.includes(p.request.payload.sendId));
-    // a native send has no saved request: its note is settled by asking the host's record (the check the reconnect also runs)
     window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
-    void settleSavedQueueSends(sessionId).then(() => {
-      for (const m of mine) {
-        // only a send the queue now confirms was forgotten by settle (clearPendingQueueSend); one it could not confirm stays saved and its words stay in the box
-        if (allPendingQueueSends().some((p) => p.sessionId === sessionId && p.request.payload.sendId === m.request.payload.sendId)) continue;
-        window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId, text: m.request.payload.originalText, paths: [...m.request.payload.attachments] } }));
-      }
-    });
+    for (const p of allPendingQueueSends()) {
+      if (p.sessionId !== sessionId || !sendIds.includes(p.request.payload.sendId)) continue;
+      clearPendingQueueSend(sessionId, p.request);
+      deliveredAfterAll(sessionId, p.request.payload.originalText, p.request.payload.attachments);
+    }
+    for (const r of allUnconfirmedSends()) {
+      if (r.sessionId !== sessionId || !sendIds.includes(r.sendId)) continue;
+      forgetUnconfirmedSend(r.sendId);
+      deliveredAfterAll(sessionId, r.box, r.paths);
+    }
   });
 }

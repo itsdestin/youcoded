@@ -256,6 +256,12 @@ export function createMeshMock(variant: string | null): MeshBridge {
     removeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: false })) }); return ok; },
     staleAnswer: async () => ok,
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
+    newChatOffer: async () => ({ ok: true, offer: {
+      projects: [{ path: '/home/sam/projects/recipe-book', name: 'recipe-book' }],
+      kinds: [{ kind: 'claude-code', refusal: null }, { kind: 'native', refusal: null }, { kind: 'antigravity', refusal: 'agy-missing' }],
+      claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false },
+    } }),
+    startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     fetchProjectFacts: async () => {
       const c = copyParam();
       if (c === 'off') return { ok: false, failure: { reason: 'holder-offline', holderName: 'Desktop' } };
