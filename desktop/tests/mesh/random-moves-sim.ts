@@ -332,7 +332,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       emptied(d);
       if (file && !spare) exited = { d, marks: given(d, file) };
       // (a program ended before it said it started has started nothing that could write after it)
-      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
+      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { if (app[d].open) return; /* WHY: the chat left and came back within these 3 s, which no person can do */ const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
     },
@@ -524,6 +524,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const gone = (d: string): void => { if (claim?.on === d) claim = null; for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d) && m.on === d) exempt.add(m.id); };
   /** A device whose app was killed during the step is started again from its disk. */
   const revive = async (): Promise<void> => {
+    const restarted = dead.size > 0;
     for (const d of [...dead]) {
       // (the old object is stopped while its writes are still dropped)
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
@@ -531,6 +532,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
+    // WHY: a computer just started again catches up on its own within a minute; checked sooner it only looks behind
+    if (restarted) await W.elapse(60_000);
   };
   /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
   const outOfMesh = async (d: string, leave: boolean): Promise<void> => {
@@ -797,9 +800,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       tabHistory.push(`${i}: ${live().map((d) => `${d} tab=${app[d].tab} open=${app[d].open} wants=${app[d].wants} on=${online(d)}${app[d].wasStuck ? ' stuck' : ''}`).join(' | ')}`);
       told = null; exited = null;
       // (what an already-killed app throws on its way out is not a finding: it is about to be started again from its disk)
-      await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); const restarted = dead.size > 0; await revive();
-      // WHY: a computer just started again catches up on its own within a minute; checked sooner it only looks behind
-      if (restarted) await W.elapse(60_000);
+      await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); await revive();
       const quietNow = s.settle && await settle();
       if (!quietNow) await W.quiet();
       await revive();
@@ -847,8 +848,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     for (const d of live()) {
       trace?.(`--- final Continue here on ${d}`); exited = null; told = null; claim = null; lastPress = null;
       Object.assign(app[d], { open: false, replying: false });   // the window restarts the chat in its tab
-      await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
-      const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
+      // WHY again while it is still arriving: the window goes on asking by itself for ten minutes (continue-wait.ts)
+      let r: { ok?: boolean; failure?: { reason: string } } | Error | null = null;
+      for (let tries = 0; tries < 40; tries++) {
+        await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
+        r = lastPress as typeof r;
+        if (!r || r instanceof Error || r.ok || !['chat-arriving', 'chat-checking'].includes(r.failure?.reason ?? '')) break;
+        await W.elapse(15_000); Object.assign(app[d], { open: false, replying: false });
+      }
       if (!r || r instanceof Error || !r.ok) throw new Broken('continue-refused', `all online and quiet, but "Continue here" on ${d} answers ${JSON.stringify(r)}`);
       if (!app[d].open || held(d)) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
       await step({ k: 'say', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); await check(true);
