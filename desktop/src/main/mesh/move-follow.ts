@@ -220,7 +220,11 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
   let refused = false;
   const p = (async (): Promise<boolean> => {
     const no = (why: string): false => { d.why?.(chat, why); return false; };
+    // WHY timed step by step: a slow start can only be read on the person's own computers
+    let at = Date.now(); const took: Record<string, number> = {};
+    const step = (name: string): void => { took[name] = Date.now() - at; at = Date.now(); };
     const f = await d.factsOf(chat);
+    step('factsMs');
     if (!f) return no('This device does not have the chat\'s details yet.');
     // WHY the log is looked at again after the facts and after the start (H2): a move can be learned, or a second move can win, while this start is under way; a session that comes up for a chat that now runs elsewhere is ended at once
     if (!(await d.stillMine(chat))) return no('The chat is not this device\'s to run, or news of a move has not arrived.');
@@ -228,9 +232,13 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
     if ('refuse' in plan) { refused = true; d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return no('The chat\'s project folder is not on this device.'); }
     const how = { ...(plan.talkOnly ? { talkOnly: true } : {}), ...(plan.note ? { note: plan.note } : {}) };
     // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
+    step('checksMs');
     const cannot = await app.canStart({ chat, ...f, ...how });
+    step('canStartMs');
     if (cannot) return no(`This device cannot start it: ${cannot}.`);
     const ok = await app.startSession({ chat, ...f, ...how, sessionId: d.sessionIdOf(chat) });
+    step('programMs');
+    d.log?.('start-steps', { chat: shortChat(chat), ...took });
     d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(ok ? {} : { why: (app.startFailure?.(chat) ?? 'not said').slice(0, 160) }), ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return no('The chat moved to another device while it was starting.'); }
     // WHY the control entry comes only after the session is up, and a failed write ends the session again: the log must never say "talk-only" (or "files are back") about a chat that is not running that way
