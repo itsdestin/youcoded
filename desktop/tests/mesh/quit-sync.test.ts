@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitForSent, warnAtQuit, type QuitSyncPort } from '../../src/main/mesh/quit-sync';
 
 let dir: string;
@@ -37,6 +37,18 @@ describe('quitting', () => {
     expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBeGreaterThan(1);
     looks = 0; expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBe(1);
     left = 2; looks = 0; expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBeGreaterThan(1);
+  });
+  // close the last window while 5 lines cannot leave, stay in the app, quit later with fewer waiting: the later ones are new and are waited for
+  it('what was waited out is forgotten a few seconds later', async () => {
+    let left = 5; let looks = 0; const p = port({ waiting: () => { looks++; return left; } });
+    const real = Date.now.bind(Date); let ahead = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+    try {
+      expect(await waitForSent(p, 500)).toBe(false);
+      ahead = 60_000; left = 2; looks = 0;
+      expect(await waitForSent(p, 500)).toBe(false);
+      expect(looks).toBeGreaterThan(1);
+    } finally { clock.mockRestore(); }
   });
   it('never tells a person with one device', async () => { expect(await warnAtQuit(port({ one: true, waiting: () => 1, connected: false }))).toBe(false); });
   it('with nobody to reach at all, says it once', async () => {

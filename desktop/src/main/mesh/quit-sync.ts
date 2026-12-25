@@ -22,11 +22,15 @@ const QUIT_SYNC_WAIT_MS = 3_000;
 /** Lines are queued a moment after they are read: "nothing waits" counts only twice in a row, this far apart. */
 const SETTLE_MS = 150;
 // WHY remembered: closing the last window waits (and may ask), then the quit that follows asks again here. Lines already waited out are not waited for twice; more lines than then are.
-const waitedOut = new Map<string, number>();
+// Only for a few seconds: after that the person has gone on working, and what waits then is new.
+const WAITED_OUT_MS = 15_000;
+const waitedOut = new Map<string, { left: number; at: number }>();
 
 export async function waitForSent(p: QuitSyncPort, limitMs = QUIT_SYNC_WAIT_MS): Promise<boolean> {
   if (p.oneDevice()) return true;
   const end = Date.now() + limitMs;
+  const before = waitedOut.get(p.dir);
+  const already = before && Date.now() - before.at < WAITED_OUT_MS ? before.left : 0;
   const nap = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
   await Promise.race([p.poke().catch((cause) => reportFailure({ what: 'read the chats once more before quitting', cause, where: 'mesh.quit-sync' })), nap(limitMs)]);
   for (let empty = 0; ;) {
@@ -35,8 +39,8 @@ export async function waitForSent(p: QuitSyncPort, limitMs = QUIT_SYNC_WAIT_MS):
     if (!left) { if (++empty >= 2) { waitedOut.delete(p.dir); return true; } continue; }
     empty = 0;
     // (offline: nothing is on its way, so there is nothing to wait for)
-    if (!p.connected() || left <= (waitedOut.get(p.dir) ?? 0)) return false;
-    if (Date.now() >= end) { waitedOut.set(p.dir, left); return false; }
+    if (!p.connected() || left <= already) return false;
+    if (Date.now() >= end) { waitedOut.set(p.dir, { left, at: Date.now() }); return false; }
   }
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 120_000 });
 import { enc, GROUP_WATCH, K, WATCH_PROTO, parseBody, type ProxyState } from '../../src/main/mesh/watch';
 import { settle, watchWorld } from './watch-world';
+import { typedAnswerWaitMs } from '../../src/main/mesh/watch/times';
 
 const V = 'chat-1';
 const ALLOW = { decision: { behavior: 'allow' } }; const DENY = { decision: { behavior: 'deny' } };   // the app's own permission answers (ToolCard)
@@ -515,7 +516,7 @@ describe('the host drops mid-message', () => {
     p.subscribe({ onLateConfirm: (id) => late.push(id) });
     const pending = p.sendText('x', 's1');
     await settle();
-    await w.clock.advance(15_000);
+    await w.clock.advance(typedAnswerWaitMs(1_000) + 1_000);
     const r = await pending;
     expect(r).toMatchObject({ state: 'not-sent', reason: 'no-answer', keepText: true });
     release();
