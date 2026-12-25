@@ -2677,13 +2677,13 @@ function AppInner() {
                           welcomeForm.applyModelChoice({ runtime: 'antigravity', modelId: agyModel });
                           setWelcomeFormOpen(true);
                         });
-                      }, gateAgyNotice)}
-                      disabled={welcomeForm.nb.nativeCreateBlocked}
+                      }, gateAgyNotice, () => setWelcomeFormOpen(false))}
+                      disabled={welcomeForm.blocked}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeForm.away?.busy ? 'Creating…' : welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
                     </Button>
                   </div>
                 </div>

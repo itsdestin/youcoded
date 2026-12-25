@@ -12,6 +12,7 @@ import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
 } from './RuntimeBinding';
+import { MeshRunsOn } from './mesh/mesh-gate';
 
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
@@ -30,6 +31,14 @@ export interface NewSessionPick {
   model: string | undefined;
 }
 
+/** The form is set to another of the person's devices: what Create does then. */
+export interface AwayStart {
+  ready: boolean;
+  busy: boolean;
+  skips: boolean;
+  start: (onStarted?: (sessionId?: string) => void) => Promise<void>;
+}
+
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
   const [cwd, setCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
@@ -38,6 +47,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
+  const [away, setAway] = useState<AwayStart | null>(null);
   const nb = useNativeBinding({ active, runtime, binding, setBinding });
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
@@ -75,8 +85,10 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   }, [applyModelChoice]);
 
   /** Run `proceed` with the choices, after the small-model explainer if needed. `agyGate` is the
-   *  host's Antigravity notice, asked before the form closes. */
-  const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
+   *  host's Antigravity notice, asked before the form closes. `startedAway` runs instead of
+   *  `proceed` once a chat has started on another device. */
+  const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void, startedAway?: (sessionId?: string) => void) => {
+    if (away) { void away.start(startedAway); return; }
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
     if (runtime === 'native' && !picked) return; // Create is disabled for this too
     const go = () => {
@@ -106,7 +118,10 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     cwd, setCwd, dangerous, setDangerous, model, setModel, agyModel, runtime, setRuntime, setBinding,
     nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
     /** Skip permissions is in force: the Create button says so. */
-    willSkip: dangerous && runtime === 'claude',
+    willSkip: away ? away.skips : dangerous && runtime === 'claude',
+    away, setAway,
+    /** Create cannot be pressed now. */
+    blocked: away ? !away.ready || away.busy : nb.nativeCreateBlocked,
     /** The two first-time dialogs. Render outside anything a warning hides. */
     warnings: <>{skipDialog}{smallModelDialog}</>,
   };
@@ -115,14 +130,16 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
 export type NewSessionFormState = ReturnType<typeof useNewSessionForm>;
 
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
-export function NewSessionFields({ form, onManageProjects, onManageModels }: {
+export function NewSessionFields({ form, onManageProjects, onManageModels, thisDeviceOnly = false }: {
+  /** For a form that must start its chat here (creating a Page). */
+  thisDeviceOnly?: boolean;
   form: NewSessionFormState;
   /** Omit where there is no Projects screen. */
   onManageProjects?: () => void;
   onManageModels?: () => void;
 }) {
   const { nb, runtime } = form;
-  return (
+  const rows = (
     <>
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
@@ -157,4 +174,5 @@ export function NewSessionFields({ form, onManageProjects, onManageModels }: {
       )}
     </>
   );
+  return thisDeviceOnly ? rows : <MeshRunsOn form={form}>{rows}</MeshRunsOn>;
 }

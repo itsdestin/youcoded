@@ -98,17 +98,17 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <NewSessionFields form={form} onManageProjects={onManageProjects} />
+      <NewSessionFields form={form} onManageProjects={onManageProjects} thisDeviceOnly={initialInput !== undefined} />
       {form.warnings}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
         <Button
-          onClick={press}
-          disabled={creating || nb.nativeCreateBlocked}
+          onClick={() => (form.away ? void form.away.start((id) => (id ? onCreated(id, undefined) : onCancel())) : press())}
+          disabled={creating || form.blocked}
           variant={willSkip ? 'danger' : 'primary'}
           size={size}
           className="w-full"
         >
-          {creating ? 'Creating…' : willSkip ? 'Create (dangerous)' : 'Create session'}
+          {creating || form.away?.busy ? 'Creating…' : willSkip ? 'Create (dangerous)' : 'Create session'}
         </Button>
         <Button variant="secondary" size={size} className="w-full" onClick={onCancel} disabled={creating}>
           Cancel

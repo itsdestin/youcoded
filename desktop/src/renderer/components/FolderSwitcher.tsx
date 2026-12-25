@@ -34,6 +34,8 @@ interface Props {
   /** Assistant settings only: the list matches the control's width and rows are
    *  one line. Elsewhere a fixed 320px, centred and overhanging its host. */
   panelMatchesTrigger?: boolean;
+  /** Another device's projects: listed in place of this device's, with nothing that opens or adds a folder here. */
+  hostFolders?: SavedFolder[];
 }
 
 // Status colours are theme-independent.
@@ -43,8 +45,9 @@ const DOT_CLASS: Record<'green' | 'red' | 'gray', string> = {
   gray: 'bg-fg-faint',
 };
 
-export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false }: Props) {
-  const [folders, setFolders] = useState<SavedFolder[]>([]);
+export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, hostFolders }: Props) {
+  const [ownFolders, setFolders] = useState<SavedFolder[]>([]);
+  const folders = hostFolders ?? ownFolders;
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -59,7 +62,9 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   const listRef = useScrollFade<HTMLDivElement>();
   const [panelPos, setPanelPos] = useState<{ top?: number; bottom?: number; left: number; maxHeight: number; width: number } | null>(null);
 
+  const away = !!hostFolders;
   const load = useCallback(async () => {
+    if (away) return;
     try {
       const list = await window.claude.folders.list();
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
@@ -73,7 +78,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
       // Keep any list shown, and say it failed: an empty picker looks like no projects.
       setLoadFailed(true);
     }
-  }, [value, onChange, autoSelect]);
+  }, [value, onChange, autoSelect, away]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -87,13 +92,13 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
 
   // catch → null: hosts with no syncspaces handlers render no dot.
   useEffect(() => {
-    if (!open) return;
+    if (!open || away) return;
     let cancelled = false;
     (window as any).claude.syncSpaces.status()
       .then((s: SyncStatusData) => { if (!cancelled) setSyncStatus(s); })
       .catch(() => { if (!cancelled) setSyncStatus(null); });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, away]);
 
   // Refresh when a project synced from another device appears while open.
   useEffect(() => {
@@ -305,7 +310,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           )}
 
           {/* The only action: everything else lives in Project View. */}
-          {onManageProjects ? (
+          {away ? null : onManageProjects ? (
             <div className="border-t border-edge">
               <button
                 onClick={() => { setOpen(false); onManageProjects(); }}

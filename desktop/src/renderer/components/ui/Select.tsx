@@ -12,6 +12,8 @@ export type SelectOption = {
   value: string;
   label: string;
   disabled?: boolean;
+  /** Drawn before the label, in the box and in the list. */
+  icon?: React.ReactNode;
 };
 
 export type SelectProps = {
@@ -212,8 +214,9 @@ export function Select({
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
         className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}`, className))}
       >
-        <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
-          {selected?.label ?? placeholder}
+        <span className={`truncate ${selected ? '' : 'text-fg-muted'} ${selected?.icon ? 'flex items-center gap-1.5 min-w-0' : ''}`}>
+          {selected?.icon}
+          {selected?.icon ? <span className="truncate">{selected.label}</span> : selected?.label ?? placeholder}
         </span>
         <ChevronDown className="w-3 h-3 shrink-0 text-fg-muted" />
       </button>
@@ -249,6 +252,7 @@ export function Select({
                   key={opt.value}
                   index={i}
                   label={opt.label}
+                  icon={opt.icon}
                   disabled={!!opt.disabled}
                   selected={opt.value === value}
                   active={i === activeIndex}
@@ -266,7 +270,7 @@ export function Select({
 }
 
 const SelectRow = React.memo(function SelectRow(p: {
-  index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
+  index: number; label: string; icon?: React.ReactNode; disabled: boolean; selected: boolean; active: boolean;
   rowRef?: React.Ref<HTMLDivElement>;
   onHover: (i: number) => void; onPick: (i: number) => void;
 }) {
@@ -290,7 +294,7 @@ const SelectRow = React.memo(function SelectRow(p: {
         .filter(Boolean)
         .join(' ')}
     >
-      {label}
+      {p.icon ? <span className="flex items-center gap-1.5 min-w-0">{p.icon}<span className="truncate">{label}</span></span> : label}
     </div>
   );
 });

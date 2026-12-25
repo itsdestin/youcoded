@@ -277,7 +277,9 @@ export default function ModelPicker({
   const providers = hostLists?.providers ?? ownProviders;
   const catalog = hostLists?.catalog ?? ownCatalog;
   // Live sign-in. Unknown counts as yes: the list must never invent a problem.
-  const { status: claudeStatus } = useClaudeStatus();
+  const { status: ownClaudeStatus } = useClaudeStatus();
+  // another device's lists are not judged by this device's sign-in
+  const claudeStatus = hostLists ? null : ownClaudeStatus;
   const [ownLoaded, setLoaded] = useState(false);
   const loaded = !!hostLists || ownLoaded;
   const [open, setOpen] = useState(defaultOpen);
