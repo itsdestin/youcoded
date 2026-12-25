@@ -2792,7 +2792,7 @@ export class MeshService {
         },
       },
     });
-    this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
+    this.#fetchClient = new FetchClient({ link, heard: this.#heardAt, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
       client: this.#fetchClient, ids, home, selfHex, autoLarge: this.o.platform !== 'android', folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
@@ -4284,9 +4284,9 @@ export class MeshService {
     if (w.ask) this.sendWhere(peer, false);   // (answered BEFORE calling: the other side must be told before it can call at the same moment)
     direct.reach(peer, w);
   }
-  /** When each device last sent us a piece of something big (a copy's piece). Real time: it measures the link. */
+  /** When each device last sent us a piece of something big (a copy's piece), or any answer about a copy (the fetch client writes here too). Real time: it measures the link. */
   readonly #heardAt = new Map<string, number>();
-  private heardFrom(device: string, within: number): boolean { const at = this.#heardAt.get(device); return (at !== undefined && Date.now() - at < within) || !!this.#fetchClient?.sendingUs(device, within); }
+  private heardFrom(device: string, within: number): boolean { const at = this.#heardAt.get(device); return at !== undefined && Date.now() - at < within; }
   #askedWaitingAt = -Infinity;
   /** WHY: a frozen or sleeping computer stays on the relay's list until somebody asks and the relay finds it silent (70 s without a ping). */
   private askAgainWhileWaiting(): void {
