@@ -155,9 +155,10 @@
 .brand-stage--centre { padding-top: max(20px, 11vh); }
 .brand-stage--centre .brand-stage-body::before { flex-grow: 1; }
 .brand-stage--centre .brand-stage-body::after { flex-grow: 5; }
-.brand-stage--low { padding-top: max(20px, 14vh); }
-.brand-stage--low .brand-stage-body::before { flex-grow: 5; }
-.brand-stage--low .brand-stage-body::after { flex-grow: 4; }
+.brand-stage--low { padding-top: max(20px, 16vh); }
+@media (max-height: 700px) { .brand-stage--low { padding-top: max(20px, 9vh); } }
+.brand-stage--low .brand-stage-body::before { flex-grow: 4; }
+.brand-stage--low .brand-stage-body::after { flex-grow: 7; }
 .brand-stage--thumb { padding-top: max(20px, 17vh); }
 .brand-stage--thumb .brand-stage-body::before { flex-grow: 6; }
 .brand-stage--thumb .brand-stage-body::after { flex-grow: 1; }
