@@ -68,7 +68,7 @@ const ROWS: Table = {
     full: { sessionId: 'w', name: 'n', localPath: fileA, data: 'YWJj' }, other: { sessionId: 'w2', name: 'n2', localPath: fileB, data: 'ZGVm' },
     given: { localPath: { data: undefined } },
   },
-  'mesh:watch-terminal': { full: { sessionId: 'w', on: true, since: 5 }, other: { sessionId: 'w2', on: false, since: 7 } },
+  'mesh:watch-terminal': { full: { sessionId: 'w', on: true, since: 5, cols: 48 }, other: { sessionId: 'w2', on: false, since: 7, cols: 60 } },
   'mesh:watch-call': { full: { sessionId: 'w', name: 'n', payload: { a: 1 } }, other: { sessionId: 'w2', name: 'n2', payload: { a: 2 } } },
   'mesh:fetch-project-facts': { full: { chatId: 'c', version: 'v', to: 'd' }, other: { chatId: 'c2', version: 'v2', to: 'd2' } },
   // `to`, `status` and `stop` are about a copy running on the other device

@@ -49,6 +49,7 @@ export interface MeshHostAppDeps {
   broadcast(channel: string, payload: unknown): void;
   /** The computer's own copy of a session's terminal (session-screens.ts). */
   terminalScreen?: MeshHostApp['terminalScreen'];
+  lendWidth?: MeshHostApp['lendWidth'];
 }
 
 export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
@@ -66,6 +67,7 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
   };
   return {
     ...(d.terminalScreen ? { terminalScreen: d.terminalScreen } : {}),
+    ...(d.lendWidth ? { lendWidth: d.lendWidth } : {}),
     sessionIdForChat(chatId) {
       const i = chatId.indexOf(':'); if (i < 0) return null;
       const kind = chatId.slice(0, i); const id = chatId.slice(i + 1);

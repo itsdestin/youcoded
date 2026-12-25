@@ -704,6 +704,24 @@ describe('SessionManager', () => {
     expect(manager.getPtySize(info.id)).toEqual({ cols: 100, rows: 30 });
   });
 
+  it('lends the width to a watching phone and gives back what the window or visitor wants now', () => {
+    const info = manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false, cols: 120, rows: 30 });
+    const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
+    mockWorker.send.mockClear();
+    manager.lendWidth(info.id, null);                       // nothing lent: nothing to give back
+    manager.lendWidth(info.id, 39); manager.lendWidth(info.id, 500);   // too narrow, wider than the window
+    expect(sizes()).toEqual([]);
+    manager.lendWidth(info.id, 50); manager.lendWidth(info.id, null);
+    expect(sizes()).toEqual(['50x30', '120x30']);
+    // a size set while lent wins, and giving back then changes nothing
+    mockWorker.send.mockClear();
+    manager.lendWidth(info.id, 50); manager.resizeSession(info.id, 100, 40); manager.lendWidth(info.id, null);
+    expect(sizes()).toEqual(['50x30', '100x40']);
+    mockWorker.send.mockClear();
+    manager.lendWidth(info.id, 60); manager.lendWidth(info.id, null);
+    expect(sizes()).toEqual(['60x40', '100x40']);
+  });
+
   // Terminal flow control: the renderer's "parsed N characters" and "a terminal re-attached" reach the
   // PTY worker as 'ack' messages — that is the only thing that ever lifts its brake.
   it('relays terminal acknowledgements to the PTY worker', () => {

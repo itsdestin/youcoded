@@ -1663,6 +1663,7 @@ export function registerIpcHandlers(
     latestOpen: opens.latest, restarting: opens.restarting, forgetOpen: opens.forget, noteSaid: opens.said, saidOf: opens.saidIn, usedSince: opens.usedSince, takingOver: opens.takingOver, seenClose: opens.seenClose, outlived: opens.outlived,
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
+    lendWidth: (id, cols) => sessionManager.lendWidth(id, cols),
     runtime: () => runtime,
     destroySession,
     instanceOf,

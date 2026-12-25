@@ -32,7 +32,10 @@ export function fitScreen(screen: WatchScreen): WatchScreen {
   return fitted;
 }
 
-interface Viewer { device: string; version: string; sent: WatchScreen | null; seq: number; acked: number; at: number; heard: number; gen: number | null }
+/** How long after the last narrow screen stops looking before the width goes back: a glance at another app redraws nothing. */
+export const TERM_WIDTH_GRACE_MS = 15_000;
+
+interface Viewer { cols?: number; device: string; version: string; sent: WatchScreen | null; seq: number; acked: number; at: number; heard: number; gen: number | null }
 
 export interface TermFeedDeps {
   clock: WatchClock;
@@ -40,34 +43,65 @@ export interface TermFeedDeps {
   screen(version: string): (WatchScreen & { gen: number }) | null;
   /** False = the chat is no longer this device's to show. */
   send(device: string, version: string, seq: number, json: string): boolean;
+  /** Narrows the chat's terminal to `cols`; answers how to give that same terminal its width back. Absent = never. */
+  lend?(version: string, cols: number): (() => void) | null;
 }
 
 export class TermFeed {
   readonly #by = new Map<string, Viewer>();
   #timer: Timer | null = null;
+  /** version -> the width lent to it now, and the wait before it goes back. */
+  readonly #lent = new Map<string, { back: () => void; wait: Timer | null }>();
   constructor(private readonly d: TermFeedDeps) {}
   get size(): number { return this.#by.size; }
 
   /** The viewer's word: looking (with the last frame it has), or not any more. `full` = it needs a whole screen. */
-  hear(device: string, version: string, on: boolean, ack: number, full: boolean): void {
+  hear(device: string, version: string, on: boolean, ack: number, full: boolean, cols?: number): void {
     const key = `${device}/${version}`;
-    if (!on) { this.drop(key); return; }
+    if (!on) { this.drop(key, TERM_WIDTH_GRACE_MS); return; }
     let v = this.#by.get(key);
+    const started = !v;
     if (!v) { v = { device, version, sent: null, seq: 0, acked: 0, at: -TERM_SEND_MIN_MS, heard: 0, gen: null }; this.#by.set(key, v); }
+    // WHY only on a start or a new width, never on a repeat: a size the computer set meanwhile stays
+    if (started || v.cols !== cols) { v.cols = cols; this.width(version, 0); }
     v.heard = this.d.clock.now();
     if (ack <= v.seq) v.acked = Math.max(v.acked, ack);
     if (full) { v.sent = null; v.gen = null; v.acked = v.seq; }
     if (!this.#timer) this.#timer = this.d.clock.setInterval(() => this.look(), TERM_LOOK_MS);
     this.one(v);
   }
-  forgetDevice(device: string): void { for (const [k, v] of this.#by) if (v.device === device) this.drop(k); }
-  forgetChat(version: string): void { for (const [k, v] of this.#by) if (v.version === version) this.drop(k); }
-  stop(): void { this.#by.clear(); this.#timer?.cancel(); this.#timer = null; }
-  private drop(key: string): void { this.#by.delete(key); if (this.#by.size === 0) this.stop(); }
+  forgetDevice(device: string): void { for (const [k, v] of this.#by) if (v.device === device) this.drop(k, 0); }
+  forgetChat(version: string): void { for (const [k, v] of this.#by) if (v.version === version) this.drop(k, 0); this.giveBack(version); }
+  stop(): void { for (const version of [...this.#lent.keys()]) this.giveBack(version); this.#by.clear(); this.idle(); }
+  private idle(): void { this.#timer?.cancel(); this.#timer = null; }
+  private drop(key: string, grace: number): void {
+    const v = this.#by.get(key);
+    this.#by.delete(key); if (this.#by.size === 0) this.idle();
+    if (v) this.width(v.version, grace);
+  }
+  /** The newest narrow screen looking at the chat has its width; with none, it goes back after `grace`. */
+  private width(version: string, grace: number): void {
+    let cols: number | undefined;
+    for (const v of this.#by.values()) if (v.version === version && v.cols !== undefined) cols = v.cols;
+    const held = this.#lent.get(version);
+    if (cols !== undefined) {
+      held?.wait?.cancel();
+      const back = this.d.lend?.(version, cols);
+      if (back) this.#lent.set(version, { back, wait: null }); else this.#lent.delete(version);
+    } else if (held) {
+      if (grace === 0) this.giveBack(version);
+      else held.wait ??= this.d.clock.setTimeout(() => this.giveBack(version), grace);
+    }
+  }
+  private giveBack(version: string): void {
+    const held = this.#lent.get(version);
+    if (!held) return;
+    this.#lent.delete(version); held.wait?.cancel(); held.back();
+  }
 
   private look(): void {
     const now = this.d.clock.now();
-    for (const [k, v] of this.#by) { if (now - v.heard > TERM_LEASE_MS) this.drop(k); else this.one(v); }
+    for (const [k, v] of this.#by) { if (now - v.heard > TERM_LEASE_MS) this.drop(k, 0); else this.one(v); }
   }
 
   private one(v: Viewer): void {

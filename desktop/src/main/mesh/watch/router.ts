@@ -41,6 +41,8 @@ export interface HostSessionPort {
   open(version: string, wake?: boolean, old?: boolean, send?: boolean, starting?: () => void): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
   terminal?(version: string): (WatchScreen & { gen: number }) | null;
+  /** Narrows that terminal for a viewer's narrow screen; answers the undo. */
+  lendWidth?(version: string, cols: number): (() => void) | null;
   /** Do a channel call as `peer`. Only called after the router's own checks and the closed-schema check. */
   call(peer: PeerContext, version: string, channel: string, payload: unknown, old?: boolean, starting?: () => void): Promise<unknown>;
   /** A local note naming the device, for the host's own window (S-13). */
@@ -114,6 +116,7 @@ export class SessionRouter {
     this.#terms = new TermFeed({
       clock: this.#clock,
       screen: (v) => (o.port.hostEntryOf(v) ? o.port.terminal?.(v) ?? null : null),
+      lend: (v, cols) => (o.port.hostEntryOf(v) ? o.port.lendWidth?.(v, cols) ?? null : null),
       send: (d, version, seq, json) => { const hostEntry = o.port.hostEntryOf(version); return !!hostEntry && json.length <= MAX_EVENT_JSON && this.send(d, K.screen, { version, hostEntry, seq, json }); },
     });
   }
@@ -213,7 +216,7 @@ export class SessionRouter {
     if (!this.#o.isMember(from)) { this.log('refused-non-member', { kind }); return true; }
     const body = parseBody(kind, f.body);
     if (kind === K.ask) await this.onAsk(from, body as AskBody);
-    else if (kind === K.term) { const t = body as TermBody; if (this.#watchers.get(t.version)?.has(from)) this.#terms.hear(from, t.version, t.on, t.ack, t.full); }
+    else if (kind === K.term) { const t = body as TermBody; if (this.#watchers.get(t.version)?.has(from)) this.#terms.hear(from, t.version, t.on, t.ack, t.full, t.cols); }
     else if (kind === K.stop) { this.#terms.hear(from, (body as StopBody).version, false, 0, false); const set = this.#watchers.get((body as StopBody).version); set?.delete(from); this.#waiting.get((body as StopBody).version)?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
     else if (kind === K.put) await this.onPut(from, body as PutBody);
     else await this.onCall(from, body as CallBody);

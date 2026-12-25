@@ -1,7 +1,7 @@
 // The look-only terminal of a watched chat: what travels, when, and that nothing goes back to the other device's terminal.
 import { describe, expect, it } from 'vitest';
 import { applyScreenPatch, lineRuns, screenPatch, RUN_BOLD, type ScreenRun, type WatchScreen } from '../../src/shared/watch-screen';
-import { fitScreen, TermFeed, TERM_MAX_BYTES, TERM_LEASE_MS, TERM_SEND_MIN_MS, TERM_WINDOW } from '../../src/main/mesh/watch/term-feed';
+import { fitScreen, TermFeed, TERM_MAX_BYTES, TERM_WIDTH_GRACE_MS, TERM_LEASE_MS, TERM_SEND_MIN_MS, TERM_WINDOW } from '../../src/main/mesh/watch/term-feed';
 import { enc, GROUP_WATCH, K, parseBody } from '../../src/main/mesh/watch';
 import { SessionScreens } from '../../src/main/session-screens';
 import { settle, watchWorld, type FakeChatHost } from './watch-world';
@@ -156,5 +156,59 @@ describe('a screen too big to send', () => {
     clock.advance(600);
     expect(tries).toBe(2);
     f.stop();
+  });
+});
+
+describe('a phone’s width', () => {
+  /** A terminal the computer made 120 wide; `log` is every width it was given. */
+  function lending() {
+    const clock = fakeClock(); const log: Array<number | 'back'> = [];
+    const f = new TermFeed({ clock, screen: () => null, send: () => true, lend: (_v, cols) => { log.push(cols); return () => log.push('back'); } });
+    const look = (d: string, cols?: number) => f.hear(d, 'v', true, 0, false, cols);
+    const stop = (d: string) => f.hear(d, 'v', false, 0, false);
+    return { clock, log, f, look, stop };
+  }
+  it('is lent when looking starts and when it changes, not on every repeat; a computer lends nothing', () => {
+    const t = lending();
+    t.look('pc'); t.look('phone', 50); t.look('phone', 50); t.clock.advance(20_000); t.look('phone', 50);
+    expect(t.log).toEqual([50]);
+    t.look('phone', 90);
+    expect(t.log).toEqual([50, 90]);
+  });
+  it('goes back 15 s after the looking stops, and a short look away redraws nothing back', () => {
+    const t = lending();
+    t.look('phone', 50); t.stop('phone'); t.clock.advance(TERM_WIDTH_GRACE_MS - 1000); t.look('phone', 50); t.stop('phone');
+    t.clock.advance(TERM_WIDTH_GRACE_MS - 1000);
+    expect(t.log).not.toContain('back');
+    t.clock.advance(1500);
+    expect(t.log.at(-1)).toBe('back');
+  });
+  it('goes back after 45 s of silence from a phone that vanished', () => {
+    const t = lending();
+    t.look('phone', 50); t.clock.advance(TERM_LEASE_MS);
+    expect(t.log).toEqual([50]);
+    t.clock.advance(1000);
+    expect(t.log).toEqual([50, 'back']);
+  });
+  it('the newest phone’s width applies; when it leaves, the other’s', () => {
+    const t = lending();
+    t.look('a', 50); t.look('b', 70); t.stop('b'); t.stop('a'); t.clock.advance(TERM_WIDTH_GRACE_MS);
+    expect(t.log).toEqual([50, 70, 50, 'back']);
+  });
+  it.each(['forgetChat', 'forgetDevice', 'stop'] as const)('goes back at once on %s, also while waiting to', (how) => {
+    const t = lending();
+    const end = () => (how === 'stop' ? t.f.stop() : t.f[how](how === 'forgetChat' ? 'v' : 'phone'));
+    t.look('phone', 50); end();
+    expect(t.log).toEqual([50, 'back']);
+    if (how === 'forgetDevice') return;
+    t.look('phone', 50); t.stop('phone'); end();
+    expect(t.log).toEqual([50, 'back', 50, 'back']);
+    t.clock.advance(60_000);
+    expect(t.log).toHaveLength(4);
+  });
+  it('travels with the looking request; anything that is not a whole number is refused', () => {
+    const v = 'ab'.repeat(16);
+    expect(parseBody(K.term, enc({ version: v, on: true, ack: 0, full: false, cols: 48 }))).toMatchObject({ cols: 48 });
+    expect(() => parseBody(K.term, enc({ version: v, on: true, ack: 0, full: false, cols: 'wide' } as never))).toThrow();
   });
 });

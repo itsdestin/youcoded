@@ -480,7 +480,7 @@ export interface MeshChannelTypes {
   'mesh:new-chat-offer': { request: { device: string }; response: MeshNewChatOfferResult };
   'mesh:new-chat-start': { request: MeshNewChatStartRequest; response: MeshNewChatStartResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
-  'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
+  'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null; cols?: number }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string; to?: string }; response: MeshFetchFactsResult };
   'mesh:other-projects': { request: Record<string, never>; response: MeshOtherProject[] };
@@ -554,7 +554,7 @@ export interface MeshBridge {
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
-  watchTerminal?(req: { sessionId: string; on: boolean; since: number | null }): Promise<import('./mesh-watch-types').MeshWatchTerminalResult>;
+  watchTerminal?(req: { sessionId: string; on: boolean; since: number | null; cols?: number }): Promise<import('./mesh-watch-types').MeshWatchTerminalResult>;
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
   /** `to`: asked of THAT device (the one a chat is about to move to), about copying the project onto it. */

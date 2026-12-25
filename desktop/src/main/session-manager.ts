@@ -179,6 +179,9 @@ function detectClaudeMods(): Promise<boolean> {
   });
 }
 
+/** Narrower than this a lent width is ignored: Claude Code's menus stop being readable. */
+const MIN_LENT_COLS = 40;
+
 interface ManagedSession {
   info: SessionInfo;
   /** Undefined on the unchanged legacy/shell path; false while an enabled bridge launch awaits PTY spawn. */
@@ -192,6 +195,10 @@ interface ManagedSession {
   /** The line being typed straight into the terminal of a talk-only chat (see sendInput). */
   typedLine?: string;
   pendingResize?: { cols: number; rows: number };
+  /** The size this computer's window or a Remote access visitor asked for last: what a lent width goes back to. */
+  wantSize?: { cols: number; rows: number };
+  /** Another device watching the chat has the width narrowed (lendWidth). */
+  widthLent?: boolean;
   // Native sessions have no worker: guard every `session.worker.X`.
   worker?: ChildProcess;
   /** Conversation a `--resume` launch asked for: the only record until the first hook, so a second resume
@@ -848,9 +855,26 @@ export class SessionManager extends EventEmitter {
     const session = this.sessions.get(id);
     if (!session || !session.worker) return false;
     if (session.ptyReady === false) { session.pendingResize = { cols, rows }; return false; } // native sessions have no PTY
+    // Whoever sets a size takes the width back from a watching device (last one wins, as with Remote access).
+    session.wantSize = { cols, rows }; session.widthLent = false;
     try { session.worker.send({ type: 'resize', cols, rows }); } catch { return false; }
     // No ptySizes.set here: the worker's 'size' message is the one authority, in stream order with the data.
     return true;
+  }
+
+  /**
+   * A paired device looking at this terminal from a narrow screen wants `cols`; null gives the width back. Only the width
+   * changes, never wider than the window's or visitor's own. WHY not resizeSession: that records a size to go back to.
+   */
+  lendWidth(id: string, cols: number | null): void {
+    const session = this.sessions.get(id);
+    if (!session?.worker || session.ptyReady === false) return;
+    const own = session.wantSize ?? this.ptySizes.get(id);
+    if (!own) return;
+    const narrow = cols !== null && Number.isInteger(cols) && cols >= MIN_LENT_COLS && cols < own.cols;
+    if (!narrow && !session.widthLent) return;
+    session.wantSize = own; session.widthLent = narrow;
+    try { session.worker.send({ type: 'resize', cols: narrow ? cols : own.cols, rows: own.rows }); } catch { /* worker gone: so is its terminal */ }
   }
 
   /** xterm consumed `chars` of output: lift the PTY worker's brake. Only the renderer knows when. */
