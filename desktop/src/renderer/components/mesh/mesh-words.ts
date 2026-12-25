@@ -547,10 +547,10 @@ export const pairedWords = { title: 'New devices paired', lead: (noun: string) =
 /** The two switches on the Devices screen. */
 export const switchWords = {
   allDevices: 'All your devices',
-  cacheTitle: 'Enable cloud caching?',
+  cacheTitle: 'Enable cloud caching',
   cacheBody: 'Temporarily hold your encrypted messages on YouCoded’s server if any of your devices are offline, so they can catch up later. All content is deleted immediately upon confirmation of delivery to all devices.',
   oldTitle: 'Save old chats in full',
-  oldBody: (figure?: string) => `Lets you open what sub-agents did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
+  oldBody: (figure?: string) => `Lets you open what helpers did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
 };
 /** A chat's second version, on its Resume card. */
 export const versionWords = {

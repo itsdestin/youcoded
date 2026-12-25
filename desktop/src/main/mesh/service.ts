@@ -3662,7 +3662,7 @@ export class MeshService {
     return set(on);
   }
   // ---------------------------------------------------------------- the two switches on the Devices screen
-  /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
+  /** "Enable cloud caching": the set's value, else what this device's own switch says (on). */
   async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
   /** WHY written to the records log first: the switch is one for every device, and it must hold even when the relay is not connected right now. */
   async setCloudCaching(on: boolean): Promise<void> { await this.setSetting(SET_PREFS_KEY, 'cloudCaching', on); await this.applyCloudCaching(); }
