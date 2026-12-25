@@ -6,14 +6,14 @@ const release = (version, published_at = '2026-10-18T03:10:04Z') => ({
   tag_name: `v${version}`, published_at, draft: false, prerelease: false,
 });
 
-function fixture({ runNumber = 109, runAttempt = 1, latestRunNumber = runNumber, totalRuns = latestRunNumber, baseline = 108, releases = [release('1.3.1')], releasePages, createdAt = '2026-10-18T04:00:00Z', base = '' } = {}) {
+function fixture({ runNumber = 109, runAttempt = 1, latestRunNumber = runNumber, baseline = 108, runsSince = latestRunNumber - (baseline ?? 0), releases = [release('1.3.1')], releasePages, createdAt = '2026-10-18T04:00:00Z', base = '' } = {}) {
   const calls = [];
   const github = { rest: {
     actions: {
       getWorkflowRun: async () => ({ data: { run_number: runNumber, run_attempt: runAttempt, workflow_id: 123, created_at: createdAt } }),
       listWorkflowRuns: async (params) => {
         calls.push(params);
-        if (!params.created) return { data: { total_count: totalRuns, workflow_runs: [{ run_number: latestRunNumber }] } };
+        if (params.created.startsWith('>=')) return { data: { total_count: runsSince, workflow_runs: runsSince ? [{ run_number: latestRunNumber }] : [] } };
         return { data: { workflow_runs: baseline === null ? [] : [{ run_number: baseline }] } };
       },
     },
@@ -60,14 +60,14 @@ test('a rerun keeps its original version even after another official release is 
 test('a rerun refuses deleted history rather than reusing a later beta version', async () => {
   // Run 109 was beta.1 and 110 beta.2 with baseline108. Deleting run108
   // exposes baseline107: blindly rerunning109 would now collide with beta.2.
-  await assert.rejects(fixture({ runAttempt: 2, baseline: 107, latestRunNumber: 110, totalRuns: 109 }).resolve(), /history.*deleted/);
-  await assert.rejects(fixture({ runAttempt: 2, baseline: null, latestRunNumber: 110, totalRuns: 2 }).resolve(), /history.*deleted/);
+  await assert.rejects(fixture({ runAttempt: 2, baseline: 107, latestRunNumber: 110, runsSince: 2 }).resolve(), /history.*incomplete/);
+  await assert.rejects(fixture({ runAttempt: 2, baseline: null, latestRunNumber: 110, runsSince: 2 }).resolve(), /history.*incomplete/);
 });
 
 test('a queued first attempt refuses deleted history instead of colliding with a newer run', async () => {
   // Run110 can resolve beta2 before queued109 starts. Deleting boundary108
   // would let queued109 also resolve beta2, despite being a first attempt.
-  await assert.rejects(fixture({ baseline: 107, latestRunNumber: 110, totalRuns: 109 }).resolve(), /history.*deleted/);
+  await assert.rejects(fixture({ baseline: 107, latestRunNumber: 110, runsSince: 2 }).resolve(), /history.*incomplete/);
 });
 
 test('drafts and prereleases do not reset the counter', async () => {
@@ -93,8 +93,15 @@ test('a workflow introduced after the release counts from its own first run', as
   assert.equal(await fixture({ runNumber: 2, baseline: null }).resolve(), '1.3.2-beta.2');
 });
 
+test('old runs GitHub has dropped by age do not stop a build', async () => {
+  // The whole-lifetime count is 101 here, not 145: runs before the last release no longer exist.
+  const f = fixture({ runNumber: 145, baseline: 120, runsSince: 25 });
+  assert.equal(await f.resolve(), '1.3.2-beta.25');
+  assert.ok(f.calls.every((c) => c.created), 'never asks for the lifetime count');
+});
+
 test('missing history fails instead of guessing a number', async () => {
-  await assert.rejects(fixture({ baseline: null, totalRuns: 1 }).resolve(), /history.*deleted/);
+  await assert.rejects(fixture({ baseline: null, runsSince: 1 }).resolve(), /history.*incomplete/);
   await assert.rejects(fixture({ baseline: 109 }).resolve(), /baseline/);
 });
 
