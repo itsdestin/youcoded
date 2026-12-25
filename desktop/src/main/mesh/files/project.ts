@@ -45,6 +45,7 @@ import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { HereRecord } from './here';
+import { treeWhenStopped } from './stopped-history';
 import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
@@ -1689,7 +1690,13 @@ export class MeshProject {
       if (!(await this.hist.has(tip))) continue;
       // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
+      // after a Stop both histories are new: joined here without asking only when nothing on the other side would be lost
+      const since = head && bases.length === 0 && !this.state.rejoin ? await this.sinceStop(head, tip) : null;
+      const take = since === 'join' ? await this.hist.joinKeeping(head!, tip) : tip;
       if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
+      else if (since === 'join') { /* joined keeping this device's files */ }
+      // this device changed nothing since the stop: the other one joins, and its joined version arrives next
+      else if (since === 'theirs' && this.waited(sender, tip)) continue;
       // WHY an unrelated tip is only a divergence while it is that device's CURRENT one (review S1, three devices): a device that rebuilt says hello with its brand-new root and then moves on to the joined history; marking the stale root diverged shut out every later tip of that device for good.
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
@@ -1704,7 +1711,7 @@ export class MeshProject {
         this.state.noted.push(tip); await this.saveState();
         this.emit({ type: 'dropped', project: this.o.projectId, sender: sender.slice(0, 8), paths: scan.dropped });
       }
-      cands.push(tip);   // (`rejoined` is set by integrateLocked only after the merge itself succeeded: a refused or failed merge must not let our unrelated history go out)
+      cands.push(take);   // (`rejoined` is set by integrateLocked only after the merge itself succeeded: a refused or failed merge must not let our unrelated history go out)
     }
     await this.endRejoinIfRelated(head);
     return cands;
@@ -2060,6 +2067,17 @@ export class MeshProject {
     }
     return out;
   }
+  /** Two unrelated histories of one project against what this folder held at its Stop: 'join' = keep these files; 'theirs' = the other device's to join; 'ask' = the person decides. */
+  private async sinceStop(head: string, tip: string): Promise<'join' | 'theirs' | 'ask'> {
+    const mine = (await this.hist.meta(head)).tree; const theirs = (await this.hist.meta(tip)).tree;
+    if (mine === theirs) return 'join';
+    const stopped = await treeWhenStopped(this.root);
+    if (stopped === null) return 'ask';
+    if (mine === stopped) return 'theirs';
+    if (theirs !== stopped) return 'ask';
+    // WHY a removal still asks: the history was set aside so that what was removed while sync was off is never sent on as a removal
+    return (await this.sgit.run(['diff', '--name-only', '--no-renames', '--diff-filter=D', tip, head])).out.trim() ? 'ask' : 'join';
+  }
   private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
   /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
   private waitsForRebuild(sender: string, tip: string): boolean {
@@ -2071,6 +2089,10 @@ export class MeshProject {
     if (!unknown && !this.activeRejoiningPeers().includes(sender)) { this.unrelatedSince.delete(`${sender}:${tip}`); return false; }
     // WHY only time the sender is ONLINE counts (review): a rebuild on a device that is away for hours has made no progress we could have seen; the ten minutes are ten minutes of waiting
     // while it is connected, so a slow rebuild on a long-offline peer is never turned into a permanent divergence by the clock alone.
+    return this.waited(sender, tip);
+  }
+  /** True while this unrelated tip has been waited for less than the limit. */
+  private waited(sender: string, tip: string): boolean {
     const k = `${sender}:${tip}`; const t = this.now(); const w = this.unrelatedSince.get(k) ?? { last: t, waited: 0 };
     if (!this.o.online || this.o.online(sender)) w.waited += Math.min(t - w.last, REJOIN_FLAG_MS);
     w.last = t; this.unrelatedSince.set(k, w);

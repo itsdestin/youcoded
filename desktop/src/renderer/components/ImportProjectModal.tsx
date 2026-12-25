@@ -23,6 +23,15 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
   const [doneWarnings, setDoneWarnings] = useState<string[] | null>(null);
   const [donePath, setDonePath] = useState<string | null>(null);
 
+  // null until answered: the window says nothing about moving before it knows (a stopped project already in Projects stays where it is)
+  const [staysPut, setStaysPut] = useState<boolean | null>(null);
+  useEffect(() => {
+    let dropped = false;
+    void (async () => (window as any).claude.syncSpaces.status({ sourcePath, name: name.trim() }))()
+      .then((s: any) => { if (!dropped) setStaysPut(s?.staysPut === true); }, () => { if (!dropped) setStaysPut(false); });
+    return () => { dropped = true; };
+  }, [sourcePath, name]);
+
   // No setState after unmount from the async import.
   const cancelledRef = useRef(false);
   useEffect(() => {
@@ -82,7 +91,7 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
       open
       onClose={dismiss}
       busy={busy}
-      title={doneWarnings ? 'Folder moved' : 'Move files and enable sync?'}
+      title={doneWarnings ? 'Folder moved' : staysPut ? 'Enable sync' : 'Move files and enable sync?'}
       size="panel"
       screen="projects/turn-on-sync"
     >
@@ -97,8 +106,8 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
         </OneJobCard>
       ) : (
         <OneJobCard actions={<>
-          <Button onClick={() => void confirm()} disabled={busy || !name.trim()}>
-            {busy ? 'Moving…' : 'Move and sync'}
+          <Button onClick={() => void confirm()} disabled={busy || !name.trim() || staysPut === null}>
+            {staysPut ? 'Enable sync' : busy ? 'Moving…' : 'Move and sync'}
           </Button>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
         </>}>
@@ -114,15 +123,17 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
             />
             {error && <FieldError as="div" className="mt-1.5">{error}</FieldError>}
           </div>
-          <OneJobText under>
-            <p>
-              YouCoded will move <span className="font-bold text-fg break-all">{sourcePath}</span> to{' '}
-              <span className="font-bold text-fg break-all">~/YouCoded/Projects/{name.trim() || '…'}/</span> so it can sync across your devices.
-            </p>
-            <p>
-              The folder itself moves — anything pointing at the old location (shortcuts, open terminals, editors) will need the new path.
-            </p>
-          </OneJobText>
+          {staysPut === false && (
+            <OneJobText under>
+              <p>
+                YouCoded will move <span className="font-bold text-fg break-all">{sourcePath}</span> to{' '}
+                <span className="font-bold text-fg break-all">~/YouCoded/Projects/{name.trim() || '…'}/</span> so it can sync across your devices.
+              </p>
+              <p>
+                The folder itself moves — anything pointing at the old location (shortcuts, open terminals, editors) will need the new path.
+              </p>
+            </OneJobText>
+          )}
           {syncOffNote}
         </OneJobCard>
       )}
