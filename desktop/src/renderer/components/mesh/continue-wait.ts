@@ -3,7 +3,7 @@ import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
 // WHY ten minutes: a move may first fetch files for four (service.ts SIDE_AHEAD_LIMIT_MS) and, if they did not all come, wait five more before starting the chat
 export const ARRIVE_LIMIT_MS = 10 * 60_000;
-const STEP_MS = 2_000;
+const STEP_MS = 500;
 const HANDOVER_LOOK_MS = 200;
 
 const arriving = (r: MeshContinueResult | undefined): boolean => !!r && !r.ok && (r.failure.reason === 'chat-arriving' || r.failure.reason === 'chat-checking');
