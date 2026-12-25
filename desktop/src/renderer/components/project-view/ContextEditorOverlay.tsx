@@ -184,37 +184,6 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   // Header tools, hidden when the file failed to load.
   const tools = loadError ? null : (
     <>
-      {!editing ? (
-        <button type="button" className={TOOL_BTN_ACCENT} onClick={handleStartEdit} disabled={loading}>
-          <PencilIcon size={13} />
-          Edit
-        </button>
-      ) : confirming ? (
-        <>
-          <button type="button" className={TOOL_BTN_ACCENT} onClick={() => void doSave()} disabled={saving}>
-            <CheckIcon size={13} />
-            {saving ? 'Saving…' : 'Confirm'}
-          </button>
-          <button
-            type="button"
-            className={TOOL_BTN_NEUTRAL}
-            onClick={() => setConfirming(false)}
-            disabled={saving}
-          >
-            Cancel
-          </button>
-        </>
-      ) : (
-        <>
-          <button type="button" className={TOOL_BTN_ACCENT} onClick={handleSaveClick} disabled={!dirty || saving}>
-            <CheckIcon size={13} />
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCancelEdit} disabled={saving}>
-            Cancel
-          </button>
-        </>
-      )}
       {/* shell.showItemInFolder does nothing on remote/Android, so gate on openInOs. */}
       {getCapabilities().openInOs && (
         <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleReveal}>
@@ -226,6 +195,32 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         <LinkIcon size={13} />
         {copied ? 'Copied' : 'Copy path'}
       </button>
+      {!editing ? (
+        <button type="button" className={TOOL_BTN_ACCENT} onClick={handleStartEdit} disabled={loading}>
+          <PencilIcon size={13} />
+          Edit
+        </button>
+      ) : confirming ? (
+        <>
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={() => setConfirming(false)} disabled={saving}>
+            Cancel
+          </button>
+          <button type="button" className={TOOL_BTN_ACCENT} onClick={() => void doSave()} disabled={saving}>
+            <CheckIcon size={13} />
+            {saving ? 'Saving…' : 'Confirm'}
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCancelEdit} disabled={saving}>
+            Cancel
+          </button>
+          <button type="button" className={TOOL_BTN_ACCENT} onClick={handleSaveClick} disabled={!dirty || saving}>
+            <CheckIcon size={13} />
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      )}
     </>
   );
 

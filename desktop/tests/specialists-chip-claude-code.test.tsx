@@ -145,17 +145,17 @@ function chipLabel(): string {
 }
 
 describe('the chip in a Claude Code session', () => {
-  it('counts started subagents and says "subagents"', () => {
+  it('counts started subagents and says "specialists"', () => {
     renderChip([
       toolUse('a1', 'Agent', { description: 'Sweep the rules', subagent_type: 'Explore' }),
       toolUse('a2', 'Agent', { description: 'Draft the plan', subagent_type: 'Plan' }),
     ]);
-    expect(chipLabel()).toBe('2 Subagents');
+    expect(chipLabel()).toBe('2 Specialists');
   });
 
   it('says the singular for one', () => {
     renderChip([toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' })]);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
 
   it('Antigravity: ones nobody called finished are ended, and only a refused one counts as stopped', () => {
@@ -196,9 +196,7 @@ describe('the chip in a Claude Code session', () => {
     expect(screen.queryByTestId('specialists-chip')).toBeNull();
   });
 
-  it('still says "specialists" for the app’s own hires', () => {
-    // The other half of the wording rule: the noun follows the ENGINE that
-    // hired the helper, so this must not have been changed globally.
+  it('says "specialists" for the app’s own hires too', () => {
     renderChip([
       toolUse('t1', 'Task', { description: 'Sweep', agent: 'explorer' }),
       {
@@ -221,7 +219,7 @@ describe('the chip in a Claude Code session', () => {
       { type: 'PERMISSION_REQUEST', sessionId: 's1', toolName: 'Bash', input: { command: 'rm x' }, requestId: 'r-1' },
     ]);
     expect(chipLabel()).not.toContain('needs you');
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
 });
 
@@ -251,7 +249,7 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
 
   it('a helper still working after its launch receipt reads as working', () => {
     renderChip(launchAgent());
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
   it('a failed helper says failed, with no check', () => {
     renderChip([...launchAgent(), end('a1', 'failed')]);
@@ -263,7 +261,7 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
   });
   it('a clean finish shows the name with no count', () => {
     renderChip([...launchAgent(), end('a1', 'completed')]);
-    expect(chipLabel()).toBe('Subagents');
+    expect(chipLabel()).toBe('Specialists');
   });
   it('a failure beside a clean finish says only the failure', () => {
     renderChip([...launchAgent('a1'), ...launchAgent('a2'), end('a1', 'completed'), end('a2', 'failed')]);
@@ -273,7 +271,7 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
     let dispatch!: (a: ChatAction) => void;
     function Grab() { dispatch = useChatDispatch(); return null; }
     render(<ChatProvider><Grab /><Harness actions={[{ type: 'SESSION_INIT', sessionId: 's1' }, ...launchAgent()]} /></ChatProvider>);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
     React.act(() => dispatch(end('a1', 'failed')));
     expect(chipLabel()).toBe('1 failed');
   });
@@ -313,7 +311,7 @@ describe('a Claude Code subagent’s ask (agent_id on the hook payload)', () => 
   });
   it('an ask from an unknown agent id stays a plain top-level ask (the chip does not guess)', () => {
     renderChip([...launched, hook({ agent_id: 'someone-else' })]);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
 });
 
@@ -327,7 +325,7 @@ describe('helpers the computer says are running', () => {
   ];
   it('counts and lists a helper whose card is not loaded, with no dead link', () => {
     renderChip([...done, work([{ id: 'far', kind: 'agent', label: 'Builder', waiting: true }])]);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
     fireEvent.click(screen.getByTestId('specialists-chip'));
     const row = screen.getByTestId('helper-card-far');
     expect(row.textContent).toContain('Builder');
@@ -337,11 +335,11 @@ describe('helpers the computer says are running', () => {
   });
   it('counts a helper once when its card is loaded too', () => {
     renderChip([...done, work([{ id: 'task-a1', kind: 'agent', label: 'Old review' }])]);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
   it('counts a new helper once when the list names it before its card has an id', () => {
     renderChip([toolUse('a1', 'Agent', { description: 'New review' }), work([{ id: 'fresh', kind: 'agent', label: 'New review' }])]);
-    expect(chipLabel()).toBe('1 Subagent');
+    expect(chipLabel()).toBe('1 Specialist');
   });
   it('a helper given new work shows this run’s time, not the time since its first launch', () => {
     const card = agentCard({ status: 'complete', ccBackground: { taskId: 't', status: 'running' }, subagentSegments: [seg({ timestamp: 1_000 })] });

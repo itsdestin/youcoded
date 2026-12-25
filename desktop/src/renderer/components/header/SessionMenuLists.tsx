@@ -338,7 +338,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
         let remoteIdx = 0;
         return (
           <>
-            <div className={phone ? 'tapered-rule' /* phone menu: tapered, D-2 */ : 'border-t border-edge'} />
+            <div className="tapered-rule" />
             {/* Margin, not padding — see the sibling label above for why. */}
             <SectionLabel className="mx-3 mt-1.5">Sessions in other windows</SectionLabel>
             {/* WHY: Peer windows can hold an unbounded number of sessions.
