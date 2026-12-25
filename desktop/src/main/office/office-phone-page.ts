@@ -36,12 +36,11 @@ export const PHONE_SCRIPT = `(function(){
       fmt.wrap=!!x.asc_getWrapText(); fmt.merged=i.asc_getMerge()>0; fmt.number=n&&n.asc_getType?n.asc_getType():undefined; }
     on('asc_onSelectionChanged',look); on('asc_onSheetsChanged',function(){ sheets(); });
     on('asc_onActiveSheetChanged',function(){ sheets(); try{ a.asc_setZoom(1.35); }catch(x){} look(); });
-    /* A double tap leaves the cursor before the value, so typing 7 into 60 would make 760.
-       Only after a double tap: in a cell opened by typing, End finishes the edit and jumps away. */
+    /* A double tap leaves the cursor before the value, so typing 7 into 60 would make 760. Moved directly (-4 is the end
+       of the text), never with an End key: in an empty cell the editor reads that as a jump to the last column. */
     var taps=[0,0]; d.addEventListener('touchend',function(){ taps=[taps[1],Date.now()]; },{passive:true,capture:true});
     a.asc_registerCallback('asc_onEditCell',function(st){ if(st!==w.Asc.c_oAscCellEditorState.editStart||Date.now()-taps[0]>800) return;
-      setTimeout(function(){ var t=d.getElementById('area_id'); if(!t||d.activeElement!==t) return;
-        var e=new w.KeyboardEvent('keydown',{key:'End',code:'End',bubbles:true,cancelable:true}); ['keyCode','which'].forEach(function(k){ Object.defineProperty(e,k,{get:function(){ return 35; }}); }); t.dispatchEvent(e); },60); });
+      setTimeout(function(){ if(a.wb.isCellEditMode) try{ a.wb.cellEditor._moveCursor(-4); }catch(x){ console.warn('[yc-phone] cursor: '+x); } },60); });
     try{ sheets(); look(); }catch(x){} }
   /* Slides: the whole slide in view whatever the pane's height, and a swipe across it turns the page. */
   function wireSlides(a,on){ var w=window.__ycEditorWindow(), t=0, s=null;
