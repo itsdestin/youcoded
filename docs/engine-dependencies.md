@@ -127,6 +127,50 @@ version reaches `verifyBoot` too, and a transient failure there must not delete 
 build that has been working.
 Guard: `desktop/tests/engine-lifecycle.test.ts` → "launch auto-update".
 
+## Our own build (AMD Strix Halo, Linux x64, Vulkan)
+
+One row, `OWN_ENGINE_ASSETS` in `engine-pin.ts`: llama.cpp with our Vulkan changes, built from the
+public fork https://github.com/itsdestin/llama.cpp (branch `strix-halo-vulkan`, `b8d25ff50` for
+`yc-strix-halo-1`). Every other computer, and every other backend on this one, uses the upstream rows.
+
+- **Who gets it** (`engineHardware`, `soleGfxTarget` in `gpu-detector.ts`): Linux x64, the Vulkan
+  engine, an AMD graphics vendor, and every kfd GPU node reporting `gfx1151`. Anything uncertain (no
+  kfd, two different AMD chips, an NVIDIA card) gets the standard engine.
+- **Updates** reach an existing install by the ordinary launch update; the card's "newer engine"
+  notice compares against the version this computer should be on.
+- **Falling back** (`own-engine.ts`, `engine-manager.ts`): the app moves to the standard engine (the
+  spare kept beside ours, else a download) when ours will not start (at install or later, or lists no
+  graphics chip), its model processes die 3 times in 5 minutes, or the router itself strikes out.
+  **Ours is given up on only once the standard one has started here**; if neither does, the computer
+  is the problem and ours stays. Not counted: a start we stopped ourselves (quit, restart), a taken
+  port, a kernel out-of-memory kill, a model the router force-killed (closing a chat mid-load reads as
+  "status 1" too), too little memory, an unreadable model file. A start that only timed out, a wrong
+  checksum and HTTP 404/410 get two tries. Network failures and proxy pages never count. The record
+  (`<userData>/engine/own-engine-failures.json`) names one version, so a new build is tried again.
+- **During a move** after crashes, ours keeps answering while the standard engine downloads and until a
+  streaming reply ends; only the swap itself (one engine start) holds requests (`fetchImpl`). When ours
+  will not start at all, that first message waits for the download. A spare older than the current standard pin serves until
+  the next launch updates it, so the card can show "newer engine available" in between.
+- **On disk** ours is `yc-strix-halo-N-vulkan/`, with one standard Vulkan install kept as the spare.
+- **Bumping the standard pin does not move these users.** A test fails until
+  `OWN_ENGINE_REVIEWED_AGAINST` is updated: rebuild ours on the newer llama.cpp, or accept that it
+  lags (a model family only the newer release reads will not load on Strix Halo until then).
+
+**Rebuild and re-pin:**
+1. In the fork, put the new changes on `strix-halo-vulkan`. Put the build branch `yc-release-build`
+   on top of it (it adds the one workflow, `YC engine build`, and deletes the five upstream workflows
+   that would also run on a tag push; re-check that list after moving to a newer upstream). Re-copy
+   the build and pack steps from `release.yml`'s `ubuntu-vulkan` x64 job if upstream changed them, and
+   update the commit named in the release notes.
+2. Tag it `yc-strix-halo-<N+1>` and push the tag. The workflow builds on the same Ubuntu as upstream
+   and publishes a prerelease. A locally built binary must never be shipped: it needs this
+   machine's newer system libraries.
+3. Download the file; take its `sha256sum`; check its highest `GLIBC_` symbol is no higher than the
+   upstream `ubuntu-vulkan-x64` file's; run the nine bump-gate probes against it.
+4. In `engine-pin.ts` set `OWN_ENGINE_VERSION`, the sha256 and `OWN_ENGINE_REVIEWED_AGAINST`.
+   Compare its `--help` with the standard build's: `ARG_ALIASES` is shared, so any spelling that
+   differs needs handling there.
+
 ## Touchpoints
 
 ### `llama-server` CLI flags — spawn shape (engine-supervisor.ts)

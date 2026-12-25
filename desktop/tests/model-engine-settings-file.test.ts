@@ -185,7 +185,7 @@ describe('the extra-flags box', () => {
     }
     // A count per kind, so the list cannot quietly shrink (each entry is a real llama-server option).
     expect(Object.fromEntries(reasons)).toEqual({
-      controls: 3, managed: 8, 'engine-wide': 2, network: 18, remote: 1, writes: 4, runs: 6, exposes: 3, connection: 2,
+      controls: 3, managed: 8, 'engine-wide': 2, network: 18, remote: 1, writes: 5, runs: 6, exposes: 4, connection: 2,
     });
     // The explanation is the part after the typed name; it depends on the KIND of option, never on the spelling.
     const why = (raw: string) => flagError(raw)!.replace(/^.*? is /, '');

@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
-import { EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName } from '../src/main/engine/engine-acquisition';
+import { EngineAcquisition, EngineAssetError, EngineInstallDeferred, parseDeviceList, isGpuDeviceName } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
 import type { EngineInstallProgress } from '../src/shared/engine-types';
@@ -130,6 +130,18 @@ describe('installing the engine', () => {
     const seen = events.filter((e) => e.kind === 'download') as Array<{ receivedBytes: number; totalBytes: number | null }>;
     expect(seen.every((d) => d.receivedBytes <= full)).toBe(true);
     expect(seen[seen.length - 1]).toMatchObject({ receivedBytes: full, totalBytes: full });
+  });
+
+  it.each([
+    ['a sign-in page instead of the file', () => new Response('<html>Sign in</html>'), false],
+    ['a proxy refusing', () => new Response('no', { status: 403 }), false],
+    ['a file that is not the pinned one', () => new Response('other bytes'), true],
+    ['a file gone from the server', () => new Response('no', { status: 404 }), true],
+  ])('%s: only the server\'s own fault is an asset error', async (_n, answer, assetFault) => {
+    const acq = new EngineAcquisition(engineRoot, (async () => answer()) as typeof fetch);
+    const err = await acq.install(asset, () => {}).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err instanceof EngineAssetError).toBe(assetFault);
   });
 
   it('never marks a half-unpacked or binary-less install as usable, and a write failure rejects cleanly', async () => {
@@ -313,7 +325,8 @@ describe.skipIf(!posix)('asking the installed engine for its devices', () => {
     // Driven through the production seam at a fraction of the real caps: what is under test is the MECHANISM.
     // Child cap (untrappable kill) alone ends the wait here...
     const hang = makeArchive(tmp, 'hang', { 'llama-server': HANG });
-    const childCap = { timeoutMs: 250, deadlineMs: 750 };
+    // The outer deadline is far later: on a busy machine reaping the killed child takes over half a second.
+    const childCap = { timeoutMs: 250, deadlineMs: 4_000 };
     const a = acquisitionFor(hang, undefined, childCap);
     const first = await a.install(assetFor(hang), () => {});
     expect(markerOf(first.dir).devices).toEqual([]);

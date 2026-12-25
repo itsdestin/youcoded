@@ -8,7 +8,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
-import { ENGINE_VERSION, assetUrl } from './engine-pin';
+import { ENGINE_VERSION, assetUrl, assetVersion, isOwnVersion } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
 import { fetchToFile, isDiskFull, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
@@ -89,6 +89,20 @@ export class EngineInstallDeferred extends Error {
   constructor() { super('Engine update postponed: the engine is in use.'); this.name = 'EngineInstallDeferred'; }
 }
 
+/** The file on the server is wrong or gone (checksum, HTTP 404/410, layout): retrying soon will not help.
+ *  A network or disk failure is NOT this. */
+export class EngineAssetError extends Error {
+  constructor(message: string) { super(message); this.name = 'EngineAssetError'; }
+}
+
+async function looksLikeWebPage(file: string): Promise<boolean> {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(64), 0, 64, 0);
+    return buffer.toString('latin1', 0, bytesRead).trimStart().startsWith('<');
+  } finally { await handle.close(); }
+}
+
 export class EngineAcquisition {
   /** Backfill runs per install dir this process. Failures are kept too, or `status()` would
    *  re-spawn a broken binary constantly. A promise, not a flag, so `install()` can await an
@@ -106,6 +120,8 @@ export class EngineAcquisition {
     private probeTimeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
     /** Test seam only — see OpenWrite. */
     private openWrite: OpenWrite = fs.createWriteStream,
+    /** Which installed versions are wanted, lowest first; null = only if nothing wanted is there. */
+    private rank: (version: string) => number | null = (v) => (v === ENGINE_VERSION ? 0 : null),
     /** Test seam only: the waits between tries, and how long silence lasts before one. */
     private limits: { retryDelaysMs: readonly number[]; stallMs: number } =
       { retryDelaysMs: DOWNLOAD_RETRY_DELAYS_MS, stallMs: DOWNLOAD_STALL_MS },
@@ -115,12 +131,9 @@ export class EngineAcquisition {
     return path.join(this.engineRoot, `${version}-${backend}`);
   }
 
-  /** Newest usable install (marker + binary), preferring the pinned version. preferBackend is the
-   *  one that actually booted: a leftover non-booting dir also has a valid marker and could
-   *  shadow it. */
-  installed(preferBackend?: EngineBackend): InstalledEngine | null {
+  private usable(): InstalledEngine[] {
     let entries: string[] = [];
-    try { entries = fs.readdirSync(this.engineRoot); } catch { return null; }
+    try { entries = fs.readdirSync(this.engineRoot); } catch { return []; } // benign: no engine folder yet
     const found: InstalledEngine[] = [];
     for (const name of entries) {
       // `.unpacking` can hold a valid marker just before the rename; never adopt it.
@@ -137,10 +150,26 @@ export class EngineAcquisition {
         }
       } catch { /* no marker / unreadable → not a usable install; skip */ }
     }
-    const pinned = found.filter((f) => f.version === ENGINE_VERSION);
+    return found;
+  }
+
+  /** The newest upstream install of `backend`, whatever is preferred: what ours falls back to. */
+  standard(backend: EngineBackend): InstalledEngine | null {
+    return this.usable().filter((f) => f.backend === backend && !isOwnVersion(f.version))
+      .sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).at(-1) ?? null;
+  }
+
+  /** Newest usable install (marker + binary), preferring the wanted versions (`rank`). preferBackend is the
+   *  one that actually booted: a leftover non-booting dir also has a valid marker and could
+   *  shadow it. */
+  installed(preferBackend?: EngineBackend): InstalledEngine | null {
+    const found = this.usable();
+    const wanted = found.flatMap((f) => { const r = this.rank(f.version); return r === null ? [] : [{ f, r }]; })
+      .sort((a, b) => a.r - b.r).map((w) => w.f);
     let chosen: InstalledEngine | null = null;
-    if (preferBackend) chosen = pinned.find((f) => f.backend === preferBackend) ?? null;
-    chosen ??= pinned[0] ?? found[0] ?? null;
+    if (preferBackend) chosen = wanted.find((f) => f.backend === preferBackend) ?? null;
+    // Among the unwanted, an upstream build before one of ours that was given up on.
+    chosen ??= wanted[0] ?? found.find((f) => !isOwnVersion(f.version)) ?? found[0] ?? null;
     // Older installs have no device list: fill it in once, in the background,
     // because the synchronous status() calls this.
     if (chosen && chosen.devices === undefined) void this.backfillDevices(chosen);
@@ -186,14 +215,21 @@ export class EngineAcquisition {
     }
   }
 
-  /** Delete every install but `keep`. Call only AFTER the replacement has proven it boots.
+  /** Delete every install but `keep`, and beside one of ours, a standard one of the same backend: the
+   *  spare it falls back to without downloading. Call only AFTER the replacement has proven it boots.
    *  Best-effort: failing to reclaim disk must not fail an engine update. */
   pruneOthers(keep: InstalledEngine): void {
     let entries: string[] = [];
     try { entries = fs.readdirSync(this.engineRoot); } catch { return; }
+    const spares = isOwnVersion(keep.version)
+      ? entries.filter((n) => n.endsWith(`-${keep.backend}`) && !isOwnVersion(n)
+        && fs.existsSync(path.join(this.engineRoot, n, '.complete')))
+      : [];
+    const pin = `${ENGINE_VERSION}-${keep.backend}`;
+    const spare = spares.includes(pin) ? pin : spares.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
     for (const name of entries) {
       const dir = path.join(this.engineRoot, name);
-      if (dir === keep.dir) continue;
+      if (dir === keep.dir || name === spare) continue;
       // Only installs (with a marker): the root also holds `.download` and
       // `.unpacking` scratch that install() manages.
       if (!fs.existsSync(path.join(dir, '.complete'))) continue;
@@ -220,7 +256,8 @@ export class EngineAcquisition {
     asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void,
     opts: { beforeReveal?: () => boolean } = {},
   ): Promise<InstalledEngine> {
-    const finalDir = this.installDir(ENGINE_VERSION, asset.backend);
+    const version = assetVersion(asset);
+    const finalDir = this.installDir(version, asset.backend);
     // Idempotent: an already-usable install of this exact version+backend is
     // returned as-is (the panel's Install button can be pressed twice).
     const existingMarker = path.join(finalDir, '.complete');
@@ -230,7 +267,7 @@ export class EngineAcquisition {
         const bin = path.join(finalDir, m.binaryRelPath);
         if (fs.existsSync(bin)) {
           const already: InstalledEngine = {
-            version: ENGINE_VERSION, backend: asset.backend, binaryPath: bin, dir: finalDir,
+            version, backend: asset.backend, binaryPath: bin, dir: finalDir,
             devices: m.devices, devicesError: m.devicesError,
           };
           // Re-probe when the list is missing or the last probe failed: the post-install
@@ -241,7 +278,7 @@ export class EngineAcquisition {
             already.devices = refreshed?.devices;
             already.devicesError = refreshed?.devicesError;
           }
-          onProgress({ kind: 'done', version: ENGINE_VERSION, backend: asset.backend });
+          onProgress({ kind: 'done', version, backend: asset.backend });
           return already;
         }
       } catch { /* corrupt marker → reinstall below */ }
@@ -273,8 +310,11 @@ export class EngineAcquisition {
       onProgress({ kind: 'verify' });
       const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
+        const webPage = await looksLikeWebPage(archivePath);
         fs.rmSync(archivePath, { force: true });
-        throw new Error('The downloaded engine arrived damaged. Please try installing again.');
+        // A sign-in page from public WiFi or a proxy says nothing about the file on the server.
+        if (webPage) throw new Error('Engine download failed: this network answered with a web page instead of the file.');
+        throw new EngineAssetError('The downloaded engine arrived damaged. Please try installing again.');
       }
 
       if (asset.runtime && runtimePath) {
@@ -290,7 +330,7 @@ export class EngineAcquisition {
         if (runtimeHash !== asset.runtime.sha256) {
           // ONLY the corrupt one goes; the retry reuses the verified engine archive.
           fs.rmSync(runtimePath, { force: true });
-          throw new Error(
+          throw new EngineAssetError(
             `The ${asset.backend.toUpperCase()} runtime files arrived damaged. Please try installing again.`
           );
         }
@@ -307,7 +347,7 @@ export class EngineAcquisition {
 
       const binaryPath = path.join(partialDir, asset.binaryRelPath);
       if (!fs.existsSync(binaryPath)) {
-        throw new Error(
+        throw new EngineAssetError(
           `The engine archive did not contain ${asset.binaryRelPath} — this version of YouCoded expects a file that is not there.`
         );
       }
@@ -322,7 +362,7 @@ export class EngineAcquisition {
       // closes its gate in the same tick, so no chat can start the old binary between.
       if (opts.beforeReveal && !opts.beforeReveal()) throw new EngineInstallDeferred();
       const marker: CompleteMarker = {
-        version: ENGINE_VERSION, backend: asset.backend, binaryRelPath: asset.binaryRelPath,
+        version, backend: asset.backend, binaryRelPath: asset.binaryRelPath,
         devices: probed.devices,
         ...(probed.error ? { devicesError: probed.error } : {}),
       };
@@ -332,9 +372,9 @@ export class EngineAcquisition {
       fs.rmSync(archivePath, { force: true });
       if (runtimePath) fs.rmSync(runtimePath, { force: true });
 
-      onProgress({ kind: 'done', version: ENGINE_VERSION, backend: asset.backend });
+      onProgress({ kind: 'done', version, backend: asset.backend });
       return {
-        version: ENGINE_VERSION, backend: asset.backend,
+        version, backend: asset.backend,
         binaryPath: path.join(finalDir, asset.binaryRelPath), dir: finalDir,
         devices: marker.devices, devicesError: marker.devicesError,
       };
@@ -385,10 +425,14 @@ export class EngineAcquisition {
       return;
     }
 
+    let refused = false;  // gone from the server; a 401/403/407 can be this network's proxy
     await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
       errors: {
-        http: (status) => `Engine download failed: the server answered with error ${status}.`,
+        http: (status) => {
+          refused = status === 404 || status === 410;
+          return `Engine download failed: the server answered with error ${status}.`;
+        },
         empty: () => 'Engine download failed: the server sent nothing.',
       },
       onProgress: (received, ownTotal) => onProgress({
@@ -403,7 +447,7 @@ export class EngineAcquisition {
           ? 'The engine download kept failing over the connection. The part already downloaded is kept.'
           : `Engine download failed: the server kept answering with error ${why}. The part already downloaded is kept.`,
       },
-    });
+    }).catch((e: Error) => { throw refused ? new EngineAssetError(e.message) : e; });
   }
 }
 

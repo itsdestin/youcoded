@@ -480,6 +480,19 @@ describe('crashes, strikes and stopping', () => {
     expect(seen.at(-1)![0].unloadReason).toBeUndefined();
   });
 
+  it('reports a model process the router says ended, once, even when the line arrives in two pieces', async () => {
+    await boot();
+    const exits = vi.fn();
+    sup.on('model-exit', exits);
+    const say = (text: string) => children[0].stderr.emit('data', Buffer.from(text));
+    say('srv operator(): instance name=m exited with ');
+    say('status 1\nmore\n');
+    expect(exits.mock.calls).toEqual([[{ modelId: 'm', code: 1 }]]);
+    await sup.stop();
+    say('instance name=m exited with status 1\n');
+    expect(exits).toHaveBeenCalledTimes(1);
+  });
+
   it('asking for the engine while it is stopping waits for the stop, then starts a fresh one', async () => {
     await boot();
     const first = children[0]; let releaseExit!: () => void;
