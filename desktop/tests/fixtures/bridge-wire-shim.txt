@@ -704,9 +704,15 @@ native.switchModel#1 | native:switch-model {"sessionId":"s0","binding":"s1","sum
 native.switchModel#2 | native:switch-model {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true},"summarize":3} wait 30000 | = | = | reject unsupported
 network.check | network:check "<undefined>" wait 30000 | = | = | reject unsupported
 off |  | "<undefined>" | "<undefined>" | "<undefined>"
-office.close#0 | office:close {} wait 30000 | = | = | reject unsupported
-office.close#1 | office:close {"token":"s0"} wait 30000 | = | = | reject unsupported
-office.close#2 | office:close {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.close#0 | office:close {} wait 30000 | "<undefined>" | "<undefined>" | reject unsupported
+office.close#1 | office:close {"token":"s0"} wait 30000 | "<undefined>" | "<undefined>" | reject unsupported
+office.close#2 | office:close {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | "<undefined>" | "<undefined>" | reject unsupported
+office.commentsAnswer#0 | office:comments-answer {} | "<undefined>" | "<undefined>" | "<undefined>"
+office.commentsAnswer#1 | office:comments-answer {"id":"s0","result":"s1","token":"s2"} | "<undefined>" | "<undefined>" | "<undefined>"
+office.commentsAnswer#2 | office:comments-answer {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"result":{"raw":true},"token":3} | "<undefined>" | "<undefined>" | "<undefined>"
+office.commentsChanged#0 | office:comments-changed {} | "<undefined>" | "<undefined>" | "<undefined>"
+office.commentsChanged#1 | office:comments-changed {"token":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
+office.commentsChanged#2 | office:comments-changed {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
 office.create#0 | office:create {} wait 30000 | = | = | reject unsupported
 office.create#1 | office:create {"kind":"s0","projectRoot":"s1"} wait 30000 | = | = | reject unsupported
 office.create#2 | office:create {"kind":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | = | reject unsupported
@@ -720,6 +726,7 @@ office.invoke#0 | office:invoke {} wait 30000 | = | = | reject unsupported
 office.invoke#1 | office:invoke {"token":"s0","cmd":"s1","args":"s2"} wait 30000 | = | = | reject unsupported
 office.invoke#2 | office:invoke {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cmd":{"raw":true},"args":3} wait 30000 | = | = | reject unsupported
 office.onChanged |  | fn | fn | fn
+office.onCommentsRequest |  | fn | fn | fn
 office.open#0 | office:open {} wait 30000 | = | = | reject unsupported
 office.open#1 | office:open {"path":"s0"} wait 30000 | = | = | reject unsupported
 office.open#2 | office:open {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

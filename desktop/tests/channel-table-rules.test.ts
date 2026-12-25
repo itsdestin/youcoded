@@ -371,14 +371,16 @@ describe('the last group of channels (document comments .. social): who a phone 
 describe('office, dev, update, account, skills, marketplace, first-run, browser: who a phone may call', () => {
   const PUSHES = new Set(['update:progress', 'update:install-progress', 'dev:install-progress']);
 
-  it('the office:* channels are the eighteen there are, all computer-only', () => {
+  it('the office:* channels are the eighteen there are; a phone may only open, edit and close a file', () => {
     const office = CHANNEL_TABLE.filter((d) => d.name.startsWith('office:'));
     expect(office.map((d) => d.name).sort()).toEqual([
       'office:close', 'office:comments-answer', 'office:comments-changed', 'office:create', 'office:dismiss', 'office:duplicate', 'office:forget-recent', 'office:invoke',
       'office:journal-done', 'office:open', 'office:other-unsaved', 'office:pick', 'office:proceed', 'office:rename', 'office:restore',
       'office:save-copy', 'office:status', 'office:versions',
     ]);
-    expect(office.every((d) => d.desktopOnly)).toBe(true);
+    expect(office.filter((d) => !d.desktopOnly).map((d) => d.name).sort()).toEqual([
+      'office:close', 'office:comments-answer', 'office:comments-changed', 'office:invoke', 'office:open', 'office:status',
+    ]);
   });
 
   it('every dev:*, update:* and account:* name in the contract has a table entry, and exactly these are open to a phone', () => {

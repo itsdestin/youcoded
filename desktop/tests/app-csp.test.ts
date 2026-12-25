@@ -72,6 +72,16 @@ describe('the wall origin (pages sharing task 20)', () => {
   });
   // Review 3, finding 3: a walled page can navigate its OWN frame, and the browser checks that navigation against the frame-src of the page
   // that holds the frame. With `https:` in that list a hostile page sends what it read to any https address; with only the wall origin it cannot.
+  it('a phone may show the Office editor: a browser at the exact addresses, the phone apps at any http one (they reach only Tailscale)', () => {
+    const frames = (o: Parameters<typeof buildAppCsp>[0]) => buildAppCsp(o).split(';').map((d) => d.trim()).find((d) => d.startsWith('frame-src'))!.split(/\s+/);
+    const browser = frames({ wallOrigin: 'http://100.64.0.9:10900', officeOrigins: ['http://100.64.0.9:9920'] });
+    expect(browser).toContain('http://100.64.0.9:9920');
+    expect(browser).not.toContain('http:');
+    expect(frames({ phoneApp: true })).toContain('http:');
+    expect(frames({})).not.toContain('http:');
+    for (const script of ['../../scripts/build-web-ui.sh', '../../ios/build-resources.sh']) expect(fs.readFileSync(path.resolve(__dirname, script), 'utf8')).toMatch(/YC_CSP_PHONE_APP=1 .*npm run build:web/);
+  });
+
   it('a phone browser\'s header lets its frames go ONLY to the wall origin (no https:, no other scheme but the app\'s own)', () => {
     const fs = buildAppCsp({ wallOrigin: 'http://100.64.0.9:10900' }).split(';').map((d) => d.trim()).find((d) => d.startsWith('frame-src'))!;
     expect(fs.split(/\s+/)).not.toContain('https:');

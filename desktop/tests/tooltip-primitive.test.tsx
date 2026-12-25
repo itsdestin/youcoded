@@ -129,6 +129,18 @@ describe('Q-3 — a finger can reach the hint', () => {
     expect(shown('Session Files')).toBe(true);
   });
 
+  it('pressing the same control again puts the hint away (the tap may leave the screen)', () => {
+    useTimers();
+    render(<Tooltip text="Session Files"><button>x</button></Tooltip>);
+    const b = screen.getByRole('button');
+    fireEvent.pointerDown(b, finger);
+    act(() => { vi.advanceTimersByTime(450); });
+    fireEvent.pointerUp(b, finger);
+    fireEvent.pointerDown(b, finger);
+    fireEvent.pointerUp(b, finger);
+    expect(shown('Session Files')).toBe(false);
+  });
+
   it('a press that travels is a scroll, and opens nothing', () => {
     useTimers();
     render(<Tooltip text="Session Files"><button>x</button></Tooltip>);

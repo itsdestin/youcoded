@@ -221,6 +221,17 @@ describe('the handshake after signing in', () => {
     expect(ready(ws4)[0].payload.reconnect).toBe(true);
   });
 
+  // A phone whose network is still waking opens its kept page before it can ask the computer anything.
+  it.each([[undefined, 1], [true, 0]])('on a first connection the page version is asked only if the page got no answer (answered: %s)', async (answered, times) => {
+    const page = await openPage();
+    const checkVersion = Object.assign(vi.fn(), { answered });
+    page.g.__ycCheckPageVersion = checkVersion;
+    try {
+      await page.signIn();
+      expect(checkVersion).toHaveBeenCalledTimes(times);
+    } finally { delete page.g.__ycCheckPageVersion; }
+  });
+
   it('is in remote mode the moment it is signed in, ignores frames from a replaced socket, and puts big answers back together', async () => {
     const page = await openPage();
     const platform = await import('../src/renderer/platform');

@@ -1,0 +1,27 @@
+# A bench for press-and-hold text selection on a simulated iPhone: the workbench's chat in Safari and in an app-style
+# web view, driven by real simulated fingers (.github/workflows/ios-touchlab.yml).
+name: TouchLab
+options:
+  bundleIdPrefix: com.youcoded.touchlab
+  deploymentTarget: { iOS: "17.2" }
+targets:
+  TouchLab:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.youcoded.touchlab } }
+    info:
+      path: build/Info.plist
+      properties:
+        UILaunchScreen: {}
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoads: true }
+  TouchLabUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: TouchLab }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.youcoded.touchlab.uitests, GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: TouchLab } }
+schemes:
+  TouchLab:
+    build: { targets: { TouchLab: all, TouchLabUITests: [test] } }
+    test: { config: Debug, targets: [TouchLabUITests] }

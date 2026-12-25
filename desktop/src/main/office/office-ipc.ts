@@ -10,6 +10,8 @@ import { log } from '../logger';
 import { saveEditorSettings } from './editor-settings';
 import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
+import { phoneWindows } from './office-phone-door';
+import { forgetPhoneRecord, keepPhoneRecordsIn } from './office-phone-record';
 import { watchOfficeFile } from './office-watch';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
@@ -51,6 +53,7 @@ const MSG = {
   needsConfirm: "Office can't open settings files like this one yet.",
   noPermission: "Office doesn't have permission to open this file.",
   openElsewhere: 'This file is already open in another window. Close it there, then try again.',
+  openOnPhone: 'This file is open on a phone or browser connected to this computer. Close it there, then try again.',
   couldNotOpen: "Office couldn't open this file.",
   couldNotCopy: "Office couldn't save a copy of this file.",
   refused: 'refused',
@@ -98,8 +101,10 @@ export interface OfficeIpcMain {
 interface OfficeSender {
   id: number;
   once(event: 'destroyed', listener: () => void): unknown;
-  on?(event: 'render-process-gone' | 'did-start-navigation', listener: (details?: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
+  on?(event: 'render-process-gone' | 'did-start-navigation' | 'back', listener: (details?: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
   isDestroyed?(): boolean;
+  /** A paired phone: one editor per file, and an open or close may be repeated or lost on the way. */
+  single?: boolean;
   send?(channel: string, ...args: unknown[]): void;
 }
 
@@ -171,6 +176,7 @@ const saveTargets = new WeakMap<OfficeSession, Map<string, string>>();
 export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void {
   // ipcMain.handle throws on re-registration (dev reload).
   for (const ch of CHANNELS) ipc.removeHandler(ch);
+  void keepPhoneRecordsIn(deps.userData).catch((e) => log('WARN', 'Office', 'tidying phones\' places failed', errorKind(e)));
   keepRecoveryIn(deps.userData); // where each open document's crash-recovery journal lives
   void pruneRecovery().catch((e) => log('WARN', 'Office', 'tidying recovery journals failed', errorKind(e)));
   activePruner?.cancel();
@@ -215,6 +221,15 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   const closing = new Map<number, Promise<void>>();
   // A window can open one file in two places with one token; only the last close ends the session.
   const opens = new Map<number, Map<string, number>>();
+  function tellIfChanged(sender: OfficeSender, token: string): void {
+    const reg = deps.getSessions();
+    const docPath = reg?.get(token)?.path;
+    if (!reg || !docPath) return;
+    void commandsFor(reg).changedOutside(token).then((changed) => {
+      try { if (changed) sender.send?.('office:changed', { path: docPath, token, outside: true }); } catch { /* benign: the window is going */ }
+    });
+  }
+
   function watch(sender: OfficeSender): void {
     const id = sender.id;
     if (watched.has(id)) return;
@@ -233,6 +248,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     sender.on?.('did-start-navigation', (details) => {
       if (details?.isMainFrame && !details.isSameDocument) lostPage();
     });
+    // A phone is told nothing while it is away.
+    sender.on?.('back', () => { for (const token of opens.get(id)?.keys() ?? []) tellIfChanged(sender, token); });
     sender.once('destroyed', () => {
       lostPage();
       watched.delete(id);
@@ -291,7 +308,13 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
       }
     }
     // The token is bound to the owning window.
-    if (session.senderId !== sender.id) return fail(MSG.openElsewhere);
+    if (session.senderId !== sender.id) {
+      const phone = phoneWindows.get(session.senderId);
+      if (!phone) return fail(MSG.openElsewhere);
+      if (!phone.endIfAway()) return fail(MSG.openOnPhone);
+      // Its typing is in its recovery journal and, if it returns, in its editor (office-commands.ts continueFrom).
+      return open(sender, filePath);
+    }
     // The window may have closed during the open; nothing else would end this session.
     if (sender.isDestroyed?.() || generations.get(sender.id) !== generation) {
       void reg.close(session.token).catch(() => {});
@@ -300,13 +323,9 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     watch(sender);
     const mine = opens.get(sender.id) ?? new Map<string, number>();
     opens.set(sender.id, mine);
-    mine.set(session.token, (mine.get(session.token) ?? 0) + 1);
+    mine.set(session.token, sender.single ? 1 : (mine.get(session.token) ?? 0) + 1);
     const { token: docToken, path: docPath } = session;
-    session.stopWatching ??= watchOfficeFile(docPath, () => {
-      void commandsFor(reg).changedOutside(docToken).then((changed) => {
-        try { if (changed) sender.send?.('office:changed', { path: docPath, token: docToken, outside: true }); } catch { /* benign: the window is going */ }
-      });
-    });
+    session.stopWatching ??= watchOfficeFile(docPath, () => tellIfChanged(sender, docToken));
     // Recent = successfully opened, by real path. Not awaited: it must never delay an open.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));
@@ -452,6 +471,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (left > 0) { mine!.set(token, left); return; }
     mine?.delete(token);
     await reg.close(token);
+    if (sender.single) forgetPhoneRecord(token);
   }
 
   async function saveCopy(sender: OfficeSender, token: unknown, mode: unknown, data?: unknown): Promise<OfficeSaveCopyResult> {

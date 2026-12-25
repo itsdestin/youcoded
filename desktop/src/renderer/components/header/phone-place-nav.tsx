@@ -6,7 +6,7 @@ import { DialogBackButton } from '../ui/Dialog';
 import { CloseButton } from '../ui/CloseButton';
 import { ScreenMenuFooter, type PhoneTab } from '../OverflowMenu';
 import { goPhone } from './phone-tabs';
-import { releaseSpeed, trailPush } from './phone-session-menu';
+import { held, releaseSpeed, trailPush } from './phone-session-menu';
 import { usePhoneNoChatYet } from './phone-first-session';
 
 const noop = () => {};
@@ -19,7 +19,7 @@ export function usePhonePlaces(): boolean {
 
 /** The menu's head for a place: the title where the menu has its logo and the ✕ at right, back to the chat. A screen
  *  with steps of its own (Games: a game, then the list) passes onBack and gets Settings' ‹ before the title. */
-export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode }) {
+export function PhonePlaceTop({ title, onClose, onBack, extra, hideClose = false }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode; hideClose?: boolean }) {
   const noChatYet = usePhoneNoChatYet();
   return (
     <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
@@ -32,7 +32,7 @@ export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.
       <div className="flex items-center gap-1.5 shrink-0">
         {extra}
         {/* Hidden until the first chat exists: there is nothing to go back to. */}
-        {!noChatYet && <CloseButton onClick={onClose} label="Back to chat" />}
+        {!noChatYet && !hideClose && <CloseButton onClick={onClose} label="Back to chat" />}
       </div>
     </div>
   );
@@ -79,7 +79,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
     if (!enabled) return;
     const root = document.documentElement;
     root.setAttribute('data-phone-swipe', '');
-    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; el: HTMLElement; dim: HTMLElement | null; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
+    let g: { id: number; x0: number; y0: number; t0: number; on: boolean; dx: number; el: HTMLElement; dim: HTMLElement | null; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
     const down = (e: PointerEvent) => {
       g = null;
       if (e.pointerType === 'mouse' || !e.isPrimary) return;
@@ -96,7 +96,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       // appears dark and then brightens. Found by position: SettingsPanel draws it just before the panel.
       const before = el.classList.contains('phone-page-shell') ? el.previousElementSibling as HTMLElement | null : null;
       const dim = before?.classList.contains('layer-scrim') ? before : null;
-      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, dim, raf: 0, trail: [] };
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, on: false, dx: 0, el, dim, raf: 0, trail: [] };
     };
     const move = (e: PointerEvent) => {
       const s = g;
@@ -104,7 +104,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
       if (!s.on) {
         if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-        if (dx > -10 || Math.abs(dy) >= Math.abs(dx)) { g = null; return; }
+        if (dx > -10 || Math.abs(dy) >= Math.abs(dx) || held(s.t0, e)) { g = null; return; }
         s.on = true; s.x0 = e.clientX;
         s.el.style.transition = 'none';
         s.el.style.willChange = 'transform';

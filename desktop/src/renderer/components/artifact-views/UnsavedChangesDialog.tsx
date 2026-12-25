@@ -6,7 +6,7 @@ import type { ActiveArtifactHandle } from './ActiveArtifactView';
 import { registerDirtyEditorGuard, registerOfficeEditFlush, unregisterDirtyEditorGuard, unregisterOfficeEditFlush } from './dirty-editor-guard';
 import { Button, CARD_LEVEL_1, Dialog } from '../ui';
 
-function UnsavedChangesDialog({
+export function UnsavedChangesDialog({
   fileName,
   onSave,
   onDiscard,

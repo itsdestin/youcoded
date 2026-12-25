@@ -63,7 +63,10 @@ async function settled(file: string): Promise<boolean> {
   return ok;
 }
 async function writeInfo(j: Journal, s: OfficeSession): Promise<void> {
-  const info = { path: s.path, docType: j.docType, savedRev: j.savedRev, file: await fileStamp(s.path) };
+  // A phone types on over a file that changed under it: the edits belong to the file it knew, so they are offered over the
+  // newer one, never replayed into it.
+  const file = s.senderId < 0 && s.knownStamp ? s.knownStamp : await fileStamp(s.path);
+  const info = { owner: s.token, path: s.path, docType: j.docType, savedRev: j.savedRev, file };
   await fsp.writeFile(path.join(j.dir, 'info.json.part'), JSON.stringify(info));
   await fsp.rename(path.join(j.dir, 'info.json.part'), path.join(j.dir, 'info.json'));
 }
@@ -146,7 +149,11 @@ export function markRecoverySaved(s: OfficeSession, rev: number): void {
   if (j.start) void queue(j, () => writeInfo(j, s));
 }
 
-interface OnDisk { info: { path: string; docType: string; savedRev: number; file: { size: number; mtimeMs: number } | null; overChange?: boolean }; list: string[]; rev: number }
+interface OnDisk { info: { owner?: string; path: string; docType: string; savedRev: number; file: { size: number; mtimeMs: number } | null; overChange?: boolean }; list: string[]; rev: number }
+async function writeOwner(dir: string, info: OnDisk['info'], owner: string): Promise<void> {
+  await fsp.writeFile(path.join(dir, 'info.json.part'), JSON.stringify({ ...info, owner }));
+  await fsp.rename(path.join(dir, 'info.json.part'), path.join(dir, 'info.json'));
+}
 async function readJournal(dir: string): Promise<OnDisk | null> {
   try {
     const info = JSON.parse(await fsp.readFile(path.join(dir, 'info.json'), 'utf8'));
@@ -202,6 +209,7 @@ export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: numb
     if (e.code !== 'ENOENT') throw e;
   });
   await fsp.copyFile(base, path.join(s.temp, 'Editor.bin'));
+  await writeOwner(dir, j.info, s.token);
   const now = await fileStamp(s.path);
   const was = j.info.file;
   journals.set(s.path, {
@@ -329,9 +337,28 @@ export async function pruneRecovery(now = Date.now()): Promise<void> {
   }
 }
 
+/** Only the edits that session kept, waiting or set aside: another editor's may be the only copy of its typing. */
+export async function discardRecoveryOwnedBy(file: string, token: string): Promise<void> {
+  if (!root) return;
+  await settled(file);
+  for (const dir of [path.join(root, keyOf(file)), heldDir(file)]) {
+    const j = await readJournal(dir);
+    if (j?.info.owner === token) await fsp.rm(dir, { recursive: true, force: true }).catch(() => { /* benign: offered again */ });
+  }
+}
+
+export async function passOnRecovery(file: string, from: string, to: string): Promise<void> {
+  if (!root) return;
+  await settled(file);
+  for (const dir of [path.join(root, keyOf(file)), heldDir(file)]) {
+    const j = await readJournal(dir);
+    if (j?.info.owner === from) await writeOwner(dir, j.info, to);
+  }
+}
+
 /** Discarding on purpose; this session stops journaling too. */
 export async function discardRecovery(s: OfficeSession): Promise<void> {
-  if (!root) return;
+  if (!root || (s.continues && s.continues.token !== s.token)) return; // it journals nothing itself: what is there is someone else's
   const j = journals.get(s.path);
   if (j && j.owner !== s.token) return;
   journals.delete(s.path);

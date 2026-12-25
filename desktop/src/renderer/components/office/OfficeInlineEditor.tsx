@@ -1,12 +1,15 @@
 // OfficeInlineEditor — Edit mode for Office files in the session drawer and Project View: the
 // editor with its own toolbar and rails hidden, under one row of our buttons, each forwarded to
 // the editor.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Tooltip } from '../ui';
 import type { ArtifactViewProps } from '../artifact-views/types';
 import { officeFileFor } from './office-files';
 import { EditorFrame } from './EditorFrame';
-import type { EditorFrameHandle, OfficeCommand, OfficeCommandState } from './EditorFrame';
+import type { EditorFrameHandle, OfficeCommand, OfficeCommandState, OfficeFormat } from './EditorFrame';
+import { PhoneEditSlots } from './phone-edit-slots';
+import { PhoneFormatBar } from './PhoneFormatBar';
 import { CommandGlyph } from './office-icons';
 import { flushOffice, holdInline, markCopied, noteInlineCopy, officeDocFor, openDoc, registerFlush, registerInlineReveal, useSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
@@ -25,6 +28,8 @@ const GROUPS: { cmd: OfficeCommand; label: string }[][] = [
 export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: ArtifactViewProps) {
   const frame = useRef<EditorFrameHandle>(null);
   const [state, setState] = useState<OfficeCommandState>({});
+  const [format, setFormat] = useState<OfficeFormat | null>(null);
+  const slots = useContext(PhoneEditSlots);
   // After "Save a copy…" this slot edits the copy; until then it is the panel's own file.
   const [copyPath, setCopyPath] = useState<string | null>(null);
   useEffect(() => setCopyPath(null), [absolutePath]);
@@ -75,7 +80,16 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
   return (
     <div ref={rootRef} className="h-full flex flex-col">
       {/* Fill and line sit on this outer box: the scroll fade is a mask and would fade them too. */}
-      <div className="h-10 shrink-0 flex border-b border-edge-dim bg-panel">
+      {slots?.head && createPortal(
+        <span className="flex" onMouseDown={(e) => e.preventDefault()}>
+          {GROUPS[0].map(({ cmd, label }) => (
+            <Button key={cmd} variant="ghost" size="icon" aria-label={label} disabled={!state[cmd]?.enabled} onClick={() => frame.current?.command(cmd)}><CommandGlyph cmd={cmd} /></Button>
+          ))}
+        </span>, slots.head)}
+      {slots?.bar && createPortal(
+        <PhoneFormatBar state={state} format={format} groups={groups.slice(1)}
+          command={(c) => frame.current?.command(c)} send={(op, v) => frame.current?.format(op, v)} focusEditor={() => frame.current?.focus()} />, slots.bar)}
+      {!slots && <div className="h-10 shrink-0 flex border-b border-edge-dim bg-panel">
       <div role="toolbar" aria-label="Formatting" className="scroll-mask scroll-mask--chips flex-1 min-w-0 flex items-center gap-1 px-2 select-none overflow-x-auto">
         {groups.map((g, i) => (
           <React.Fragment key={g[0].cmd}>
@@ -100,7 +114,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
           </React.Fragment>
         ))}
       </div>
-      </div>
+      </div>}
       {/* A failed save shows its reason and actions here: Done and close wait on it rather than
           drop the changes. */}
       {/* Save As / Export: where the separate file went, or why it could not. */}
@@ -132,6 +146,8 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
           file={file}
           slim
           onCommandState={setState}
+          onFormat={setFormat}
+          phone={!!slots}
           screen={artifactId ? `chat/files/edit/${artifactId}` : undefined}
           onSwitchTo={(p, folder) => { setCopyPath(p); markCopied(p, folder); }}
           onGiveWay={(toOffice) => {

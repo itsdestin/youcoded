@@ -4,8 +4,9 @@ import './dev/workbench/clock-shim';
 // Must precede component imports: sets window.__PLATFORM__ for module-level
 // isAndroid()/isRemoteMode() reads.
 import './platform';
-import { isAndroidAppPage, phoneOs } from './android-page';
+import { isAndroidAppPage, isAppleTouch, phoneOs } from './android-page';
 import { installLongPressMenus } from './ios-long-press';
+import { ownsSelection } from './touch-press';
 import { createRoot } from 'react-dom/client';
 import './styles/globals.css';
 import App from './App';
@@ -23,7 +24,8 @@ performance.mark('yc:modules-evaluated');
 installChipCopy();
 
 // iOS sends no contextmenu on press-and-hold (ios-long-press.ts).
-if (phoneOs() === 'ios') installLongPressMenus();
+if (isAppleTouch()) installLongPressMenus();
+if (ownsSelection()) document.documentElement.dataset.ownSelection = '';
 // globals.css keys its iPhone-only rules on this.
 if (phoneOs() === 'ios') document.documentElement.dataset.phoneOs = 'ios';
 

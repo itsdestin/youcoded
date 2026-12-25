@@ -27,6 +27,7 @@ import { log } from '../../src/main/logger';
 import { startWalk } from '../../src/main/office/office-home';
 import { idle as recentIdle } from '../../src/main/office/recent';
 import { readEditorSettings } from '../../src/main/office/editor-settings';
+import { phoneWindows } from '../../src/main/office/office-phone-door';
 import { keepRecoveryIn } from '../../src/main/office/office-recovery';
 import { createSessions } from '../../src/main/office/office-sessions';
 import { pruneAll, snapshot, versionsDir } from '../../src/main/office/versions';
@@ -144,6 +145,28 @@ describe('opening a document in a window', () => {
     // No add-on reads the same as no registry: Office is not in this build.
     expect(await messageOf(call('office:open', win1, file))).toBe(noRegistry);
     expect(new Set([gone, unsupported, elsewhere, noRegistry, catchAll]).size).toBe(5);
+  });
+
+  it('takes a file over from a phone that is out of reach, and says where it is open while the phone is connected', async () => {
+    const file = await aDocx();
+    let away = false;
+    const phone = Object.assign(fakeSender(-7), { single: true });
+    phoneWindows.set(-7, { isDestroyed: () => false, send: () => {}, endIfAway: () => { if (away) { phoneWindows.delete(-7); phone.emit('destroyed'); } return away; } });
+    const first = (await call('office:open', phone, file)) as { token: string };
+    await expect(call('office:open', win1, file)).resolves.toMatchObject({ ok: false, message: expect.stringMatching(/open on a phone/) });
+    away = true;
+    const mine = (await call('office:open', win1, file)) as { ok: boolean; token: string };
+    expect(mine.ok).toBe(true);
+    expect(mine.token).not.toBe(first.token);
+  });
+
+  it('counts one editor per file for a phone, whose close may answer several opens', async () => {
+    const file = await aDocx();
+    const phone = Object.assign(fakeSender(-8), { single: true });
+    const { token } = (await call('office:open', phone, file)) as { token: string };
+    await call('office:open', phone, file);
+    await call('office:close', phone, token);
+    expect(sessions.get(token)).toBeUndefined();
   });
 
   it('gives one editor per file, however it is named or raced, and a window that closed meanwhile leaves nothing behind', async () => {

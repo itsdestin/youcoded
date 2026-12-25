@@ -17,20 +17,25 @@ import { isHiddenPath } from '../hidden-files';
 import { ActiveArtifactView } from '../../artifact-views/ActiveArtifactView';
 import type { ActiveArtifactHandle, CommentsHeaderState } from '../../artifact-views/ActiveArtifactView';
 import { useArtifactContent } from '../../artifact-views/useArtifactContent';
-import { useUnsavedGuard } from '../../artifact-views/UnsavedChangesDialog';
+import { UnsavedChangesDialog, useUnsavedGuard } from '../../artifact-views/UnsavedChangesDialog';
 import { ArtifactThumbnail } from '../../ArtifactThumbnail';
 import { fileTypeGroup, fileTypeLabel } from '../../../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../../../shared/artifacts/categorization';
 import { ProjectDetailOverlay } from '../ProjectDetailOverlay';
 import {
-  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon, ShareFileIcon,
+  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon, SaveIcon, ShareFileIcon,
 } from '../detail-tool-icons';
 
 // Compact relative time for the meta strip.
 import { formatRelativeTime as relTime } from '../../../utils/format-time';
-import { getCapabilities } from '../../../platform';
+import { getCapabilities, isRemoteMode } from '../../../platform';
 import { downloadFile, fileExit } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
+import { usePhoneLayout } from '../../../hooks/use-phone-layout';
+import { PhoneFilePage } from '../PhoneFilePage';
+import { officeFileFor } from '../../office/office-files';
+import { discardOffice } from '../../office/office-store';
+import { Button } from '../../ui';
 
 // Internal files are relative to the project.
 function artifactAbsPath(projectPath: string, a: ArtifactRecord): string {
@@ -1021,8 +1026,8 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // Closing with unsaved edits prompts Save/Discard/Cancel.
   const { guard: guardUnsaved, dialog: unsavedDialog } = useUnsavedGuard(viewRef, filename, true);
-  const handleClose = () => guardUnsaved(() =>
-    dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION }));
+  const leave = () => dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION });
+  const handleClose = () => guardUnsaved(leave);
 
   // Jump once, after content resolved (revealLine retries while the editor chunk loads).
   const revealedRef = useRef(false);
@@ -1163,30 +1168,35 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     </>
   );
 
-  const modifiedAt = relTime(artifact.lastModified);
-  // A discovered file has no edit history: the time is the file's modified time.
-  const meta = artifact.discovered ? (
-    <>
-      <span>on disk</span>
-      {modifiedAt && (<><span className="text-fg-faint">·</span><span>modified {modifiedAt}</span></>)}
-    </>
-  ) : (
-    <>
-      <span>edited</span>
-      {modifiedAt && (<><span className="text-fg-faint">·</span><span>{modifiedAt}</span></>)}
-    </>
-  );
-
-  return (
-    <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
-      {unsavedDialog}
-      {/* The viewer scrolls itself. */}
-      <div className="relative h-full min-h-0">
-        {find !== null && (
-          <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} focusRequest={findFocus} onClose={() => setFind(null)} />
-        )}
-        {/* The searched area, apart from the bar so it cannot match itself. */}
-        <div ref={contentRef} className="h-full min-h-0">
+  // A paired phone, never a narrow window of the computer's own app: its editor lacks what the phone's bar asks for.
+  const phoneNow = usePhoneLayout() && isRemoteMode();
+  const [leaving, setLeaving] = useState(false);
+  const [askLeave, setAskLeave] = useState(false);
+  const leaveWanted = useRef(false);
+  // Held while editing: turning the phone would swap the page, and the open editor with it.
+  const layout = useRef(phoneNow);
+  if (!editState.editing && !leaving) layout.current = phoneNow;
+  const phone = layout.current;
+  const [saving, setSaving] = useState(false);
+  const save = async (): Promise<boolean> => {
+    setSaving(true);
+    try { return (await viewRef.current?.saveEdit()) ?? true; } finally { setSaving(false); }
+  };
+  // Slides have no reading view here, so on a phone the file IS the editor: opening it edits, saving leaves it.
+  const slides = phone && editState.isEditable && !!editState.autosaves && officeFileFor(absPath).kind === 'presentation';
+  const slidesStarted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!slides || editState.editing || slidesStarted.current === artifact.id) return;
+    slidesStarted.current = artifact.id;
+    viewRef.current?.startEdit();
+  }, [slides, editState.editing, artifact.id]);
+  const viewer = (
+    <div className="relative h-full min-h-0">
+      {find !== null && (
+        <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} focusRequest={findFocus} onClose={() => setFind(null)} />
+      )}
+      {/* The searched area, apart from the bar so it cannot match itself. */}
+      <div ref={contentRef} className="h-full min-h-0">
         <ActiveArtifactView
           ref={viewRef}
           findBarOpen={find !== null}
@@ -1206,7 +1216,97 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           // Ask Your Assistant leaves Projects for the chat.
           commentsActionsInPane={askInPane}
         />
-        </div>
+      </div>
+    </div>
+  );
+  if (phone) {
+    const { editing } = editState;
+    // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
+    const back = () => {
+      if (!editing || !editState.autosaves) { handleClose(); return; }
+      // Again while it still saves (the computer is out of reach): ask whether to leave without the last changes.
+      if (leaving) { setAskLeave(true); return; }
+      leaveWanted.current = true;
+      setLeaving(true);
+      void save().then((ok) => { if (ok && leaveWanted.current) leave(); else setLeaving(false); });
+    };
+    const leaveDialog = askLeave && (
+      <UnsavedChangesDialog
+        fileName={filename}
+        // A save is under way already and leaves by itself; one that failed meanwhile is asked for again.
+        onSave={() => { setAskLeave(false); if (!leaving) back(); }}
+        onDiscard={() => { setAskLeave(false); leaveWanted.current = false; discardOffice(absPath); viewRef.current?.cancelEdit(); leave(); }}
+        onCancel={() => { setAskLeave(false); leaveWanted.current = false; setLeaving(false); }}
+      />
+    );
+    return (
+      <PhoneFilePage
+        title={filename}
+        editing={editing || leaving}
+        onBack={back}
+        onClose={() => guardUnsaved(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
+        tools={editing || leaving ? (
+          <Button variant="primary" size="sm" className="solid-accent" disabled={saving || leaving} onClick={() => { if (slides) back(); else void save(); }}>
+            <SaveIcon size={13} />
+            <span className="text-xs">{saving || leaving ? 'Saving…' : 'Save'}</span>
+          </Button>
+        ) : (
+          <>
+            {editState.versions && (
+              <Button variant="ghost" size="icon" aria-label="Earlier versions" onClick={() => viewRef.current?.openVersions()}><HistoryGlyph /></Button>
+            )}
+            {fileExit() && (
+              <Button variant="ghost" size="icon" aria-label={fileExit()!} onClick={handleDownload}>
+                {fileExit() === 'Share' ? <ShareFileIcon size={16} /> : <DownloadIcon size={16} />}
+              </Button>
+            )}
+          </>
+        )}
+        floating={!editing && !leaving && (
+          <div className={`absolute right-3.5 z-20 ${/\.(xlsx?|ods|csv)$/i.test(filename) ? 'bottom-12' : 'bottom-3.5'} flex items-center gap-2 pointer-events-none *:pointer-events-auto *:rounded-control *:shadow-lg`}>
+            {commentsState?.available && (
+              <Button variant="raised" size="lg" aria-pressed={commentsState.active} onClick={() => viewRef.current?.toggleComments()}>
+                <ChatIcon className="w-4 h-4" />
+                Comments
+                {commentsState.count > 0 && <span className="text-fg-muted">{commentsState.count}</span>}
+              </Button>
+            )}
+            {editState.isEditable && (
+              <Button variant="primary" size="lg" className="solid-accent" onClick={() => viewRef.current?.startEdit()}>
+                <PencilIcon size={15} />
+                Edit
+              </Button>
+            )}
+          </div>
+        )}
+      >
+        {unsavedDialog}
+        {leaveDialog}
+        <div className={`h-full min-h-0 ${leaving && !editing ? 'invisible' : ''}`}>{viewer}</div>
+      </PhoneFilePage>
+    );
+  }
+
+  const modifiedAt = relTime(artifact.lastModified);
+  // A discovered file has no edit history: the time is the file's modified time.
+  const meta = artifact.discovered ? (
+    <>
+      <span>on disk</span>
+      {modifiedAt && (<><span className="text-fg-faint">·</span><span>modified {modifiedAt}</span></>)}
+    </>
+  ) : (
+    <>
+      <span>edited</span>
+      {modifiedAt && (<><span className="text-fg-faint">·</span><span>{modifiedAt}</span></>)}
+    </>
+  );
+
+  return (
+    <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
+      {unsavedDialog}
+      {/* The viewer scrolls itself. */}
+      <div className="h-full min-h-0">
+        {viewer}
       </div>
     </ProjectDetailOverlay>
   );

@@ -22,7 +22,8 @@ const FRAME = /<iframe\b|\.srcdoc\b|\bsrcDoc\s*[=:]|createElement\(\s*['"]iframe
 const ALLOWED: Record<string, string> = {
   'components/pages/PageHost.tsx': 'wall: pages',
   'components/artifact-views/HtmlView.tsx': 'wall: HTML previews',
-  'components/office/EditorFrame.tsx': 'office: its own scheme',
+  'components/office/EditorFrame.tsx': 'office: its own scheme; on a phone its own port (office-phone-door.ts)',
+  'components/office/office-availability.ts': 'office: fetches the editor\'s program files ahead, on a phone',
   'components/ArtifactThumbnail.tsx': 'thumbnail: sandbox="" (scripts off), its own policy',
 };
 

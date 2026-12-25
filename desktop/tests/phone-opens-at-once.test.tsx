@@ -6,7 +6,7 @@ import type { FirstRunState } from '../src/shared/first-run-types';
 import { ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 
 vi.mock('../src/renderer/components/brand/BrandLockup', () => ({ BrandWordmark: () => null }));
-vi.mock('../src/renderer/android-page', () => ({ isAndroidAppPage: () => true, phoneOs: () => 'android' }));
+vi.mock('../src/renderer/android-page', async (orig) => ({ ...(await orig<object>()), isAndroidAppPage: () => true, phoneOs: () => 'android' }));
 
 const CHOICE = 'A plan you already pay for';
 const asked = vi.fn();

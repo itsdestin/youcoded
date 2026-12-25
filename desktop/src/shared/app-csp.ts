@@ -20,7 +20,7 @@ import { ANDROID_WALL_PROVEN } from './android-wall';
 /** Hosts the page itself calls with fetch(): the marketplace/account Worker. Game lobbies use a wss: socket (allowed below). */
 const API_HOSTS = ['https://api.youcoded.ai'];
 
-export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; candidate?: boolean; androidWall?: boolean } = {}): string {
+export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; officeOrigins?: string[]; candidate?: boolean; androidWall?: boolean; phoneApp?: boolean } = {}): string {
   // WHY `candidate` (pages sharing task 21, design 4.5 "order for the CSP tightening"): the policy the app WOULD ship once nothing
   // inherits its script-src any more: scripts only from the app's own files. It is never what a person's app enforces today. It is
   // sent beside the real policy as `Content-Security-Policy-Report-Only` by the phone-browser server, and built into a throwaway
@@ -42,6 +42,9 @@ export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; ca
   // page (previews and pages are walled documents, whose nested frames follow THEIR policy), so nothing a person sees is lost.
   // Without a wall origin (workbench, the Android bundled page, a phone with no wall) in-page frames still need `https:` for previews' embeds.
   const webFrames = opts.wallOrigin ? '' : ' https:';
+  // A paired computer serves its Office editor to a phone over plain http (office-phone-door.ts). Its own page names the exact
+  // addresses; the phone apps' bundled page cannot know the computer's, and the apps themselves let http reach only Tailscale.
+  const office = opts.officeOrigins ? ` ${opts.officeOrigins.join(' ')}` : (opts.phoneApp ? ' http:' : '');
   return [
     "default-src 'self'",
     // See the long note above: inline + eval + https because srcdoc frames inherit this list.
@@ -54,7 +57,7 @@ export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; ca
     `connect-src 'self' file: data: blob: theme-asset: ws: wss: ${API_HOSTS.join(' ')}${workbenchHosts}`,
     // about:srcdoc frames (previews, pages) are always allowed; office: is the document editor; https: for embeds in previews.
     // ycwall: is the walled-off address pages and HTML previews load from (task 18), like office: for the editor.
-    `frame-src 'self' office: ycwall: blob:${webFrames}${wall}${workbenchHosts}`,
+    `frame-src 'self' office: ycwall: blob:${webFrames}${wall}${office}${workbenchHosts}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     // No <form> may post anywhere (inherited by previews, which also set their own).
