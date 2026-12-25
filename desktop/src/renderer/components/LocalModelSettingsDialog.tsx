@@ -354,7 +354,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
                   {busy === 'test' ? 'Testing\u2026' : settings.speedTest ? 'Test again' : 'Run test'}</Button>} />
               {/* Its own full-width box: beside the button the table has no room on a phone. */}
               {settings.speedTest && (
-                <div className={`${CARD_LEVEL_1} px-3 py-2 overflow-x-auto`}>
+                <div className={`${CARD_LEVEL_1} px-3 py-2`}>
                   <SpeedTable latest={settings.speedTest.latest} previous={settings.speedTest.previous} stale={settings.speedTest.settingsChanged === true} />
                 </div>
               )}
