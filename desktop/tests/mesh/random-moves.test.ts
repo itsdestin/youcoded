@@ -73,6 +73,13 @@ const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(en
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
     for (const [name, one] of KEPT) for (const kind of ['claude', 'native'] as const) it(`${name} (${kind} chat)`, async () => { await run({ ...one, kind }, env.TRACEK ? say : undefined); }, 120_000);
+    for (const kind of ['claude', 'native'] as const) it(`the window that pressed "Continue here" gets the program the hand-over started, not a second one (${kind} chat)`, async () => {
+      const seen: string[] = [];
+      await run({ ...seq(2, [step('say'), step('continue', 1), step('say', 1)]), kind }, (l) => { seen.push(l); });
+      const press = seen.slice(seen.findIndex((l) => l.startsWith('2. ')), seen.findIndex((l) => l.startsWith('3. ')));
+      expect(press.some((l) => l.includes('-> {"ok":true')), press.join('\n')).toBe(true);
+      expect(press.filter((l) => l.includes(' resumes ')), press.join('\n')).toHaveLength(1);
+    }, 120_000);
     // on two real computers: a waiting message was answered seconds before the move went through, and the copy that arrived held neither
     it('a message answered while the chat is being moved arrives with it, on every screen', async () => {
       const seen: string[] = [];
