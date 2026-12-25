@@ -3,7 +3,7 @@ import type { ChatAction } from './chat-types';
 import { clearDividerId } from '../../shared/divider-ids';
 import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../shared/model-ids';
 import { nativeModelLabel } from '../components/native-model-label';
-import { forgetUnconfirmedSend } from './unconfirmed-sends';
+import { messageArrived } from './unconfirmed-sends';
 
 /** The divider's model name as the status chip reads it; a model with no alias is already a
  *  name. */
@@ -60,7 +60,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       // and must pass, or the sender's bubble is never confirmed.
       if (!ev.data.text && !files?.length) return [];
       // the chat shows this line now: typing the same words again is a new message (live lines and history both pass here)
-      if (ev.data.sendId) forgetUnconfirmedSend(ev.data.sendId);
+      if (ev.data.sendId) messageArrived(ev.data.sendId);
       return [{
         type: 'TRANSCRIPT_USER_MESSAGE',
         sessionId,
