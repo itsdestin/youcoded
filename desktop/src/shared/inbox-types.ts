@@ -56,6 +56,11 @@ export interface InboxItem {
   snoozedUntil?: number;
   /** Asked before the app restarted: a question is answered by reopening the chat; anything else only opens it. */
   saved?: true;
+  /** Saved items only: what reopening the conversation needs. */
+  projectSlug?: string;
+  binding?: { providerId: string; modelId: string };
+  /** An amber chat: it may or may not be waiting. */
+  mayNeedYou?: true;
   ask?: InboxAsk;
   stop?: InboxStop;
   background?: InboxBackground;

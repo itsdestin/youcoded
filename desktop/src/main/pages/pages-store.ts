@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { mapLimit } from '../map-limit';
+import { atomicWrite } from '../atomic-write';
+import { reportFailure } from '../report-failure';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { programProblem } from './page-interpreter';
 import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
@@ -23,7 +25,7 @@ import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
   PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY, INBOX_PAGE_ID, INBOX_PAGE_SUMMARY } from '../../shared/pages-types';
 
 /** A folder as the card shows it: `~/Pictures/Family` under home, else as stored. */
 export function homeRelative(folder: string): string {
@@ -87,6 +89,8 @@ export interface PagesStoreDeps {
   /** Whether the built-in Automations page is listed: true wherever the app runs automations. This list is the
    *  only way into that screen. */
   automationsListed?: boolean;
+  /** Whether the built-in Inbox is listed: true wherever the app keeps one. */
+  inboxListed?: boolean;
   /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
    *  app, before the page is read, so a half-swapped page is never listed or opened. */
   recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
@@ -142,11 +146,13 @@ export class PagesStore {
       seenHomes.add(real);
       homes.push({ root: path.join(p.path, PAGES_DIR), home: { kind: 'project', path: p.path, name: p.name }, prefix: `project:${p.name}` });
     }
+    if (this.deps.inboxListed) await this.offerInboxPin();
     const ctx = await this.summaryContext();
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: ctx.pinned.has(OFFICE_PAGE_ID) }]
       : [];
     if (this.deps.automationsListed) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: ctx.pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
+    if (this.deps.inboxListed) builtins.push({ ...INBOX_PAGE_SUMMARY, pinned: ctx.pinned.has(INBOX_PAGE_ID) });
     const out: PageSummary[] = [...builtins];
     const next = new Map<string, Located>();
     let incomplete = false;
@@ -574,27 +580,49 @@ export class PagesStore {
     } catch { return []; }
   }
 
+  private inboxOffer: Promise<void> | null = null;
+
+  private offerInboxPin(): Promise<void> {
+    this.inboxOffer ??= this.pinInboxOnce()
+      .catch((e) => { reportFailure({ what: 'pin the Inbox on first run', cause: e, where: 'Pages' }); })
+      .finally(() => { this.inboxOffer = null; });
+    return this.inboxOffer;
+  }
+
+  /** The marker names the pins file the Inbox was offered to. A pins file that does not exist yet has no unpin to
+   *  respect (the Personal folder can appear after first run), so it gets the offer too. */
+  private async pinInboxOnce(): Promise<void> {
+    const marker = path.join(this.deps.localFallbackDir(), 'inbox-pin-offered');
+    const target = this.pinsPath();
+    const offeredTo = await fs.readFile(marker, 'utf8').catch(() => null);
+    if (offeredTo !== null && (offeredTo === target || await pathExists(target))) return;
+    await this.editPins(target, (set) => set.size < MAX_PINNED_PAGES && !set.has(INBOX_PAGE_ID) && !!set.add(INBOX_PAGE_ID));
+    await atomicWrite(marker, target);
+  }
+
+  /** `change` edits the set and says whether to write it. */
+  private async editPins(target: string, change: (set: Set<string>) => boolean): Promise<void> {
+    this.deps.noteOwnWrite?.(target);
+    await mutateFileUnderLock(target, (onDisk) => {
+      const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
+      const set = new Set<string>(saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? []);
+      return change(set) ? JSON.stringify({ pinned: [...set], updatedAt: new Date().toISOString() }) : null;
+    });
+  }
+
   async setPinned(id: string, pinned: boolean): Promise<PageSummary[]> {
     // The built-in pages have no folder, but pin like any page when they are listed.
     const pinnable = (await this.locate(id)) !== null
       || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsListed)
+      || (id === INBOX_PAGE_ID && !!this.deps.inboxListed)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
-      const target = this.pinsPath();
-      this.deps.noteOwnWrite?.(target);
-      await mutateFileUnderLock(target, (onDisk) => {
-        const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
-        const cur: string[] = saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? [];
-        const set = new Set(cur);
-        if (pinned) {
-          if (set.has(id)) return null;
-          if (set.size >= MAX_PINNED_PAGES) return null; // the cap is enforced here too, not only in the UI
-          set.add(id);
-        } else {
-          if (!set.has(id)) return null;
-          set.delete(id);
-        }
-        return JSON.stringify({ pinned: [...set], updatedAt: new Date().toISOString() });
+      await this.editPins(this.pinsPath(), (set) => {
+        if (!pinned) return set.delete(id);
+        // The cap is enforced here too, not only in the UI.
+        if (set.has(id) || set.size >= MAX_PINNED_PAGES) return false;
+        set.add(id);
+        return true;
       });
     }
     return this.list();

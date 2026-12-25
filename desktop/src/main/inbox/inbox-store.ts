@@ -30,7 +30,6 @@ export interface InboxFile {
   backgrounds?: Record<string, InboxBackground>;
   jobNames?: string[];
   lastHereAt?: number;
-  pinOffered?: boolean;
 }
 
 /** The most asks remembered; the oldest go first. */

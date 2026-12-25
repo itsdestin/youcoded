@@ -2,6 +2,7 @@
 import type { SessionSummary } from '../../shared/session-summary-types';
 import type { InboxClosedAs, InboxItem, InboxKind, InboxProvider, InboxSnapshot, InboxStop, InboxBackground } from '../../shared/inbox-types';
 import { describeAsk, describeWait } from '../background-status';
+import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 
 /** The most of any one string in a pushed ask; a whole file can sit in tool_input. */
 const PUSH_STRING_MAX = 4_000;
@@ -32,6 +33,7 @@ export interface ListSaved {
   title: string;
   since: number;
   payload: Record<string, unknown>;
+  binding?: { providerId: string; modelId: string };
 }
 export interface ListInput {
   sessions: ListSession[];
@@ -114,6 +116,9 @@ export function buildInbox(input: ListInput): InboxSnapshot {
     const sum = s.summary;
     if (sum.awaitingCount > 0 || sum.attention === 'stalled') {
       add({ ...chat, id: `wait:${s.id}:${sum.alerts ?? 0}`, kind: 'elsewhere', title: describeWait(undefined, sum) });
+    } else if (sum.mayNeedYou) {
+      // Before "working": the session list shows amber over green too.
+      add({ ...chat, id: `maybe:${s.id}:${sum.lastMessageAt ?? 0}`, kind: 'elsewhere', mayNeedYou: true, title: 'Something in its terminal may be waiting for you' });
     } else if (sum.working || sum.holding) {
       add({ ...chat, id: `working:${s.id}`, kind: 'working', title: '', ...(s.runningTool ? { tool: s.runningTool } : {}) }, sum.lastMessageAt);
     } else if (sum.ready) {
@@ -128,7 +133,8 @@ export function buildInbox(input: ListInput): InboxSnapshot {
 
   for (const q of input.saved) {
     add({ id: q.id, kind: q.kind, sessionId: q.sessionId, conversationId: q.conversationId, name: q.name, cwd: q.cwd, provider: q.provider,
-      title: q.title, saved: true, ask: askOf(q.id, q.payload) }, q.since);
+      title: q.title, saved: true, ask: askOf(q.id, q.payload), ...(q.binding ? { binding: q.binding } : {}),
+      projectSlug: q.provider === 'native' ? nativeStoreSlug(q.cwd) : ccProjectSlug(q.cwd) }, q.since);
   }
 
   items.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.waitingSince - b.waitingSince || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

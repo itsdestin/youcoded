@@ -89,4 +89,20 @@ describe('inbox list', () => {
     expect((full.payload.tool_input as any).content).toBe(long);
     expect(capStrings({ a: ['ok'] }, 10)).toEqual({ value: { a: ['ok'] }, truncated: false });
   });
+
+  it('an amber chat ("May need you") is an open-the-chat card, even while it works', () => {
+    const s = build({ sessions: [session('a', { summary: sum({ working: true, mayNeedYou: true, lastMessageAt: 40 }) })] });
+    expect(s.items).toEqual([expect.objectContaining({ id: 'maybe:a:40', kind: 'elsewhere', mayNeedYou: true, sessionId: 'a' })]);
+    expect(s.dot).toBe(true);
+  });
+
+  it('a chat that is already asking shows no amber card as well', () => {
+    const s = build({ sessions: [session('a', { summary: sum({ awaitingCount: 1, mayNeedYou: true }), asks: [ask('x')] })] });
+    expect(s.items.map((i) => i.id)).toEqual(['x']);
+  });
+
+  it('a saved ask says where its conversation is filed, so it can be reopened', () => {
+    const s = build({ saved: [{ id: 'p', conversationId: 'c1', sessionId: null, name: 'Old', cwd: '/home/me/x', provider: 'claude', kind: 'permission', title: 't', since: 7, payload: { tool_name: 'Bash' }, binding: { providerId: 'p1', modelId: 'm1' } }] });
+    expect(s.items[0]).toMatchObject({ projectSlug: '-home-me-x', binding: { providerId: 'p1', modelId: 'm1' } });
+  });
 });

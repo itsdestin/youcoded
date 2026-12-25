@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PagesStore, isUnderPagesDir, slugFromId } from '../src/main/pages/pages-store';
-import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
+import { INBOX_PAGE_ID, MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
 import { AUTOMATIONS_PAGE_ID } from '../src/shared/automation-types';
 
 let root: string;
@@ -411,3 +411,68 @@ describe('the built-in Automations page', () => {
     expect((await store.setPinned(AUTOMATIONS_PAGE_ID, false)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(false);
   });
 });
+
+describe('the built-in Inbox', () => {
+  const inbox = (personalRoot: () => string | null = () => personal) => new PagesStore({
+    personalRoot, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'), inboxListed: true,
+  });
+  const listed = async (s: PagesStore) => (await s.list()).find((p) => p.id === INBOX_PAGE_ID);
+  const make = async (n: number) => {
+    for (let i = 0; i < n; i++) await writePage(personal, `p${i}`);
+  };
+
+  it('is not listed unless the app says it has an Inbox', async () => {
+    expect(await listed(store)).toBeUndefined();
+  });
+
+  it('is pinned on first run, and takes one of the four places', async () => {
+    const s = inbox();
+    expect((await listed(s))!.pinned).toBe(true);
+    await make(MAX_PINNED_PAGES);
+    await s.list();
+    for (let i = 0; i < MAX_PINNED_PAGES; i++) await s.setPinned(`personal:p${i}`, true);
+    expect((await s.list()).filter((p) => p.pinned)).toHaveLength(MAX_PINNED_PAGES);
+    expect((await s.list()).find((p) => p.id === `personal:p${MAX_PINNED_PAGES - 1}`)!.pinned).toBe(false);
+  });
+
+  it('is left unpinned when four are already pinned, and does not jump in when one is freed', async () => {
+    await make(MAX_PINNED_PAGES);
+    await store.list();
+    for (let i = 0; i < MAX_PINNED_PAGES; i++) await store.setPinned(`personal:p${i}`, true);
+    const s = inbox();
+    expect((await listed(s))!.pinned).toBe(false);
+    await s.setPinned('personal:p0', false);
+    expect((await listed(inbox()))!.pinned).toBe(false);
+  });
+
+  it('stays unpinned after a restart once the person unpinned it', async () => {
+    const s = inbox();
+    await s.list();
+    await s.setPinned(INBOX_PAGE_ID, false);
+    expect((await listed(s))!.pinned).toBe(false);
+    expect((await listed(inbox()))!.pinned).toBe(false);
+  });
+
+  it('can be pinned again', async () => {
+    const s = inbox();
+    await s.list();
+    await s.setPinned(INBOX_PAGE_ID, false);
+    await s.setPinned(INBOX_PAGE_ID, true);
+    expect((await listed(s))!.pinned).toBe(true);
+  });
+
+  it('is offered again to a pins file that did not exist before (the Personal folder appearing after first run)', async () => {
+    let ready = false;
+    const s = inbox(() => (ready ? personal : null));
+    expect((await listed(s))!.pinned).toBe(true);
+    ready = true;
+    expect((await listed(s))!.pinned).toBe(true);
+  });
+
+  it('asked for by several screens at once, is pinned once', async () => {
+    const s = inbox();
+    const lists = await Promise.all([s.list(), s.list(), s.list()]);
+    for (const l of lists) expect(l.find((p) => p.id === INBOX_PAGE_ID)!.pinned).toBe(true);
+  });
+});
+

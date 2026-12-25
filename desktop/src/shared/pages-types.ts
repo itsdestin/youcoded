@@ -19,8 +19,15 @@ export type PageIcon =
   | 'office'
   // The built-in Automations page (pages-finish step 4).
   | 'automation'
-  // The Inbox, a drawing that only the practice app lists.
+  // The built-in Inbox page.
   | 'inbox';
+
+/** The built-in Inbox page (main/inbox/ keeps its list). Pinned once on first run (pages-store.ts). */
+export const INBOX_PAGE_ID = 'builtin:inbox';
+export const INBOX_PAGE_SUMMARY: PageSummary = {
+  id: INBOX_PAGE_ID, name: 'Inbox', description: 'Chats that need you.', icon: 'inbox',
+  home: { kind: 'builtin' }, pinned: false, updatedAt: '2026-12-22T00:00:00Z', htmlStamp: 0,
+};
 
 /** The built-in Office page's id. Stable, so a pin syncs like any page's. */
 export const OFFICE_PAGE_ID = 'builtin:office';
