@@ -196,9 +196,7 @@ describe('the chip in a Claude Code session', () => {
     expect(screen.queryByTestId('specialists-chip')).toBeNull();
   });
 
-  it('still says "specialists" for the app’s own hires', () => {
-    // The other half of the wording rule: the noun follows the ENGINE that
-    // hired the helper, so this must not have been changed globally.
+  it('says "specialists" for the app’s own hires too', () => {
     renderChip([
       toolUse('t1', 'Task', { description: 'Sweep', agent: 'explorer' }),
       {
