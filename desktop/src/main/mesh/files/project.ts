@@ -186,6 +186,8 @@ const IDLE_RESEND_MS = 20_000;
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
 const REJOIN_FLAG_MS = 10 * 60_000;
+/** How long a device that changed nothing since a Stop leaves the join to the other one before asking (normally seconds). */
+const THEIRS_WAIT_MS = 30_000;
 /** A repair that could not copy the borrowed history first is put off while the history still reads: tries are counted at most this far apart, and reported again at the fifth. */
 const REPAIR_POSTPONE_MAX = 5; const REPAIR_POSTPONE_SPACING_MS = 10 * 60_000;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
@@ -1696,7 +1698,8 @@ export class MeshProject {
       if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
       else if (since === 'join') { /* joined keeping this device's files */ }
       // this device changed nothing since the stop: the other one joins, and its joined version arrives next
-      else if (since === 'theirs' && this.waited(sender, tip)) continue;
+      // (briefly: when that join never comes, because the two differed at the Stop, this device asks too)
+      else if (since === 'theirs' && this.waited(sender, tip, THEIRS_WAIT_MS)) { this.lookAgain(THEIRS_WAIT_MS); continue; }
       // WHY an unrelated tip is only a divergence while it is that device's CURRENT one (review S1, three devices): a device that rebuilt says hello with its brand-new root and then moves on to the joined history; marking the stale root diverged shut out every later tip of that device for good.
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
@@ -2078,6 +2081,12 @@ export class MeshProject {
     // WHY a removal still asks: the history was set aside so that what was removed while sync was off is never sent on as a removal
     return (await this.sgit.run(['diff', '--name-only', '--no-renames', '--diff-filter=D', tip, head])).out.trim() ? 'ask' : 'join';
   }
+  #looking = false;
+  /** One more round once a wait is over: nothing else may start one. */
+  private lookAgain(ms: number): void {
+    if (this.#looking) return; this.#looking = true;
+    setTimeout(() => { this.#looking = false; if (!this.ackStopped) void this.pump().catch((cause) => reportFailure({ what: 'look again at another device\'s project history', cause, where: 'mesh.files', scope: this.o.projectId })); }, ms + 1_000).unref?.();
+  }
   private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
   /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
   private waitsForRebuild(sender: string, tip: string): boolean {
@@ -2092,11 +2101,11 @@ export class MeshProject {
     return this.waited(sender, tip);
   }
   /** True while this unrelated tip has been waited for less than the limit. */
-  private waited(sender: string, tip: string): boolean {
+  private waited(sender: string, tip: string, limit = REJOIN_FLAG_MS): boolean {
     const k = `${sender}:${tip}`; const t = this.now(); const w = this.unrelatedSince.get(k) ?? { last: t, waited: 0 };
     if (!this.o.online || this.o.online(sender)) w.waited += Math.min(t - w.last, REJOIN_FLAG_MS);
     w.last = t; this.unrelatedSince.set(k, w);
-    return w.waited < REJOIN_FLAG_MS;
+    return w.waited < limit;
   }
   private readonly piecesTimers = new Set<string>();
   private piecesLater(peer: string, ms: number): void {

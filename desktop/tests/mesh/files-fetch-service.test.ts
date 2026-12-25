@@ -23,10 +23,10 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-cod
 const WATCH = { debounceMs: 100, maxWaitMs: 400 };
 /** Wait on a condition while the world's relay and clock run, in real time slices: edits travel by the folder watch, never by a hand-driven round. */
 const live = (cond: () => boolean | Promise<boolean>, what: string): Promise<void> => vi.waitFor(async () => { await W.until(cond, what, 3_000, 500); }, { timeout: 90_000, interval: 300 });
-async function setup(extra: Record<string, unknown> = {}) {
+async function setup(extra: Record<string, unknown> = {}, extraA: Record<string, unknown> = {}) {
   W = serviceWorld(['A', 'B'], { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
+  const A = await W.boot('A', { ...extraA, homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });
@@ -85,6 +85,33 @@ describe('copy a chat\'s project through two real services', () => {
     expect(events.find((e) => e.type === 'failed')).toBeUndefined();
     await A.svc.reconcileSyncedProjects();
     expect(A.svc.projectShared(folderA)).toBe(true);
+  });
+
+  it.each(['cancelled at once', 'cancelled while it downloads', 'ended in an error'])('a stopped project\'s copy %s leaves it stopped for the others', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup({}, { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) });
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question');
+    if (!facts.ok) throw new Error('no facts');
+    const events: FetchEvent[] = []; let once = false;
+    B.svc.onFetchEvent((e) => {
+      events.push(e);
+      // the person's Cancel, as soon as the copy shows (after the press has been answered)
+      if (how === 'cancelled at once' && !once && e.type === 'progress') { once = true; setImmediate(() => B.svc.cancelFetch(e.job)); return; }
+      if (once || e.type !== 'progress' || e.phase !== 'downloading') return;
+      once = true;
+      if (how === 'cancelled while it downloads') B.svc.cancelFetch(e.job);
+      // something takes the folder's name while the files arrive
+      if (how === 'ended in an error') { fs.mkdirSync(facts.facts.destination, { recursive: true }); fs.writeFileSync(path.join(facts.facts.destination, 'mine.txt'), 'x'); }
+    });
+    const started = await settle(B.svc.fetchProject(CHAT), 'the press');
+    if (!started.ok) throw new Error('not started');
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'done')).toBeUndefined();
+    const stops = async (d: typeof A) => liveStops(await d.svc.settingsOf(`rec:project:id:${facts.facts.project}`)).length;
+    await live(async () => (await stops(A)) > 0 && (await stops(B)) > 0, 'both say stopped');
+    await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
   });
 
   it('removed, then moved by hand: Enable sync finds the folder by its mark and uses it, with no second copy', async () => {

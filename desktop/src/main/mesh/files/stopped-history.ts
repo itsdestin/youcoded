@@ -11,7 +11,7 @@ export async function treeWhenStopped(root: string): Promise<string | null> {
   const newest = names.filter((n) => /^sync-stopped-\d+$/.test(n)).sort((a, b) => Number(b.slice(13)) - Number(a.slice(13)))[0];
   if (!newest) return null;
   const gitDir = path.join(dir, newest, 'sync.git');
-  if (!fs.existsSync(gitDir) || (await inspectSyncRepo(gitDir, root))) return null;
+  if (!(await fs.promises.stat(gitDir).then(() => true, () => false /* benign: no history there */)) || (await inspectSyncRepo(gitDir, root))) return null;
   const tree = (await new CarrierGit({ gitDir, cwd: root }).run(['rev-parse', '-q', '--verify', 'refs/heads/main^{tree}'], { ok: true })).out.trim();
   return /^[0-9a-f]{40}$/.test(tree) ? tree : null;
 }

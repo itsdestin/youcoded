@@ -132,7 +132,7 @@ import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
 import { OtherProjects } from './other-projects';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
-import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
+import { ProjectFetcher, type StopsSeen, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import { isNewerEntry } from './control/entries';
@@ -2675,7 +2675,9 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        switchOnAgain: async (project, folder) => { await this.switchOnAgain(project, projectNameOf(folder)); },
+        stopsSeen: (project, folder) => this.stopsSeen(project, projectNameOf(folder)),
+        switchOnAgain: async (project, folder, at) => { await this.switchOnAgain(project, projectNameOf(folder), at); },
+        stopAgain: (project, folder, byName) => this.stopAgain(project, byName ? projectNameOf(folder) : undefined),
         chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
@@ -3174,19 +3176,30 @@ export class MeshService {
     await fs.promises.rm(this.stopRecord(id), { force: true });
     setMeshStopped(await realOrResolved(folder), false);
   }
-  /**
-   * A person's "sync it again" (only ever a press): lifts the stops THIS device has seen, under the project's shared id and, for one of YouCoded's own, its name. A stop it has not
-   * seen stays, and wins. Every device that had stopped takes the project up again at its next look (`reconcileNow`). False: it was not stopped.
-   */
-  async switchOnAgain(id: string, name?: string): Promise<boolean> {
+  /** The stops of a project this device has seen, under its shared id and, for one of YouCoded's own, its name; null when it is not stopped. */
+  async stopsSeen(id: string, name?: string): Promise<StopsSeen | null> {
     const byName = name === undefined ? [] : liveStops(await this.settingsOf(projectKey(name)));
     const seen = [...new Set([...liveStops(await this.settingsOf(stopKey(id))), ...byName])];
     const note = await this.readStop(id);
-    if (seen.length === 0 && !(note && !note.removed)) return false;
-    const lift = (seen.length ? seen : [randomBytes(8).toString('hex')]).join(' ');
+    return seen.length === 0 && !(note && !note.removed) ? null : { seen, byName: byName.length > 0 };
+  }
+  /**
+   * A person's "sync it again" (only ever a press): lifts the stops in `at`, those seen at the press. A stop not among them stays, and wins. Every device that had stopped takes the
+   * project up again at its next look (`reconcileNow`). False: it was not stopped.
+   */
+  async switchOnAgain(id: string, name?: string, at?: StopsSeen | null): Promise<boolean> {
+    at ??= await this.stopsSeen(id, name);
+    if (!at) return false;
+    const lift = (at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).join(' ');
     await this.setSetting(stopKey(id), 'onAgain', lift);
-    if (name !== undefined && byName.length) await this.setSetting(projectKey(name), 'onAgain', lift);
+    if (name !== undefined && at.byName) await this.setSetting(projectKey(name), 'onAgain', lift);
     return true;
+  }
+  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. */
+  private async stopAgain(id: string, name?: string): Promise<void> {
+    const token = randomBytes(8).toString('hex');
+    await this.setSetting(stopKey(id), 'stops', token);
+    if (name !== undefined) await this.setSetting(projectKey(name), 'stops', token);
   }
   /** The stopped project in this folder, or null. */
   async stoppedProjectAt(folder: string): Promise<string | null> {
@@ -3200,9 +3213,11 @@ export class MeshService {
   /** Enable sync pressed on the stopped project in this folder. False: it was not stopped. */
   async syncAgain(folder: string): Promise<boolean> {
     const id = await this.stoppedProjectAt(folder); if (id === null) return false;
-    await this.switchOnAgain(id, projectNameOf(folder));
+    const name = projectNameOf(folder); const at = await this.stopsSeen(id, name);
+    await this.switchOnAgain(id, name, at);
     // WHY the note goes last: a quit in between leaves it, and the next look takes the project up (`takeUpAgain`)
-    await this.shareFolder(folder, { chosen: true });
+    try { await this.shareFolder(folder, { chosen: true }); }
+    catch (cause) { if (at) await this.stopAgain(id, at.byName ? name : undefined); throw cause; }
     await this.dropStop(id, folder);
     return true;
   }
