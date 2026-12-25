@@ -1,7 +1,7 @@
 // Path-triggered content, shown once work touches a matching path: nested
 // AGENTS.md/CLAUDE.md below cwd, and .claude/rules/*.md with `paths:`. The ROOT
-// instruction file is excluded (already in the system prompt). Built once per
-// session, with async reads: a sync walk froze every window on a big repo.
+// instruction file is excluded (already in the system prompt). Rules are read once
+// per session, nested files as paths are touched; all reads are async.
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from '../../logger';
@@ -49,7 +49,6 @@ async function isRealFolder(dir: string): Promise<boolean> {
  *  up front: a chat's folder can be the whole home folder, with internet drives inside it. */
 class NestedInstructions {
   private readonly found = new Map<string, PathTrigger>();
-  private readonly looking = new Map<string, Promise<void>>();
   constructor(private readonly root: string) {}
 
   /** Folders from just below the root down to `abs`, broad to narrow. The root's own file is in the system prompt. */
@@ -73,19 +72,20 @@ class NestedInstructions {
     }
   }
 
-  /** Only a hit is remembered, so a file added during the chat is picked up. */
-  private lookIn(dir: string): Promise<void> {
-    if (this.found.has(dir)) return Promise.resolve();
-    let look = this.looking.get(dir);
-    if (!look) {
-      look = (async () => {
-        const file = await instructionFileIn(dir);
-        const hit = file && await readTrigger(this.root, file, 'instructions');
-        if (hit) this.found.set(dir, hit);
-      })().catch((err) => log('WARN', 'PathTriggers', 'could not read nested instructions', { dir, error: String(err) })).finally(() => this.looking.delete(dir));
-      this.looking.set(dir, look);
+  /** Only a hit is remembered: a file added during the chat is picked up, and a folder that once never
+   *  answered is asked again. */
+  private async lookIn(dir: string): Promise<void> {
+    if (this.found.has(dir)) return;
+    try {
+      const file = await instructionFileIn(dir);
+      const hit = file && await readTrigger(this.root, file, 'instructions');
+      if (!hit) return;
+      // Mac and Windows accept a path typed in any letter case; the id must be the same for all of them.
+      const id = `instructions:${path.join(await fs.promises.realpath(dir), path.basename(file))}`;
+      this.found.set(dir, { ...hit, id });
+    } catch (err) {
+      log('WARN', 'PathTriggers', 'could not read nested instructions', { dir, error: String(err) });
     }
-    return look;
   }
 
   along(abs: string): PathTrigger[] {

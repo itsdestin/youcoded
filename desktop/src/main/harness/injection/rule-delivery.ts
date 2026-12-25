@@ -15,7 +15,8 @@ export function touchedPaths(calls: readonly PathCall[], byName: ReadonlyMap<str
   return calls.flatMap((call) => {
     const tool = nonPath.has(call.toolName) ? undefined : byName.get(call.toolName);
     const parsed = tool && parseToolArgs(tool, call.input);
-    return (parsed?.success && tool!.permissionSubject(parsed.data)) || [];
+    // benign: the call itself reports what is wrong with its input; it names no path here
+    try { return (parsed?.success && tool!.permissionSubject(parsed.data)) || []; } catch { return []; }
   });
 }
 

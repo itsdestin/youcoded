@@ -63,6 +63,19 @@ describe('nested project instructions', () => {
     expect(triggers.match(file).map((h) => h.body)).toEqual(['new']);
   });
 
+  it('a folder that once never answered is asked again', async () => {
+    const root = tmpRepo();
+    write(root, 'pkg/CLAUDE.md', 'pkg');
+    const file = path.join(root, 'pkg', 'x.ts');
+    const triggers = await buildTriggerIndex(root);
+    const access = vi.spyOn(fs.promises, 'access').mockImplementation(() => new Promise(() => {}));
+    void triggers.prepare!([file]);
+    await vi.waitFor(() => expect(access).toHaveBeenCalled());
+    access.mockRestore();
+    await triggers.prepare!([file]);
+    expect(triggers.match(file).map((h) => h.body)).toEqual(['pkg']);
+  });
+
   it('a file about to be created still gets the instructions of the folders that exist', async () => {
     const root = tmpRepo();
     write(root, 'pkg/CLAUDE.md', 'pkg');

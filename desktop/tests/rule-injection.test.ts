@@ -354,6 +354,24 @@ describe('path-triggered injection', () => {
     expect(events.at(-1)?.type).toBe('user-interrupt');
   });
 
+  it.each(['Write', 'Edit'])('Stop during that wait means the %s never runs, and every call is answered', async (name) => {
+    let asked!: () => void;
+    const waiting = new Promise<void>((resolve) => { asked = resolve; });
+    const tool = fakeTool(name, { permissionSubject: (a: any) => a.file_path });
+    const model = scriptedModel([stream(toolCallChunk('c1', name, { file_path: path.join(process.cwd(), 'a.ts') }), toolCallChunk('c2', name, { file_path: path.join(process.cwd(), 'b.ts') }), finishChunk('tool-calls'))], []);
+    const events: TranscriptEvent[] = [];
+    const session = new HarnessSession(makeOpts({ cwd: process.cwd(), tools: [tool], decide: async () => ALLOW,
+      triggers: { match: () => [], prepare: () => { asked(); return new Promise(() => {}); } } }), async () => model as any);
+    session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
+    const turn = session.send('go');
+    await waiting;
+    session.interrupt();
+    await turn;
+    expect((tool as any).calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'tool-result')).toHaveLength(2);
+    expect(events.at(-1)?.type).toBe('user-interrupt');
+  });
+
   it('a matched trigger reaches the model as a MESSAGE', async () => {
     const { session, seen } = run(always({ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }), TWO_STEP);
     await session.send('go');
