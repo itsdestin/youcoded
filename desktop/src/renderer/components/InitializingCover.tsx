@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from './ui/Button';
-import { AppIcon, ThemeMascot } from './Icons';
+import BrailleSpinner from './BrailleSpinner';
 import { useUnreadableStartupDialog } from '../state/startup-dialog-store';
 import { onBufferReady } from '../hooks/terminal-registry';
 import { isAndroid } from '../platform';
@@ -36,7 +36,6 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
   return (
     // z-10: below the glass chrome (z-20).
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas">
-      <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6 animate-pulse" />
       {unreadable ? (
         <div className="text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2" data-testid="startup-dialog-unreadable">
           <p className="text-sm text-fg-dim font-medium select-none">Claude Code is asking something</p>
@@ -44,7 +43,12 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
           <p>YouCoded can&rsquo;t show these options here. Answer it in terminal view.</p>
           <Button variant="secondary" size="sm" onClick={onOpenTerminal}>Answer in terminal view</Button>
         </div>
-      ) : children}
+      ) : (
+        <div className="flex items-center gap-2">
+          <BrailleSpinner size="sm" />
+          {children}
+        </div>
+      )}
       {slow && !unreadable && (
         <div className="mt-4 text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2">
           <p>Something may be wrong. The terminal may show what it is waiting on.</p>

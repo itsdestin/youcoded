@@ -123,7 +123,6 @@ import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow
 import { useNativeSessionTotals } from './hooks/useNativeSessionTotals';
 import { useZoomControls } from './hooks/useZoomControls';
 import { useChromeMeasurements } from './hooks/useChromeMeasurements';
-import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
@@ -2600,13 +2599,7 @@ function AppInner() {
             ) : startFailed !== null ? (
               startFailedNotice
             ) : firstTimeWelcome ? (
-              // The tour's first stop rings the mascot here. Its sizes and spacing are the owner's choices.
               <div className="welcome-head flex items-center gap-2 mb-5 select-none max-sm:flex-col max-sm:text-center max-sm:px-4 max-sm:mb-2 max-sm:gap-0">
-                {/* WHY the phone stacks and top-aligns: side by side is wider than the screen, and centring cut off the dropdowns. The offset
-                    and gap line the mascot's feet up with the text. */}
-                <div data-guide-anchor="welcome-mascot" className="welcome-hero flex shrink-0 -translate-y-3">
-                  <ThemeMascot small={false} variant="welcome" fallback={WelcomeAppIcon} className="w-40 h-40 -my-6 text-fg-dim max-sm:w-20 max-sm:h-20 max-sm:my-0" scene />
-                </div>
                 <div className="flex flex-col gap-1.5 min-w-0 max-w-xs translate-y-1 max-sm:translate-y-0">
                   <p className="brand-heading text-2xl text-fg leading-tight sm:whitespace-nowrap max-sm:text-xl">Start your first session</p>
                   <p className="welcome-hero text-sm text-fg-muted">A session is one conversation with the assistant, working in one folder.</p>
@@ -2616,14 +2609,6 @@ function AppInner() {
               <p className="text-xl text-fg-muted select-none">No active session</p>
             )}
             <DevWindowLabel />
-            {/* scene: the hero surface renders the theme's companions (sun,
-                motes, sparkles) orbiting the mascot — big canvas, no clipping.
-                data-guide-anchor: the tour's first stop rings the buddy. */}
-            {!firstTimeWelcome && !phoneOpeningLastChat && (
-              <div data-guide-anchor="welcome-mascot" className="welcome-hero flex">
-                <ThemeMascot small={false} variant="welcome" fallback={WelcomeAppIcon} className="w-36 h-36 text-fg-dim" scene />
-              </div>
-            )}
             {/* Welcome screen: New session (expandable) + Resume session */}
             <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
               {welcomeFormOpen || phoneFirstSession ? (

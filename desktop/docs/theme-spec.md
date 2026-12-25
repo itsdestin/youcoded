@@ -120,9 +120,7 @@ keys, but a non-string value inside `mascot` crashes their asset resolver):
 All lengths are fractions of the mascot's rendered size (`size` width, optional
 `height`, `dx`/`dy` center offset, `float` bob amplitude / `floatMs` period);
 `stiffness`/`damping` tune the buddy-floater follow spring; `"ghost": true`
-marks a lag-distance after-image. Companion SVGs go through the same sanitizer
-as rigs; the app animates the class names `comp-twinkle` / `comp-spin` /
-`comp-pulse` / `comp-bob` (keyframes in `styles/mascot.css`). Today companions
-render on the welcome screen (`MascotScene`, static tier with CSS bob); the
-buddy floater's spring-follow tier is pending its window-padding redesign.
+marks a lag-distance after-image. **No screen draws companions**: they rode the
+character on the welcome screen, which has none. The key stays valid and is
+ignored (the buddy floater's spring-follow tier is not built).
 Type: `MascotCompanion` in `src/renderer/themes/theme-types.ts`.

@@ -1,13 +1,10 @@
-// The buddy with a speech bubble, bottom right: the one voice of the tour and every tip, with
-// the coach mark's accent shape and a tail pointing at the buddy.
+// A speech bubble at the bottom right: the one voice of the tour and every tip, with the coach
+// mark's accent shape.
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPanel, CONTENT_Z } from '../overlays/Overlay';
 import { Button, CloseButton } from '../ui';
-import { ThemeMascot, WelcomeAppIcon } from '../Icons';
 import { HINT_FILL, HINT_EDGE } from '../ViewToggleHint';
-
-const TAIL_PX = 12;
 
 export interface GuideBubbleButton {
   label: string;
@@ -21,7 +18,6 @@ interface Props {
   eyebrow: string;
   children: React.ReactNode;
   buttons: GuideBubbleButton[];
-  pose: 'welcome' | 'inquisitive';
   /** Accessible name. */
   label: string;
   /** Shows the ✕. */
@@ -30,7 +26,7 @@ interface Props {
   atTop?: boolean;
 }
 
-export default function GuideBubble({ eyebrow, children, buttons, pose, label, onClose, atTop }: Props) {
+export default function GuideBubble({ eyebrow, children, buttons, label, onClose, atTop }: Props) {
   return createPortal(
     <div
       role="dialog"
@@ -84,24 +80,6 @@ export default function GuideBubble({ eyebrow, children, buttons, pose, label, o
             ))}
           </div>
         </OverlayPanel>
-        {/* The tail comes AFTER the bubble so its fill hides the border where they meet. */}
-        <div
-          aria-hidden="true"
-          className="absolute rotate-45"
-          style={{
-            width: TAIL_PX,
-            height: TAIL_PX,
-            right: -TAIL_PX / 2,
-            bottom: 18,
-            background: HINT_FILL,
-            borderTop: `1px solid ${HINT_EDGE}`,
-            borderRight: `1px solid ${HINT_EDGE}`,
-          }}
-        />
-      </div>
-      {/* Not `scene`: companions need a big canvas. */}
-      <div className="pointer-events-none shrink-0" data-guide-buddy="">
-        <ThemeMascot small={false} variant={pose} fallback={WelcomeAppIcon} className="w-24 h-24 text-fg-dim" />
       </div>
     </div>,
     document.body,
