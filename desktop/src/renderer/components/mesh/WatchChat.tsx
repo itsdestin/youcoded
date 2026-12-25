@@ -4,6 +4,7 @@
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
 //     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
+import { isRemoteMode } from '../../platform';
 import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore, useRef } from 'react';
@@ -132,8 +133,10 @@ function useWatchedFact(chatId: string | undefined, version: string | undefined)
   useEffect(() => {
     const b = bridge();
     if (!b?.chats || !of) return undefined;
+    // WHY a visiting browser reads through its own call: the list is closed to it, and it gets only an open chat's failure record
+    const read = (): Promise<MeshChatFact[]> => (isRemoteMode() ? (chatId && b.visitRecord ? b.visitRecord(chatId).then((f) => (f ? [f as MeshChatFact] : [])) : Promise.resolve([])) : b.chats(chatId));
     let live = true;
-    const ask = (): void => { void b.chats(chatId).then((facts) => { if (live) setSeen({ of, fact: facts.find((f) => (chatId ? f.chatId === chatId : f.startFailed?.version === version)) ?? null }); }, () => undefined /* benign: asked again at the next change */); };
+    const ask = (): void => { void read().then((facts) => { if (live) setSeen({ of, fact: facts.find((f) => (chatId ? f.chatId === chatId : f.startFailed?.version === version)) ?? null }); }, () => undefined /* benign: asked again at the next change */); };
     ask();
     const off = b.onNoticesChanged?.(ask);
     return () => { live = false; off?.(); };

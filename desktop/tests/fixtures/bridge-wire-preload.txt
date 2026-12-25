@@ -627,6 +627,18 @@ mesh.unsent#2 | invoke mesh:unsent {"sessionId":"s","id":"i","toEnd":true,"raw":
 mesh.uploadAttachment#0 | invoke mesh:upload-attachment  | = | = | =
 mesh.uploadAttachment#1 | invoke mesh:upload-attachment "s0" | = | = | =
 mesh.uploadAttachment#2 | invoke mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.visitRecord#0 | invoke mesh:visit-record {"chatId":"<undefined>"} | = | = | =
+mesh.visitRecord#1 | invoke mesh:visit-record {"chatId":"s0"} | = | = | =
+mesh.visitRecord#2 | invoke mesh:visit-record {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitSendBack#0 | invoke mesh:visit-send-back {"chatId":"<undefined>"} | = | = | =
+mesh.visitSendBack#1 | invoke mesh:visit-send-back {"chatId":"s0"} | = | = | =
+mesh.visitSendBack#2 | invoke mesh:visit-send-back {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitStarted#0 | invoke mesh:visit-started {"chatId":"<undefined>"} | = | = | =
+mesh.visitStarted#1 | invoke mesh:visit-started {"chatId":"s0"} | = | = | =
+mesh.visitStarted#2 | invoke mesh:visit-started {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitTryAgain#0 | invoke mesh:visit-try-again {"chatId":"<undefined>"} | = | = | =
+mesh.visitTryAgain#1 | invoke mesh:visit-try-again {"chatId":"s0"} | = | = | =
+mesh.visitTryAgain#2 | invoke mesh:visit-try-again {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.watchCall#0 | invoke mesh:watch-call {"sessionId":"<undefined>","name":"<undefined>","payload":"<undefined>"} | = | = | =
 mesh.watchCall#1 | invoke mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} | = | = | =
 mesh.watchCall#2 | invoke mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} | = | = | =

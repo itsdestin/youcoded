@@ -10,6 +10,8 @@ import type { MeshWatchTerminalResult } from '../../shared/mesh-watch-types';
 import { IPC } from '../../shared/backend-contract';
 import { activeMeshUi, meshOffState, setMeshPushSink } from '../mesh/active';
 import type { MeshDevicesUi } from '../mesh/devices-ui';
+import type { MeshChatFact } from '../../shared/mesh-devices-types';
+import type { MainChannelCtx } from './channel-def';
 import fs from 'fs';
 import path from 'path';
 import { log } from '../logger';
@@ -29,6 +31,44 @@ const moveReq = (r: { chatId?: unknown; version?: unknown; sessionId?: unknown; 
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };
+
+// THE ONE THING a visiting browser may do with the Mesh (Destin: "i want full parity"): the bar over a chat that did not start here. It has its OWN calls; every general Mesh call stays closed to it.
+// Each takes the chat and nothing else. The two buttons need that visitor to have its watched tab open and the failure still on record; "Send back" takes its computer from the record.
+async function stuckForVisit(chatId: unknown, ctx: MainChannelCtx): Promise<MeshChatFact | null> {
+  const ui = activeMeshUi();
+  if (!ui || typeof chatId !== 'string' || ctx.audienceId === undefined || !remoteChats()?.visitHasOpen(chatId, ctx.audienceId)) return null;
+  return (await ui.chatFacts(chatId))?.find((f) => f.chatId === chatId && f.startFailed) ?? null;
+}
+/** A press with nothing left to act on: the bar goes by itself, so the screen says nothing. */
+const NOTHING_TO_DO: { ok: false; failure: { reason: 'cancelled' } } = { ok: false, failure: { reason: 'cancelled' } };
+
+/** Restarts handed to a visitor to open, waiting to hear that it did: the app then checks the chat really started. */
+const toConfirm = new Map<string, string>();
+
+// WHY their own list: `meshChannels` stays entirely closed to a visit, and tests hold it to that.
+export const meshVisitChannels: MainChannelDef[] = [
+  defineChannel({ name: IPC.MESH_VISIT_RECORD, kind: 'handle', handler: async (req, ctx) => { const f = await stuckForVisit(req?.chatId, ctx); return f ? { chatId: f.chatId, startFailed: f.startFailed } : null; } }),
+  defineChannel({ name: IPC.MESH_VISIT_TRY_AGAIN, kind: 'handle', handler: async (req, ctx) => {
+    const f = await stuckForVisit(req?.chatId, ctx);
+    if (!f) return NOTHING_TO_DO;
+    const r = await live((ui) => ui.continueHere({ chatId: f.chatId }), OFF);
+    if (r.ok && 'resume' in r && r.resume) toConfirm.set(`${ctx.audienceId} ${f.chatId}`, r.sessionId);
+    return r;
+  } }),
+  // WHY no watched tab is asked for here: opening the restarted chat has just replaced it. Once, and only after this visitor's own "Try again".
+  defineChannel({ name: IPC.MESH_VISIT_STARTED, kind: 'handle', handler: async (req, ctx) => {
+    const ui = activeMeshUi(); const chatId = typeof req?.chatId === 'string' ? req.chatId : '';
+    if (!ui || !(await ui.chatFacts(chatId))?.some((f) => f.chatId === chatId)) return NOTHING_TO_DO;
+    const key = `${ctx.audienceId} ${chatId}`; const started = toConfirm.get(key);
+    if (started === undefined) return NOTHING_TO_DO;
+    toConfirm.delete(key);
+    return live((u) => u.continueHere({ chatId, startedSession: started }), OFF);
+  } }),
+  defineChannel({ name: IPC.MESH_VISIT_SEND_BACK, kind: 'handle', handler: async (req, ctx) => {
+    const f = await stuckForVisit(req?.chatId, ctx); const from = f?.startFailed?.from;
+    return f && from ? live((ui) => ui.moveChat({ chatId: f.chatId, to: from.id }), OFF) : NOTHING_TO_DO;
+  } }),
+];
 
 export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: (_p, ctx) => { setMeshPushSink(ctx.desktop?.sendToWindows); return live((ui) => ui.state(), meshOffState()); } }),

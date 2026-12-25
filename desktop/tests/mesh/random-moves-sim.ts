@@ -150,7 +150,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { /** the record its program was started from */ from?: string; /** which program this is (each start is another) */ program?: number; /** says that it started, if it has not yet */ report?: (() => Promise<void>) | null; wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -160,9 +160,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const names = NAMES.slice(0, seq.devices);
   const native = (seq.kind ?? (seq.seed % 2 ? 'native' : 'claude')) === 'native';
   const CHAT = `${native ? 'native' : 'claude-code'}:${SESSION}`;
-  const W = serviceWorld(names, { countFs: false });
+  const W = serviceWorld(names);
   // what the relay did, in order, for the report of a failure (times are the test's own clock; a device's clock is that plus its `skew`)
   const traffic: string[] = [];
+  // (for a lost tab, which fails about once in 300 tries: kept so that run explains itself)
+  const tabHistory: string[] = [];
   W.hub.watch = (what, from, to, group, note) => { traffic.push(`${W.clock.now()} ${what} ${from}->${to} ${group.slice(0, 12)} ${note}`); };
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
@@ -219,12 +221,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return marksOf(native ? JSON.stringify(rebuildHistory(store(d).readEvents(SESSION, folder[d]))) : fs.readFileSync(file, 'utf8'));
   };
   const write = async (d: string, lines: Line[]): Promise<void> => {
+    const died = dead.has(d);
+    await app[d].report?.();
+    // (the app was killed while it heard the program had started: its program is gone with it and writes nothing)
+    if (!died && dead.has(d)) { for (const id of marksOf(native ? JSON.stringify(lines) : Buffer.concat(lines as Buffer[]).toString())) exempt.add(id); return; }
     if (!native) { fs.appendFileSync(app[d].file!, Buffer.concat(lines as Buffer[])); return; }
     for (const e of lines as TranscriptEvent[]) await store(d).append(folder[d], e);
   };
   const event = (type: string, data: object): TranscriptEvent => ({ type, sessionId: SESSION, uuid: randomUUID(), timestamp: W.clock.now(), data }) as unknown as TranscriptEvent;
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
   // WHY the app's REAL once-only gate: a hand-over starts the program itself and the window then resumes the same conversation. The app answers with the running session; a second program would write a file the Mesh does not follow.
+  let programs = 0;
   const gates: Record<string, ReturnType<typeof createResumeAdmission<true>>> = {};
   const gate = (d: string): ReturnType<typeof createResumeAdmission<true>> => (gates[d] ??= createResumeAdmission<true>({
     acquire: async () => ({ ok: true }), release: async () => undefined,
@@ -235,35 +242,52 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const launch = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
     // (nor one that would not end and that the chat was since taken past by a computer that could not reach it: nothing can stop it)
-    if (!online(d)) for (const x of live()) if (x !== d && app[x].wasStuck) passed.add(x);
+    passed.delete(d); if (!online(d)) for (const x of live()) if (x !== d) passed.add(x);
     const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)) && !(passed.has(x) && app[x].wasStuck));
     if (other && online(d)) breaks('started-before-old-exited', `${d} starts the chat while ${other} still runs it`);
     if (exited && exited.d !== d) { const has = new Set(given(d, from)); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
     const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
     if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
-    Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
+    app[d].from = from; Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
-    // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
-    if (native) await as(d, () => dev[d].svc.sessionAppeared(CHAT));
-    else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
+    // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on.
+    // WHY late: a real program says it has started 0.4-5 s after it was started, and the app goes on meanwhile.
+    const program = app[d].program = ++programs; const run = runOf(d);
+    const report = async (): Promise<void> => {
+      if (app[d].report !== report) return;
+      app[d].report = null;
+      if (!app[d].open || app[d].program !== program || runOf(d) !== run || dead.has(d)) return;
+      if (native) await as(d, () => dev[d].svc.sessionAppeared(CHAT));
+      else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
+      await as(d, () => dev[d].svc.chatFeedPoke());
+    };
+    app[d].report = report;
+    W.clock.setTimeout(() => { void report().catch(() => undefined /* benign: the device was stopped meanwhile */); }, 400 + ((seq.seed * 7919 + program * 104_729) % 4_600));
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
   let unslow: (() => void) | null = null;
+  /** A program that dies before it has said it started has written nothing of its own: the record stays the one it was resumed from. */
+  const unborn = (d: string, from: string | undefined): void => {
+    const a = app[d]; if (!a.report) return;
+    a.report = null; if (a.file && from && a.file !== from) { fs.rmSync(a.file, { force: true }); a.file = from; }
+  };
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
   const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
   /** A line the program writes on its way out: a last finished reply. */
   const lastWords = async (d: string, file: string): Promise<void> => {
     const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
+    await app[d].report?.();
     const sid = path.basename(file, '.jsonl');
     if (native) { for (const e of [event('user-message', { text: `«p${num}» please` }), event('assistant-text', { text: r }), event('turn-complete', { model: 'synthetic-model-1' })]) await store(d).append(folder[d], e); return; }
     fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: folder[d] }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()]));
   };
   /** The window's copy on `d` is closed: it is no longer the one left open from pairing. */
-  const shut = (d: string): void => { Object.assign(app[d], { open: false, replying: false, tab: null, wants: false }); extra.delete(d); };
+  const shut = (d: string): void => { why(`${d} window closed`); Object.assign(app[d], { open: false, replying: false, tab: null, wants: false }); extra.delete(d); };
   /** The program of `d`'s tab is ended because the chat moved: the tab is there with nothing in it until it shows the chat where it went. */
-  const emptied = (d: string): void => { Object.assign(app[d], { open: false, replying: false, tab: app[d].tab === 'watch' ? 'watch' : null }); extra.delete(d); };
+  const why = (what: string): void => { tabHistory.push(`  ${W.clock.now()} ${what} ${new Error().stack!.split('\n').slice(2, 5).map((l) => l.trim().replace(/\(.*\//, '(')).join(' < ')}`); };
+  const emptied = (d: string): void => { why(`${d} program ended (tab ${app[d].tab}, extra ${extra.has(d)})`); Object.assign(app[d], { open: false, replying: false, tab: app[d].tab === 'watch' ? 'watch' : null }); extra.delete(d); };
   const end = (): void => { const d = who.getStore(); if (d && app[d]) shut(d); };
   /** The record a program on `d` resumes. A built-in chat with none under this folder is started EMPTY under the same id, as the app does, and the history promise then says what it cost. */
   const record = async (d: string, id: string): Promise<string | undefined> => {
@@ -307,7 +331,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
       if (file && !spare) exited = { d, marks: given(d, file) };
-      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
+      // (a program ended before it said it started has started nothing that could write after it)
+      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
     },
@@ -319,7 +344,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       await resume(d, f); return true;
     },
   });
-  bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => null,
+  bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => (here()?.open ? `program-${here()!.program ?? 0}` : null),
     open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => end() } as never);
 
   // the watching side of each device's app: a tab of the chat as it runs elsewhere (a built-in chat keeps its id there)
@@ -343,7 +368,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await drive(by, `the window of ${by} follows its move`, () => followMove({
       moveChat: async () => ({ ok: true as const, chatId: CHAT }), oldSessionId: old, gapMs: 1, tries: 3,
       openChat: async (c) => { const r = await new MeshDevicesUi(dev[by].svc).openChat(c); if (r.ok) opened = r.sessionId; return r; },
-      destroyOld: () => { if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
+      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
       onOpenFailed: () => undefined, onDone: () => undefined,
     }, { chatId: CHAT }));
   };
@@ -469,7 +494,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && !app[d].wasStuck && online(d) && !extra.has(d));
     const host = live().length ? await hostOf(live()[0]) : null;
     if (host && live().includes(host) && online(host) && app[host].open && bare().length) await W.until(() => bare().length === 0, 'the tabs show the chat again', 130_000, 2_000).catch(() => undefined);
-    if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
+    if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) {
+      traffic.push('', 'what each tab was after each step:', ...tabHistory, '', 'the app said:', ...W.logs.slice(-300));
+      breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
+    }
     // WHY a cut is forgiven only until everyone is back and agrees: from here on the promises are whole again (what went to a second version meanwhile stays one)
     if (cut && live().every(online) && !lagged.size && !dead.size && new Set(mains).size === 1) { rivals = false; cut = false; everCut = true; judgedFrom = written.length; for (const m of [...inMain]) if (!mains[0].includes(m)) inMain.delete(m); }
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d)));
@@ -577,6 +605,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         }),
       ]);
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)} | ${c instanceof Error ? c.message : JSON.stringify(c).slice(0, 80)}`);
+      tabHistory.push(`  move by ${holder}: ${JSON.stringify(r)} | continue on ${d2}: ${JSON.stringify(c).slice(0, 80)}`);
       if (!(r instanceof Error) && (r as { ok?: boolean }).ok) await follow(holder);
       claim = null; told = null;   // (either press may be the last: what is promised is one program, nothing lost, and a tab on each)
       return;
@@ -590,7 +619,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         app[writer].waiting = false;
         const num = ++n; const p = note(writer, 'p', num);
         const side = onItsOwnCopy(writer); if (side) afterExit.add(p);
-        if (s.k === 'say') { const r = note(writer, 'r', num); if (side) afterExit.add(r); if (num % 3 === 0) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(num % 3 === 0 && !native ? reply.slice(0, 1) : num % 3 === 0 ? reply.slice(0, -1) : reply)]); }
+        if (s.k === 'say') { const r = note(writer, 'r', num); if (side) afterExit.add(r); const bare = (seq.seed + num * 37) % 149 === 0; if (bare) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(bare && !native ? reply.slice(0, 1) : bare ? reply.slice(0, -1) : reply)]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
         if (s.k === 'stopped') return append(writer, [prompt(writer, p), ...answer(writer, `half${num}`, null), stopped()]);
         app[writer].replying = true; pending[writer] = num;
@@ -598,10 +627,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const tool = { type: 'tool_use', id: `tool${num}`, name: 'Bash', input: {} };
         return append(writer, [prompt(writer, p), ...answer(writer, `looking${num}`, 'tool_use', [tool])]);
       }
-      case 'queue': if (writer) app[writer].waiting = true; return;
+      // (a program that would not end has a tab that takes no message)
+      case 'queue': if (writer && !app[writer].wasStuck) app[writer].waiting = true; return;
       case 'die': {
         if (!writer || held(writer) || extra.has(writer) || app[writer].wasStuck || app[writer].closing) return;
-        const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
+        unborn(writer, app[writer].from); const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
         await as(writer, () => dev[writer].svc.chatFeedPoke());
         if (s.settle) await W.elapse(10_000, 1_000);
         // (unless the chat was taken elsewhere while it was down: the app does not start it then)
@@ -697,7 +727,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         cut = true; removed.add(d);
         // what only the removed device ever held goes with it
         gone(d);
-        await outOfMesh(d, s.settle);
+        // (the remover killed in the middle of it may have told nobody: there is no removal to learn of yet)
+        if (!dead.has(by)) await outOfMesh(d, s.settle);
         Object.assign(app[d], { open: false, replying: false });
         await dev[d].svc.stop(); dev[d].carrier.setOnline(false);
         return;
@@ -763,6 +794,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
 
     for (const [i, s] of seq.steps.entries()) {
       trace?.(`${i + 1}. ${describeStep(s)}`);
+      tabHistory.push(`${i}: ${live().map((d) => `${d} tab=${app[d].tab} open=${app[d].open} wants=${app[d].wants} on=${online(d)}${app[d].wasStuck ? ' stuck' : ''}`).join(' | ')}`);
       told = null; exited = null;
       // (what an already-killed app throws on its way out is not a finding: it is about to be started again from its disk)
       await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); await revive();

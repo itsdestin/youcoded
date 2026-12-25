@@ -91,7 +91,7 @@ function useOtherDevices(): MeshDeviceRow[] {
         .catch(() => { /* benign: the box stays hidden or keeps the last list */ });
     };
     ask();
-    const again = setInterval(ask, 5_000);
+    const again = setInterval(() => { if (!document.hidden) ask(); }, 5_000);
     return () => { live = false; clearInterval(again); };
   }, []);
   return rows;

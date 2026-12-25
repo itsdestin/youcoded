@@ -564,6 +564,19 @@ if (r.state === 'sent') {
     for (const e of this.#by.values()) if (this.#d.chatOfVersion?.(e.version) === chatId) this.noteRenamed(e.sessionId, name);
   }
 
+  /** Which visiting browsers have a watched tab open (their audience ids, never reused), for what a visit may do about it (ipc/mesh.ts). Gone with the tab. */
+  readonly #visits = new WeakMap<Entry, Set<number>>();
+  visitOpened(sessionId: string, audienceId: number): void {
+    const e = this.#by.get(sessionId);
+    if (!e) return;
+    this.#visits.set(e, (this.#visits.get(e) ?? new Set<number>()).add(audienceId));
+    this.tellViews(IPC.MESH_NOTICES_CHANGED); // the bar asks again now that its tab counts as open
+  }
+  visitClosed(sessionId: string, audienceId: number): void { const e = this.#by.get(sessionId); if (e) this.#visits.get(e)?.delete(audienceId); }
+  visitHasOpen(chatId: string, audienceId: number): boolean { return [...this.#by.values()].some((e) => e.info.chatId === chatId && this.#visits.get(e)?.has(audienceId)); }
+  /** A poke with no payload to the screens that are not windows of this computer. */
+  tellViews(channel: string): void { if (this.#d.phoneView !== undefined) this.#d.toWindow(this.#d.phoneView, channel, [null]); }
+
   /** A window stopped showing the chat (closed it, or the window went). The proxy closes when nobody shows it. */
   leave(sessionId: string, windowId?: number): void {
     const e = this.#by.get(sessionId);

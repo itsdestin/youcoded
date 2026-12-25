@@ -20,4 +20,19 @@ describe('the record of a chat\'s file', () => {
       expect([...b]).toEqual([['claude-code:c', '/p/new.jsonl']]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+  it('a new file noted but not yet recorded when the app was killed is followed at the next start, only if it is this chat\'s', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-files-'));
+    try {
+      const file = (n: string, text: string): string => { const f = path.join(dir, n); fs.writeFileSync(f, text); return f; };
+      const old = file('old.jsonl', '{"a":1}\n{"a":2}\n'); const resumed = file('new.jsonl', '{"a":1}\n{"a":2}\n{"a":3}\n'); const other = file('other.jsonl', '{"b":1}\n');
+      const a = new ChatFiles();
+      await a.intend(realFs, dir, { chat: 'claude-code:c', from: old, file: resumed, at: 1 });
+      await a.intend(realFs, dir, { chat: 'claude-code:d', from: old, file: other, at: 2 });
+      const b = new ChatFiles(); await b.load(realFs, dir, () => {}, () => {});
+      expect([b.fileFor('claude-code:c'), b.fileFor('claude-code:d')]).toEqual([resumed, null]);
+      expect(fs.readdirSync(dir).filter((n) => n.startsWith('pending-'))).toEqual([]);
+      const c = new ChatFiles(); await c.load(realFs, dir, () => {}, () => {});
+      expect(c.fileFor('claude-code:c')).toBe(resumed);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 });

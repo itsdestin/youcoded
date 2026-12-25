@@ -184,6 +184,16 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     expect(r.swaps).toEqual([[3, 'old', 'watch-1']]);
     expect(r.sleeps).toEqual([]);
   });
+  it('the computer it went to is removed: the old tab keeps waiting and follows once another computer runs the chat', async () => {
+    const r = rig();
+    r.st.paired = false;
+    await r.w.open('c', 3, 'old');
+    for (let i = 0; i < 60; i++) await r.tick();   // far past the tries a refusal gets
+    expect(r.w.pending('c')).toBe(true);
+    r.st.paired = true; r.st.reply = { ok: true, sessionId: 'watch-1' };
+    await r.tick();
+    expect(r.swaps).toEqual([[3, 'old', 'watch-1']]);
+  });
   it('the device coming back on ends the wait at once', async () => {
     const r = rig();
     await r.w.open('c', 3, 'old');

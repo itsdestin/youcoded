@@ -6,6 +6,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { LargeTransfers } from '../../src/main/mesh/files/large-fetch';
+import { MeshFilesTransport } from '../../src/main/mesh/files/transport';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -21,8 +23,8 @@ const bytesOn = async (d: Dev): Promise<Buffer> => {
   return Buffer.concat(await d.svc.chatLines(row.versions[0].version, 0, row.versions[0].lines));
 };
 /** Two devices in one set, connected directly over loopback. */
-async function pairedDirect(): Promise<{ A: Dev; B: Dev }> {
-  W = serviceWorld(['A', 'B'], { direct: true });
+async function pairedDirect(extra: { files?: boolean } = {}): Promise<{ A: Dev; B: Dev }> {
+  W = serviceWorld(['A', 'B'], { direct: true, ...extra });
   const A = await W.boot('A'); const B = await W.boot('B');
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
@@ -32,6 +34,22 @@ async function pairedDirect(): Promise<{ A: Dev; B: Dev }> {
 }
 
 describe('same-wifi direct path, through real services', () => {
+  it('a large file waiting on a device connected over the same wifi only never says that device is off', async () => {
+    const { A, B } = await pairedDirect({ files: true });
+    // the row as 90 quiet seconds of a slow link leave it (large-fetch.test.ts), for a file of some shared project
+    vi.spyOn(MeshFilesTransport.prototype, 'projectAt').mockReturnValue({ o: { projectId: 'p' }, addedBy: async () => null } as never);
+    vi.spyOn(LargeTransfers.prototype, 'refresh').mockResolvedValue(undefined);
+    vi.spyOn(LargeTransfers.prototype, 'rows').mockReturnValue([{ path: 'v.mp4', size: 9, state: 'cant-now', done: 0, hasOld: false }]);
+    A.carrier.setOnline(false);                                    // the relay no longer lists it; the same-wifi link stays
+    await W.until(async () => !B.carrier.peersOn().length && B.svc.status().directPeers.length === 1, 'direct only', 5_000);
+    expect(((await B.svc.largeFiles('/synthetic'))![0] as { from?: string }).from).toBeUndefined();
+    B.svc.directCut();                                             // now it really is unreachable
+    A.svc.directCut();
+    await W.until(() => B.svc.status().directPeers.length === 0, 'cut', 5_000);
+    expect(((await B.svc.largeFiles('/synthetic'))![0] as { from?: string }).from).toBe('A');
+    vi.restoreAllMocks();
+  }, 120_000);
+
   it('a chat written on A reaches B with the relay UNREACHABLE (both devices offline to it), byte for byte, within 2 s', async () => {
     const { A, B } = await pairedDirect();
     A.carrier.setOnline(false); B.carrier.setOnline(false);       // no relay at all: only the direct connection is left
@@ -131,7 +149,7 @@ describe('engine state: how each device is reached (`path`)', () => {
     A.svc.directCut(); B.svc.directCut();
     await W.until(async () => (await pathOfB()) === 'relay', 'back to relay when the link drops', 5_000);
     expect(pokes).toBeGreaterThan(mid);               // and when it dropped
-    relayOn = false;
+    relayOn = false; B.carrier.setOnline(false);
     await W.until(async () => (await pathOfB()) === 'offline', 'offline when nothing reaches it', 20_000);
   }, 120_000);
 });

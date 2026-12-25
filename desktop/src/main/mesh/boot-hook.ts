@@ -323,7 +323,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     } catch (cause) { void import('../report-failure').then((r) => r.reportFailure({ what: 'keep tags, projects and notes in step with the other devices (they stay as they are on this one)', cause, where: 'mesh.records-bridge' })); }
     // WHY every roster change pokes the windows (it used to poke only when a NEW notice appeared): a device added or removed by THIS device's own screen makes no notice, so the Settings "Devices" row kept saying
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
-    const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); };
+    // (a computer with windows has no `push`: visiting browsers are poked through the watched tabs they see)
+    const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); if (i.push) i.push(); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(IPC.MESH_NOTICES_CHANGED)).catch(() => undefined /* benign: the page asks again when it next shows the chat */); };
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
     // WHY progress is thinned to about four a second per copy (review S8): the engine reports after every piece, and each report is a message to every window. A change of phase, the end and a failure are never dropped.
     const lastProgress = new Map<string, { at: number; phase: string }>();

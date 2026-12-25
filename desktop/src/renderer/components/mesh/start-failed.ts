@@ -1,5 +1,6 @@
 // start-failed.ts — what the window keeps and shows when THIS device could not start a chat it had just taken from another one.
 import { appendDraft } from '../../state/chat-draft';
+import { isRemoteMode } from '../../platform';
 import { reportFailure } from '../../utils/report-failure';
 import { openAfterMove } from './open-after-move';
 
@@ -13,7 +14,8 @@ export function takeCarried(conversationId: string): Words | undefined { const w
 /** The chat went back to the device it came from: this window watches it there, like after any other hand-over, with the carried words in its box. */
 export async function showWhereItRuns(chatId: string, words?: Words): Promise<void> {
   const mesh = window.claude?.mesh;
-  if (!mesh) return;
+  // WHY not from a visiting browser: it may not open a chat on another computer; its watched tab follows the chat there by itself
+  if (!mesh || isRemoteMode()) return;
   const r = await openAfterMove({ openChat: (c) => mesh.openChat(c, true) }, chatId);
   if (r && r !== 'cancelled') { if (words && r.sessionId) appendDraft(r.sessionId, words.text, words.paths); return; }
   reportFailure({ what: 'show the chat on the other device (open it from the Resume list)', cause: 'the chat did not open in time', where: 'start-failed.showWhereItRuns', show: 'toast' });
