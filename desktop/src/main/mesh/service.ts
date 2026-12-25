@@ -2710,7 +2710,7 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        stopsSeen: (project, folder) => this.stopsSeen(project, projectNameOf(folder)),
+        stopsSeen: async (project, folder) => (await this.stopsSeen(project, projectNameOf(folder))) ?? this.stopsKeptOn(project, projectNameOf(folder)),
         switchOnAgain: async (project, folder, at) => { await this.switchOnAgain(project, projectNameOf(folder), at); },
         stopAgain: (project, folder, byName) => this.stopAgain(project, byName ? projectNameOf(folder) : undefined),
         chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
@@ -3235,10 +3235,28 @@ export class MeshService {
     const lift = (at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).join(' ');
     await this.setSetting(stopKey(id), 'onAgain', lift);
     if (name !== undefined && at.byName) await this.setSetting(projectKey(name), 'onAgain', lift);
+    await this.setSetting(this.keepingKey(id), 'keeping', lift);
     return true;
   }
-  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. */
+  private keepingKey(id: string, device = this.status().deviceId): string { return `${stopKey(id)}:${device}`; }
+  /** The stops other devices have switched off and not taken back. */
+  private async keptByOthers(id: string): Promise<string[]> {
+    const self = this.status().deviceId;
+    const others = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== self);
+    return (await Promise.all(others.map(async (h) => tokensOf((await this.settingsOf(this.keepingKey(id, h))).keeping)))).flat();
+  }
+  /** A press made after another device's already lifted the stop: this one holds the same stops off, so that one taken back does not end both. */
+  private async stopsKeptOn(id: string, name?: string): Promise<StopsSeen | null> {
+    const seen = [...new Set(await this.keptByOthers(id))];
+    if (seen.length === 0) return null;
+    const byName = name !== undefined && tokensOf((await this.settingsOf(projectKey(name))).onAgain).some((t) => seen.includes(t));
+    return { seen, byName };
+  }
+  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. Not while another device still holds the same stops off: the last to give up stops it. */
   private async stopAgain(id: string, name?: string): Promise<void> {
+    const mine = tokensOf((await this.settingsOf(this.keepingKey(id))).keeping);
+    await this.setSetting(this.keepingKey(id), 'keeping', '');
+    if ((await this.keptByOthers(id)).some((t) => mine.includes(t))) return;
     const token = randomBytes(8).toString('hex');
     await this.setSetting(stopKey(id), 'stops', token);
     if (name !== undefined) await this.setSetting(projectKey(name), 'stops', token);

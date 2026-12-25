@@ -186,8 +186,6 @@ const IDLE_RESEND_MS = 20_000;
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
 const REJOIN_FLAG_MS = 10 * 60_000;
-/** How long a device that changed nothing since a Stop leaves the join to the other one before asking (normally seconds). */
-const THEIRS_WAIT_MS = 30_000;
 /** A repair that could not copy the borrowed history first is put off while the history still reads: tries are counted at most this far apart, and reported again at the fifth. */
 const REPAIR_POSTPONE_MAX = 5; const REPAIR_POSTPONE_SPACING_MS = 10 * 60_000;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
@@ -1429,6 +1427,7 @@ export class MeshProject {
       if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
       // WHY remembered (review S1): two devices that both rebuilt their history each wait for the other's; the flag lets them break the tie (see sendRound)
       if (b.rejoin) this.rejoiningPeers.set(sender, this.now()); else this.rejoiningPeers.delete(sender);
+      if (b.waits) this.theyWait.set(sender, b.waits); else this.theyWait.delete(sender);
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
@@ -1564,7 +1563,7 @@ export class MeshProject {
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
-        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
+        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false, sender), to: Buffer.from(sender, 'hex') });
         if (!t.step) { this.stepped.delete(sender); return false; }
         this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
         return true;   // a round now cuts the next step
@@ -1697,17 +1696,18 @@ export class MeshProject {
       const take = since === 'join' ? await this.hist.joinKeeping(head!, tip) : tip;
       if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
       else if (since === 'join') { /* joined keeping this device's files */ }
-      // this device changed nothing since the stop: the other one joins, and its joined version arrives next
-      // (briefly: when that join never comes, because the two differed at the Stop, this device asks too)
-      else if (since === 'theirs' && this.waited(sender, tip, THEIRS_WAIT_MS)) { this.lookAgain(THEIRS_WAIT_MS); continue; }
+      // this device changed nothing since the stop: the other one joins, and its joined version arrives next. No time limit: it is asked about here once the other says it is not joining either, or is off
+      else if (since === 'theirs' && this.theyWait.get(sender) !== head && (!this.o.online || this.o.online(sender))) { this.tellWaiting(sender, tip, head!); continue; }
       // WHY an unrelated tip is only a divergence while it is that device's CURRENT one (review S1, three devices): a device that rebuilt says hello with its brand-new root and then moves on to the joined history; marking the stale root diverged shut out every later tip of that device for good.
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
       else if (head && bases.length === 0) {
         this.state.diverged[sender] = tip; await this.saveState(); this.noteAttention('diverged', undefined, sender.slice(0, 8));
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
+        this.tellWaiting(sender, tip, head);
         continue;
       }
+      this.waitingOn.delete(sender);
       if (this.state.diverged[sender]) { delete this.state.diverged[sender]; await this.saveState(); if (!Object.keys(this.state.diverged).length) this.clearAttention('diverged'); }
       // WHY no hold for files that execute (owner, 2026-12-11: continuous sync "should literally be the same as enabling the existing sync feature for a project"): they are applied like any other file; the whole-tree scan above still refuses unsafe names and links.
       if (scan.dropped.length && !this.state.noted.includes(tip)) {
@@ -1907,8 +1907,8 @@ export class MeshProject {
     this.mrSig = sig;
   }
 
-  private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
-    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined }) };
+  private tipFrame(head: string, count: number, ack: boolean, peer: string): { kind: string; body: CborValue } {
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, waits: this.waitingOn.get(peer) ?? this.state.diverged[peer] }) };
   }
 
   /** With no history: say hello (the all-zero head) only to peers that never reported to us, or that told us where they are and are waiting for an answer. Nothing is sent once both know. */
@@ -1916,7 +1916,7 @@ export class MeshProject {
     for (const p of this.o.peers()) {
       const owed = this.owe.delete(p);
       if (this.state.peerHeads[p] && !owed) continue;
-      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame('0'.repeat(40), 0, owed), to: Buffer.from(p, 'hex') });
+      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame('0'.repeat(40), 0, owed, p), to: Buffer.from(p, 'hex') });
     }
   }
 
@@ -1936,7 +1936,7 @@ export class MeshProject {
       // no history yet: say so with the all-zero id, so peers send the whole project instead of assuming what we hold
       const tip = head ?? '0'.repeat(40);
       const count = head ? await this.hist.count(head) : 0;
-      for (const p of this.o.peers()) { const f = this.tipFrame(tip, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(p, 'hex') }); }
+      for (const p of this.o.peers()) { const f = this.tipFrame(tip, count, false, p); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(p, 'hex') }); }
     });
   }
 
@@ -1956,7 +1956,7 @@ export class MeshProject {
       const ph = this.state.peerHeads[peer];
       // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
       // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
-      if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
+      if (ph === undefined) { const f = this.tipFrame(head, count, false, peer); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
       // WHY nothing but the hello above while a re-setup has not yet taken in another device's history: our new history shares nothing with theirs, so they would refuse it as unrelated. The merged history is sent instead.
       // WHY a device that said it holds this project with NOTHING in it (an all-zero tip) does not hold the wait: there is no history there for ours to diverge from, so ours is sent and the wait is over. A device that is away, or has a history, still waits for it to be taken in.
       if (this.state.rejoin && !this.state.rejoined) {
@@ -1969,7 +1969,7 @@ export class MeshProject {
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
         await this.dropTransfer(peer);
-        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true, peer), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
       this.owe.delete(peer);
@@ -1985,7 +1985,7 @@ export class MeshProject {
       const shared = !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && !this.askedBy.has(peer) && !this.activeRejoiningPeers().includes(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
       // nothing of ours is newer than what it already has from GitHub: our tip is enough, and it sends us the rest
       if (shared && (await this.hist.isAnc(head, shared))) {
-        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true, peer), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
       // WHY the last step comes first: a device with changes of its own answers with a head we do not hold yet, and it has that step all the same
@@ -2076,16 +2076,22 @@ export class MeshProject {
     if (mine === theirs) return 'join';
     const stopped = await treeWhenStopped(this.root);
     if (stopped === null) return 'ask';
-    if (mine === stopped) return 'theirs';
+    // WHY a file the other one lacks still asks at once: it will not join over a removal, so waiting for it would be waiting for nothing
+    if (mine === stopped) return (await this.removes(head, tip)) ? 'ask' : 'theirs';
     if (theirs !== stopped) return 'ask';
     // WHY a removal still asks: the history was set aside so that what was removed while sync was off is never sent on as a removal
-    return (await this.sgit.run(['diff', '--name-only', '--no-renames', '--diff-filter=D', tip, head])).out.trim() ? 'ask' : 'join';
+    return (await this.removes(tip, head)) ? 'ask' : 'join';
   }
-  #looking = false;
-  /** One more round once a wait is over: nothing else may start one. */
-  private lookAgain(ms: number): void {
-    if (this.#looking) return; this.#looking = true;
-    setTimeout(() => { this.#looking = false; if (!this.ackStopped) void this.pump().catch((cause) => reportFailure({ what: 'look again at another device\'s project history', cause, where: 'mesh.files', scope: this.o.projectId })); }, ms + 1_000).unref?.();
+  /** `to` lacks a file `from` has (a rename counts). */
+  private async removes(from: string, to: string): Promise<boolean> { return !!(await this.sgit.run(['diff', '--name-only', '--no-renames', '--diff-filter=D', from, to])).out.trim(); }
+  /** Which tip of each device this one is not joining by itself, and which of ours each says the same of. In memory: a hello says it again. */
+  private readonly waitingOn = new Map<string, string>();
+  private readonly theyWait = new Map<string, string>();
+  private tellWaiting(peer: string, tip: string, head: string): void {
+    if (this.waitingOn.get(peer) === tip) return;
+    this.waitingOn.set(peer, tip);
+    void this.hist.count(head).then((n) => this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, n, false, peer), to: Buffer.from(peer, 'hex') }))
+      .catch((cause) => reportFailure({ what: 'tell another device this one is not joining its history by itself', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
   private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
   /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
@@ -2101,11 +2107,11 @@ export class MeshProject {
     return this.waited(sender, tip);
   }
   /** True while this unrelated tip has been waited for less than the limit. */
-  private waited(sender: string, tip: string, limit = REJOIN_FLAG_MS): boolean {
+  private waited(sender: string, tip: string): boolean {
     const k = `${sender}:${tip}`; const t = this.now(); const w = this.unrelatedSince.get(k) ?? { last: t, waited: 0 };
     if (!this.o.online || this.o.online(sender)) w.waited += Math.min(t - w.last, REJOIN_FLAG_MS);
     w.last = t; this.unrelatedSince.set(k, w);
-    return w.waited < limit;
+    return w.waited < REJOIN_FLAG_MS;
   }
   private readonly piecesTimers = new Set<string>();
   private piecesLater(peer: string, ms: number): void {
