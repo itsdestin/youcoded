@@ -2016,8 +2016,6 @@ export class MeshService {
           const refusal = await moveHost()?.canStart(run);
           if (refusal) return refusal;
         }
-        const signIn = await moveHost()?.signInRefusal?.(row.runtime);
-        if (signIn) return signIn;
         if (!fin) return null;
         // (a copy left open here is closed when the chat arrives; a reply it is still writing is waited for)
         if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) return 'reply-running';
