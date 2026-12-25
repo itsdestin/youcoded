@@ -1,7 +1,7 @@
 // A project that is only on the person's other devices: the window that turns sync on for it, and the Projects page of a device that has none of its own.
 import { useEffect, useRef, useState } from 'react';
 import type { MeshFetchFacts, MeshFetchFailure, MeshOtherProject } from '../../../shared/mesh-devices-types';
-import { awayDevices } from '../../state/away-projects';
+import { awayDevice } from '../../state/away-projects';
 import { dismissCopy, type CopyView } from '../../state/project-copy';
 import { Button, Dialog, ErrorState, Pill, SectionLabel, Tooltip } from '../ui';
 import { ChevronDown } from '../project-view/ProjectHero';
@@ -86,7 +86,7 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
               <span className="text-2xl font-semibold text-fg leading-tight break-words">{project.name}</span>
               <ChevronDown size={18} />
             </button>
-            <Pill tone="neutral" dot>Only on {awayDevices(project)}</Pill>
+            <Pill tone="neutral" dot>Only on {awayDevice(project)}</Pill>
           </div>
         </div>
       </div>

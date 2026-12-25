@@ -11,7 +11,7 @@ import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { syncPillFor, findSpaceFor, type SyncStatusData } from '../sync-dot-state';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import type { MeshOtherProject } from '../../../shared/mesh-devices-types';
-import { awayDevices } from '../../state/away-projects';
+import { awayDevice } from '../../state/away-projects';
 import { useCopyVersion, getCopy } from '../../state/project-copy';
 import { BigEnd } from '../mesh/BigFile';
 import { awayFile, awayWait, stopAway } from '../mesh/away-ring';
@@ -203,7 +203,7 @@ export function ProjectSwitcher({
                 <div key={a.chatId} className={rowClass} {...rest}>
                   <button
                     type="button"
-                    aria-label={[a.name, `Only on ${awayDevices(a)}`, offline].filter(Boolean).join(', ')}
+                    aria-label={[a.name, `Only on ${awayDevice(a)}`, offline].filter(Boolean).join(', ')}
                     data-project-row=""
                     className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left"
                     onClick={() => onOpenAway?.(a)}
@@ -214,7 +214,7 @@ export function ProjectSwitcher({
                     </span>
                     <span className="min-w-0 max-w-[60%] flex justify-end gap-2">
                       {copy?.phase === 'failed' && <Pill tone="danger" dot>Sync problem</Pill>}
-                      <Pill tone="neutral" dot>Only on {awayDevices(a)}</Pill>
+                      <Pill tone="neutral" dot>Only on {awayDevice(a)}</Pill>
                     </span>
                   </button>
                   {coming && <span className="shrink-0 flex pr-2"><BigEnd file={awayFile(coming)} onStop={() => stopAway(coming)} /></span>}

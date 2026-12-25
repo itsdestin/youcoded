@@ -137,4 +137,10 @@ describe('projects that are only on other devices', () => {
     const list = await screen.findByRole('dialog', { name: 'Switch project' });
     expect(within(list).getByText('Waiting')).toBeInTheDocument();
   });
+
+  it('on two devices the chip names one: the one that is on', async () => {
+    setup({ away: [{ ...TAX, devices: [{ name: 'Mac', online: false }, { name: 'Laptop', online: true }] }] });
+    render(<Harness />);
+    expect(await screen.findByText('Only on Laptop')).toBeInTheDocument();
+  });
 });

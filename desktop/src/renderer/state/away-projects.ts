@@ -25,8 +25,7 @@ export function useAwayProjects(on: boolean, poll: boolean, reload: unknown): Me
   return on ? away : [];
 }
 
-/** The devices a project is on, for "Only on …". */
-export function awayDevices(p: MeshOtherProject): string {
-  const names = p.devices.map((d) => d.name);
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
+/** The one device "Only on …" names: one that is on, else the first (the window names every one). */
+export function awayDevice(p: MeshOtherProject): string {
+  return (p.devices.find((d) => d.online) ?? p.devices[0])?.name ?? '';
 }
