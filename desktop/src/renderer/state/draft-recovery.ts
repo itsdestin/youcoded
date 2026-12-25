@@ -171,8 +171,9 @@ function putWithRoom(store: Storage, key: string, record: string, room: number):
   store.setItem(key, record);
 }
 
-/** Leaves words for a chat of a computer this page is not connected to. They last as long as any draft for a computer does:
- *  until the app closes. */
-export function leaveDraftAt(place: string, key: string, draft: RecoveryDraft): void {
-  try { window.sessionStorage.setItem(`${PREFIX}${encodeURIComponent(place)}:${key}`, JSON.stringify({ v: 1, at: Date.now(), draft })); } catch { /* benign: storage that refuses drafts holds none for any chat */ }
+/** Leaves words for a chat this page is not connected to yet: a computer's (`host:port`), or the phone's own (''). They last as
+ *  long as any draft there does: a computer's until the app closes, the phone's own on disk. Null takes them back. */
+export function leaveDraftAt(place: string, key: string, draft: RecoveryDraft | null): void {
+  const full = `${PREFIX}${encodeURIComponent(place)}:${key}`; const store = () => (place ? window.sessionStorage : window.localStorage);
+  try { if (!draft) store().removeItem(full); else store().setItem(full, JSON.stringify({ v: 1, at: Date.now(), draft })); } catch { /* benign: storage that refuses drafts holds none for any chat */ }
 }

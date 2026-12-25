@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { forgetLastChat } from '../android-local-bridge';
 import { deviceNoun } from '../platform';
 import React from 'react';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, CloseButton, ErrorState, FieldError, FoldRow, TextInput, Toggle, TypeableSelect } from './ui';
@@ -47,7 +48,7 @@ const safeProviders = {
   upsert: (config: Partial<ProviderConfig>): Promise<string> =>
     normalize(window.claude.providers.upsert(config)).then(afterWrite),
   remove: (id: string): Promise<unknown> =>
-    normalize(window.claude.providers.remove(id)).then(afterWrite),
+    normalize(window.claude.providers.remove(id)).then((r) => { forgetLastChat(true); return afterWrite(r); }),
   setKey: (id: string, key: string): Promise<unknown> =>
     normalize(window.claude.providers.setKey(id, key)).then(afterWrite),
   async test(id: string): Promise<{ ok: boolean; message: string }> {

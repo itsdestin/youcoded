@@ -135,6 +135,16 @@ describe('a message sent from the copy', () => {
     expect(el.querySelector('button')!.disabled).toBe(true);
     expect(saved.takenOver()).toMatchObject({ text: 'first', send: true, next: 'second' });
   });
+  it('is on disk while the app is off screen, where the phone may stop it, and only then', async () => {
+    const el = await open(); await load();
+    type(el, 'first'); press(el); type(el, 'second');
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    const kept = () => localStorage.getItem('youcoded-draft-v1::composer:past:c1');
+    seen.mockReturnValue('hidden'); document.dispatchEvent(new Event('visibilitychange'));
+    expect(JSON.parse(kept()!).draft).toMatchObject({ text: 'first\n\nsecond', conversation: 'c1' });
+    seen.mockReturnValue('visible'); document.dispatchEvent(new Event('visibilitychange'));
+    expect(kept()).toBeNull(); seen.mockRestore();
+  });
   it('goes back in the box when nothing can take it', async () => {
     const el = await open(); const { saved } = await load();
     type(el, 'are you there'); press(el);
@@ -208,5 +218,6 @@ describe('giving way to the live chat', () => {
   it('goes when there is no chat to open', async () => {
     const h = await handOver({ sessionId: null, noChat: true });
     await h.wait(400); expect(h.shown()).toBe(false);
+    expect((window as any).YouCodedHost.invoke.mock.calls.some((c: unknown[]) => c.includes('android:forget-last-chat'))).toBe(true);
   });
 });

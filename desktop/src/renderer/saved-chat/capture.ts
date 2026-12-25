@@ -68,6 +68,8 @@ export function buildSavedChat(chat: { sessionId: string; conversation: string }
   holder.dataset.html = JSON.stringify(attributesOf(document.documentElement, look));
   holder.dataset.body = JSON.stringify(attributesOf(document.body, look));
   document.head.querySelectorAll('style[id]').forEach((s) => { const c = document.createElement('style'); c.textContent = s.textContent; holder.append(c); });
+  // A theme's own lettering, or the words would change shape when the live chat takes over.
+  document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href^="https://fonts.googleapis.com/css2"]').forEach((l) => { const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = l.href; holder.append(c); });
   page.removeAttribute('id');
   page.className = 'last-chat-page';
   holder.append(page);
@@ -82,8 +84,9 @@ export function buildSavedChat(chat: { sessionId: string; conversation: string }
   return html;
 }
 
-export function saveLastChat(chat: { sessionId: string; conversation: string }): void {
-  if (chatOnScreenForgotten()) return;
+export function saveLastChat(chat: { sessionId: string; conversation: string }): boolean {
+  if (chatOnScreenForgotten()) return false;
   const html = buildSavedChat(chat);
   if (html) keepLastChat(html);
+  return html !== null;
 }

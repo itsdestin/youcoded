@@ -5,7 +5,7 @@ import type { InputBarHandle } from '../components/InputBar';
 import { addToStoredDraft, conversationOf } from '../components/composer-draft-recovery';
 import { announce } from '../utils/announce';
 import { isPastTabId, openPastChat, pastTabId, type PastChat } from '../state/past-chat-reader';
-import { anotherChatOnScreen } from '../android-local-bridge';
+import { anotherChatOnScreen, forgetLastChat } from '../android-local-bridge';
 import { drawsBeforeBackend } from '../phone-backend';
 import { saveLastChat } from './capture';
 import { endSavedChat, holdReadersPlace, savedChatHeld, savedChatIs, savedConversation, takenOver, useSavedChatShown } from './saved-chat';
@@ -43,8 +43,11 @@ export function SavedChatHandOver({ sessionId, sessions, chatView, listed, noCha
   useEffect(() => {
     if (!drawsBeforeBackend()) return undefined;
     const leave = () => {
-      const { sessionId: id, sessions: list, chatView: chat } = now.current;
-      if (document.visibilityState === 'hidden' && id && chat && !document.getElementById('last-chat')) saveLastChat({ sessionId: id, conversation: conversationIdOf(id, list) });
+      const { sessionId: id, sessions: list, chatView: chat, listed: ready } = now.current;
+      if (document.visibilityState !== 'hidden' || document.getElementById('last-chat')) return;
+      // With no chat to keep (none open, its terminal, an empty one) an older chat's copy must not open next time.
+      const kept = !!id && chat && saveLastChat({ sessionId: id, conversation: conversationIdOf(id, list) });
+      if (!kept && ready) forgetLastChat();
     };
     document.addEventListener('visibilitychange', leave);
     return () => document.removeEventListener('visibilitychange', leave);
@@ -92,7 +95,7 @@ export function SavedChatHandOver({ sessionId, sessions, chatView, listed, noCha
         }).catch(keepWords);
         return;
       }
-      if (!id) { if (none) { if (held) keepWords(); else finish(null); } return; }
+      if (!id) { if (none) { forgetLastChat(); if (held) keepWords(); else finish(null); } return; }
       if (waitingFor !== id) { waitingFor = id; since = performance.now(); }
       const live = document.getElementById('root')?.querySelector<HTMLElement>(`[data-chat-session-id="${CSS.escape(id)}"]`) ?? null;
       if (live?.querySelector('.timeline-entry') || performance.now() - since > GIVE_UP_MS) finish(live);

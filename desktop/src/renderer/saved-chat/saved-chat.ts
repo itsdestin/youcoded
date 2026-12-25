@@ -2,6 +2,7 @@
 // index.html draws it before this code is loaded and keeps what was pressed meanwhile (`__ycLastChat`).
 import { useSyncExternalStore } from 'react';
 import { leaveDraftAt } from '../state/draft-recovery';
+import { pastTabId } from '../state/past-chat-reader';
 
 interface Early { send?: () => void; /** Send stays dim: nothing can take a message, or one is already waiting. */ held?: boolean; refresh?: () => void; sendAsked?: boolean; typed?: boolean }
 const early = (): Early => ((window as unknown as { __ycLastChat?: Early }).__ycLastChat ??= {});
@@ -100,11 +101,27 @@ export function holdReadersPlace(live: HTMLElement): void {
   to.scrollTop += same.getBoundingClientRect().top - to.getBoundingClientRect().top - (entry.getBoundingClientRect().top - top);
 }
 
+/** Where this chat's own message box looks for its words. The phone's chats get a new id each run, so theirs wait with the conversation. */
+function draftPlace(): [place: string, key: string] | null {
+  const d = holder()?.dataset;
+  if (!d?.session || !d.conversation) return null;
+  return d.place === 'phone' ? ['', `composer:${pastTabId(d.conversation)}`] : [d.place!, `composer:${d.session}`];
+}
+function keepWords(): void {
+  const at = draftPlace(); const text = [sent?.text ?? '', box()?.value ?? ''].filter((t) => t.trim()).join('\n\n');
+  if (at && savedChatHeld() && text) leaveDraftAt(at[0], at[1], { text, conversation: holder()!.dataset.conversation });
+}
+/** The phone may stop an app that is off screen, so words not handed over yet are on disk for as long as it is. */
+function keepWordsWhileAway(): void {
+  if (document.visibilityState === 'hidden') { keepWords(); return; }
+  const at = draftPlace();
+  if (at && savedChatHeld()) leaveDraftAt(at[0], at[1], null);
+}
+
 /** The person leaves the computer this copy came from: typed words wait in that chat's box for when they are back. */
 export function leaveSavedChat(): void {
   returnSentToBox();
-  const session = holder()?.dataset.session; const text = box()?.value ?? '';
-  if (session && early().typed && text.trim()) leaveDraftAt(holder()!.dataset.place!, `composer:${session}`, { text });
+  keepWords();
   endSavedChat();
 }
 
@@ -113,6 +130,7 @@ export function endSavedChat(): void {
   const el = holder();
   if (!el) return;
   leaving = true;
+  document.removeEventListener('visibilitychange', keepWordsWhileAway);
   sent = null;
   const w = window as unknown as { __ycLastChat?: Early }; w.__ycLastChat = {};
   el.classList.add('last-chat--leaving');
@@ -139,4 +157,5 @@ if (typeof document !== 'undefined' && document.getElementById('last-chat')) {
   early().send = sendFromCopy;
   if (early().sendAsked) sendFromCopy();
   keepEndInView();
+  document.addEventListener('visibilitychange', keepWordsWhileAway);
 }
