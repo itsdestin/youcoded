@@ -418,7 +418,9 @@ export class ChatMover {
     let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : no(id, why);
-    let fin = check ? null : await p.finalOf(chat);
+    // (timed for the log: the file is read to its end here and again after the program quits)
+    const read = async (): Promise<FinalCopy | null> => { const at = this.now(); try { return await p.finalOf(chat); } finally { this.#o.log?.('move-file-read', { chat: chat.slice(-8), ms: this.now() - at }); } };
+    let fin = check ? null : await read();
     if (!check && !fin) return no(id, 'chat-checking');
     // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
     if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
@@ -449,13 +451,15 @@ export class ChatMover {
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
     // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
     if (open) {
+      const at = this.now();
       const stop = async (): Promise<boolean> => { try { ended = await p.endSession(chat); return true; } catch (e) { this.#o.log?.('move-end-failed'); if (e instanceof Error && e.message === WOULD_NOT_END) return false; throw e; } };
       try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat, wish.press); return no(id, 'error'); } } catch { return no(id, 'error'); }
+      finally { this.#o.log?.('move-quit', { chat: chat.slice(-8), ms: this.now() - at }); }
     }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {
       // the file is read to its end, now that nothing writes it
-      const last = await p.finalOf(chat);
+      const last = await read();
       if (!last) kept = 'chat-checking';
       else if (finText(last) !== finText(fin!) || (w.model === null && another())) kept = await askModel(last);
       fin = last;
