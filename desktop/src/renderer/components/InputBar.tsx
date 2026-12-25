@@ -942,13 +942,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // the host MAY have the message), so an unanswered send is never worded "didn't go anywhere"
           // (submit-outgoing.ts). On a phone with nothing running the bubble goes up before the answer.
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
+          const watched = isWatchedChat(sessionId); // asked before the answer: the tab may be replaced meanwhile
           const out = await sendToNative({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           noteSendRefused(out.result?.status === 'failed' && out.result.reason === 'moving' ? 'chat-moving' : 'host-refused', sessionId);
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           // WHY (native chats move between devices too): a DEFINITE refusal (the host said the chat is moving, or the send was refused before it left because the tab had ended) hands the words back by the one shared rule
           // (state/submit-outgoing.ts putWordsBack): into the chat's one draft, with the usual sentence. Nothing else counts: what the tab's state is when the answer arrives says nothing about what happened to THIS send (review 2).
-          if (out.result?.status === 'failed' && out.result.reason === 'moving') { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
+          // WHY a watched chat's every refusal too: its tab goes away when the chat moves on, taking a retry bubble (below) with it
+          if (out.result?.status === 'failed' && (watched || out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;

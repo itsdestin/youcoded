@@ -1784,7 +1784,7 @@ export function registerIpcHandlers(
         for (const w of wins) { w.on('show', done); w.on('restore', done); w.on('closed', done); }
         signal.addEventListener('abort', done, { once: true });
       }),
-      reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
+      reopen: async (version, windowId, replaces) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId, replaces); return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),

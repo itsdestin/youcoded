@@ -79,6 +79,7 @@ describe('the device a chat leaves, whoever started the move', () => {
     await W.until(() => ended.length === 1, 'A ended its own session', 20_000);
     await W.until(() => shown.length >= 1, 'A opened a watch of the chat on B in the same window', 30_000);
     expect(shown[0].windowId).toBe(7);
+    expect(A.svc.sendHeld(CHAT), 'a move made on the other device: no question here either').toEqual({ why: 'moving', to: 'B' });
     bRuns();   // B's window resumes the chat under the id the engine gave
     // (the latest view: A's own look starts nothing on B, so an ask made before B's session was up is asked again)
     await W.until(() => proxies.at(-1)!.state === 'live', 'A\'s tab is a live watch once B runs the chat', 40_000);
@@ -92,6 +93,10 @@ describe('the device a chat leaves, whoever started the move', () => {
     await W.until(() => ended.length === 1, 'A ended its own session', 20_000);
     await W.elapse(3_000, 500);
     expect(shown.length).toBe(0);
+    // just moved: words typed into A's old tab are refused as "moving", never met with "Continue this chat here?" (which 'closed' asks)
+    expect(A.svc.sendHeld(CHAT)).toEqual({ why: 'moving', to: 'B' });
+    await W.elapse(31_000, 1_000);
+    expect(A.svc.sendHeld(CHAT)).toEqual({ why: 'closed' });
   }, 180_000);
 });
 

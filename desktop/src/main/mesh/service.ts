@@ -151,6 +151,7 @@ import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
 import { SendLedger, withSendLedger } from './watch/send-ledger';
 import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onTranscriptStart } from './watch/app-bridge';
+import { SLOW_LINK_MS } from './watch/times';
 import { kindOfChatId, type MeshChatKind, byKind, writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
@@ -1840,7 +1841,7 @@ export class MeshService {
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
-      hold: (chat, to) => { this.#ending.set(chat, this.deviceName(to) ?? 'another device'); }, release: (chat) => { this.#ending.delete(chat); },
+      hold: (chat, to) => { this.#ending.set(chat, this.deviceName(to) ?? 'another device'); this.noteLeft(chat, to); }, release: (chat) => { this.#ending.delete(chat); },
       initiated: (chat, to) => this.#initiated.get(chat) === to, setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
@@ -1981,6 +1982,7 @@ export class MeshService {
       },
       reopen: async (chat) => { await this.startChatHere(chat); },
       gone: (chat, to, windowId, sessionId, askedHere) => {
+        this.noteLeft(chat, to);
         this.bg('forget what belonged to a chat that moved away', Promise.all([this.#providers.clear(chat), this.#modelChoices.clear(chat)]).then(() => { this.#providerNoted.delete(chat); }));
         if (sessionId === undefined) return;
         // WHY later for a move asked here: asked now, the other device would be told to start the chat before it answered whether it can
@@ -2488,8 +2490,14 @@ export class MeshService {
     if (this.#newer.has(chat)) return { why: 'update' };
     const to = this.#mover?.sendHeld(chat) ?? this.#ending.get(chat) ?? null;
     if (to !== null) return to ? { why: 'moving', to } : { why: 'closed' };
-    return this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? { why: 'closed' } : null;
+    if (!this.#shut.has(chat) && !(this.#oldSession.has(chat) && this.chatInUse(chat))) return null;
+    // WHY: right after a move "Continue this chat here?" would offer to undo what the person just did, so for a while the move's own answer stands. Never for an old program still running here (#oldSession): its waiting messages must stay held.
+    const left = this.#oldSession.has(chat) ? undefined : this.#left.get(chat);
+    return left && this.now() - left.at < SLOW_LINK_MS ? { why: 'moving', to: left.to } : { why: 'closed' };
   }
+  /** Chats this device saw move away: where to, and when. */
+  readonly #left = new Map<string, { to: string; at: number }>();
+  private noteLeft(chat: string, to: string): void { this.#left.set(chat, { to: this.deviceName(to) ?? 'another device', at: this.now() }); }
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string; /** the screen's id of the person's press: its tries share it */ press?: string; act?: number } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
