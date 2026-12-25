@@ -74,7 +74,8 @@ export function remoteFeatureName(channel: string): string {
 
 export function remoteUnsupportedMessage(channel: string, host: UnsupportedHost = 'remote'): string {
   const where = host === 'phone' ? 'on the phone' : 'via remote access';
-  return `${remoteFeatureName(channel)} isn't available ${where} yet.`;
+  const name = remoteFeatureName(channel);
+  return `${name} ${remoteFeatureIsPlural(name) ? "aren't" : "isn't"} available ${where} yet.`;
 }
 
 /** False when the raw id would be shown. */
