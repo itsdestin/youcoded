@@ -136,7 +136,9 @@ describe('paced large files and project updates', () => {
         if (!lost && (lose === 'first' ? pieces === 1 : lose === 'middle' ? pieces === 8 : b.at + b.bytes.length === v.length)) { lost = true; w.queue.splice(w.queue.indexOf(m), 1); return; }
       }
     };
-    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) { loseOne(); await w.deliver(); } } expect(got()).toBe(true); }, { timeout: 200_000, interval: 5 });
+    // WHY looked at before every delivery, the step's own too: a piece the step delivers is otherwise never offered to the loss
+    const deliver = w.deliver.bind(w); w.deliver = (o) => { loseOne(); return deliver(o); };
+    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) await w.deliver(); } expect(got()).toBe(true); }, { timeout: 200_000, interval: 5 });
     expect(lost).toBe(true);
     expect(asked.some((x) => x.len < 786_432)).toBe(true);
     // still paced after a loss: pieces smaller than a whole one go on being asked to the end
