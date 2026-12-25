@@ -5,6 +5,7 @@ import {
 } from './ui';
 import { isWorkbenchMode } from '../workbench-mode';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
+import { OverlayPanel } from './overlays/Overlay';
 
 // Review drawings of the local engine and model settings: real parts, practice values, nothing saved.
 // Removed once a layout is chosen.
@@ -18,8 +19,8 @@ export type DraftChoices = {
   mark: 'dot' | 'pill' | null;
   /** Whether a change saves at once or waits for Apply. */
   apply: 'now' | 'bar';
-  /** The Apply line: always at the bottom, or only once something changed. */
-  bar: 'pinned' | 'appears';
+  /** The floating Apply line: the app's floating-notice look, or filled with the accent colour. */
+  bar: 'plain' | 'accent';
   state: 'failed' | 'speed' | null;
   /** A phone or browser managing another computer. */
   remote: boolean;
@@ -39,7 +40,7 @@ export function localSettingsDraft(): DraftChoices | null {
     model: pick(q.get('lsModel'), ['fold', 'tabs', 'groups'] as const) ?? 'fold',
     mark: pick(q.get('lsMark'), ['dot', 'pill'] as const),
     apply: pick(q.get('lsApply'), ['now', 'bar'] as const) ?? 'now',
-    bar: pick(q.get('lsBar'), ['pinned', 'appears'] as const) ?? 'pinned',
+    bar: pick(q.get('lsBar'), ['plain', 'accent'] as const) ?? 'plain',
     state: pick(q.get('lsState'), ['failed', 'speed'] as const),
     remote: q.get('lsRemote') === '1',
   };
@@ -53,8 +54,8 @@ type RowSpec = {
   description: string;
   /** What applying it disturbs. */
   applies: 'model' | 'models' | 'engine';
-  /** Too wide to sit beside the words on a phone. */
-  wide?: boolean;
+  /** A switch: the one control narrow enough to stay beside the words on a phone. */
+  toggle?: boolean;
   control: React.ReactNode;
   /** The default, in the words the control uses. */
   fallback: string;
@@ -81,16 +82,12 @@ function Row({ row, d }: { row: RowSpec; d: DraftChoices }) {
       {changed && d.mark === 'pill' && <> Default: {row.fallback}.</>}
     </>
   );
-  const control = (
-    <span className="flex items-center gap-1.5 shrink-0">
-      {changed && d.mark === 'dot' && (
-        <Button variant="ghost" size="icon" aria-label={`Reset ${row.title.toLowerCase()} to ${row.fallback}`}><ResetIcon /></Button>
-      )}
-      {changed && d.mark === 'pill' && <Button variant="ghost" size="sm">Reset</Button>}
-      {row.control}
-    </span>
-  );
-  const stack = narrow && !!row.wide;
+  const reset = changed && (d.mark === 'dot'
+    ? <Button variant="ghost" size="icon" aria-label={`Reset ${row.title.toLowerCase()} to ${row.fallback}`}><ResetIcon /></Button>
+    : <Button variant="ghost" size="sm">Reset</Button>);
+  // On a phone only a switch sits beside the words; anything wider takes its own full line.
+  const stack = narrow && !row.toggle;
+  const control = <span className="flex items-center gap-1.5 shrink-0">{!stack && reset}{row.control}</span>;
   return (
     <SettingRow
       variant="item"
@@ -104,7 +101,7 @@ function Row({ row, d }: { row: RowSpec; d: DraftChoices }) {
       )}
       description={description}
       control={stack ? undefined : control}
-      below={stack ? <div className="mt-1.5">{control}</div> : row.below}
+      below={stack ? <div className="mt-1.5 flex items-center gap-1.5"><div className="flex-1 min-w-0">{row.control}</div>{reset}</div> : row.below}
     />
   );
 }
@@ -112,7 +109,7 @@ function Row({ row, d }: { row: RowSpec; d: DraftChoices }) {
 function Pick({ value, options, label, wide = false }: { value: string; options: readonly string[]; label: string; wide?: boolean }) {
   const [v, setV] = useState(value);
   return (
-    <span className={`block shrink-0 ${wide ? 'w-52' : 'w-32'}`}>
+    <span className={`block shrink-0 w-full ${wide ? 'sm:w-52' : 'sm:w-32'}`}>
       <Select size="sm" aria-label={label} value={v} onChange={setV} options={options.map((o) => ({ value: o, label: o }))} />
     </span>
   );
@@ -125,7 +122,7 @@ function Switch({ on, label }: { on: boolean; label: string }) {
 
 function NumberBox({ value, label, placeholder }: { value: string; label: string; placeholder: string }) {
   const [v, setV] = useState(value);
-  return <TextInput size="sm" type="number" aria-label={label} placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)} className="w-28" />;
+  return <TextInput size="sm" type="number" aria-label={label} placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)} className="w-full sm:w-28" />;
 }
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
@@ -137,30 +134,40 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-/** The popup's bottom line: what Apply will disturb, then the buttons. Null when the design has none to show. */
-function applyFooter(d: DraftChoices, waiting: string): React.ReactNode {
-  if (d.apply !== 'bar') return null;
-  const changed = d.mark !== null;
-  if (!changed && d.bar === 'appears') return null;
+/** Floats over the foot of the list once something changed, so no row moves. Null until then. */
+function applyFooter(d: DraftChoices, count: string, effect: string): React.ReactNode {
+  if (d.apply !== 'bar' || d.mark === null) return null;
+  const accent = d.bar === 'accent';
   return (
-    <div className="space-y-2">
-      {changed && <p className="text-2xs text-fg-2">{waiting}</p>}
-      <div className="flex items-center justify-between gap-2">
-        {d.bar === 'pinned' ? <Button variant="ghost" size="md">Reset all to defaults</Button> : <span />}
-        <span className="flex gap-2">
-          <Button variant="secondary" size="md" disabled={!changed}>Discard</Button>
-          <Button size="md" disabled={!changed}>Apply</Button>
+    // Zero height, and the footer's own padding cancelled: the list keeps its full size underneath.
+    <div className="relative h-0 -mb-3 sm:-mb-4">
+      <OverlayPanel layer={3} role="status"
+        className={`absolute bottom-3 left-0 right-0 flex items-center gap-x-3 px-4 py-2.5 text-xs shadow-lg ${accent ? 'bg-accent text-on-accent' : 'text-fg'}`}
+        style={{ borderRadius: 'var(--radius-lg)' }}>
+        <span className="min-w-0 flex flex-wrap gap-x-1.5">
+          <span className="whitespace-nowrap font-medium">{count}</span>
+          <span className={`whitespace-nowrap ${accent ? 'opacity-80' : 'text-fg-2'}`}>{effect}</span>
         </span>
-      </div>
+        <span className="flex items-center gap-1.5 ml-auto shrink-0">
+          <Button variant={accent ? 'on-accent-outline' : 'secondary'} size="sm">Discard</Button>
+          <Button variant={accent ? 'on-accent-solid' : 'primary'} size="sm">Apply</Button>
+        </span>
+      </OverlayPanel>
     </div>
   );
 }
 
-/** "Reset all" in the body, for designs whose bottom line does not carry it. */
+/** Room at the foot of the list so the floating line never hides the last row. */
+function ApplyClearance({ d }: { d: DraftChoices }) {
+  return d.apply === 'bar' && d.mark !== null ? <div className="h-16" aria-hidden="true" /> : null;
+}
+
 function ResetAll({ d }: { d: DraftChoices }) {
-  if (d.apply === 'bar' && d.bar === 'pinned') return null;
   if (d.apply === 'bar') {
-    return <SettingRow variant="item" title="Reset all" description="Puts every setting here back to its default." control={<Button variant="secondary" size="sm">Reset all</Button>} />;
+    return (<>
+      <SettingRow variant="item" title="Reset all" description="Puts every setting here back to its default." control={<Button variant="secondary" size="sm">Reset all</Button>} />
+      <ApplyClearance d={d} />
+    </>);
   }
   return d.mark !== null ? <div className="flex justify-end"><Button variant="ghost" size="sm">Reset all to defaults</Button></div> : null;
 }
@@ -177,7 +184,6 @@ function engineRows(d: DraftChoices): { main: RowSpec[]; speed: RowSpec[]; memor
         title: 'Context length', applies: 'models', fallback: '64k', changed: marked,
         tip: 'How much of a conversation a model holds in mind at once. Longer costs memory. This is the starting point for every model; a model\u2019s own settings can override it.',
         description: 'How much of a chat a model remembers. Longer needs more memory.',
-        wide: true,
         control: <Pick wide label="Context length" value={marked ? CONTEXT_SIZES[3] : CONTEXT_SIZES[2]} options={CONTEXT_SIZES} />,
       },
       {
@@ -190,7 +196,7 @@ function engineRows(d: DraftChoices): { main: RowSpec[]; speed: RowSpec[]; memor
         title: 'Guess ahead', applies: 'engine', fallback: 'on',
         tip: 'The engine guesses several words ahead, then checks the guesses in one go. Replies that repeat earlier text come back much faster. The words are exactly what the model would have written anyway.',
         description: 'Faster replies, most of all when text repeats. Same words either way.',
-        control: <Switch on label="Guess ahead" />,
+        toggle: true, control: <Switch on label="Guess ahead" />,
       },
     ],
     speed: [
@@ -198,7 +204,6 @@ function engineRows(d: DraftChoices): { main: RowSpec[]; speed: RowSpec[]; memor
         title: 'Prompt chunk size', applies: 'engine', fallback: 'Standard',
         tip: 'How much of a long message the engine reads in one bite. Bigger bites can read sooner and take more memory; the best size depends on this computer.',
         description: 'Long messages can be read sooner. Larger sizes use more memory.',
-        wide: true,
         control: <Pick wide label="Prompt chunk size" value="Standard" options={['Standard', 'Large · about 0.8 GB more', 'Largest · about 2 GB more']} />,
       },
       {
@@ -219,7 +224,6 @@ function engineRows(d: DraftChoices): { main: RowSpec[]; speed: RowSpec[]; memor
         title: 'Compress context memory', applies: 'engine', fallback: 'Off',
         tip: 'Stores a chat\u2019s working memory in less space, so a bigger model or a longer chat fits. Long chats run somewhat slower. Both halves saves the most and only works where this computer\u2019s graphics support allows it.',
         description: 'Fits a bigger model or longer chat. Long chats run slower.',
-        wide: true,
         control: <Pick wide label="Compress context memory" value="Off" options={['Off', 'Half · saves about 4 GB', 'Both halves · saves about 8 GB']} />,
       },
     ],
@@ -260,7 +264,7 @@ export function EngineSettingsInCard({ d }: { d: DraftChoices }) {
 export function EngineSettingsWindow({ d, open, onClose, screen }: { d: DraftChoices; open: boolean; onClose: () => void; screen: string }) {
   return (
     <Dialog open={open} onClose={onClose} title="Engine settings" subtitle={`Every model${d.remote ? ` on ${REMOTE_NAME}` : ''}`} size="document" layer={3} screen={screen}
-      footer={applyFooter(d, '2 changes waiting. Applying restarts the engine, which unloads every model.')}>
+      footer={applyFooter(d, '2 changes waiting.', 'Apply restarts the engine.')}>
       <EngineBody d={d} />
     </Dialog>
   );
@@ -271,7 +275,7 @@ export function EngineSettingsWindow({ d, open, onClose, screen }: { d: DraftCho
 function TemperatureControl({ changed }: { changed: boolean }) {
   const [v, setV] = useState(changed ? 0.4 : 0.7);
   return (
-    <span className="flex items-center gap-2 w-52 shrink-0">
+    <span className="flex items-center gap-2 w-full sm:w-52 shrink-0">
       <Slider aria-label="Temperature" min={0} max={2} step={0.05} value={v} onChange={setV} />
       <span className="text-2xs text-fg-2 tabular-nums w-8 text-right">{v.toFixed(2)}</span>
     </span>
@@ -308,14 +312,13 @@ function modelRows(d: DraftChoices): Record<'basics' | 'speed' | 'memory' | 'rep
         title: 'Context length', applies: 'model', fallback: 'same as every model', changed: marked,
         tip: 'How much of a conversation this model holds in mind at once. Left alone it follows the setting for every model. This model supports up to 256k.',
         description: marked ? 'Set for this model. Every other model uses 64k.' : 'Following the setting for every model.',
-        wide: true,
         control: <Pick wide label="Context length for this model" value={marked ? CONTEXT_SIZES[3] : 'Same as every model (64k)'} options={['Same as every model (64k)', ...CONTEXT_SIZES]} />,
       },
       {
         title: 'Keep loaded', applies: 'model', fallback: 'off',
         tip: 'A model that is kept loaded never sleeps, whatever the sleep time for every model says. It answers at once and holds its memory the whole time.',
         description: 'Never put this model to sleep. Instant replies, memory held.',
-        control: <Switch on={false} label="Keep loaded" />,
+        toggle: true, control: <Switch on={false} label="Keep loaded" />,
       },
     ],
     speed: [
@@ -337,7 +340,7 @@ function modelRows(d: DraftChoices): Record<'basics' | 'speed' | 'memory' | 'rep
         title: 'Keep expert layers on the processor', applies: 'model', fallback: 'off',
         tip: 'This model is built from many small experts. Keeping them on the processor lets a model too big for the graphics chip run, with clearly slower replies.',
         description: 'Lets a model too big for the graphics chip run, more slowly.',
-        control: <Switch on={false} label="Keep expert layers on the processor" />,
+        toggle: true, control: <Switch on={false} label="Keep expert layers on the processor" />,
       },
     ],
     replies: [
@@ -345,7 +348,6 @@ function modelRows(d: DraftChoices): Record<'basics' | 'speed' | 'memory' | 'rep
         title: 'Temperature', applies: 'model', fallback: `${own} (0.7)`, changed: marked,
         tip: 'How adventurous the model\u2019s word choice is. Lower is steadier and more repeatable; higher is more varied, with more slips in code.',
         description: 'Lower is steadier. Higher is more varied, with more slips in code.',
-        wide: true,
         control: <TemperatureControl changed={marked} />,
       },
       {
@@ -470,7 +472,7 @@ export function ModelSettingsDraft({ d, name }: { d: DraftChoices; name: string 
 }
 
 export function modelSettingsFooter(d: DraftChoices, name: string): React.ReactNode {
-  return applyFooter(d, `3 changes waiting. Applying reloads ${name}; its next reply starts a little slower.`);
+  return applyFooter(d, '3 changes waiting.', `Apply reloads ${name}.`);
 }
 
 export function draftModelSubtitle(d: DraftChoices, name: string): string {
