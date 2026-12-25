@@ -2551,6 +2551,8 @@ export class MeshService {
   }
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
   async finalTranscriptOf(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
+    // WHY: a program can say which new file it writes just as a move reads; read before it is followed, the last lines are in no copy handed over
+    await this.#following;
     await this.chatFeedPoke();
     const look = async (): Promise<{ v: string; lines: number; hash: string; behind: boolean } | null> => {
       const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
@@ -3676,7 +3678,14 @@ export class MeshService {
    *  WHY: without this the new file was read as a chat of its own, the chat's version stayed at the placed lines, and the next move resumed from those (every turn since was lost). Only while the chat runs here.
    *  `startedOn` is the file the session was started on: it names which chat this is (the chat's bound file, else the file the feed follows for it). */
   #refusedAdopt = new Set<string>();
-  async adoptSessionFile(startedOn: string, file: string): Promise<void> {
+  adoptSessionFile(startedOn: string, file: string): Promise<void> {
+    const done = this.#adopt(startedOn, file);
+    this.#following = Promise.allSettled([this.#following, done]);
+    return done;
+  }
+  /** Reports of a new file still being followed. */
+  #following: Promise<unknown> = Promise.resolve();
+  async #adopt(startedOn: string, file: string): Promise<void> {
     if (!startedOn || startedOn === file) return;
     // WHY the hook's report is checked, never trusted: the new file must sit in the SAME project folder as the file the session was started on, under one of this device's Claude chat folders (a forged or stray path binds nothing) ...
     const root = (this.o.chatRoots ?? []).find((r) => r.runtime === 'claude-code' && path.resolve(file).startsWith(path.resolve(r.dir) + path.sep));
