@@ -1,6 +1,7 @@
 // Per-project sync state derived from syncSpaces.status(). Also ships to the Android WebView: no fs/path.
 
-import { copyWords } from './mesh/mesh-words';
+import { copyWords, watchWords } from './mesh/mesh-words';
+import { reachNow } from './mesh/reach';
 
 export interface SyncStatusData {
   enabled: boolean;
@@ -47,7 +48,14 @@ function latestEventFor(spaceId: string, status: SyncStatusData) {
   return null;
 }
 
-export const waitingOn = (folderPath: string, status: SyncStatusData | null): string | null => status?.waiting?.find((w) => norm(w.folder) === norm(folderPath))?.device ?? null;
+/** The device a project waits for; '' when nothing may be said about it (no network: main may not have noticed yet), null when it waits for none. */
+export const waitingOn = (folderPath: string, status: SyncStatusData | null): string | null => {
+  const device = status?.waiting?.find((w) => norm(w.folder) === norm(folderPath))?.device ?? null;
+  return device && reachNow() === 'offline' ? '' : device;
+};
+
+/** The sentence inside a waiting project's box; '' when there is none to give. */
+export const waitingSentence = (device: string): string => device ? copyWords.waitingDetail(device) : reachNow() === 'offline' ? watchWords.offlineHere : '';
 
 export const failingSave = (folderPath: string, status: SyncStatusData | null) => status?.failing?.find((f) => norm(f.folder) === norm(folderPath)) ?? null;
 
@@ -63,7 +71,7 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   // WHY not "only here": Stop syncing leaves a copy on every device that had the project
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
   const off = waitingOn(folderPath, status);
-  if (off !== null) return { color: 'gray', label: copyWords.waiting(off) };
+  if (off !== null) return { color: 'gray', label: off ? copyWords.waiting(off) : 'Waiting' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
   // with Sync off, a project that never had an online copy is only here; one that did may be on other devices
@@ -83,7 +91,7 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   if (dot.color === 'green') return { tone: 'ok', short: 'Synced', detail: dot.label };
   if (dot.color === 'red') return { tone: 'danger', short: 'Sync problem', detail: dot.label };
   const off = waitingOn(folderPath, status);
-  if (off !== null && dot.label === copyWords.waiting(off)) return { tone: 'neutral', short: 'Waiting', detail: copyWords.waitingDetail(off) };
+  if (off !== null && dot.label === (off ? copyWords.waiting(off) : 'Waiting')) return { tone: 'neutral', short: 'Waiting', detail: waitingSentence(off) };
   if (dot.label === ONLY_HERE) return { tone: 'neutral', short: ONLY_HERE, detail: dot.label };
   if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };

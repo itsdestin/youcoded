@@ -11,7 +11,7 @@ const FLOOR = PIECE_SIZES[0];
 const CEILING = 64 * 1024 * 1024;
 /** A piece nobody reported back in this long is forgotten, so an abandoned transfer cannot hold the others up. */
 const FORGET_MS = 30_000;
-/** After this long with nothing under way, the link's own delay is measured again (it may be another network). */
+/** After this long with nothing under way, the link is measured again, delay and speed (it may be another network). */
 const IDLE_MS = 30_000;
 
 export interface PaceTicket {
@@ -62,7 +62,8 @@ export class BulkPace {
   take(bytes: number, anyway = false, who = ''): PaceTicket | null {
     const t = this.now();
     for (const f of this.#out) if (t - f.at > FORGET_MS) { this.#out.delete(f); this.#window = FLOOR; }
-    if (this.#out.size === 0) { if (this.#idleSince && t - this.#idleSince > IDLE_MS) this.#base = Infinity; }
+    // WHY the window too: one measured on a fast link asks for megabytes at once on a slow one, and every question and answer then waits behind them
+    if (this.#out.size === 0) { if (this.#idleSince && t - this.#idleSince > IDLE_MS) { this.#base = Infinity; this.#window = FLOOR; } }
     if (!anyway && (this.othersFirst(who, t) || !this.hasRoom(bytes))) { this.#refused.set(who, t); return null; }
     this.#refused.delete(who); this.#served.set(who, ++this.#turn);
     const f: Flight = { bytes, at: t, delivered: this.#delivered, who };

@@ -18,11 +18,14 @@ export function relayCarrier(client: RelayClient): Carrier {
   // a keeper is reachable. Learned from the relay's own presence answer at connect and its presence-change messages; cleared when this connection drops.
   const on = new Set<string>(); const presCbs: Array<() => void> = [];
   const changed = (): void => presCbs.forEach((cb) => cb());
+  // WHY: between signing in and the presence answer the set is empty without meaning anyone is off.
+  let heard = false;
   client.on('presence-change', (m: { device: string; state: string }) => { if (m.state === 'on') on.add(m.device); else on.delete(m.device); changed(); });
-  client.on('ready', () => { void client.presence().then((l) => { on.clear(); for (const d of l) on.add(d); changed(); }).catch(() => undefined /* benign: the next presence-change or reconnect refreshes it; "unknown" only means no offer is tried */); });
-  client.on('state', (st: string) => { if (st !== 'ready' && on.size > 0) { on.clear(); changed(); } });
+  client.on('ready', () => { void client.presence().then((l) => { on.clear(); for (const d of l) on.add(d); heard = true; changed(); }).catch(() => undefined /* benign: the next presence-change or reconnect refreshes it; "unknown" only means no offer is tried */); });
+  client.on('state', (st: string) => { if (st !== 'ready' && (on.size > 0 || heard)) { heard = false; on.clear(); changed(); } });
   return {
     peersOn: () => [...on],
+    heard: () => heard,
     onPresence: (cb) => { presCbs.push(cb); },
     setHolding: (v) => client.setHolding(v),
     holding: () => client.holding,

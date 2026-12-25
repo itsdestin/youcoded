@@ -49,11 +49,19 @@ const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 // Enabled once per test file on first use (each test file has its own module copy); it only observes.
 const fsInFlight = new Set<number>();
 let fsHook: ReturnType<typeof createHook> | null = null;
+// WHY short real timers too: a fetch notices its answer by looking every 25 ms of REAL time. Virtual time must wait for that look,
+// or a press "waits 30 s" while the answer is already in and the test reports a chat that never arrives.
+const polls = new Set<number>();
 function countFileSystemWork(): void {
   if (fsHook) return;
   fsHook = createHook({
-    init(id, type) { if (type.startsWith('FSREQ') || type === 'FILEHANDLECLOSEREQ') fsInFlight.add(id); },
-    destroy(id) { fsInFlight.delete(id); },
+    init(id, type, _by, r) {
+      if (type.startsWith('FSREQ') || type === 'FILEHANDLECLOSEREQ') fsInFlight.add(id);
+      const ms = type === 'Timeout' ? (r as { _idleTimeout?: number })._idleTimeout ?? 0 : 0;
+      if (ms > 5 && ms <= 25) polls.add(id);
+    },
+    before(id) { polls.delete(id); },
+    destroy(id) { fsInFlight.delete(id); polls.delete(id); },
   }).enable();
 }
 
@@ -98,11 +106,15 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
   // WHY three minutes: one minute was passed by honest disk work on a machine busy with other builds; only a real hang ever gets this far
   async function quiet(maxMs = 180_000): Promise<void> {
-    const t0 = performance.now(); let calm = 0;
+    const t0 = performance.now(); let calm = 0; let looked = false;
     while (performance.now() - t0 < maxMs) {
       await turn(); await turn();
       if (pending() > 0) { calm = 0; await new Promise((r) => setTimeout(r, 2)); continue; }
-      if (++calm >= 3) return;
+      if (++calm < 3) continue;
+      // (once per call: a fetch still unanswered keeps looking, and its answer may be waiting on virtual time)
+      if (looked || polls.size === 0) return;
+      looked = true; calm = 0;
+      const due = [...polls]; while (due.some((id) => polls.has(id)) && performance.now() - t0 < maxMs) await new Promise((r) => setTimeout(r, 2));
     }
     throw new Error(`world did not go quiet in ${maxMs} ms: ${JSON.stringify(process.getActiveResourcesInfo())}`);
   }

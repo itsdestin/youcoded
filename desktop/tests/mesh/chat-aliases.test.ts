@@ -21,7 +21,10 @@ describe('chat aliases at the app seam', () => {
   it('does not start a second session while this device\'s own window is already resuming the conversation', async () => {
     let created = 0;
     const app = makeMoveHost({ busy: () => ({ reply: false, waiting: false }), destroySession: async () => true, ownerOf: () => null, createSession: async () => { created++; }, providerOf: () => null, modelsFor: async () => ({ native: [], claude: [] }) as never, claudeSignIn: async () => 'signed-in', startingFor: (id) => id === PLACED, newChatWaitMs: 100 });
-    expect(await app.startSession({ chat: ORIGINAL, cwd: '/tmp', runtime: 'claude-code', model: null, provider: null, sessionId: PLACED })).toBe(false);   // the window's start is this start; one that never comes up is a failed start, still with no second one
+    const start = () => app.startSession({ chat: ORIGINAL, cwd: '/tmp', runtime: 'claude-code', model: null, provider: null, sessionId: PLACED });
+    expect(await start()).toBe(false);   // the window's start never came up: said, not claimed as started
+    setTimeout(() => bindMeshHost({ sessionIdForChat: () => 'desk-1' } as never), 0);
+    expect(await start()).toBe(true);    // the window's start is this start
     expect(created).toBe(0);
   });
 });

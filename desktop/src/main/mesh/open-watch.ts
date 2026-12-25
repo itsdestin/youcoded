@@ -80,8 +80,8 @@ export class WatchOpens {
     w.run = new Promise<boolean>((res) => { answer = res; });
     let pause = PAUSE_MS; let gone = 0; let lastRefusal = 'none'; let toldEarly = false;
     void openWatchRetrying(
-      // WHY asked here each time: a removed device never comes back on, so "off" would be waited out for ever
-      async () => { const r = (await this.d.paired(chat)) ? await this.d.open(chat, windowId, endedSessionId, () => !over()) : { ok: false as const, reason: 'unpaired' }; if (r && !r.ok) lastRefusal = r.reason; return r; },
+      // WHY "off" and not given up when the chat's computer was removed: the old tab stays on screen, and it must still become the chat once one of the person's devices runs it again
+      async () => { const r = (await this.d.paired(chat)) ? await this.d.open(chat, windowId, endedSessionId, () => !over()) : { ok: false as const, reason: 'device-offline' }; if (r && !r.ok) lastRefusal = r.reason; return r; },
       (reason) => new Promise<void>((res) => {
         const late = reason === 'gone' && ++gone > GONE_QUICK;
         const slow = late || (!!reason && UNREACHABLE.has(reason));

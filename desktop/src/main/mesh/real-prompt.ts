@@ -56,15 +56,17 @@ const MIGHT_MATTER = /tool_use|tool_result|tool-use|tool-result|"type"\s*:\s*"us
  *  WHY an early orphan call (one that never gets a result) keeps every later prompt out: the cut then stays at the last prompt before it. Nothing is lost: the rest of the chat stays in the old host's copy (the other version).
  *  WHY lines that are not here (evicted) are skipped, treated as "nothing open": the walk starts at the first held line; throwing would leave a chat with an evicted head unable to be taken over for ever.
  *  WHY the walk gives the loop back every few milliseconds: it can cover a whole chat on the main process. */
-export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind): Promise<number> {
+export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind, carried = 0): Promise<number> {
   const head = await store.head(local) as { lines: number; evictedLines?: number };
   const total = head.lines; const BATCH = 256;
-  const open = new Set<string>(); let best = 0; let sliceStart = Date.now();
+  const open = new Set<string>(); let best = 0; let sliceStart = Date.now(); let past = carried <= 0;
   for (let from = head.evictedLines ?? 0; from < total; from += BATCH) {
     const got = await store.read(local, 0, from, Math.min(total, from + BATCH));
     if (got === 'evicted') throw new Error('checking');
     for (let i = 0; i < got.length; i++) {
       const line = got[i];
+      // a call inside the part that crosses anyway (a finished reply came after it) holds nothing back
+      if (!past && from + i >= carried) { past = true; open.clear(); }
       // a cheap look at the text first; most lines are neither a prompt nor carry a tool block, and a line is parsed once for both questions
       if (!mightMatter(line)) continue;
       const o = parseLine(line); if (!o) continue;
@@ -93,5 +95,5 @@ export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'repl
   const finished = Math.max(ends.length ? Math.max(...ends) + 1 : 0, o.handed === null ? 0 : Math.min(o.handed, head));
   // (looked for from the FINISHED part, not from the last message: the stopped turn's own prompt is what tells it from a marker left over from before)
   const stopped = await stoppedTurnEnd(store as ChatStore, local, finished, head, runtime);
-  return Math.max(finished, await keepThroughLastPrompt(store, local, runtime), stopped === null ? 0 : stopped + 1);
+  return Math.max(finished, await keepThroughLastPrompt(store, local, runtime, finished), stopped === null ? 0 : stopped + 1);
 }

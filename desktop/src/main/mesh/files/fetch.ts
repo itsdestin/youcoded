@@ -601,6 +601,10 @@ export class FetchClient {
   readonly #chunks = new Map<string, (index: number, bytes: Buffer) => void>();
   constructor(o: ClientOptions) { this.#o = o; }
 
+  readonly #heard = new Map<string, number>();
+  /** Did `from` send anything here lately? WHY 30 s when unsaid: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
+  sendingUs(from: string, within = 30_000): boolean { const at = this.#heard.get(from); return at !== undefined && Date.now() - at < within; }
+
   readonly #lists = new Map<string, (p: ListedProject[]) => void>();
   /** Which projects does `to` share? Null when it does not answer (off, or an older app). */
   async list(to: string): Promise<ListedProject[] | null> {
@@ -616,6 +620,7 @@ export class FetchClient {
 
   onFrame(f: FetchFrame): void {
     const kind = f.header.kind; const from = f.header.from.toString('hex');
+    this.#heard.set(from, Date.now());
     // WHY the answer is matched on the sender as well as the id: a different device must not be able to answer for the one that was asked
     if (kind === KIND_FETCH_LISTED) { const b = parseListedBody(f.body); this.#lists.get(`${from}:${b.id}`)?.(b.projects); return; }
     if (kind === KIND_FETCH_INFO) { const b = parseInfoBody(f.body); this.#infos.get(`${from}:${b.id}`)?.(b); }
@@ -641,7 +646,8 @@ export class FetchClient {
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
         // WHY (slow holder, a phone or a big project): "still working" during this wait proves the holder is alive, so this try does not count toward giving up, up to the cap.
         // Nobody answering still ends after the usual number of tries.
-        if (!answer && this.#alive.delete(key) && Date.now() - started < cap) i--;
+        // The same when it is sending us something (a copy under way): the answer is in line behind that, so the person's press keeps waiting.
+        if (!answer && (this.#alive.delete(key) || this.sendingUs(to)) && Date.now() - started < cap) i--;
       }
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as InfoBody | null;
@@ -673,7 +679,7 @@ export class FetchClient {
         if (!this.send(to, kind, body(id))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
         const until = Date.now() + (this.#o.askWaitMs ?? 6000);
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
-        silent = this.#alive.delete(key) ? this.#o.askTries ?? 4 : silent - 1;
+        silent = this.#alive.delete(key) || this.sendingUs(to) ? this.#o.askTries ?? 4 : silent - 1;
       }
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as HeadBody | null;

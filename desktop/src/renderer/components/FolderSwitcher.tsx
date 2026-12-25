@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { syncDotFor, findSpaceFor, type SyncStatusData } from './sync-dot-state';
+import { useReach } from './mesh/reach';
 import { fieldClasses, Pill, Tooltip, ErrorState } from './ui';
 import { FIELD_TRIGGER_STATES } from './ui/field';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -50,6 +51,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  useReach(); // a waiting project's words follow the network
   const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);

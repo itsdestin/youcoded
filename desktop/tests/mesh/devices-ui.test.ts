@@ -2,7 +2,8 @@
 // (the code, the matching number, the question), joining, cancelling, removing (and the devices a removed device added),
 // the 30-day offer, and every named failure. Plus the off switch: nothing runs and nothing is created while the Mesh is off.
 import fs from 'fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RelayClient } from '../../src/main/mesh/relay-client';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { DeviceSeen } from '../../src/main/mesh/device-seen';
@@ -356,6 +357,30 @@ describe('the 30-day offer', () => {
     live.splice(live.indexOf(B.svc), 1);
     await until(async () => !(await A.svc.devicesOnline()).length, 'Bravo gone from presence');
   };
+  it('a slow answer about who is on does not turn a connected device into one that is off', async () => {
+    const t = Date.now();
+    const { A, B } = await away(() => t);
+    const id = B.svc.status().deviceId!;
+    await until(async () => (await A.svc.devicesOnline()).includes(id), 'Bravo on');
+    // the answer is stuck behind a slow link for longer than the four seconds it is given
+    const slow = vi.spyOn(RelayClient.prototype, 'presence').mockImplementation(() => new Promise<string[]>(() => undefined));
+    expect(await A.svc.devicesOnline()).toContain(id);
+    slow.mockRestore();
+  }, 30_000);
+  it('is not made, or acted on, while the answer about who is on is late: a removal is hard to undo', async () => {
+    let t = Date.now();
+    const { A, B } = await away(() => t);
+    await bGone(A, B);
+    t += 40 * DAY;
+    const s = (await A.ui.state()).stale!;
+    expect(s).toBeTruthy();
+    const slow = vi.spyOn(RelayClient.prototype, 'presence').mockImplementation(() => new Promise<string[]>(() => undefined));
+    expect((await A.ui.state()).stale).toBeNull();
+    // refused either way it is worded (the stand-in relay never announces that a device left, so the kept list still holds it here)
+    expect(await A.ui.staleAnswer(s.id, true)).toMatchObject({ ok: false });
+    expect(A.svc.isMember(s.id)).toBe(true);
+    slow.mockRestore();
+  }, 60_000);
   it('appears for a device not heard from for 30 days, once; Keep it ends it for good, also after a restart', async () => {
     let t = Date.now();
     const { A, B } = await away(() => t);

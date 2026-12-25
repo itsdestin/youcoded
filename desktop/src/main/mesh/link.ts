@@ -102,6 +102,8 @@ export interface Carrier {
   /** OPTIONAL (super-host path): hex ids of the OTHER devices connected to the relay right now, and a signal that the answer changed. Omitted: unknown (no keeper path). */
   peersOn?(): string[];
   onPresence?(cb: () => void): void;
+  /** Has `peersOn` been answered on this connection? Omitted: the same as `connected`. */
+  heard?(): boolean;
   /** OPTIONAL: the relay's per-set holding switch (the app's own switch for it), and the last answer the relay gave (null = not known yet). */
   setHolding?(on: boolean): Promise<string>;
   holding?(): boolean | null;

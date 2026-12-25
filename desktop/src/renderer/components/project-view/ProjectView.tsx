@@ -38,6 +38,7 @@ import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
 import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
+import { useReach } from '../mesh/reach';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
@@ -266,6 +267,7 @@ export function ProjectView(props: ProjectViewProps) {
 
   // Project switcher.
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  useReach(); // a waiting project's words follow the network
 
   // Conversation shown in the preview overlay.
   const [previewSession, setPreviewSession] = useState<PastSession | null>(null);

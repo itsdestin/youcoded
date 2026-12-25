@@ -111,6 +111,14 @@ export const MESH: readonly ScreenEntry[] = [
   { name: 'chat#mesh-watch-offline-terminal', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
   { name: 'chat#mesh-watch-offline-terminal-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
   // messages that did not go before the chat left: "Not sent"
+  // this device cannot tell who is on (`-nonet` = no network, `-noserver` = server not answering): the strip, the device menu, the popup, the Devices list and New chat's "Runs on"
+  ...menuScenes('chat#mesh-watch-nonet', { watch: 'offline', more: { reach: 'unknown', network: 'offline' }, steps: [] }),
+  ...menuScenes('chat#mesh-watch-noserver', { watch: 'offline', more: { reach: 'unknown' }, steps: [] }),
+  ...menuScenes('chat#mesh-menu-nonet', { watch: 'offline', more: { reach: 'unknown', network: 'offline' }, steps: [chip('This chat runs on Laptop. Devices')] }),
+  { name: 'settings/devices#nonet', tags: ['settings', 'dialog', 'mesh'], ...params('list', { reach: 'unknown', network: 'offline' }), mark: 'settings/devices' },
+  { name: 'settings/devices#nonet-phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices', params: { mesh: 'list', reach: 'unknown', network: 'offline', phone: '1' } },
+  { name: 'welcome#runs-on-nonet', tags: ['view', 'mesh'], scenario: 'empty', params: { mesh: 'list', reach: 'unknown', network: 'offline' }, waitMs: 1200, open: [chip('Runs on')], mark: 'welcome' },
+  { name: 'welcome#runs-on-nonet-phone', tags: ['view', 'mesh', 'narrow'], scenario: 'empty', viewport: PHONE, params: { mesh: 'list', reach: 'unknown', network: 'offline', phone: '1' }, waitMs: 1200, open: [chip('Runs on')], mark: 'welcome' },
   { name: 'chat#mesh-unsent', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'live', unsent: '1' }, waitMs: 1500 },
   { name: 'chat#mesh-unsent-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', unsent: '1' }, waitMs: 1500 },
   // a watched assistant chat: the running device's models; that device off dims the button

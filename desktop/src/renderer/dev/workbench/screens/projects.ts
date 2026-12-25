@@ -60,6 +60,16 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/turn-on-sync#failed-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { turnon: 'fail', platform: 'android' }, open: [{ do: 'click', target: { role: 'button', label: 'Enable sync' } }], mark: 'projects/turn-on-sync' },
   { ...pr('projects#waiting-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'waiting', platform: 'android' }, open: ['Sync status: Waiting'], mark: 'projects', waitMs: 600 },
   { ...pr('projects/switcher#waiting-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'waiting', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
+  // this device cannot tell who is on: `-nonet` = no network, `-noserver` = the server is not answering
+  ...(['nonet', 'noserver'] as const).flatMap((why) => {
+    const params = { sync: 'waiting', reach: 'unknown', ...(why === 'nonet' ? { network: 'offline' } : {}) };
+    return [
+      { ...pr(`projects#waiting-${why}`, 'view'), params, open: ['Sync status: Waiting'], mark: 'projects', waitMs: 800 },
+      { ...pr(`projects#waiting-${why}-phone`, 'view'), viewport: { width: 390, height: 844 }, params: { ...params, platform: 'android' }, open: ['Sync status: Waiting'], mark: 'projects', waitMs: 800 },
+    ];
+  }),
+  { ...pr('projects/switcher#away-nonet', 'dialog'), params: { mesh: 'flow', away: 'some', reach: 'unknown', network: 'offline' }, mark: 'projects/switcher', waitMs: 800 },
+  { ...pr('projects/switcher#away-nonet-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'some', reach: 'unknown', network: 'offline', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   pr('projects/files/folder/docs', 'view'),
   { ...pr('projects/files/folder/Locked', 'view', 'error-state'), params: { filesLocked: '1' } },
   // A large file of a synced project that is not on this device (flat list: its folder is elsewhere).
@@ -83,14 +93,12 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files#sync-off-pc', 'view'), params: { sync: 'off' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-not-synced-pc', 'view'), params: { sync: 'notsynced' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-stopped-pc', 'view'), params: { sync: 'stopped' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
-  { ...pr('projects/files#sync-stopped-pc', 'view'), params: { sync: 'stopped' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/stop-sync#pc', 'dialog') },
   { ...pr('projects/files#sync-synced-phone', 'view'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-failed-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'failed', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-failed-twice-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'nocause', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }, { do: 'click', target: { role: 'button', label: 'Try again' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-off-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'off', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-not-synced-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'notsynced', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
-  { ...pr('projects/files#sync-stopped-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'stopped', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/files#sync-stopped-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'stopped', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }, { do: 'click', target: { role: 'button', labelStarts: 'Sync status' } }] },
   { ...pr('projects/stop-sync#phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { ...pr('projects/files/folder/media', 'view'), open: [{ do: 'click', target: { role: 'radio', label: 'Grid view' } }] },

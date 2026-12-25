@@ -8,7 +8,7 @@ import { isRemoteMode } from '../../platform';
 import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore, useRef } from 'react';
-import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
+import { Button, Menu, MenuNote, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
 import { dropEngineStuck, setChatStuck, useChatStuck } from '../../state/chat-stuck';
 import { StuckStrip } from './StuckStrip';
@@ -22,6 +22,7 @@ import { SIGN_IN_STOP_EVENT, TalkOnlyOfferFlow, type OfferTarget } from './TalkO
 import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
+import { useReach } from './reach';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -58,6 +59,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   const [open, setOpen] = useState(false);
   const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
+  const reach = useReach();
   // photo-only build: `shoot` opens the move popup by name, for the first device the chat is not on that is on (this one first, for a chat on another device)
   useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && !d.updateNeeded && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
   // WHY (two-computer try F): an old tab of a chat that moved away has no session here and no watch yet; "This computer" would be false, and picking a device from it would move nothing
@@ -70,7 +72,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   if (hidden) return null;
   const host = watch ? rows!.find((d) => d.id === watch.hostDevice) : rows!.find((d) => d.isThis);
   const name = host?.name ?? T.otherDevice;
-  const off = watch?.state === 'host-offline';
+  const off = watch?.state === 'host-offline' && reach === 'known';
   // WHY the shared rule: the Resume rows name devices the same way ("This computer" for this device, "(offline)" beside a device that is off).
   // the chip never says "(offline)": the bar above the message box already does
   const label = deviceLabel({ name, isThis: !watch, offline: false });
@@ -87,13 +89,15 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
             <span className="truncate min-w-0">{label}</span>
           </button>
         )}>
+        {/* WHY said once for the list: with no network the greyed rows cannot say "(offline)", and a greyed row needs its reason */}
+        {reach === 'offline' && paired.some((d) => !d.isThis && !d.online) && <MenuNote>{T.offlineHere}</MenuNote>}
         {paired.map((d) => {
           const here = d.id === host?.id;
           // A device that is off cannot be picked; this device is "on" for itself.
           const on = d.isThis || d.online;
           return (
             <MenuRadioItem key={d.id} checked={here} showCurrent disabled={!on && !here} onSelect={() => { if (!here) setPicked(d); }}>
-              <span className="flex items-center gap-1.5 min-w-0"><MonitorIcon /><span className="truncate">{deviceLabel({ name: d.name, isThis: d.isThis, offline: !on })}</span></span>
+              <span className="flex items-center gap-1.5 min-w-0"><MonitorIcon /><span className="truncate">{deviceLabel({ name: d.name, isThis: d.isThis, offline: !on && reach === 'known' })}</span></span>
             </MenuRadioItem>
           );
         })}
@@ -171,6 +175,7 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
 
 function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchState }) {
   const notSent = useNotSent(sessionId);
+  const reach = useReach();
   const rows = useDevices(watch?.state);
   // WHY the same confirmation as the chip menu and the Resume list (DECISIONS §4: nothing takes a chat over without the explanation of what differs, with Continue here / Cancel)
   const [moving, setMoving] = useState(false);
@@ -216,14 +221,15 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const s = watch.state;
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".
   if (notSent && s !== 'live') {
-    if (notSent === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{T.notSent(host)}</StatusStrip>);
+    // DRAFT: "Not sent." alone, and followed by the offline sentence, where naming the other device would be a guess.
+    if (notSent === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{reach === 'known' ? T.notSent(host) : reach === 'offline' ? `Not sent. ${T.offlineHere}` : 'Not sent.'}</StatusStrip>);
     if (notSent === 'connecting') return wrap(<StatusStrip tone="warn">{T.stillConnecting(host)}</StatusStrip>);
     // WHY no button and no claim for 'no-answer': the device may well have got it; only "did not confirm" is known.
     if (notSent === 'no-answer') return wrap(<StatusStrip tone="warn">{T.notConfirmed(host)}</StatusStrip>);
   }
   // the other device cannot show this chat (unreadable, too large, not running it): the typed message did not go, and continuing here is the way out
   if (notSent === 'gone' || notSent === 'not-hosted') return wrap(<StatusStrip tone="warn" action={button}>{T.notConfirmed(host)}</StatusStrip>);
-  if (s === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{T.offline(host)}</StatusStrip>);
+  if (s === 'host-offline' && reach !== 'starting') return wrap(<StatusStrip tone="warn" action={button}>{reach === 'known' ? T.offline(host) : reach === 'offline' ? T.offlineHere : 'Waiting'}</StatusStrip>);
   if (s === 'update-needed') return wrap(<StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip>);
   // WHY no bar for 'gone': closing a chat closes it on every device, and one whose program merely stopped starts again when opened or typed into. 'not-hosted' = main is still looking for where it runs.
   if ((s === 'not-hosted' && !gaveUp) || (s === 'connecting' && connectingShown)) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);

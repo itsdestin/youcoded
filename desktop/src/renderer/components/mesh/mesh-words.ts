@@ -7,6 +7,7 @@
 import type { MeshFailure, MeshHoldings } from '../../../shared/mesh-devices-types';
 import { deviceNoun } from '../../platform';
 import { formatBytes } from '../../../shared/format-bytes';
+import { reachNow } from './reach';
 import { noRoomWords } from '../../utils/notice-words';
 
 /** "Windows computer", "Mac computer"... from the roster's platform word. Unknown words are shown as they are (never guessed). */
@@ -183,6 +184,8 @@ export function deviceLabel(d: { name: string; isThis: boolean; offline: boolean
 
 /** What a chat that runs on another device says in the band above the message box and in the status bar (Destin, watching deck W-1..W-9). Draft wording: one short everyday line each. */
 export const watchWords = {
+  // DRAFT: said only when the system itself reports no network (the first half of the pairing code's refusal, on its own).
+  offlineHere: 'This device is offline right now.',
   chipOffline: (name: string) => `${name} (offline)`,
   offline: (name: string) => `${name} is offline.`,
   notSent: (name: string) => `Not sent. ${name} went offline.`,
@@ -415,7 +418,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
-    case 'chat-unreachable': return { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
+    case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };
@@ -434,7 +437,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'update-needed': return { message: watchWords.updateNeeded };
     case 'agy-notice': return { message: `Start a new Antigravity chat ${f.here ? 'here' : 'there'} once, to accept its notice.` };
     case 'cannot-start': return { message: `${deviceName ?? 'That device'} couldn’t start this chat.` };
-    case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
+    case 'device-offline': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: 'That device is not connected right now. Try again when it is on.' };
     case 'no-answer': return { message: 'That device did not answer.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
     // DRAFT: told to the device that lost when two devices tried to take one chat; names where it runs now

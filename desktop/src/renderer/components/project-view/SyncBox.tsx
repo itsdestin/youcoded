@@ -26,7 +26,7 @@ export function SyncBox({ state }: { state: SyncBoxState }) {
   if (state.kind === 'waiting') {
     return (
       <div className="flex flex-col gap-2">
-        <span className="text-xs text-fg-2">{state.detail}</span>
+        {state.detail && <span className="text-xs text-fg-2">{state.detail}</span>}
         {state.onStop && <div className="flex justify-end"><Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button></div>}
       </div>
     );

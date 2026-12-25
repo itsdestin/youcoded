@@ -74,6 +74,7 @@ import { Button, CloseButton, Pill, SectionLabel } from '../ui';
 import { ScreenMark } from '../../shoot-mode';
 import { prefersTouchInput } from '../../utils/touch-input';
 import { Tooltip } from '../ui';
+import { useReach } from '../mesh/reach';
 
 export function ProjectSwitcher({
   projects,
@@ -87,6 +88,7 @@ export function ProjectSwitcher({
   onOpenAway,
 }: ProjectSwitcherProps) {
   useCopyVersion(); // a copy's ring moves in its row
+  const reach = useReach();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   // The see-through .scroll-mask fade.
@@ -213,7 +215,7 @@ export function ProjectSwitcher({
               const a = item.away;
               const copy = getCopy(a.chatId);
               const coming = copy && copy.phase !== 'failed' && copy.phase !== 'stopped' && copy.phase !== 'done' ? copy : null;
-              const offline = !a.available ? 'Offline' : null;
+              const offline = a.available || reach === 'starting' ? null : reach === 'known' ? 'Offline' : 'Waiting';
               const line = coming ? awayWait(coming) : offline;
               return (
                 <div key={a.chatId} className={rowClass} {...rest}>

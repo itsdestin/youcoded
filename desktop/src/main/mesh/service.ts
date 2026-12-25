@@ -297,6 +297,10 @@ const NEWS_STEP_MS = 250;
 const SIDE_FILES_ANSWER_MS = 30_000;
 /** Begins the token of a stop that only undoes a "sync it again" that came to nothing. */
 const UNDO = 'u-';
+/** How long after start a waiting project says nothing while the relay has not yet said who is on. */
+const SETTLE_MS = 5_000;
+/** A device that sent a piece or an answer this recently is on, whatever a late presence answer says. */
+const HEARD_MS = 5_000;
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
@@ -1035,7 +1039,9 @@ export class MeshService {
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
-    carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); });
+    carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); this.o.onPresenceChange?.(); /* this device's own connection coming or going */ });
+    this.#startedAt = this.now();
+    this.#clock.setTimeout(() => { this.lookAtProjects(); this.o.onPresenceChange?.(); /* the start-up hold is over: the screens ask again */ }, SETTLE_MS);
     carrier.onPresence?.(() => this.tellWhere());
     // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
     if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
@@ -2057,6 +2063,8 @@ export class MeshService {
         const row = (await this.chats(chat)).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
+        // WHY here, before the hand-over: an old copy of this chat that will not end would fail the start AFTER the chat had moved, so the person was told "Something went wrong" about a move that happened
+        try { await this.#endStaleSession(chat); } catch { return 'error'; /* benign: nothing is taken, and the move says so */ }
         const here = !row.project || await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project);
         const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.localProjectFolder(row.project), runtime: row.runtime, chat };
         // WHY once per press: a move asks before it copies, before the old program quits and after; only the last lines can have changed since
@@ -2633,8 +2641,15 @@ export class MeshService {
       return from ? { ...r, from } : r;
     }));
   }
+  /** Who is on right now, without asking: THE rule for calling a device off or sending it files. The relay's list alone is not it: a device can be connected over the same wifi only, or be sending us data. Undefined: cannot tell. */
+  #onNow(): string[] | undefined {
+    const relay = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    if (!relay) return undefined;
+    const sending = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => this.#fetchClient?.sendingUs(h, HEARD_MS));
+    return [...new Set([...relay, ...(this.#direct?.peerIds() ?? []), ...sending])];
+  }
   async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
-    const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    const on = this.#onNow();
     if (!on) return null;
     const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => ({ id: toHex(d.deviceId), name: d.name }));
     return offHolder(others, on, () => at.addedBy(rel), (id) => this.seen.get(id) ?? this.seen.firstSeen(id));
@@ -2679,7 +2694,7 @@ export class MeshService {
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
-      online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
+      online: (h) => this.#onNow()?.includes(h) ?? true,
       onEvent: (e) => this.o.log(`files-${e.type}`),
       log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -2689,7 +2704,7 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json'), undefined, this.#projectRefs); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
+      link, isMember, online: (h) => this.#onNow()?.includes(h) ?? true, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
@@ -3177,8 +3192,20 @@ export class MeshService {
   #shown = '';
   /** Projects whose join is up to a device that is off (no question while it is: nothing could answer it). */
   waitingProjects(): Array<{ folder: string; device: string }> {
-    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device' })));
+    const who = this.whoIsOn();
+    if (who === 'starting') return [];
+    const knows = who === 'known';
+    // WHY an empty name: with no answer about who is on, or with that device on the same wifi, nothing may call it off. The screens then say only "Waiting".
+    const named = (d: string): string => (!knows || this.#direct?.peerIds().includes(d) ? '' : this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device');
+    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) })));
   }
+  /** Only 'known' lets another device be called off: 'starting' is the first moments while the relay has not answered, 'unknown' is after them. */
+  whoIsOn(): 'known' | 'starting' | 'unknown' {
+    const c = this.#base;
+    if (c && (c.heard?.() ?? c.connected)) return 'known';
+    return this.now() - this.#startedAt < SETTLE_MS ? 'starting' : 'unknown';
+  }
+  #startedAt = 0;
   async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
@@ -4154,7 +4181,7 @@ export class MeshService {
     link.follow(GROUP_FETCH);
     const side = new SideFiles({
       dir: path.join(this.dir, 'side'), roots, self: toHex(this.id.deviceId), link, clock: this.#clock, log: this.o.log,
-      isMember: (h) => this.isMember(h), online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
+      isMember: (h) => this.isMember(h), online: (h) => this.#onNow()?.includes(h) ?? true,
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false, landed: (chat, keys) => moveHost()?.helpersLanded?.(chat, keys),
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
@@ -4502,7 +4529,12 @@ export class MeshService {
         for (const d of list) on.add(d);
         ok = true;
       }
-    } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
+    } catch {
+      /* benign: the 30-day offer waits (presenceOkSince is cleared below) */
+      // WHY the kept list and not "nobody": a late answer is a busy link (it can sit behind a copy's pieces), and says nothing about who is off. The relay's own notices keep this list.
+      for (const d of this.#base?.peersOn?.() ?? []) on.add(d);
+    }
+    for (const d of this.roster.activeDevices()) { const h = toHex(d.deviceId); if (this.#fetchClient?.sendingUs(h, HEARD_MS)) on.add(h); }
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
     if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);
