@@ -2005,16 +2005,22 @@ export class MeshService {
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
         const here = !row.project || await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project);
         const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.localProjectFolder(row.project), runtime: row.runtime, chat };
-        // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
-        if (!here) {
-          // (the model is asked about FIRST, so nothing is copied for a chat that then cannot start)
-          const also = await moveHost()?.canStart({ ...run, talkOnly: true });
-          if (wish.talk) { const why = moveHost() ? also : 'cannot-start' as const; if (why) return why; }
-          else return also === 'model-missing' ? also : 'project-missing';
-        } else {
-          // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit"): sign-in and model are only known to the app
-          const refusal = await moveHost()?.canStart(run);
-          if (refusal) return refusal;
+        // WHY once per press: a move asks before it copies, before the old program quits and after; only the last lines can have changed since
+        const press = wish.press ? this.presses.of(chat, wish.press) : undefined;
+        const question = JSON.stringify([run.model, run.provider, run.cwd, run.runtime, wish.talk, here]);
+        if (press?.can !== question) {
+          // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
+          if (!here) {
+            // (the model is asked about FIRST, so nothing is copied for a chat that then cannot start)
+            const also = await moveHost()?.canStart({ ...run, talkOnly: true });
+            if (wish.talk) { const why = moveHost() ? also : 'cannot-start' as const; if (why) return why; }
+            else return also === 'model-missing' ? also : 'project-missing';
+          } else {
+            // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit"): sign-in and model are only known to the app
+            const refusal = await moveHost()?.canStart(run);
+            if (refusal) return refusal;
+          }
+          if (press) press.can = question;
         }
         if (!fin) return null;
         // (a copy left open here is closed when the chat arrives; a reply it is still writing is waited for)
