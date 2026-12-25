@@ -168,11 +168,11 @@ describe('an Antigravity chat with the Mesh on', () => {
     standIn({}, asked);
     const { failed } = await openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } });
     expect(failed).toBeUndefined();
-    expect(asked[0]).toEqual(['chatElsewhere', 'antigravity', CHAT]);
+    expect(asked[0]).toEqual(['startGate', 'antigravity', CHAT]);
   });
 
   it('is not started here while another device has it', async () => {
-    standIn({ chatElsewhere: `antigravity:${CHAT}` }, []);
+    standIn({ startGate: `antigravity:${CHAT}` }, []);
     await expect(openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } })).rejects.toThrow(`mesh-chat-elsewhere:antigravity:${CHAT}`);
   });
 });

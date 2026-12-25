@@ -83,7 +83,7 @@ export type Step =
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
-export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[]; /** a restarted computer is left a minute before the next step (see `judged`) */ patient?: boolean }
+export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
@@ -239,6 +239,12 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     getLive: (id) => (app[d].open && !extra.has(d) && (app[d].resumed === id || path.basename(app[d].file ?? '', '.jsonl') === id) ? true : undefined),
   }));
   const resume = async (d: string, from: string): Promise<void> => { await gate(d).open(path.basename(from, '.jsonl'), async () => { await launch(d, from); return true as const; }); };
+  /** A resume the WINDOW asks for passes the app's start gate first (ipc-handlers.ts); the Mesh's own starts are gated inside it. */
+  const asked = async (d: string, from: string): Promise<void> => {
+    await as(d, () => dev[d].svc.catchUpBeforeStart(CHAT));
+    if (await dev[d].svc.mustContinue(CHAT) || await dev[d].svc.runsElsewhere(CHAT)) return;
+    await resume(d, from);
+  };
   const launch = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
     // (nor one that would not end and that the chat was since taken past by a computer that could not reach it: nothing can stop it)
@@ -525,7 +531,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const gone = (d: string): void => { if (claim?.on === d) claim = null; for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d) && m.on === d) exempt.add(m.id); };
   /** A device whose app was killed during the step is started again from its disk. */
   const revive = async (): Promise<void> => {
-    const restarted = dead.size > 0;
     for (const d of [...dead]) {
       // (the old object is stopped while its writes are still dropped)
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
@@ -533,8 +538,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
-    // WHY only when asked (random-moves.test.ts): waiting hides what a person can do in the first moments, such as start a second program
-    if (restarted && seq.patient) await W.elapse(60_000);
   };
   /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
   const outOfMesh = async (d: string, leave: boolean): Promise<void> => {
@@ -604,7 +607,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         drive(holder, `move to ${to}`, () => dev[holder].svc.moveChatTo(idOf(to), CHAT, false, undefined, { press: newPress() })),
         drive(d2, `Continue here on ${d2}`, async () => {
           const res = await new MeshDevicesUi(dev[d2].svc).continueHere({ chatId: CHAT });
-          if (res.ok && !res.started) { const f = await record(d2, res.sessionId); if (f) await resume(d2, f); }
+          if (res.ok && !res.started) { const f = await record(d2, res.sessionId); if (f) await asked(d2, f); }
           return res;
         }),
       ]);
@@ -639,7 +642,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         await as(writer, () => dev[writer].svc.chatFeedPoke());
         if (s.settle) await W.elapse(10_000, 1_000);
         // (unless the chat was taken elsewhere while it was down: the app does not start it then)
-        if (!app[writer].open && app[writer].tab === 'run' && (await hostOf(writer)) === writer) return resume(writer, file);
+        if (!app[writer].open && app[writer].tab === 'run' && (await hostOf(writer)) === writer) return asked(writer, file);
         return;
       }
       case 'finish': {
@@ -661,7 +664,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         // TIED TO TODAY (placedSessionOf: the file the mesh says it follows).
         // the two ways the real app does it: the Resume list (the file the mesh says it follows, else the chat's own), or the mesh starting it (another device opening it)
         const listed = chatFiles(d).find((f) => path.basename(f) === `${(native ? null : dev[d].svc.placedSessionOf?.(CHAT)) ?? SESSION}.jsonl`);
-        if (s.settle && listed) return resume(d, listed);
+        if (s.settle && listed) return asked(d, listed);
         await drive(d, `open on ${d}`, () => dev[d].svc.startChatHere(CHAT)); return;
       }
       case 'continue': {
@@ -674,7 +677,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT, press: newPress() });
           // the window then resumes the chat where the answer says, whether or not the hand-over has started it already
-          if (res.ok && !res.started) { const f = await record(d, res.sessionId); if (f) await resume(d, f); }
+          if (res.ok && !res.started) { const f = await record(d, res.sessionId); if (f) await asked(d, f); }
           return res;
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
@@ -804,13 +807,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); await revive();
       const quietNow = s.settle && await settle();
       if (!quietNow) await W.quiet();
-      await revive();
+      if (dead.size) { await revive(); if (quietNow) await settle(); }
       if (broke) throw broke;
       // a kill can also land while the checks are reading (a read can make the app write): that device is restarted and the checks are made again
       for (;;) {
         try { await check(quietNow); if (quietNow) await honest(); if (trace) await show(); } catch (e) { if (!dead.size) throw e; }
         if (!dead.size) break;
         told = null; await revive();
+        if (quietNow) await settle();   // ("quiet" was said of the computers before one was killed)
       }
     }
 
