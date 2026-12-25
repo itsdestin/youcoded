@@ -175,7 +175,7 @@ const AWAY_PROJECTS = [
 const awayEvent = (): MeshFetchEvent | null => {
   const v = awayParam();
   if (v !== 'coming' && v !== 'queued') return null;
-  return { type: 'progress', job: 'wb-away', chat: 'project:tax', phase: v === 'coming' ? 'downloading' : 'waiting', bytesDone: v === 'coming' ? 1.2 * GB : 0, bytesTotal: v === 'coming' ? 2.4 * GB : 0, holderName: v === 'coming' ? 'Laptop' : null };
+  return { type: 'progress', job: 'wb-away', chat: 'project:tax', phase: v === 'coming' ? 'downloading' : 'waiting', bytesDone: v === 'coming' ? 1.2 * GB : 0, bytesTotal: v === 'coming' ? 2.4 * GB : 0, holderName: v === 'coming' ? 'Laptop' : null, ...(v === 'queued' ? { queued: true as const } : {}) };
 };
 /** The practice chat's tab list entry for the copy screens: wb-1 shows the chat `wb-copy`, running without its project. */
 export function withCopyChat<T extends { id: string }>(list: T[]): T[] {

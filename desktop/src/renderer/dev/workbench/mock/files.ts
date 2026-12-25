@@ -326,6 +326,8 @@ export function createFileMocks(ctx: MockContext) {
         ? (opts?.withCounts ? studentProjectsWithCounts((path) => conversationsIn(path).length) : studentProjects())
         : [...(opts?.withCounts ? projectsWithCounts() : artifactProjects()), ...(manyProjectsSwitch ? manyProjects(!!opts?.withCounts) : [])])
         .filter((p) => !removedProjects.has(p.path))
+        // beside projects from other devices (`?away=`), these need a last use for the list to be sorted by; the fourth is unknown
+        .map((p, i) => (new URLSearchParams(location.search).has('away') && i < 3 ? { ...p, usedAt: Date.now() - [0, 1, 3][i] * 86_400_000 } : p))
         .map((p) => ({ ...p, description: descriptionFor(p.path, p.description) })),
     }),
     // Student: every session's drawer lists the Econ 201 files.
