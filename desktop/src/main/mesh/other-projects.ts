@@ -24,12 +24,15 @@ export interface OtherProjectsPort {
 type Kept = Record<string, Array<ListedProject & { bytes?: number }>>;
 /** How long a listing waits for sizes; later ones are in the next listing. */
 const SIZE_WAIT_MS = 3_000;
+/** How old an answer may be before a device that is on is asked again which projects it has. */
+const HELD_AGE_MS = 60_000;
 
 export class OtherProjects {
   #kept: Promise<Kept> | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   readonly #asking = new Set<string>();
-  constructor(private readonly p: OtherProjectsPort) {}
+  readonly #heard = new Map<string, number>();
+  constructor(private readonly p: OtherProjectsPort, private readonly now: () => number = Date.now) {}
 
   #load(): Promise<Kept> {
     // WHY a damaged file is just empty: every device that is on fills it again at the next listing
@@ -46,15 +49,30 @@ export class OtherProjects {
     for (const projects of Object.values(await this.#load())) { const hit = projects.find((x) => x.id === id); if (hit) return hit.folder; }
     return null;
   }
+  /** Ask one device which projects it has sync on for. */
+  async #hear(kept: Kept, hex: string): Promise<void> {
+    const answer = await this.p.list(hex);
+    // no answer (an older app, a link that dropped) keeps what was known
+    // the numbers and size last heard stay while an answer has none yet
+    if (!answer) return;
+    this.#heard.set(hex, this.now());
+    kept[hex] = answer.map((x) => { const was = kept[hex]?.find((k) => k.id === x.id); return { files: was?.files, more: was?.more, chats: was?.chats, ...x, bytes: was?.bytes }; });
+  }
+  /** Whether any of these devices has sync on for this project, by its last answer. One that has never answered counts as not: nothing is claimed about it. */
+  async anyHas(projectId: string, hexes: string[]): Promise<boolean> {
+    if (hexes.length === 0) return false;
+    const kept = await this.#load();
+    const online = new Set(await this.p.online());
+    const stale = hexes.filter((h) => online.has(h) && this.now() - (this.#heard.get(h) ?? -Infinity) >= HELD_AGE_MS);
+    if (stale.length) { await Promise.all(stale.map((h) => this.#hear(kept, h))); await this.#save(kept); }
+    return hexes.some((h) => kept[h]?.some((x) => x.id === projectId));
+  }
   async list(): Promise<MeshOtherProject[]> {
     const kept = await this.#load();
     const members = this.p.members(); const online = new Set(await this.p.online());
     for (const h of Object.keys(kept)) if (!members.some((m) => m.id === h)) delete kept[h];
     await Promise.all(members.filter((m) => online.has(m.id)).map(async (m) => {
-      const answer = await this.p.list(m.id);
-      // no answer (an older app, a link that dropped) keeps what was known
-      // the numbers and size last heard stay while an answer has none yet
-      if (answer) kept[m.id] = answer.map((x) => { const was = kept[m.id]?.find((k) => k.id === x.id); return { files: was?.files, more: was?.more, chats: was?.chats, ...x, bytes: was?.bytes }; });
+      await this.#hear(kept, m.id);
     }));
     const sizes: Array<Promise<void>> = [];
     for (const m of members) if (online.has(m.id)) for (const x of kept[m.id] ?? []) {

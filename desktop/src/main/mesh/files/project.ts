@@ -123,8 +123,8 @@ export interface ProjectOptions {
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
   windowsNames?: boolean;
-  /** Whether one of the person's other devices runs Windows (then a name it cannot write is worth saying). */
-  windowsPeer?: () => boolean;
+  /** Whether a Windows device of the person's has sync on for this project (only then is a name it cannot write worth saying). */
+  windowsPeer?: () => boolean | Promise<boolean>;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -515,7 +515,8 @@ export class MeshProject {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
     const names = [...(await this.entriesOf(head)).keys()];
     await this.here.observe(names);
-    this.noteWindowsName(names);
+    // WHY not awaited: asking another device which projects it has must not hold up this project's own queue
+    void this.noteWindowsName(names).catch((cause) => reportFailure({ what: 'check whether a Windows device can save every file name', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
   private async seenHere(rels: string[]): Promise<void> {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
@@ -1005,9 +1006,13 @@ export class MeshProject {
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
   }
   /** Says which one file a Windows device cannot save. WHY only when there is exactly one: the screen for many is not decided. */
-  private noteWindowsName(names: string[]): void {
-    const bad = !this.windowsNames && this.o.windowsPeer?.() ? names.filter(windowsCannotWrite) : [];
-    const only = bad.length === 1 ? bad[0] : null;
+  private windowsLook = 0;
+  private async noteWindowsName(names: string[]): Promise<void> {
+    const look = ++this.windowsLook;
+    const bad = this.windowsNames ? [] : names.filter(windowsCannotWrite);
+    const only = bad.length === 1 && (await this.o.windowsPeer?.()) ? bad[0] : null;
+    // a later look has newer names, and speaks instead
+    if (look !== this.windowsLook) return;
     if (only !== null && this.attention.has(`windows-name|${only}`)) return;
     if ([...this.attention.keys()].some((k) => k.startsWith('windows-name|'))) this.clearAttention('windows-name');
     if (only !== null) this.noteAttention('windows-name', only, undefined, windowsName(only, names));
