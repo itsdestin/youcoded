@@ -1175,7 +1175,7 @@ function AppInner() {
   // Something chosen from the list while the chat is still starting waits like a typed message does. False = not starting.
   const holdPick = (sid: string, text: string, fromSearch: boolean): boolean => {
     const chat = registry.find(sid);
-    if (!chat || !isClaudeCode(chat.provider) || registry.get().started.has(sid)) return false;
+    if (!chat || !isClaudeCode(chat.provider) || registry.get().started.has(sid) || registry.get().ended.has(sid)) return false;
     const sendId = newSendId();
     if (holdForStartingChat(sid, chat.resumeSessionId ?? sid, { words: text, paths: [], sendId })) {
       dispatch({ type: 'USER_PROMPT', sessionId: sid, content: text, timestamp: Date.now(), sendId, noTurn: true });

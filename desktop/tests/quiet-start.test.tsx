@@ -148,6 +148,18 @@ describe('a chat whose assistant is still starting (whole app)', () => {
     expect(peekFirstMessage(id)).toBeUndefined();
   });
 
+  it('does not flash a "Queued" row under a message that is already on screen, and shows one if it keeps waiting', async () => {
+    await send('straight through');
+    const sendId = peekFirstMessage(id)!.sendId;
+    await started();
+    await app.wait(100);
+    await app.emit('sessionLive', { sessionId: id, kind: 'queue', queue: [{ queueId: 'q1', content: 'straight through', timestamp: 1, sendId, status: 'waiting' }] });
+    await app.wait(1000);
+    expect(document.querySelector('.queued-messages-strip')).toBeNull();
+    await app.wait(4000);
+    expect(document.querySelector('.queued-messages-strip')).not.toBeNull();
+  });
+
   it('mentions a slow start only after silence', async () => {
     expect(text()).not.toContain('Something may be wrong');
     await app.wait(START_SLOW_MS + 500);
