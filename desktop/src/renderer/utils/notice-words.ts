@@ -2,6 +2,7 @@
 // One meaning, one sentence, in approved wording; a second sentence only when it
 // changes what the person does. Technical text goes to the console, never on screen.
 
+import { formatFileSize } from '../../shared/remote-file-limits';
 /** The shape for every "it may or may not have gone through". */
 const cantTell = (subject: string, advice: string): string => `Can't tell if ${subject}. ${advice}`;
 
@@ -119,3 +120,7 @@ export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other compu
 export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;
 /** /copy with nothing to copy. */
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
+
+/** The approved "no room" sentence. `device`: the computer lacking the room, when it is not the one reading this (that form is DRAFT). */
+export const noRoomWords = (free?: number, device = 'this device'): string =>
+  (free === undefined || !Number.isFinite(free) ? 'Not enough room.' : `Not enough room. ${formatFileSize(free)} free on ${device}.`);

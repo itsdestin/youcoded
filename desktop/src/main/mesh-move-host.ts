@@ -21,6 +21,7 @@ export interface MoveHostDeps {
   startingFor?(conversationId: string): boolean;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
+  busyWhy?(sessionId: string): string;
   /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
   liveSessionIds?(): string[];
   /** Send an open session the steps of these helpers again (their files have just arrived). */
@@ -154,6 +155,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     needsUpdate: (chat) => { const s = sessionOf(chat); if (s) tellUpdateNeeded(s, chat); },
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
     // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
+    replyWhy: (chat) => { const s = sessionOf(chat); return s ? d.busyWhy?.(s) ?? '' : ''; },
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
     holdWaiting: async (chat) => { const s = sessionOf(chat); if (s) await d.holdWaiting?.(s); },
@@ -212,7 +214,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // WHY waited out and not refused: a window's start of this conversation is the same start. One that is still not up after it is reported.
       if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) {
         for (const until = Date.now() + (d.newChatWaitMs ?? NEW_CHAT_WAIT_MS); d.startingFor(a.sessionId) && !sessionOf(a.chat) && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
-        return sessionOf(a.chat) || d.startingFor(a.sessionId) ? true : failed('A window on this device was already starting this chat.');
+        return sessionOf(a.chat) ? true : failed('A window on this device was already starting this chat.');
       }
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).

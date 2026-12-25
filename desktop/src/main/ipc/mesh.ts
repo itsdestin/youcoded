@@ -109,7 +109,7 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: async ({ shown }) => { await (await import('../mesh/battery')).writeBatteryAskShown((await import('electron')).app.getPath('userData'), shown !== false); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
-  defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),
+  defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async (req) => (await live((ui) => ui.chatFacts(typeof req?.chatId === 'string' ? req.chatId : undefined), null)) ?? [] }),
   defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId, look }, ctx) => live(async (ui) => {
     const r = await ui.openChat(String(chatId ?? ''), ctx.sender?.id, undefined, undefined, look === true);
     // WHY an INFO line (live bug: a window was left empty after a move and nothing said why): the named result, no chat words

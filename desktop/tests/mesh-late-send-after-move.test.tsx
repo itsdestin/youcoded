@@ -318,6 +318,13 @@ describe('the sentence shows only where it was typed (rig f46c8ffa0)', () => {
     await vi.waitFor(() => expect(boxEl().value).toBe('WATCH-REFUSED'));
     await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
   });
+  it('a message refused while the moved chat\'s program is still coming up (the chat still reads as closed) is back in the box, and nothing is drawn as sent', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('EARLY-MSG');
+    const send = pressEnter('X', 'EARLY-MSG');
+    await send.answer({ status: 'rejected', message: 'closed', retryable: true });
+    await vi.waitFor(() => expect(boxEl().value).toBe('EARLY-MSG'));
+  });
   it('the sentence of an earlier move is NOT raised again when the tab is later replaced by the other device taking the chat (the taker never sees it)', async () => {
     render(<Harness follow={createHandOverFollow()} />);
     tab('X'); type('OLD-MOVE');

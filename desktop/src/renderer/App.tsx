@@ -789,6 +789,8 @@ function AppInner() {
       }
       // WHY: after a reload nobody hears the answer to the reopening, so a chat that was listed may still be refused. Its words go back to the past chat.
       for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
+      // WHY: "Close session" asking about a tab that is being replaced, or a watched one that went, has nothing left to close: saving its choices there only fails
+      if (replacedBy || isWatchedChat(id)) setClosePromptFor((c) => (c === id ? null : c));
       // A taken-over chat keeps its tab and its messages so clicking it shows the Moved screen: no "session died", no
       // SESSION_REMOVE. Exit or Resume frees it.
       if (registry.get().moved.has(id)) {

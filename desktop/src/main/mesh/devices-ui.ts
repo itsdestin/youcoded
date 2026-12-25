@@ -350,13 +350,14 @@ export class MeshDevicesUi {
 
   // ---------------------------------------------------------------- chats of every paired device, for the Resume list (owner decks "Chats")
   /** Where each chat runs and whether it is here. Empty (so the list is exactly today's) when this device is not in a set, was removed, or has no second device. Never throws. */
-  async chatFacts(): Promise<MeshChatFact[] | null> {
+  // WHY `only`: the whole list costs time for every chat the person has, on the app's one main thread; a question about one chat reads one.
+  async chatFacts(only?: string): Promise<MeshChatFact[] | null> {
     const svc = this.#svc;
     if (!svc.inSet() || svc.removedHere() || svc.roster.activeDevices().length < 2) return null;
     const online = new Set(await svc.devicesOnline());
     const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
-    const rows = await svc.chatList();
+    const rows = only === undefined ? await svc.chatList() : await svc.chats(only);
     const facts = chatFacts(rows, { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
@@ -408,14 +409,14 @@ export class MeshDevicesUi {
    */
   async openChat(chatId: string, windowId?: number, replacesTab?: string, stillWanted?: () => boolean, /** the app looking by itself, not the person opening it */ look?: boolean): Promise<MeshOpenChatResult> {
     const svc = this.#svc;
-    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
     svc.preferChat?.(chatId);
     // WHY answered like an offline device: the window then shows the popup whose button is "Continue here"
     if (f.needsContinue) return { ok: false, reason: 'device-offline' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
     if (!f.deviceOnline) return { ok: false, reason: 'device-offline' };
-    const row = (await svc.chats()).find((r) => r.chatId === chatId);
+    const row = (await svc.chats(chatId)).find((r) => r.chatId === chatId);
     // WHY the host's own copy: the host serves the live chat from the copy it writes; the most-lines copy is only a stand-in when no copy names the host as its writer. MESH-VERSIONS-SEAM: which version to open is not final (owner, chats-3 V-1: "need to come back to versions/forking"); today it is the host's.
     const version = (row?.versions.find((v) => v.version === row.mainVersion) ?? row?.versions.find((v) => v.writer === f.device))?.version;   // WHY no "first copy" fallback (review S6): when no copy by the named host is held, the first one is another device's copy and would open under the host's name; the answer is the existing not-available   // review S5: the copy the control log names as the running one, the same as the row's figures
     const app = meshWatcher();
@@ -567,7 +568,7 @@ export class MeshDevicesUi {
     if (await svc.nothingSaid?.(chatId)) {
       // WHY asked first: the folder such a chat works in is known only to the device that has it open, and arrives with its answer
       await svc.moveChatTo(svc.status().deviceId, chatId, true);
-      const listed = (await svc.chats()).find((r) => r.chatId === chatId);
+      const listed = (await svc.chats(chatId)).find((r) => r.chatId === chatId);
       if (req.talkOnly !== true && listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
       const moved = await this.moveEmptyHere(req, chatId, pick?.modelId ?? alias, pick?.providerId);
       if (moved.ok) await keep();
@@ -580,7 +581,7 @@ export class MeshDevicesUi {
     req = { ...req, press };
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
-    const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    const before = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
     // WHY projectIsHereFor and not a plain stat: a project copied here lives at this device's own place for it (the chat still records the other device's path), and a copy still being made is not here
     // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
@@ -595,7 +596,7 @@ export class MeshDevicesUi {
     }
     // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
     if (!projectMissing && req.talkOnly !== true && before?.cwd && !before.isThisDevice && before.talkOnly !== true) {
-      const listed = (await svc.chats()).find((r) => r.chatId === chatId);
+      const listed = (await svc.chats(chatId)).find((r) => r.chatId === chatId);
       if (listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
     }
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId, wanted); if (why) return fail(why); }
@@ -613,7 +614,7 @@ export class MeshDevicesUi {
       const r = asked;
       if (!r.ok) {
         // WHY looked into and not guessed (two devices wanting one chat): the cause is told only when it is KNOWN, i.e. the chat now runs somewhere else than before
-        const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts())?.find((c) => c.chatId === chatId) : undefined;
+        const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId) : undefined;
         if (now && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
         // it has moved and would not start: said the same way as when this window's own start fails
         if (r.reason === 'cannot-start') return this.startFailedHere(chatId, 'cannot-start');
@@ -621,7 +622,7 @@ export class MeshDevicesUi {
         if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason, r.detail) };
       }
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
-      const here = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+      const here = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
       // (it came here and a later press on a third device has taken it on since: that is said, not "still arriving")
       if (!here?.isThisDevice) return here && here.device !== before.device ? { ok: false, failure: { reason: 'chat-moved-first', detail: here.deviceName } } : fail('chat-arriving');
     } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, press }); } catch (e) {
@@ -648,7 +649,7 @@ export class MeshDevicesUi {
     // the chat is here by now, so a late Cancel changes nothing; closed while it was on its way, nothing is started for it
     const off = svc.presses.closedOff(press); if (off) return { ok: false, failure: { reason: off } };
     const st = svc.hostStatus(chatId);
-    if (st?.outcome === 'waiting') return fail('chat-arriving');
+    if (st?.outcome === 'waiting') { const full = svc.noRoomFor?.(chatId); return full === undefined ? fail('chat-arriving') : fail('no-room', full); }
     await keep();
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
     // WHY the followed file first: a chat already this device's may have been written into a newer file since it was placed (service.ts sessionIdOf)
@@ -663,7 +664,7 @@ export class MeshDevicesUi {
     }
     if (req.talkOnly === true) await svc.noteProjectAnswered(chatId);
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
-    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
     at('facts');
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
@@ -713,7 +714,7 @@ export class MeshDevicesUi {
     if (r.ok) return { ok: true, facts: { ...r.facts, chat: chat ?? '' } };
     // WHY the name rides with "that device is off" (U5): the greyed button's hover hint names the device, and only the chat's own facts know which one runs it
     if (r.failure.reason === 'holder-offline') {
-      const f = (await this.chatFacts())?.find((c) => c.chatId === chat);
+      const f = (await this.chatFacts(chat ?? undefined))?.find((c) => c.chatId === chat);
       return { ok: false, failure: { ...r.failure, holderName: f?.deviceName ?? null } };
     }
     return r;
@@ -737,7 +738,7 @@ export class MeshDevicesUi {
   }
   async watchedFiles(chatId: string, paths: string[]): Promise<MeshWatchedFilesResult> {
     try {
-      const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+      const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
       if (!f?.cwd || !(await this.#svc.projectIsHereFor(f.cwd))) return { ok: false };
       const folder = await this.#svc.localProjectFolder(f.cwd);
       // WHY only a synced project: a folder of this device that merely has the same place is not this chat's files
@@ -818,7 +819,7 @@ export class MeshDevicesUi {
   async moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult> {
     const t = await this.moveTarget(req, true);
     if ('failure' in t) return { ok: false, failure: t.failure };
-    let row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
+    let row = (await this.#svc.chats(t.chat)).find((r) => r.chatId === t.chat);
     // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
     // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
     let asked: { ok: boolean; reason?: string };
@@ -828,7 +829,7 @@ export class MeshDevicesUi {
     const wish = { ...(pick ? { provider: pick.providerId } : {}), ...(answered ? { talk: true } : {}) };
     const r = model || answered ? await this.#svc.moveChatTo(t.target.id, t.chat, true, model, wish) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
     // WHY read again: a chat with nothing said has its folder only once that question has been answered
-    if (row && !row.project) row = (await this.#svc.chats()).find((x) => x.chatId === t.chat);
+    if (row && !row.project) row = (await this.#svc.chats(t.chat)).find((x) => x.chatId === t.chat);
     // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
     asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
@@ -867,7 +868,9 @@ export class MeshDevicesUi {
     if (req.talk) await this.#svc.noteProjectAnswered(t.chat);
     const talk = req.talk || await this.#svc.projectAnswered(t.chat);
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
-    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
+    if (r.ok) return { ok: true, chatId: t.chat };
+    const failure = moveFailure(r.reason, r.detail);
+    return { ok: false, failure: failure.reason === 'no-room' && !t.target.isThis ? { ...failure, on: t.target.name } : failure };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -1045,6 +1048,10 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': case 'cancelled': return { reason };
+    case 'error':
+      // (a target without room: the words travel in the detail so an older window still shows its general error)
+      if (detail?.startsWith('no-room:')) return { reason: 'no-room', ...(detail.length > 8 ? { detail: Number(detail.slice(8)) } : {}) };
+      return { reason: 'error' };
     default: return { reason: 'error' };
   }
 }

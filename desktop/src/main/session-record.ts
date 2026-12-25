@@ -965,6 +965,9 @@ export class SessionRecords {
    * Is a reply being written or about to be, and is anything waiting to be sent? WHY more than `working` (a move must never cut a reply): `working` is only set once the turn's first line is folded, so it reads false (a) between
    * a send being accepted and its line being recorded, which `lastSendAt` covers for a few seconds until a turn ends, and (b) while messages wait behind a card or pop-up, which `queued` says.
    */
+  readonly #why = new Map<string, string>();
+  /** Which of busy()'s reasons held at its last reading, for the log ('' = none). */
+  busyWhy(sessionId: string): string { this.busy(sessionId); return this.#why.get(sessionId) ?? ''; }
   busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };
@@ -983,7 +986,9 @@ export class SessionRecords {
     const notSent = new Set(((rec.queueSnapshot as { queue?: Array<{ queueId: string; status?: string; paused?: boolean; takenBack?: boolean }> } | undefined)?.queue ?? []).filter((q) => q.takenBack || (q.status === undefined && q.paused)).map((q) => q.queueId));
     // WHY no time limit (mesh move rebuild, step 3): a message the queue shows as "Unconfirmed" stays not proven until it is found or the person presses Check Delivery or Dismiss on that row. It used to stop counting after 10 s.
     const unconfirmed = !!(rec.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain');
-    return { reply: rec.facts.working || inFlight || inputOnItsWay || (handedOver && !unconfirmed) || rec.sending > 0 || asking, waiting: unconfirmed || (this.facts(sessionId)?.queued.some((id) => !notSent.has(id)) ?? false) || stillWaiting };
+    const why = Object.entries({ turn: rec.facts.working, 'just-sent': inFlight, 'input-on-its-way': inputOnItsWay, 'handed-over': handedOver && !unconfirmed, sending: rec.sending > 0, question: asking }).filter(([, on]) => on).map(([name]) => name);
+    this.#why.set(sessionId, why.join(','));
+    return { reply: why.length > 0, waiting: unconfirmed || (this.facts(sessionId)?.queued.some((id) => !notSent.has(id)) ?? false) || stillWaiting };
   }
 
   facts(sessionId: string): SessionFacts | null {

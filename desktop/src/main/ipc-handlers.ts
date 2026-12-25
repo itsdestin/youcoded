@@ -1678,6 +1678,7 @@ export function registerIpcHandlers(
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
+    busyWhy: (id) => runtime?.records.busyWhy(id) ?? '',
     holdWaiting: async (id) => claudeQueues?.hold(id),
     showHelpers: (id, kind, keys) => {
       const of = (re: RegExp): Set<string> => new Set(keys.flatMap((k) => re.exec(k)?.[1] ?? []));
@@ -1775,7 +1776,7 @@ export function registerIpcHandlers(
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
       // WHY by the chat the VERSION belongs to (not the tab's session id, which is the running device's own and differs from the chat's id for a Claude Code chat): an unknown chat is "not known", never "deleted".
-      chatEnded: async (_sessionId, version) => { const ui = activeMeshUi(); const chat = ui?.chatOfVersion(version); if (!ui || !chat) return null; const facts = await ui.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.chatId === chat); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
+      chatEnded: async (_sessionId, version) => { const ui = activeMeshUi(); const chat = ui?.chatOfVersion(version); if (!ui || !chat) return null; const facts = await ui.chatFacts(chat); if (!facts) return null; const f = facts.find((c) => c.chatId === chat); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
       chatOfVersion: (version) => activeMeshUi()?.chatOfVersion(version) ?? null,
       info: (line) => log('INFO', 'Mesh', line),
       // (a window id that is not a desktop window, e.g. a phone's, counts as shown: nothing is known about it)

@@ -16,8 +16,10 @@ describe('busy()', () => {
     r.noteSendPending(S, 'send-1');
     expect(r.facts(S)?.working).toBe(false);
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
     r.noteSend(S, 'send-1');                                       // accepted, still no line
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
   });
   it('it stops counting once a turn has ended, and does not count for ever when nothing ever arrives', () => {
     const r = new SessionRecords(); r.begin(S);
@@ -51,18 +53,21 @@ describe('busy()', () => {
     const r = new SessionRecords(); r.begin(S);
     r.note(S, 'transcript:event', user(1));
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
   });
   it('a reply paused on a permission question is still busy (the turn has not ended)', () => {
     const r = new SessionRecords(); r.begin(S);
     r.note(S, 'transcript:event', user(1));
     r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a1', tool_name: 'Bash' }, timestamp: 2 });
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
   });
   it('an unanswered question or pop-up blocks the move even when no turn is running; answering it frees the move', () => {
     const r = new SessionRecords(); r.begin(S);
     r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a1', tool_name: 'Bash' }, timestamp: 1 });
     expect(r.facts(S)?.working).toBe(false);
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
     r.note(S, 'hook:event', { type: 'PermissionResolved', sessionId: S, payload: { _requestId: 'a1' }, timestamp: 2 });
     expect(r.busy(S).reply).toBe(false);
     const p = new SessionRecords(); p.begin(S);
@@ -79,8 +84,10 @@ describe('busy() sees input that is on its way in but not recorded yet (run 19)'
     const r = new SessionRecords(); r.begin(S);
     r.noteInputTaken(S);
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
     r.note(S, 'transcript:event', user(1));
-    expect(r.busy(S).reply).toBe(true);                             // the turn it started is running
+    expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');                             // the turn it started is running
     r.note(S, 'transcript:event', done(2));
     expect(r.busy(S).reply).toBe(false);
   });
@@ -89,7 +96,8 @@ describe('busy() sees input that is on its way in but not recorded yet (run 19)'
     r.note(S, 'transcript:event', user(1));
     r.noteSend(S, 'send-late');                                     // the person sends right as the reply finishes
     r.note(S, 'transcript:event', done(2));                         // the old turn's end line arrives late
-    expect(r.busy(S).reply).toBe(true);                             // before: false, because the turn end looked newer than the send
+    expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');                             // before: false, because the turn end looked newer than the send
     r.note(S, 'transcript:event', { ...user(3), data: { text: 'late' } });
     r.note(S, 'transcript:event', done(4));
     expect(r.busy(S).reply).toBe(false);
@@ -98,6 +106,7 @@ describe('busy() sees input that is on its way in but not recorded yet (run 19)'
     const r = new SessionRecords(); r.begin(S);
     const over = r.beginSend(S);
     expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');
     over(); over();                                                 // ending twice is harmless
     expect(r.busy(S).reply).toBe(false);
   });
@@ -124,7 +133,8 @@ describe('busy() and the Claude Code queue (run 19)', () => {
     r.note(S, 'transcript:event', user(1)); r.note(S, 'transcript:event', done(2));   // the reply it waited behind has ended
     expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);
     r.note(S, 'session:live', queue(0, 1));                         // handed to Claude; the list is empty, the line is not there yet
-    expect(r.busy(S).reply).toBe(true);                             // before: false
+    expect(r.busy(S).reply).toBe(true);
+    expect(r.busyWhy(S), 'the log names what holds a move').not.toBe('');                             // before: false
     expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);       // never for ever
     r.note(S, 'transcript:event', { ...user(3), data: { text: 'queued one' } });
     r.note(S, 'transcript:event', done(4));

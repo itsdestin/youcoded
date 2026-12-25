@@ -78,6 +78,22 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     setActiveMeshUi({ sendHeld: () => null } as never);
     expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'unavailable' });
   });
+  // the moment a moved chat's new program is coming up where an older one was still marked: the chat still reads as closed
+  it('a message sent in the instant a moved chat is starting is refused, not delivered; sent again once the program has reported in, it is delivered once', async () => {
+    const enqueue = { kind: 'enqueue', queueId: '11111111-1111-4111-8111-111111111111', payload: { sendEpoch: '22222222-2222-4222-8222-222222222222', sendId: 'send-2', originalText: 'EARLY-MSG', attachments: [], displayContent: 'EARLY-MSG' } };
+    const queueAction = vi.fn(async () => ({ status: 'queued' }));
+    bindSessionOps({ sessionManager: { sendInput, isControlReady: () => true, getSession: () => ({ provider: 'claude' }) }, liveFacts: undefined, queueAction } as never);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => 's1' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'closed' }) } as never);
+    const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
+    const reply = await def.handler({ sessionId: 's1', action: enqueue } as never, ctx) as { status: string; heldFor?: string };
+    expect(reply).toMatchObject({ status: 'rejected', retryable: true });
+    expect(reply.heldFor, 'not said to be moving').toBeUndefined();
+    expect(queueAction).not.toHaveBeenCalled();
+    setActiveMeshUi({ sendHeld: () => null } as never);
+    expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'queued' });
+    expect(queueAction).toHaveBeenCalledTimes(1);
+  });
   it('a waiting message can be removed from a chat that waits for "Continue here" (its words go back to the box), not from one being moved', async () => {
     const queueAction = vi.fn(async () => ({ status: 'done' }));
     bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false, getSession: () => ({ provider: 'claude' }) }, liveFacts: undefined, queueAction } as never);
