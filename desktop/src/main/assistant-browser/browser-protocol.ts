@@ -9,7 +9,7 @@ export type BrowserCommand =
   | { cmd: 'watch'; sessionId: string }
   | { cmd: 'unwatch'; sessionId: string }
   | { cmd: 'ack'; sessionId: string }
-  | { cmd: 'answer'; sessionId: string; promptId: string; answer: PromptAnswer }
+  | { cmd: 'answer'; sessionId: string; promptId: string; answer: PromptAnswer; note?: string }
   | { cmd: 'open-window-for-handoff'; sessionId: string }
   | { cmd: 'set-show-window'; show: boolean }
   | { cmd: 'info' }

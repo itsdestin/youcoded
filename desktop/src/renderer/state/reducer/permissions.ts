@@ -62,6 +62,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
             denyListed: action.denyListed,
             external: action.external,
             floorStop: action.floorStop,
+            risk: action.risk,
+            checkNote: action.checkNote,
             permissionMode: action.permissionMode,
             chainsHonoured: action.chainsHonoured,
             askedBy: { childId: action.specialist.childId, agentType: action.specialist.agentType, title: action.specialist.title },
@@ -155,6 +157,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           denyListed: action.denyListed,
           external: action.external,
           floorStop: action.floorStop,
+          risk: action.risk,
+          checkNote: action.checkNote,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
           automaticModels: action.automaticModels,
@@ -178,6 +182,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           denyListed: action.denyListed,
           external: action.external,
           floorStop: action.floorStop,
+          risk: action.risk,
+          checkNote: action.checkNote,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
           automaticModels: action.automaticModels,
@@ -337,7 +343,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           // card and endTurn would fail it. Close as 'complete' on any response. Keyed on toolName, not
           // the perm- prefix, which real tools also get.
           const isBudgetGate = tool.toolName === 'max_steps' || tool.toolName === 'doom_loop';
-          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined });
+          // Its clock starts at the answer: the wait was the person's, not the step's.
+          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined, startedAt: Date.now() });
           break;
         }
       }

@@ -186,8 +186,8 @@ automations.transcript#1 | automations:transcript {"id":"s0","runId":"s1","befor
 automations.transcript#2 | automations:transcript {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"runId":{"raw":true},"before":3} wait 30000 | = | = | reject unsupported
 browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
-browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
-browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} wait 30000 | = | = | reject unsupported
+browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2","note":"s3"} wait 30000 | = | = | reject unsupported
+browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3,"note":true} wait 30000 | = | = | reject unsupported
 browser.cancelDownload | browser:cancel-download "<undefined>" wait 30000 | = | = | reject unsupported
 browser.capture#0 | browser:capture {} wait 30000 | = | = | reject unsupported
 browser.capture#1 | browser:capture {"sessionId":"s0","picture":"s1"} wait 30000 | = | = | reject unsupported
@@ -634,6 +634,7 @@ native.compact#2 | native:compact {"sessionId":{"sessionId":"s","id":"i","toEnd"
 native.continueTurn#0 | native:continue-turn {} wait 30000 | = | = | reject unsupported
 native.continueTurn#1 | native:continue-turn {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 native.continueTurn#2 | native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+native.getAutoCheck | native:get-auto-check "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.getContextPreferences | native:get-context-preferences "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.getPermissionMode#0 | native:get-permission-mode {} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#1 | native:get-permission-mode {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
@@ -668,6 +669,9 @@ native.sessionContextText#0 | native:session-context-text {} wait 30000 | = | = 
 native.sessionContextText#1 | native:session-context-text {"sessionId":"s0","kind":"s1","id":"s2"} wait 30000 | = | = | reject unsupported
 native.sessionContextText#2 | native:session-context-text {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"kind":{"raw":true},"id":3} wait 30000 | = | = | reject unsupported
 native.sessionsList | native:sessions-list "<undefined>" wait 30000 | = | = | reject unsupported
+native.setAutoCheck#0 | native:set-auto-check {} wait 30000 | = | reject boom | reject unsupported
+native.setAutoCheck#1 | native:set-auto-check {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
+native.setAutoCheck#2 | native:set-auto-check {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
 native.setBinding#0 | native:set-binding {} wait 30000 | = | = | reject unsupported
 native.setBinding#1 | native:set-binding {"sessionId":"s0","binding":"s1"} wait 30000 | = | = | reject unsupported
 native.setBinding#2 | native:set-binding {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} wait 30000 | = | = | reject unsupported

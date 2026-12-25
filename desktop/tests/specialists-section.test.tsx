@@ -38,6 +38,8 @@ describe('SpecialistsSection mount', () => {
 
     render(<SpecialistsSection cwd="cwd-settings-mount-once" />);
 
+    // Someone looking for an assistant of their own is pointed to the other page.
+    expect(document.body.textContent).toContain('under Your assistants');
     await waitFor(() => expect(list).toHaveBeenCalled());
     // Give a second, racing call a chance to land before asserting the count.
     // settle (negative assertion): a racing second call must not land.

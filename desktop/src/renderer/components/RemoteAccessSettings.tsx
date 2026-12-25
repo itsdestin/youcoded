@@ -57,10 +57,12 @@ const KEEP_AWAKE_OPTIONS = [
   { label: '24h', value: 24 },
 ];
 
-export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue, autoOpen, onAutoOpenHandled }: {
+export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue, autoOpen, onAutoOpenHandled, onLeave }: {
   /** Opens the popup at once: a page asked for it. */
   autoOpen?: boolean;
   onAutoOpenHandled?: () => void;
+  /** Closing a popup that was asked for from a page goes straight back there, not to the Settings list. */
+  onLeave?: () => void;
   /** The Settings panel is open (the row stays mounted while it is closed). */
   open: boolean;
   /** Both actions of a general error open the app's bug report, which also collects the logs. */
@@ -90,7 +92,9 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   } = useRemoteAccess(settingsOpen);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  useEffect(() => { if (autoOpen) { setOpen(true); onAutoOpenHandled?.(); } }, [autoOpen, onAutoOpenHandled]);
+  const askedFor = useRef(false);
+  useEffect(() => { if (autoOpen) { askedFor.current = true; setOpen(true); onAutoOpenHandled?.(); } }, [autoOpen, onAutoOpenHandled]);
+  const close = () => { setOpen(false); if (askedFor.current) { askedFor.current = false; onLeave?.(); } };
   const [revoking, setRevoking] = useState<string | null>(null);
   // Swaps the popup body to the explainer; reset on each open.
   const [showInfo, setShowInfo] = useState(false);
@@ -174,7 +178,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
       {/* Both views use the Dialog's own header and scroll body. */}
       <Dialog screen="settings/remote"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={showInfo ? 'About Remote access' : 'Remote access'}
         onBack={showInfo ? () => setShowInfo(false) : undefined}
         headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}

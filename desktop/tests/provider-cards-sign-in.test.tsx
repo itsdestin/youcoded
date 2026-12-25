@@ -210,3 +210,22 @@ describe('the OpenRouter card and the chat', () => {
     expect(screen.getByText('phase: signed-in')).toBeInTheDocument();
   });
 });
+
+describe('the ChatGPT card when signed in', () => {
+  it('can refresh the model list, so a newly upgraded plan does not wait', async () => {
+    status = { state: 'signed-in', email: 'a@b.c', plan: 'plus' };
+    const refreshCatalog = vi.fn(async () => ({ added: 1, failed: [] }));
+    (window as any).claude.providers = { refreshCatalog };
+    render(<ChatGptBlock />);
+    const button = await screen.findByRole('button', { name: 'Check for new models' });
+    await act(async () => { fireEvent.click(button); });
+    expect(refreshCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no refresh where the bridge cannot do it', async () => {
+    status = { state: 'signed-in', email: 'a@b.c', plan: 'plus' };
+    render(<ChatGptBlock />);
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(screen.queryByRole('button', { name: 'Check for new models' })).toBeNull();
+  });
+});

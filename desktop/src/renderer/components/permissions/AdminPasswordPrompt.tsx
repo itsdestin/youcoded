@@ -1,17 +1,21 @@
-import { fingerSized } from '../../device';
 import React, { useEffect, useRef, useState } from 'react';
 import type { PasswordAsk } from '../../../shared/types';
 import { Button, Callout, InputGroup } from '../ui';
 import { announceFailed } from '../../utils/announce';
 import { EyeIcon, EyeOffIcon } from '../Icons';
+import { AskButton, AskCommand, AskFrame } from '../ask-card/AskCard';
 
 /**
  * The admin password card, shown on a RUNNING Bash card whose sudo is waiting. Every word is
  * the app's own: a command can set sudo's prompt to anything, so it is never shown, and the
  * command line comes from the real sudo process. No Skip; the chat's Stop backs out.
  */
-export function AdminPasswordPrompt({ ask, onSubmit }: {
+export function AdminPasswordPrompt({ ask, asker, aside, onSubmit }: {
   ask: PasswordAsk;
+  /** The specialist whose command it is. */
+  asker?: string;
+  /** "1 of 3" when other requests wait behind it. */
+  aside?: string;
   /** Rejects when the password did not get through. */
   onSubmit?: (password: string) => void | Promise<void>;
 }) {
@@ -46,32 +50,32 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
   };
 
   const wrong = typeof ask.triesLeft === 'number';
-  const pad = fingerSized() ? 'py-1.5' : 'py-0.5';
-
-  return (
-    <form className="px-3 py-2 space-y-2 border-t border-edge bg-inset/30" data-testid="admin-password-prompt" onSubmit={(e) => { void submit(e); }}>
-      <div className="space-y-0.5">
-        <p className="text-xs font-medium text-fg-2">Enter your computer password</p>
-        <p className="text-2xs text-fg-dim leading-relaxed">To run this with full control of your computer:</p>
-      </div>
+  const why = (
+    <div className="space-y-2">
+      <p>{asker ? `${asker} is asking. ` : ''}To run this with full control of your computer:</p>
       {/* A script asking for admin partway is the shape of an attack, so who asks stands out. */}
       {ask.via && (
-        <Callout tone="info" title={`Asked partway through ${ask.via}`}>
+        <Callout tone="info" compact title={`Asked partway through ${ask.via}`}>
           Only type your password if you expected this step.
         </Callout>
       )}
-      <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all font-mono">
-        {ask.command}
-      </p>
       {wrong && (
         <div role="alert">
-          <Callout tone="warning" title="Wrong password">
+          <Callout tone="warning" compact title="Wrong password">
             {ask.triesLeft === 1
               ? '1 try left. Another wrong one may lock you out of admin actions for about 10 minutes.'
               : `${ask.triesLeft} tries left.`}
           </Callout>
         </div>
       )}
+    </div>
+  );
+  return (
+    <form data-testid="admin-password-prompt" onSubmit={(e) => { void submit(e); }}>
+      <AskFrame icon="terminal" danger title="Enter your computer password" why={why} aside={aside}>
+      <AskCommand command={ask.command} />
+      <div className="ask-foot">
+      <div className="ask-note">
       <InputGroup size="sm" disabled={sending}>
         {/* Keep browsers and password managers from saving it, and spellcheck from sending it. */}
         <InputGroup.Field
@@ -100,14 +104,11 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
         >
           {shown ? <EyeOffIcon className="w-3.5 h-3.5" /> : <EyeIcon className="w-3.5 h-3.5" />}
         </Button>
-        <button
-          type="submit"
-          disabled={sending || !value}
-          className={`px-2.5 ${pad} text-xs font-medium rounded-md bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50 shrink-0`}
-        >
-          Confirm
-        </button>
       </InputGroup>
+      </div>
+      <AskButton type="submit" tone="yes" inline disabled={sending || !value}>Confirm</AskButton>
+      </div>
+      </AskFrame>
     </form>
   );
 }

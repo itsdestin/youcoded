@@ -250,6 +250,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### Permission-prompt layouts a kept card binds to
 - **Files:** `desktop/src/renderer/parser/kept-card-binding.ts` (`keptCardButtons`, `promptShowsCall`), `desktop/src/shared/ink-select-parser.ts` (`promptLines` — the prompt's whole box, up to 120 lines), `desktop/src/renderer/components/ExpiredApprovalActions.tsx`.
 - **Depends on** (2.1.281, fixtures `cc-2.1.281-prompt-{write-overwrite,edit,bash-long,mcp}-120x40.json`, `app-screen-cc-2.1.281-write-permission-80col.txt`): Write shows `Create file` or `Overwrite file` then the path on its own line, relative to the session folder when inside it; Edit shows `Edit file` then the path; Bash shows `Bash command`, the WHOLE command (wrapped lines may carry a `│` gutter), then the description; MCP shows `Tool use`, `<server> — <Tool Title>: (MCP)`, then one `key: "value"` line per argument. ASSUMED, not seen on 2.1.281: NotebookEdit like Edit; other tools show their name (any case) and short arguments. (Grep and Glob are not separate tools on 2.1.281; a personal Skill ran without a prompt.)
+- **Row wording:** `standardAlways` shortens `Yes, and don't ask again for …`, `Yes, and always allow …` and `Yes, and switch to accept edits …` to the standard button; any other wording is shown in full.
 - **Break symptom:** fail-safe — a kept card (hook closed, menu still live) shows only Dismiss instead of the menu's options when the layout changes. It never answers a different call's menu, except one with identical visible input (stated in the file).
 
 ### Setup-prompt TITLE_OVERRIDES anchors (trust / theme / login / model-safeguard)
@@ -401,8 +402,8 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** Permission prompts don't appear; approvals never propagate back to CC; tool calls hang in `awaiting-approval`.
 
 ### "Always allow": the rules go back inside the hook decision
-- **Files:** `desktop/src/shared/cc-permission-updates.ts`, `desktop/src/main/hook-relay.ts`, `desktop/src/renderer/components/tool-card/PermissionButtons.tsx`
-- **Depends on** (captured 2.1.357): a `PermissionRequest` payload's `permission_suggestions` is a list of updates (`addRules`, `addDirectories`, `setMode`, …), and Claude Code applies them only from `hookSpecificOutput.decision.updatedPermissions`. `touch` offers `addDirectories` + `setMode acceptEdits` and no rule.
+- **Files:** `desktop/src/shared/cc-permission-updates.ts`, `desktop/src/main/hook-relay.ts`, `desktop/src/renderer/components/tool-card/{PermissionAsk.tsx,always-choices.ts}` (says each rule in words), `desktop/src/main/ask-risk.ts` (red card: reads `Bash`, `PowerShell`, `Edit`, `Write`, `Read` inputs by name)
+- **Depends on** (captured 2.1.357): a `PermissionRequest` payload's `permission_suggestions` is a list of updates (`addRules`, `addDirectories`, `setMode`, …), and Claude Code applies them only from `hookSpecificOutput.decision.updatedPermissions`. `touch` offers `addDirectories` + `setMode acceptEdits` and no rule. The app offers and returns exactly what Claude Code suggested, and drops anything it did not.
 - **Break symptom:** "Always allow" is pressed and the same request asks again, or the button is missing on every card.
 
 ### PermissionRequest hook timeout and decision-less hook output (the app-owned clock)

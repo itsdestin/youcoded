@@ -14,6 +14,7 @@ import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
 import { unsavedEditsNow } from '../src/renderer/state/unsaved-editors';
+import { takeDraft } from '../src/renderer/components/artifact-views/draft-store';
 import { flushRecoveryDrafts, readRecoveryDraft, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 
 // WHY: CodeMirror schedules range measurements, but jsdom supplies no range geometry.
@@ -377,6 +378,44 @@ describe('saving', () => {
     const third = mountDirect({ artifact: record(id) });
     await flush(() => {});
     expect(third.ref.current!.editing).toBe(false);
+  });
+
+  it('says a recovered draft is older than the file, and does not save over it unasked', async () => {
+    bridge.auto = () => ({ ok: true, content: 'hello', orphan: false, mtimeMs: 1 });
+    const artifact = record('stale-edit');
+    const first = mountDirect({ artifact });
+    await flush(() => first.ref.current!.startEdit());
+    type(first.utils, 'my old draft');
+    first.utils.unmount();
+    bridge.auto = () => ({ ok: true, content: 'changed since', orphan: false, mtimeMs: 2 });
+    const second = mountDirect({ artifact, content: 'changed since' });
+    await waitFor(() => expect(second.ref.current!.editing).toBe(true));
+    expect(second.utils.getByText(CONFLICT)).toBeTruthy();
+    await flush(async () => { expect(await second.ref.current!.saveEdit()).toBe(false); });
+    expect(bridge.save).not.toHaveBeenCalled();
+  });
+
+  it('a stale draft parked after the file was only touched still cannot be saved unasked', async () => {
+    bridge.auto = () => ({ ok: true, content: 'hello', orphan: false, mtimeMs: 1 });
+    const artifact = record('stale-touched');
+    const first = mountDirect({ artifact });
+    await flush(() => first.ref.current!.startEdit());
+    type(first.utils, 'my old draft');
+    first.utils.unmount();
+    bridge.auto = () => ({ ok: true, content: 'changed since', orphan: false, mtimeMs: 77 });
+    const second = mountDirect({ artifact, content: 'changed since' });
+    await fileChanged(artifact.id);
+    second.utils.unmount();
+    expect(takeDraft('/proj|stale-touched')?.mtimeMs).toBeNull(); // the quit prompt's Save then asks first
+  });
+
+  it('keeps no draft of a link that ends at a password or key file', async () => {
+    bridge.auto = () => ({ ok: true, content: 'hello', orphan: false, mtimeMs: 1 });
+    const { ref, utils } = mountDirect({ artifact: record('linked-key'), contentInfo: { secret: true } });
+    await flush(() => ref.current!.startEdit());
+    type(utils, 'SECRET=1');
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('file:/proj|linked-key')).toBeNull();
   });
 
   it('a draft journaled by a crashed window is offered back with its original stamp, and restoring does not clear it', async () => {

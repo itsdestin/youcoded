@@ -523,6 +523,7 @@ describe('the verdict for one model on one machine (estimateFit)', () => {
     expect(cpu.fit).toBe('fits');
     expect(cpu.label).not.toMatch(/gpu/i);
     expect(labels[3]).toMatch(/gpu/i);
+    expect(labels[1]).toMatch(/too big for your/); // a split says it is too big for the card alone
   });
 
   it('the size bubble reads a breakdown: parts, no 0.0 GB vision row, "up to" flag, advice only when not fitting', () => {
@@ -534,7 +535,7 @@ describe('the verdict for one model on one machine (estimateFit)', () => {
     expect(estimateFit(inputs()).breakdown?.contextBytesIsUpperBound).toBeUndefined();
     const advice = (o: Partial<MemoryCheckInputs>) => estimateFit(inputs(o)).breakdown?.advice;
     expect(advice({ modelBytes: 6 * GB, kvBytes: 0.5 * GB })).toBeUndefined();
-    expect(advice({ modelBytes: 7 * GB })).toBeTruthy();
+    expect(advice({ modelBytes: 7 * GB })).toMatch(/lower Context length/);
     expect(advice({ modelBytes: 60 * GB })).toBe(advice({ modelBytes: 7 * GB }));
   });
 
@@ -661,7 +662,7 @@ describe('the warning before a session starts (checkMemoryForLoad) and the disk 
   it('BLOCKS past pool + free memory with a next step; warns on "more than free now" without subtracting loaded twice', () => {
     const blocked = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, ...roomy }));
     expect(blocked.verdict).toBe('too-large');
-    expect(blocked.detail).toBeTruthy();
+    expect(blocked.detail).toContain('lower Context length');
     const warn = checkMemoryForLoad(inputs({ modelBytes: 9 * GB, kvBytes: 0.5 * GB, loadedBytes: 20 * GB, availableBytes: 8 * GB, ...roomy }));
     expect(warn.verdict).toBe('tight');
     expect(warn.detail).toContain('8.6');   // needs 9 + 0.5 + headroom; loaded already excluded from "available"

@@ -245,6 +245,7 @@ export function ProjectView(props: ProjectViewProps) {
   // Stable callbacks: FilesTab and ConversationsTab are memoised; an inline closure redraws them.
   // Try again for a failed conversations / context list: the same re-read a file change triggers.
   const retryProjectLists = useCallback(() => setCountsKey((k) => k + 1), []);
+  const showFilesTab = useCallback(() => setTab('files'), []);
   const onFilesClearSearch = useCallback(() => setArtifactSearch(''), []);
     // ProjectView is the ONE reader of the artifact state here; FilesTab gets only its value, so
     // other renders stop here instead of redrawing up to 2,000 hidden cards.
@@ -686,6 +687,14 @@ export function ProjectView(props: ProjectViewProps) {
     if (paths.length) void offerImport(paths);
   };
 
+  // A file drag the Files view does not take, anywhere on this screen. Left alone, a browser opens the
+  // file in place of the app.
+  const refuseFiles = (e: React.DragEvent) => {
+    if (e.defaultPrevented || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  };
+
   const runImport = async ({ mode, onCollision }: { mode: 'move' | 'copy'; onCollision: 'replace' | 'keep-both' | 'skip' }) => {
     if (!activeProject || !pendingImport) return;
     const destDir = importDestDir();
@@ -746,7 +755,7 @@ export function ProjectView(props: ProjectViewProps) {
 
   return (
     // The same band and framed pane as the page view.
-    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()}>
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()} onDragOver={refuseFiles} onDrop={refuseFiles}>
       <ScreenMark name="projects" />
       {phonePage && <WallpaperBackdrop />}
       <ScreenBand
@@ -931,7 +940,7 @@ export function ProjectView(props: ProjectViewProps) {
             )}
             {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tab === 'conversations' && (
-              <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} />
+              <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} importedChats={heroStats.importedChats} onShowFiles={showFilesTab} />
             )}
             {previewSession && activeProject && (
               <ConversationPreview

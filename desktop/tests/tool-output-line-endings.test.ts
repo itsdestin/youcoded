@@ -1,7 +1,7 @@
 // Command cards collapse progress-bar redraws ("\r") to their last state. Windows line endings must not count
 // as a redraw: every line of such output used to come out blank.
 import { describe, it, expect } from 'vitest';
-import { stripCarriageReturns } from '../src/renderer/components/tool-views/ToolBody';
+import { stripCarriageReturns } from '../src/renderer/components/tool-views/CommandView';
 
 describe('command output carriage returns', () => {
   it('keeps every line of Windows-style output', () => {

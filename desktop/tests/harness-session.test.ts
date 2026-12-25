@@ -456,6 +456,66 @@ describe('stopping and failing a turn', () => {
     expect(spent.events.some((e) => e.type === 'session-error')).toBe(true);
   });
 
+  const halfThenFail = () => stream(...textChunks('t', 'HALF_ANSWER'),
+    { type: 'error', error: Object.assign(new Error('temporary'), { statusCode: 503 }) });
+  const expectHalfKept = (session: HarnessSession, events: TranscriptEvent[]) => {
+    expect(events.filter((e) => looseData(e).dropPart?.partIds.includes('t'))).toHaveLength(0);
+    expect(JSON.stringify((session as any).history).split('HALF_ANSWER')).toHaveLength(2);
+    expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
+  };
+
+  it('keeps the half-written answer when the retry only thinks and then fails', async () => {
+    const { session, events } = await runTurn(scriptedModel([halfThenFail(),
+      stream(...reasoningChunks('r', 'hmm'), { type: 'error', error: new Error('replacement failed') })]), { retryDelays: [1] });
+    expect(events.some((e) => e.type === 'session-error')).toBe(true);
+    expectHalfKept(session, events);
+  });
+
+  it.each([
+    ['only thinks', [...reasoningChunks('r', 'hmm')]],
+    ['writes nothing', []],
+    ['writes only blank space', [...textChunks('t', '  \n')]],
+  ])('keeps the half-written answer when the retry %s and ends, twice', async (_name, chunks) => {
+    const empty = () => stream(...chunks, finishChunk('stop'));
+    const { session, events } = await runTurn(scriptedModel([halfThenFail(), empty(), empty()]), { retryDelays: [1] });
+    expect(ofType(events, 'turn-complete')[0].data.stopReason).toBe('empty_response');
+    expectHalfKept(session, events);
+  });
+
+  it('keeps the half-written answer ahead of a background report that arrives after an empty retry', async () => {
+    const model = scriptedModel([halfThenFail(), stream(finishChunk('stop')), stream(...textChunks('t', 'AFTER_REPORT'), finishChunk('stop'))]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    let spliced = false;
+    session.setDeliveryBoundary(async () => { if (!spliced) { spliced = true; await session.spliceNotice('REPORT_TOKEN'); } });
+    const events = collect(session);
+    await session.send('go');
+    expectHalfKept(session, events);
+    const history = JSON.stringify((session as any).history);
+    expect(history.indexOf('HALF_ANSWER')).toBeLessThan(history.indexOf('REPORT_TOKEN'));
+    expect(history).toContain('AFTER_REPORT');
+  });
+
+  it('replaces the half-written answer once a retry thinks and then writes, thinking first', async () => {
+    const { session, events } = await runTurn(scriptedModel([halfThenFail(),
+      stream(...reasoningChunks('r', 'NEW_THOUGHT'), ...textChunks('t', 'WHOLE_ANSWER'), finishChunk('stop'))]), { retryDelays: [1] });
+    const at = (f: (e: TranscriptEvent) => boolean) => events.findIndex(f);
+    const drop = at((e) => !!looseData(e).dropPart);
+    const thought = at((e) => looseData(e).text === 'NEW_THOUGHT');
+    const answer = at((e) => e.type === 'assistant-text' && e.data.text === 'WHOLE_ANSWER');
+    expect(drop).toBeGreaterThanOrEqual(0);
+    expect(thought).toBeGreaterThan(drop);
+    expect(answer).toBeGreaterThan(thought);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
+  it('replaces the half-written answer when the retry goes straight to a tool call', async () => {
+    const { session, events } = await runTurn(scriptedModel([halfThenFail(),
+      stream(toolCallChunk('c1', 'Read', { file_path: 'a' }), finishChunk('tool-calls')),
+      stream(...textChunks('done', 'DONE'), finishChunk('stop'))]), { retryDelays: [1], tools: [fakeTool('Read')], decide: async () => ALLOW });
+    expect(events.filter((e) => looseData(e).dropPart)).toHaveLength(1);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
   it('sorts a provider failure before deciding to retry: only what can pass is retried', async () => {
     const err = (statusCode: number, type: string, message: string, more: Record<string, unknown> = {}) =>
       Object.assign(new Error(message), { statusCode, responseBody: JSON.stringify({ type: 'error', error: { type, message, ...more } }) });

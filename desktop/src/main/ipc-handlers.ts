@@ -5,6 +5,9 @@ import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
 import { DEFAULT_AUTOMATION_MODEL } from '../shared/propose-automation';
+import { reportFailure } from './report-failure';
+import { pickAutomationModel } from '../shared/automation-model';
+import { claudeUnavailableReason } from '../shared/claude-account-types';
 import { startAutomations, noteAutomationProposal } from './automations/start-automations';
 import fs from 'fs';
 import path from 'path';
@@ -1475,7 +1478,19 @@ export function registerIpcHandlers(
     // The same Open and Save windows a page's own files use (page-file-dialogs.ts).
     dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
     saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
-    automationModel: () => DEFAULT_AUTOMATION_MODEL,
+    // The same choice New automation makes on screen; the last-used model lives only in the window, so it is not known here.
+    automationModel: async () => {
+      try {
+        const [d, status, providers] = await Promise.all([readDefaults(), claudeAccount.status(), providerRegistry.list()]);
+        return pickAutomationModel({
+          startModel: d.startModel, claudeAlias: d.model, claudeUsable: !claudeUnavailableReason(status),
+          providers, catalog: await runtime.modelCatalog.get(providers), last: null,
+        });
+      } catch (e) {
+        reportFailure({ where: 'pages', what: 'choose a model for a suggested automation', cause: e });
+        return DEFAULT_AUTOMATION_MODEL;
+      }
+    },
     // WHY by manifest identity, and null when two plugins claim it (code review, finding 7): the folder name alone can match two plugins.
     pluginDirOf: (pluginId) => pickPluginDir(listInstalledPluginDirs(), pluginId),
     broadcastUpdates: (list) => {

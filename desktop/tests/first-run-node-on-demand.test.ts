@@ -48,7 +48,11 @@ beforeEach(() => {
   m.installGit.mockImplementation(async () => { gitInstalled = true; return { success: true }; });
   m.installNode.mockResolvedValue({ success: true });
 });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// WHY the flush: state saves are queued in the background; one landing during the removal fails it (ENOTEMPTY).
+afterEach(async () => {
+  await flushFirstRunWrites();
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 describe('setup installs Git for everyone and Node.js on demand', () => {
   it('a machine with no Claude sign-in gets Git only, and Node.js is skipped', async () => {

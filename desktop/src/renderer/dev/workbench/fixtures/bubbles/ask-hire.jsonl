@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "clean up the recipe site"}
+{"type": "tool_use", "id": "q1", "name": "Task", "input": {"agent": "reviewer", "description": "Check the menu page", "prompt": "Read src/menu.ts and say what could break on a phone.", "work_dir": "."}}
+{"type": "permission_request", "tool_use_id": "q1", "requestId": "native-q1", "permissionMode": "ask", "denyListed": false}

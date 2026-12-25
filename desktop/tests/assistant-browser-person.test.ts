@@ -326,6 +326,36 @@ describe('a page that crashes', () => {
 });
 
 describe('the panel\'s live picture', () => {
+  // The window's id is asked for first; a panel that shrinks meanwhile must not be grown back.
+  it('drops a window resize that was asked for a page size the panel no longer has', async () => {
+    const sent: string[] = [];
+    let onFrame: (f: unknown) => void = () => {};
+    let size = { width: 1800, height: 900 };
+    let answer: () => void = () => {};
+    const cdp = {
+      on: (ev: string, cb: (f: unknown) => void) => { if (ev === 'Page.screencastFrame') onFrame = cb; },
+      send: async (method: string) => {
+        sent.push(method);
+        if (method === 'Browser.getWindowForTarget') await new Promise<void>((r) => { answer = r; });
+        return { windowId: 7 };
+      },
+      detach: async () => {},
+    };
+    const page = { isClosed: () => false, viewportSize: () => size };
+    const service = new BrowserService({ rootDir: os.tmpdir(), chromium: {} as never, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    const svc = service as any;
+    svc.context = { newCDPSession: async () => cdp };
+    svc.entry('s').active = page;
+    service.watch('s');
+    const tick = () => new Promise((r) => setImmediate(r));
+    await tick();
+    onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth: 1800, deviceHeight: 813 } });
+    size = { width: 600, height: 500 };
+    answer();
+    await tick();
+    expect(sent).not.toContain('Browser.setContentsSize');
+  });
+
   it('can be started again after failing to start', async () => {
     const { service, page } = setup();
     let fail = true;

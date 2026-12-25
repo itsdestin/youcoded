@@ -1,6 +1,7 @@
 // PermissionBroker: owns pending native asks. Emits 'hook-event' in hook-relay's shape (CC's
 // snake_case fields) so ToolCard renders it unchanged. Ids are 'native-' prefixed so
 // permission:respond routes by id; interrupt cancels a session's asks (PermissionExpired).
+import { cleanNote, declinedResult } from '../../shared/declined-result';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
@@ -24,6 +25,8 @@ export interface AskRequest {
    * skip it, so none is offered or remembered. Separate from `external`, which specialists get
    * refused outright. */
   floorStop?: FloorStop;
+  /** Why the automatic check is asking, as one sentence for the card. Sent with denyListed: true. */
+  checkNote?: string;
   /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. On a plan ask
    *  (ExitPlanMode): the mode Approve goes back to. */
   permissionMode?: NativePermissionMode;
@@ -133,6 +136,7 @@ export class PermissionBroker extends EventEmitter {
           external: req.external === true,
           // Spread so it is absent unless the floor fired.
           ...(req.floorStop ? { floorStop: req.floorStop } : {}),
+          ...(req.checkNote ? { checkNote: req.checkNote } : {}),
           ...(req.specialist ? { specialist: req.specialist } : {}),
           // Spread so the CC-path payload stays byte-identical.
           ...(req.permissionMode ? { permissionMode: req.permissionMode } : {}),
@@ -152,7 +156,7 @@ export class PermissionBroker extends EventEmitter {
         // Only the main assistant's outside-file comment ask can grant chat-wide comment access.
         canGrantOutsideComments: req.external === true && !req.raisedBy && bareDocCommentsToolName(req.toolName) !== null,
         // Outside-folder and floor-forced asks can never mint "edits for this chat".
-        canGrantEditsForChat: req.external !== true && !req.floorStop && !req.raisedBy
+        canGrantEditsForChat: req.external !== true && !req.floorStop && !req.checkNote && !req.raisedBy
           && isFileEditTool(req.toolName),
         // A renderer selector cannot turn an unrelated approval into admin authority.
         canGrantAdmin: req.toolName === 'Bash' && (!req.floorStop || req.floorStop === 'admin')
@@ -269,6 +273,7 @@ export class PermissionBroker extends EventEmitter {
       ? (inner.updatedInput as Record<string, unknown>) : undefined;
     // Persisted, so fail narrow on anything but the two literals; the session re-derives it too.
     const grantScope: GrantScope = decision.grantScope === 'wide' || decision.grantScope === 'folder' ? decision.grantScope : 'exact';
+    const note = behavior === 'deny' ? cleanNote(inner.note) : undefined;
     // Mark a human "no" (see AskDecision.dismissed).
     const resolved: AskDecision = {
       behavior, always, grantScope,
@@ -280,7 +285,7 @@ export class PermissionBroker extends EventEmitter {
         ? { allowEditsForChat: true } : {}),
       ...(behavior === 'allow' && entry.canGrantOutsideComments && decision.allowOutsideCommentsForSession === true
         ? { allowOutsideCommentsForSession: true } : {}),
-      ...(behavior === 'deny' ? { dismissed: true } : {}), ...(updatedInput ? { updatedInput } : {}),
+      ...(behavior === 'deny' ? { dismissed: true } : {}), ...(note ? { message: declinedResult(note) } : {}), ...(updatedInput ? { updatedInput } : {}),
     };
 
     this.removeEntry(requestId, entry);

@@ -79,12 +79,12 @@ describe('what gets written for each model', () => {
     const mtp = new Set(['qwen-mtp']);
     const on = (settings: Record<string, Partial<ModelSettings>> = {}, more: object = {}) =>
       render(['qwen-mtp', 'gemma-plain'], settings, { mtpModelIds: mtp, speculative: true, ...more });
-    expect(section(on(), 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(on(), 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 2']);
     expect(section(on(), 'gemma-plain')).toBeNull();     // a model without the heads refuses to LOAD with this line
     expect(on()).not.toMatch(/^\[\*\][^[]*spec-/m);
     expect(section(on({}, { speculative: false }), 'qwen-mtp')).toBeNull();
     expect(section(on({ 'qwen-mtp': { extraFlags: '--spec-type ngram-mod' } }), 'qwen-mtp')).toEqual(['spec-type = ngram-mod']);   // the user's own wins
-    expect(section(on({ 'qwen-mtp': { contextLength: 65536 } }), 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(on({ 'qwen-mtp': { contextLength: 65536 } }), 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 2']);
   });
 
   it('models in added folders get their own section with an absolute path, a projector, and never a corrupting path', () => {

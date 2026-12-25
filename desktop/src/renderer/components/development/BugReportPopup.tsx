@@ -290,7 +290,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       </FoldRow>}
       {isBug && logs && <FoldRow title="Recent logs" description={logsBusy ? 'Reading recent logs…' : logsError ? logsError : logLines ? `${logLines} lines — open to read or remove anything private` : 'No recent log lines were found.'} open={openPiece === 'logs'} onToggle={toggle('logs')}>
         {/* Filled by logTail. */}
-        <Textarea id="report-logs" aria-label="Logs to review" className="w-full h-72" value={logText} onChange={e => setLogText(e.target.value)} placeholder={logsBusy ? 'Reading recent logs…' : 'No recent log lines were found.'} />
+        <Textarea id="report-logs" aria-label="Logs to review" className="w-full field-sizing-content max-h-72" rows={Math.max(logLines, 1)} value={logText} onChange={e => setLogText(e.target.value)} placeholder={logsBusy ? 'Reading recent logs…' : 'No recent log lines were found.'} />
       </FoldRow>}
       {attachments && filesNotice}
     </div>

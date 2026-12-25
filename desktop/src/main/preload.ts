@@ -427,6 +427,9 @@ let openCloseRequest: CloseRequest | null = null;
 ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, (_e: IpcRendererEvent, req: CloseRequest) => { openCloseRequest = req; });
 ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST_CANCELLED, () => { openCloseRequest = null; });
 
+const runStarted = process.argv?.find((a) => a.startsWith('--yc-run-started='));
+if (runStarted) contextBridge.exposeInMainWorld('ycRunStartedAt', Number(runStarted.split('=')[1]));
+
 contextBridge.exposeInMainWorld('claude', {
   setFavorites: shared.setFavorites,
   getIncognito: shared.getIncognito,

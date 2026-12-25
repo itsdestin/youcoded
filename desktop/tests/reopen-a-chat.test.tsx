@@ -759,6 +759,18 @@ describe('reopening Resume', () => {
     await act(async () => { fireEvent.click(btn(/resume session/i)); });
   };
 
+  it('closing hands keyboard focus back to what opened it', async () => {
+    installBridge([]);
+    const view = (open: boolean) => <><button>Opener</button><ResumeBrowser open={open} onClose={() => {}} onResume={() => {}} defaultModel="sonnet" /></>;
+    const r = render(view(false));
+    const opener = screen.getByRole('button', { name: 'Opener' });
+    opener.focus(); fireEvent.keyDown(opener, { key: 'Enter' });
+    r.rerender(view(true));
+    await waitFor(() => expect(document.activeElement).not.toBe(opener));
+    await act(async () => { r.rerender(view(false)); });
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('shows the last list with no spinner while the new one loads', async () => {
     await reopen();
     expect(screen.getByText('Alpha')).toBeInTheDocument();

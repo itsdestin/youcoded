@@ -68,7 +68,7 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // initializing refuses admission and keeps the draft; not-live means the conversation ended. 'starting' comes from
   // older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'stopped' }
   // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
   | { status: 'failed'; reason: 'refused' }
   // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.
@@ -300,6 +300,9 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
+      /** Claude Code asks: a danger the card shows. Never decides anything (main/ask-risk.ts). */
+      risk?: FloorStop;
+      checkNote?: string;
       permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
@@ -466,6 +469,10 @@ export interface ToolCallState {
   external?: boolean;
   /** Forced by a floor below every rule: "Always allow" hidden; the Full auto stop band names it. */
   floorStop?: FloorStop;
+  /** Claude Code asks: a danger the card shows. Never decides anything (main/ask-risk.ts). */
+  risk?: FloorStop;
+  /** Why Full auto's automatic check asked; the stop card shows it. */
+  checkNote?: string;
   /** This command's sudo waits for the password: `status` is 'awaiting-approval' meanwhile. No top-level
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;
@@ -496,6 +503,9 @@ export interface ToolCallState {
   answerPending?: { requestId: string; inFlight: boolean };
   /** Restored after an answer got no reply: says so and stays answerable. */
   answerUnconfirmed?: boolean;
+  /** Epoch ms of the call (moved to the Yes when one was needed) and of its result. */
+  startedAt?: number;
+  endedAt?: number;
   response?: string;
   error?: string;
   /** Set when the tool result carries a structuredPatch (Edit/MultiEdit). */

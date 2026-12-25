@@ -5,6 +5,7 @@ import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { ASSISTANTS_CHANGED_EVENT, type AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
+import { useOnWindowFocus } from '../hooks/useOnWindowFocus';
 import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
@@ -177,9 +178,10 @@ export function useNativeBinding({ active, runtime, binding, setBinding, listPic
   const [memVerdict, setMemVerdict] = useState<MemVerdict | null>(null);
   const [memDetailOpen, setMemDetailOpen] = useState(false);
 
-  // Load when native is picked in an open form, and again after a remote reconnect.
+  // Load when native is picked in an open form, and again after a remote reconnect or a return to the window.
   const [reconnects, setReconnects] = useState(0);
   useOnRemoteReconnect(() => setReconnects((n) => n + 1));
+  useOnWindowFocus(() => setReconnects((n) => n + 1));
   // The model picker relists after a download; without this the form keeps its older list, which
   // lacks the model just picked, and Create stays blocked.
   const [downloaded, setDownloaded] = useState(0);

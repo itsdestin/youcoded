@@ -60,7 +60,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (HTMLElement.prototype
 
 const down = (target: Element = document.body) => act(async () => { fireEvent.keyDown(target, { key: 'ArrowDown' }); });
 const chat = (extra?: React.ReactNode) => <EscCloseProvider><ChatView sessionId="s1" visible sessionActive />{extra}</EscCloseProvider>;
-const focused = () => document.querySelector('[data-ask-option].ring-1')?.getAttribute('data-ask-option');
+const focused = () => document.querySelector('[data-ask-option][data-current]')?.getAttribute('data-ask-option');
 
 describe('arrow keys on the chat screen', () => {
   it('scroll an ordinary chat', async () => {

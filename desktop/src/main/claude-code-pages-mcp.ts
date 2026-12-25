@@ -36,7 +36,7 @@ export const PAGE_DATA_TOOLS = [
   },
   {
     name: 'UpdatePageData',
-    description: 'Change a YouCoded Page\'s saved data when the user asks ("my Earnest balance is $14,200", "add eggs to my grocery page", "mark the phone bill paid"). Read the page first: ReadPageData shows the page\'s own data guide when it has one, which says exactly what each item looks like, so there is no need to read the page\'s code. An open page updates immediately. Changes: "set" puts a value at a path (making missing fields), "append" adds a value to the end of a list, "remove" deletes a field or list item. ' + PATH_HELP + ' Keep any "updatedAt" style field current when the page has one.',
+    description: 'Change a YouCoded Page\'s saved data when the user asks ("my Earnest balance is $14,200", "add eggs to my grocery page", "mark the phone bill paid"). Read the page first: ReadPageData shows the page\'s own data guide when it has one, which says exactly what each item looks like, so there is no need to read the page\'s code. An open page updates immediately. Changes: "set" puts a value at a path (making missing fields), "append" adds a value to the end of a list, "remove" deletes a field or list item. ' + PATH_HELP + ' Keep any "updatedAt" style field current when the page has one. Changing saved data is not pressing a button: you cannot press the page\'s buttons or use its connections or keys, so never say a device was switched, something was sent or a service was called because you changed it. A page reads files the person chose through a "files" connection in page.json, not a program.',
     inputSchema: {
       type: 'object',
       properties: {

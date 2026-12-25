@@ -20,6 +20,7 @@ import { pillSurfaceClass } from './header/control-states';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useDialogFocus } from './ui/use-dialog-focus';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { lastInputWasPointer } from '../utils/input-modality';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
@@ -293,7 +294,7 @@ export default function SessionStrip({
   const { twinMount, frozenPackRef, suppressClick, grabOffsetInPill, hoverLock, handleEnter, handleLeave, tearOffModel, handlePointerDown, handlePointerMove, handlePointerUp, carriedEl, carriedPos, handleDragStart, handleDragEnd, handleDragOver, handleDrop, handleClick, pillElement, dragOffsets, veiledRef, hoveredId, dragActive, postDropHold, setPostDropHold, dragId, dragLeft, settle, setSettle, reorderQuiet, incomingDropActive, carried, dragging, dotIdsRef } = usePillDrag({
     sessions, activeSessionId, sessionStatuses, onSelectSession, onReorderSessions, viewer, phoneRef, pillBarRef, packRef, metrics, measurementsOf,
   });
-  const { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu } = usePillMenu({ sessions, windowDirectory, myWindowId, viewer });
+  const { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu } = usePillMenu({ sessions, windowDirectory, myWindowId, viewer, onClose: onCloseSession });
   const { expandArmed, displayPack, peekRoom } = usePackedRow({
     sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold, hoveredId,
   });
@@ -686,7 +687,9 @@ export default function SessionStrip({
           <SessionMenuFooter
             form={form} showNewForm={showNewForm} closeForm={() => setShowNewForm(false)} openNewForm={openNewForm} closeMenu={closeMenuList}
             phone={phone} viewer={viewer} detachAvailable={detachAvailable} launchInNewWindow={launchInNewWindow}
-            setLaunchInNewWindow={setLaunchInNewWindow} onCreate={handleCreate} onOpenResumeBrowser={onOpenResumeBrowser}
+            setLaunchInNewWindow={setLaunchInNewWindow} onCreate={handleCreate}
+            // The row pressed leaves with the menu, so Resume would have nowhere to hand focus back to.
+            onOpenResumeBrowser={() => { if (!lastInputWasPointer()) triggerBtnRef.current?.focus(); onOpenResumeBrowser(); }}
           />
           </div>
           {phone && drawerFooter}

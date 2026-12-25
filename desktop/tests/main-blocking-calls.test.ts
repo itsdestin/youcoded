@@ -123,7 +123,7 @@ const PROTECTED: Protection[] = [
     why: 'every Read of a .pdf read the whole file synchronously' },
   { was: '(none — 2026-09-24 blocking-calls B8)', file: 'harness/injection/path-triggers.ts', noBlocking: ['*'],
     mustExist: ['buildTriggerIndex'], kinds: { buildTriggerIndex: 'function' },
-    why: 'the depth-4 project walk runs on every session create/resume AND every specialist spawn mid-turn' },
+    why: 'runs on every session create/resume, every specialist spawn and every file a tool touches' },
   { was: '(none — 2026-09-24 blocking-calls B8)', file: 'harness/shell-registry.ts', noBlocking: ['read', 'readOnce', 'unlinkEnvFile'],
     kinds: { read: 'method', readOnce: 'method', unlinkEnvFile: 'method' },
     why: 'BashOutput polls a background shell up to 8 times a turn (once ~150 times in a real incident)' },

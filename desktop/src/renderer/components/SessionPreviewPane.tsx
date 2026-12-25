@@ -19,7 +19,7 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, bottomInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
@@ -31,6 +31,8 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   backdrop?: boolean;
   /** Height of whatever the host floats over the top of this pane. */
   topInset?: number;
+  /** Height of a band floating over the foot: the list can scroll clear of it. */
+  bottomInset?: number;
   /** Told when that room is reserved or released. */
   onTopReserved?: (reserved: boolean) => void;
   /** False while mounted but hidden: no resize observer, no layout reads. */
@@ -191,6 +193,16 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       keepFromBottom.current = null;
     }
   }, [chat, phase, topInset, active, fitTopInset]);
+
+  // Room under a floating band; a reader at the newest message stays there.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    // No layout reads when nothing floats or ever did.
+    if (!el || (!bottomInset && !el.style.paddingBottom)) return;
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    el.style.paddingBottom = bottomInset ? `calc(0.75rem + ${bottomInset}px)` : '';
+    if (atEnd) el.scrollTop = el.scrollHeight;
+  }, [bottomInset]);
 
   // After the effect above, so it wins over the jump to the newest message.
   useJumpToMatch({ anchor: matchAnchor, words: matchWords, active: active && phase.kind === 'ready', session, scrollRef, hasMore: hasMore && !olderError, loadingOlder, loadOlder });

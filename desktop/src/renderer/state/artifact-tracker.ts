@@ -20,12 +20,16 @@ export interface ArtifactState {
   /** Band, panel and frame; a null openPageId shows "No page selected". */
   pageViewOpen: boolean;
   openPageId: string | null;
+  /** The page last looked at this run of the app: opening Pages again goes back to it. */
+  lastPageId: string | null;
   /** The open page fills the view with the panel hidden (pinned buttons). */
   pageFocus: boolean;
   /** Bumped by PAGE_OPENED with `chat` (Edit in chat): the page host opens the page's assistant when it changes. */
   pageChatAsk: number;
   // ProjectView uses the key 'project-view'.
   activeArtifactBySession: Record<string, string | null>;
+  /** Goes up each time something is opened in that chat's panel, the file already open included. */
+  openedCountBySession?: Record<string, number>;
   /** Records added to the list here that no refresh has listed yet; only these survive a
    *  refresh that lacks them. */
   localArtifactIdsBySession?: Record<string, string[]>;
@@ -49,6 +53,7 @@ export const initialArtifactState: ArtifactState = {
   pagesViewOpen: false,
   pageViewOpen: false,
   openPageId: null,
+  lastPageId: null,
   pageFocus: false,
   pageChatAsk: 0,
   activeArtifactBySession: {},
@@ -56,6 +61,8 @@ export const initialArtifactState: ArtifactState = {
   activeSessionPreviewBySession: {},
   referencedSessionsBySession: {},
 };
+
+const opened = (s: ArtifactState, id: string) => ({ ...s.openedCountBySession, [id]: (s.openedCountBySession?.[id] ?? 0) + 1 });
 
 export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactState {
   switch (a.type) {
@@ -140,6 +147,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'ACTIVE_ARTIFACT_SET':
       return {
         ...s,
+        openedCountBySession: opened(s, a.sessionId),
         activeArtifactBySession: { ...s.activeArtifactBySession, [a.sessionId]: a.artifactId },
         pillError: { ...s.pillError, [a.sessionId]: null },
         pillPending: { ...s.pillPending, [a.sessionId]: null },
@@ -155,7 +163,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
       return { ...s, projectViewOpen: false };
     // From a focused page, the Pages button brings the panel back with the page open.
     case 'PAGE_VIEW_OPENED':
-      return { ...s, pageViewOpen: true, projectViewOpen: false, pageFocus: false };
+      return { ...s, pageViewOpen: true, projectViewOpen: false, pageFocus: false, openPageId: s.openPageId ?? s.lastPageId };
     case 'PAGE_VIEW_CLOSED':
       return { ...s, pageViewOpen: false, pagesViewOpen: false, openPageId: null, pageFocus: false };
     case 'PAGES_VIEW_OPENED':
@@ -163,12 +171,12 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'PAGES_VIEW_CLOSED':
       return { ...s, pagesViewOpen: false };
     case 'PAGE_OPENED':
-      return { ...s, openPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus,
+      return { ...s, openPageId: a.pageId, lastPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus,
         pageChatAsk: a.chat ? s.pageChatAsk + 1 : s.pageChatAsk };
     // The open page was deleted. Focus goes too: a focused view hides the panel, the only
     // way on.
     case 'PAGE_CLOSED':
-      return { ...s, openPageId: null, pageFocus: false };
+      return { ...s, openPageId: null, lastPageId: s.lastPageId === s.openPageId ? null : s.lastPageId, pageFocus: false };
     case 'GIT_REVIEW_OPENED':
       return { ...s, gitReviewBySession: { ...s.gitReviewBySession, [a.sessionId]: true } };
     case 'GIT_REVIEW_CLOSED':
@@ -177,6 +185,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'SESSION_PREVIEW_SET':
       return {
         ...s,
+        openedCountBySession: opened(s, a.sessionId),
         drawerOpenBySession: { ...s.drawerOpenBySession, [a.sessionId]: true },
         activeArtifactBySession: { ...s.activeArtifactBySession, [a.sessionId]: null },
         activeSessionPreviewBySession: { ...s.activeSessionPreviewBySession, [a.sessionId]: { provider: a.provider, id: a.id, title: a.title } },
@@ -213,6 +222,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
         gitReviewBySession: without(s.gitReviewBySession),
         activeSessionPreviewBySession: without(s.activeSessionPreviewBySession),
         referencedSessionsBySession: without(s.referencedSessionsBySession),
+        ...(s.openedCountBySession ? { openedCountBySession: without(s.openedCountBySession) } : {}),
       };
       return changed ? next : s;
     }

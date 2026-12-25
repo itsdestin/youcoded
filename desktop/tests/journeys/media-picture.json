@@ -11,7 +11,7 @@
   "steps": [
     {
       "do": "expect",
-      "text": "Making a picture"
+      "text": "Make this picture?"
     },
     {
       "do": "click",

@@ -93,7 +93,7 @@ describe('PromptCard — Resume Session', () => {
     fireEvent.click(screen.getByRole('button', { name: /Don't ask me again/ }));
     expect(onSelect).not.toHaveBeenCalled();
 
-    const confirm = screen.getByRole('button', { name: /Click again to confirm/ });
+    const confirm = screen.getByRole('button', { name: /Press again/ });
     fireEvent.click(confirm);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0][0].input).toBe('3');
@@ -157,7 +157,7 @@ describe('PromptCard — a dialog answered by verified navigation', () => {
     render(<PromptCard prompt={mcpPrompt()} sessionId="s1" onSelect={onSelect} />);
     fireEvent.click(screen.getByRole('button', { name: /all future MCP servers/ }));
     expect(onSelect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Click again to confirm/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Press again/ }));
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 

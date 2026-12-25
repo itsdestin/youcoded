@@ -7,6 +7,7 @@ import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { ScreenMark } from '../shoot-mode';
 import ErrorBoundary from './ErrorBoundary';
+import { useMeasuredHeight } from '../hooks/use-measured-height';
 
 /** The saved transcript is a read-only preview; paging it never starts a native host or Claude. */
 export default function PendingHandoffView({ tab, visible, onRetry, onContinue, drawerOpen, expanded, gamePane, note }: {
@@ -21,6 +22,7 @@ export default function PendingHandoffView({ tab, visible, onRetry, onContinue, 
   note?: string | null;
 }) {
   const gameOpen = !!gamePane;
+  const [bandRef, bandHeight] = useMeasuredHeight();
   const activeProject = useActiveProject(tab.cwd, drawerOpen && !gameOpen);
   return (
     <div className="absolute inset-0 flex flex-col" style={{ visibility: visible ? 'visible' : 'hidden' }}>
@@ -30,20 +32,21 @@ export default function PendingHandoffView({ tab, visible, onRetry, onContinue, 
         <div className="chat-pane">
           {visible && <ScreenMark name="chat/handoff" />}
           <div className="flex-1 min-h-0 overflow-hidden" style={{ paddingTop: 'var(--top-chrome-bottom, 3rem)', paddingBottom: 'var(--bottom-chrome-height, 5rem)' }}>
-            <SessionPreviewPane provider={tab.provider} id={tab.conversationId} title={tab.name} projectSlug={tab.projectSlug} backdrop={false} />
+            <SessionPreviewPane provider={tab.provider} id={tab.conversationId} title={tab.name} projectSlug={tab.projectSlug} backdrop={false} bottomInset={bandHeight} />
           </div>
           {note && (
             <div className="absolute inset-x-3 text-sm text-fg-2 layer-surface px-4 py-2" role="status" style={{ top: 'calc(var(--top-chrome-bottom, 3rem) + 0.5rem)' }}>{note}</div>
           )}
           {tab.phase === 'failed' ? (
             // NoticeBand, not ErrorState: the see-through box shows the chat through it.
-            <NoticeBand
-              className="handoff-freshness-toast absolute inset-x-3"
-              tone="error"
-              text="Couldn't finish moving this conversation here."
-              actions={[{ label: 'Try again', primary: true, onClick: onRetry }]}
-            />
-          ) : <HandoffFreshnessInline phase={tab.phase} onRetry={onRetry} onContinue={onContinue} />}
+            <div ref={bandRef} className="handoff-freshness-toast absolute inset-x-3">
+              <NoticeBand
+                tone="error"
+                text="Couldn't finish moving this conversation here."
+                actions={[{ label: 'Try again', primary: true, onClick: onRetry }]}
+              />
+            </div>
+          ) : <HandoffFreshnessInline ref={bandRef} phase={tab.phase} onRetry={onRetry} onContinue={onContinue} />}
         </div>
         {visible && (gameOpen ? (
           <><div className="frame-divider" /><div className="drawer-pane game-pane">{gamePane}</div></>

@@ -1,7 +1,8 @@
 // The local model manager (Settings → Local models), one entry each for both doors. The download-progress push
 // is sent from ipc-handlers.ts. The singular `model:*` channels are a different family (model.ts).
 import { IPC } from '../../shared/backend-contract';
-import { ensureSetupRunner } from '../first-run-local';
+import { firstRunStateDir } from '../first-run';
+import { clearSetupDownloadFor, ensureSetupRunner, readSetupDownload } from '../first-run-local';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 
 // A phone cannot pick a folder on this computer's drives, so it is refused without running the write.
@@ -25,7 +26,19 @@ export const modelsChannels: MainChannelDef[] = [
     return started;
   } }),
   defineChannel({ name: IPC.MODELS_DOWNLOAD_CANCEL, kind: 'handle', handler: ({ downloadId }, ctx) => { ctx.runtime?.modelManager.cancel(downloadId); return true as const; } }),
-  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id, shownFiles }, ctx) => { ctx.runtime?.engineManager.refuseWhileAnswering(id); await ctx.runtime?.modelManager?.cancelFor(id); await ctx.runtime?.engineManager.deleteModel(id, Array.isArray(shownFiles) ? shownFiles.filter((n): n is string => typeof n === 'string') : undefined); return true as const; } }),
+  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id, shownFiles }, ctx) => {
+    ctx.runtime?.engineManager.refuseWhileAnswering(id);
+    await ctx.runtime?.modelManager?.cancelFor(id);
+    // Read before the files go: the setup record names a repo and quant, not this id.
+    const setupDir = firstRunStateDir();
+    const setupRow = readSetupDownload(setupDir)
+      // benign: an unreadable list only leaves the setup band to clear itself later; the delete must still run.
+      ? (await ctx.runtime?.engineManager.installedModels().catch(() => []))?.find((m) => m.id === id)
+      : undefined;
+    await ctx.runtime?.engineManager.deleteModel(id, Array.isArray(shownFiles) ? shownFiles.filter((n): n is string => typeof n === 'string') : undefined);
+    clearSetupDownloadFor(setupDir, setupRow);
+    return true as const;
+  } }),
   defineChannel({ name: IPC.MODELS_INSTALLED, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelManager.installedModels() : [] }),
   // Resumes from the manifest beside the .partial: no Hugging Face round trip.
   defineChannel({ name: IPC.MODELS_RESUME, kind: 'handle', handler: async ({ modelId }, ctx) => {

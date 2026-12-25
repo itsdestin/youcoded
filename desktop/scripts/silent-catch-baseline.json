@@ -1222,9 +1222,6 @@
     "fitAndSync": 1,
     "TerminalView": 1
   },
-  "renderer/components/ToolCard.tsx": {
-    "<top-level>": 1
-  },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
     "<top-level>": 2
   },

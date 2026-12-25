@@ -45,6 +45,12 @@ export function clearSetupDownload(dir: string): void {
   try { fs.rmSync(path.join(dir, RECORD_FILE), { force: true }); } catch { /* nothing to clear */ }
 }
 
+/** Deleting the setup model ends its band; a download that failed would otherwise leave it up with nothing to resume. */
+export function clearSetupDownloadFor(dir: string, row: InstalledLocalModel | undefined): void {
+  const record = readSetupDownload(dir);
+  if (record && row && row.repo === record.repo && row.quant === record.quant) clearSetupDownload(dir);
+}
+
 import type { SetupDownloadStatus } from '../shared/first-run-types';
 export type { SetupDownloadStatus };
 
@@ -144,7 +150,7 @@ export function computeSetupDownloadStatus(input: {
   if (row?.status === 'unfinished' || live) {
     // "Setup closed" is only true when nothing happened this launch; otherwise say what did.
     const problem = live?.latest.state === 'cancelled' || (!live && row?.paused) ? 'The download is paused.' : live?.latest.message;
-    return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null, ...(problem ? { problem } : {}) };
+    return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null, ...(problem ? { problem } : {}), ...(row ? { modelId: row.id } : {}) };
   }
   // Recorded, but nothing on disk and nothing moving yet: the download is starting.
   return { ...base, state: 'downloading', percent: 0, minutesLeft: null };

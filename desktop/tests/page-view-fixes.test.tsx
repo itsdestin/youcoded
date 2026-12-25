@@ -89,6 +89,17 @@ describe('a file opened in the chat beside a page', () => {
     expect(onShowChat).toHaveBeenCalledWith('chat-a');
   });
 
+  // Another window's chat is not in this window's list of chats, and after a page switch not in the page's own either.
+  it('goes to that chat when another window holds it', async () => {
+    const onShowChat = vi.fn();
+    const view = render(host('a', { onShowChat, sessions: [] }));
+    await settle();
+    fireEvent.click(view.getByRole('button', { name: 'Chat about a' }));
+    await waitFor(() => expect(document.querySelector('[data-chat="chat-a"]')).not.toBeNull());
+    fireEvent.click(view.getByRole('button', { name: 'open a file' }));
+    expect(onShowChat).toHaveBeenCalledWith('chat-a');
+  });
+
   it('is reported by a tap, not by an automatic open', async () => {
     const onOpenFile = vi.fn();
     let open!: ReturnType<typeof useOpenFilepath>;
@@ -123,6 +134,31 @@ describe('a saved key that was refused', () => {
     fireEvent.click(view.getByRole('button', { name: 'Paste a new key' }));
     await settle();
     expect(pagesApi.removeConnection).toHaveBeenCalledWith('a', 'hub');
+  });
+
+  it('keeps the address the person typed for a home device', async () => {
+    const device = (address: string, approved: boolean) => doc('a', { connections: [{ id: 'hub', kind: 'device', service: 'Home hub', access: 'lookup', needsKey: true, approved, savedKey: approved, ...(approved ? { keyRefused: true } : {}), address }] });
+    // Allowed at the typed address; once removed the page is back to its own suggestion.
+    let now = device('192.168.1.77:8123', true);
+    list(now);
+    pagesApi.get = vi.fn(async () => ({ ok: true, page: now }));
+    pagesApi.removeConnection = vi.fn(async () => { now = device('192.168.1.50:8123', false); list(now); return []; });
+    const view = render(host('a'));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Paste a new key' })).toBeInTheDocument());
+    fireEvent.click(view.getByRole('button', { name: 'Paste a new key' }));
+    await settle();
+    view.rerender(host('a'));
+    await waitFor(() => expect(view.getByLabelText(/your Home hub is/)).toHaveValue('192.168.1.77:8123'));
+    // Allowed again somewhere else, then taken back in settings: the older address is not offered again.
+    now = device('192.168.1.90:8123', true);
+    delete (now.connections![0] as { keyRefused?: true }).keyRefused;
+    list(now);
+    view.rerender(host('a'));
+    await settle();
+    now = device('192.168.1.50:8123', false);
+    list(now);
+    view.rerender(host('a'));
+    await waitFor(() => expect(view.getByLabelText(/your Home hub is/)).toHaveValue('192.168.1.50:8123'));
   });
 });
 

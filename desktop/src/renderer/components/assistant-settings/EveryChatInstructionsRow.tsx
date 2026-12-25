@@ -10,11 +10,14 @@ import { plainMessage } from '../../utils/ipc-error';
 export default function EveryChatInstructionsRow() {
   const [editor, setEditor] = useState<{ project: { path: string }; file: ContextFile; fresh: boolean } | null>(null);
   const [failed, setFailed] = useState<{ message: string; details?: string } | null>(null);
+  // A paired screen with no file yet: nothing is broken, so no error box and nothing to try again.
+  const [addOnComputer, setAddOnComputer] = useState(false);
 
   if (!getCapabilities().projectWrites) return null;
 
   const open = async () => {
     setFailed(null);
+    setAddOnComputer(false);
     try {
       // Any saved folder lists the every-chat file; the first is Home.
       const folder = (await window.claude.folders.list()).find((f) => f.exists !== false)?.path;
@@ -27,7 +30,7 @@ export default function EveryChatInstructionsRow() {
       if (file) setEditor({ project: { path: folder }, file, fresh: false });
       // Bringing the file into being is done on the computer (main refuses a paired screen).
       else if (group?.createPath && !isRemoteMode()) setEditor({ project: { path: folder }, file: newEveryProjectInstructions(group.createPath), fresh: true });
-      else if (group?.createPath) setFailed({ message: 'There are no instructions yet. Add them on your computer first.' });
+      else if (group?.createPath) setAddOnComputer(true);
       else throw new Error('the instructions file was not listed');
     } catch (e) {
       setFailed({ message: 'Couldn’t open your instructions.', details: plainMessage(e, '') || undefined });
@@ -42,6 +45,7 @@ export default function EveryChatInstructionsRow() {
         description="What the assistant always reads, in every project"
         onClick={() => void open()}
       />
+      {addOnComputer && <p role="status" className="px-3 py-1 text-2xs text-fg-muted">There are no instructions yet. Add them on your computer first.</p>}
       {failed && <ErrorState variant="inline" message={failed.message} details={failed.details} onRetry={() => void open()} />}
       {editor && (
         <ContextEditorOverlay

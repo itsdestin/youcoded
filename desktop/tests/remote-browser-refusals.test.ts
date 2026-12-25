@@ -32,7 +32,7 @@ const FAILS_REJECT = [
   'handoff:begin', 'handoff:cancel', 'handoff:force', 'handoff:retry', 'handoff:saved-copy',
   'handoff:status', 'handoff:wait', 'models:add-vision', 'models:set-settings', 'models:settings',
   'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
-  'native:get-context-preferences', 'native:get-spend-pause', 'native:get-step-guard', 'native:set-context-preferences', 'native:set-spend-pause', 'native:set-step-guard',
+  'native:get-auto-check', 'native:get-context-preferences', 'native:get-spend-pause', 'native:get-step-guard', 'native:set-auto-check', 'native:set-context-preferences', 'native:set-spend-pause', 'native:set-step-guard',
   'provider:refresh-catalog', 'remote:devices:rename', 'remote:devices:unpair', 'remote:set-config', 'remote:set-password',
   'session:create', 'theme:list',
 ];
@@ -64,6 +64,7 @@ function channelsThatCanAnswerNotOk(): Set<string> {
   const native = read('../src/main/ipc/native.ts');
   for (const [c, k] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
     ['native:get-spend-pause', 'NATIVE_GET_SPEND_PAUSE'], ['native:set-spend-pause', 'NATIVE_SET_SPEND_PAUSE'],
+    ['native:get-auto-check', 'NATIVE_GET_AUTO_CHECK'], ['native:set-auto-check', 'NATIVE_SET_AUTO_CHECK'],
     ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
     if (native.includes(`IPC.${k}`)) out.add(c);
   for (const [file, re, channels] of tableEntries) if (re.test(read(file))) channels.forEach((c) => out.add(c));

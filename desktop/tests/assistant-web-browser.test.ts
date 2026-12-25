@@ -674,6 +674,19 @@ describe('a call that is queued, cancelled or out of time', () => {
   });
 });
 
+describe('a No with a note', () => {
+  it('keeps what the person wrote for the step that was waiting, once', async () => {
+    const service = idle();
+    try {
+      const waiting = service.ask('s', { kind: 'final', message: 'Buy?' }, { timeoutMs: 1000 });
+      service.answerPrompt('s', service.openPrompt('s')!.id, 'no', 'Find a cheaper one');
+      expect(await waiting).toBe('no');
+      expect(service.takeNoNote('s')).toBe('Find a cheaper one');
+      expect(service.takeNoNote('s')).toBeUndefined();
+    } finally { await service.dispose(); }
+  });
+});
+
 describe('a handoff ("please do this step yourself") outlives its tool call', () => {
   const ask = (s: BrowserService, message: string, timeoutMs = 100) => s.ask('s', { kind: 'handoff', message }, { timeoutMs });
 

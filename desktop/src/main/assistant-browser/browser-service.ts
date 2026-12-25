@@ -143,6 +143,8 @@ interface SessionEntry {
   stranded: boolean;
   prompt: BrowserPrompt | null;
   promptResolve: ((answer: PromptAnswer | 'cancelled' | 'timeout') => void) | null;
+  /** What the person wrote with their last No, until the waiting step takes it. */
+  noNote?: string;
   completedHandoff?: { message: string; answer: 'done' | 'cant' };
   /** Short notes for the NEXT tool result: downloads, dialogs, new tabs, restarts. */
   notes: string[];
@@ -1370,6 +1372,13 @@ export class BrowserService extends EventEmitter {
     return this.waitOnPrompt(sessionId, e.prompt, opts);
   }
 
+  takeNoNote(sessionId: string): string | undefined {
+    const e = this.sessions.get(sessionId);
+    const note = e?.noNote;
+    if (e) e.noNote = undefined;
+    return note;
+  }
+
   openPrompt(sessionId: string): BrowserPrompt | null { return this.sessions.get(sessionId)?.prompt ?? null; }
 
   /** One memory-only terminal receipt; a different request must not consume it. */
@@ -1412,12 +1421,13 @@ export class BrowserService extends EventEmitter {
 
   /** The person's answer from the card. Ignores a stale id. A hand-off answered
    *  while no call is waiting still closes (the next call learns it). */
-  answerPrompt(sessionId: string, id: string, answer: PromptAnswer): boolean {
+  answerPrompt(sessionId: string, id: string, answer: PromptAnswer, note?: string): boolean {
     const e = this.sessions.get(sessionId);
     if (!e?.prompt || e.prompt.id !== id) return false;
     // Only the card's own answers count: a stray 'done' must never read as permission.
     if (!ANSWERS_BY_KIND[e.prompt.kind].includes(answer)) return false;
     if (e.promptResolve) {
+      e.noNote = answer === 'no' ? note : undefined;
       e.promptResolve(answer);
     } else {
       if (e.prompt.kind === 'handoff') {
@@ -1548,7 +1558,12 @@ class LiveView {
     if (key === this.askedSize) return;
     this.askedSize = key;
     void cdp.send('Browser.getWindowForTarget')
-      .then(({ windowId }) => cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) }))
+      .then(({ windowId }) => {
+        // The panel may have been resized while the id was on its way: growing to the old size would undo a shrink for good.
+        const now = page.viewportSize?.();
+        if (now?.width !== want.width || now?.height !== want.height) { this.askedSize = ''; return undefined; }
+        return cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) });
+      })
       .catch((err) => this.warn('Browser: the window could not be sized to the page', err));
   }
 

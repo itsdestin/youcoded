@@ -33,7 +33,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
 
-const YES = /^yes$/i, NO = /^no$/i, ALWAYS = /^always allow$/i, DENY = /^deny$/i, RUN = /run it/i, ONCE = /allow once/i;
+const YES = /^yes$/i, NO = /^no$/i, ALWAYS = /^always allow$/i, ONCE = /just this once/i;
+const shownCommand = () => document.querySelector('.step-code')!.textContent;
+const asked = () => screen.getByTestId('ask-command').textContent;
+const menu = () => screen.queryAllByRole('menuitem');
 const bodyText = () => screen.getByTestId('tool-card-body').textContent!;
 const ccRule = (command: string) => ({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: command }], behavior: 'allow', destination: 'localSettings' });
 
@@ -90,7 +93,8 @@ describe('a tool runs and finishes', () => {
     it('shows live output and a ticking elapsed time, and Stop stops that very shell; a refused Stop gives the button back', async () => {
       const container = open(running);
       expect(container.textContent).toMatch(/2m 1\ds/);
-      expect(container.textContent).toContain('VITE ready');
+      expect(screen.getByTestId('command-output').textContent).toContain('VITE ready');
+      expect(container.textContent).toContain('1 line of output');
       expect(container.textContent).toContain('/tmp/l.txt');
       expect(friendlyToolDisplay(bg(running)).label).not.toBe(friendlyToolDisplay(bg(undefined)).label);
       click(/^stop$/i);
@@ -166,7 +170,7 @@ describe('a tool runs and finishes', () => {
 
       mount(finished('ls -la', 'file1\nfile2'));
       expandCard();
-      expect(screen.getByText('ls -la')).toBeInTheDocument();
+      expect(shownCommand()).toContain('ls -la');
       expect(screen.queryByRole('button', { name: COPY.preview })).toBeNull();
     });
 
@@ -176,7 +180,7 @@ describe('a tool runs and finishes', () => {
       expandCard();
       expect(screen.getByText(COPY.searchedFor('sync'))).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByText(COPY.searchedFor('sync'))).toBeNull());
-      expect(screen.getByText(FIND_CMD)).toBeInTheDocument();
+      expect(shownCommand()).toContain(FIND_CMD);
       expect(screen.queryByRole('button', { name: COPY.preview })).toBeNull();
     });
   });
@@ -194,6 +198,8 @@ describe('a tool asks permission', () => {
     cleanup();
     mount(writeAsk());
     click(NO);
+    expect(fakes.respond).toHaveBeenCalledTimes(1); // a No is asked for its note first
+    click(/^say no$/i);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(2));
     expect(decision(1)).toEqual({ decision: { behavior: 'deny' } });
     cleanup();
@@ -208,7 +214,7 @@ describe('a tool asks permission', () => {
     // WHY: every open session's chat stays mounted; Enter used to answer cards in hidden chats.
     const hidden = mount(longBash(), false);
     pressEnter();
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(menu()).toHaveLength(0);
     hidden.unmount();
     mount(writeAsk(), false);
     pressEnter();
@@ -244,11 +250,11 @@ describe('a tool asks permission', () => {
     expect(decision()).toEqual({ decision: { behavior: 'allow' } });
     cleanup();
 
-    // Always allow stays deliberate: one arrow press, then Enter, reaches the confirm — and sends nothing.
+    // Always allow stays deliberate: one arrow press, then Enter, reaches its choices — and sends nothing.
     mount(longBash(), true);
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
     pressEnter();
-    expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+    expect(menu().length).toBeGreaterThan(1);
     expect(fakes.respond).toHaveBeenCalledTimes(1);
   });
 
@@ -290,12 +296,16 @@ describe('a tool asks permission', () => {
     await waitFor(() => expect(btn(YES)).toBeEnabled());
   });
 
-  it('Always allow on a native Bash ask: asks which width (narrow by default), a push gets one named grant, deny-list adds a consequence', async () => {
+  it('Always allow on a native Bash ask lists the widths (narrow first), a push gets one named grant, deny-list adds a consequence', async () => {
     mount(bashAsk('npm run build'));
     click(ALWAYS);
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
-    const plain = screen.getByRole('radiogroup').parentElement!.textContent!;
-    click(ALWAYS);
+    expect(fakes.respond).not.toHaveBeenCalled();
+    expect(menu()).toHaveLength(2);
+    // each choice shows the words it will remember
+    expect(menu()[0].textContent).toContain('npm run build');
+    expect(menu()[1].textContent).toContain('npm run …');
+    expect(screen.queryByText(/delete files|permanently removes/)).toBeNull();
+    fireEvent.click(menu()[0]);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
     expect(decision()).toMatchObject({ grantScope: 'exact', updatedPermissions: ['native:always-allow'] });
     cleanup();
@@ -303,20 +313,20 @@ describe('a tool asks permission', () => {
     mount(bashAsk('npm run build'));
     click(ALWAYS);
     fireEvent.click(screen.getByText(/any npm run/i));
-    click(ALWAYS);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(2));
     expect(decision(1)).toMatchObject({ grantScope: 'wide' });
     cleanup();
 
-    mount(bashAsk('npm run build', { denyListed: true }));
+    mount(bashAsk('rm -rf build', { denyListed: true }));
     click(ALWAYS);
-    expect(screen.getByRole('radiogroup').parentElement!.textContent!.length).toBeGreaterThan(plain.length);
+    expect(screen.getByText(/permanently removes files/)).toBeInTheDocument();
     cleanup();
 
     mount(bashAsk('git push origin feat/x', { denyListed: true }));
     click(ALWAYS);
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(menu()).toHaveLength(0);
     expect(screen.getAllByText(/feat\/x/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/force-pushing the branch/)).toBeInTheDocument(); // what the grant will not cover
     expect(screen.queryByText(/exact command/)).toBeNull();
     click(ALWAYS);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(3));
@@ -324,7 +334,7 @@ describe('a tool asks permission', () => {
     expect(JSON.stringify(decision(2))).not.toContain('git push*');
   });
 
-  it('a command that cannot be widened keeps the button; a bare `git push` offers none; a native non-Bash ask has no chooser', () => {
+  it('a command that cannot be widened keeps the button; a bare `git push` offers none; a native Write ask offers files, not command widths', () => {
     mount(bashAsk('rm -rf build', { denyListed: true }));
     expect(maybeBtn(ALWAYS)).toBeInTheDocument();
     cleanup();
@@ -335,26 +345,42 @@ describe('a tool asks permission', () => {
     cleanup();
     mount(T({ toolUseId: 't', toolName: 'Write', input: { file_path: 'src/a.ts', content: 'x' }, status: 'awaiting-approval', requestId: 'native-1', denyListed: false }));
     expect(maybeBtn(ALWAYS)).toBeInTheDocument();
-    expect(screen.queryByRole('radio')).toBeNull();
+    click(ALWAYS);
+    expect(menu()).toHaveLength(3);
+    expect(menu().map((m) => m.textContent).join()).toContain('src/a.ts');
   });
 
   it.each(['bash', 'sudo bash', 'python3'])('a Claude Code ask for %s keeps its own Always allow, with no note', async (command) => {
     mount(T({ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [ccRule(command)] }));
     expect(bashNoGrantNote(command) ? screen.queryByText(bashNoGrantNote(command)!) : null).toBeNull();
     click(ALWAYS);
+    if (command.startsWith('sudo ')) {
+      // An admin command is confirmed first, whoever keeps the rule.
+      expect(fakes.respond).not.toHaveBeenCalled();
+      expect(screen.getByText(/full control of your/)).toBeInTheDocument();
+      click(ALWAYS);
+    }
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
     expect(decision()).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [ccRule(command)] });
   });
 
-  it('a download offers its website as a choice, but only the exact command when commands run through PowerShell', () => {
+  it('a download offers its website as a choice, but only the exact command when commands run through PowerShell', async () => {
     const download = (chainsHonoured: boolean) => {
       mount(bashAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured }));
       click(ALWAYS);
       return screen.queryByText(/downloads from example\.com/i);
     };
     expect(download(true)).not.toBeNull();
+    expect(fakes.respond).not.toHaveBeenCalled();
     cleanup();
+    // One width only, so Always allow sends it at once.
     expect(download(false)).toBeNull();
+    expect(menu()).toHaveLength(0);
+    await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
+    expect(decision()).toMatchObject({ grantScope: 'exact' });
+    cleanup();
+    mount(bashAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: false }));
+    expect(screen.getByText(/this exact command/)).toBeInTheDocument();
   });
 
   it('Always allow on a deny-listed command echoes the command, sends nothing until confirmed, and allow-once remembers nothing', async () => {
@@ -362,7 +388,8 @@ describe('a tool asks permission', () => {
     mount(bashAsk(cmd, { denyListed: true }));
     click(ALWAYS);
     expect(fakes.respond).not.toHaveBeenCalled();
-    expect(screen.getByText(cmd)).toBeInTheDocument();
+    expect(asked()).toContain(cmd);
+    expect(screen.getByText(/won't be asked again/)).toBeInTheDocument();
     click(ONCE);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
     // WHY: no updatedPermissions at all — that array is what the broker reads as "always".
@@ -395,8 +422,9 @@ describe('a tool asks permission', () => {
       toolName: 'WebFetch', input: { url: 'https://www.Example.com/docs/page' }, requestId: 'native-web1', permissionMode: 'ask', ...over,
     });
     mount(fetchAsk());
-    const named = screen.getAllByText(/example\.com/).length;
-    expect(named).toBeGreaterThan(0);
+    expect(screen.getByText('https://www.Example.com/docs/page')).toBeInTheDocument();
+    expect(screen.getByText(/covers this website/)).toBeInTheDocument();
+    expect(screen.getByText(/covers it in this/)).toBeInTheDocument();
     click(YES);
     await waitFor(() => expect(fakes.respond).toHaveBeenCalledWith('native-web1', { decision: { behavior: 'allow' } }));
     cleanup();
@@ -407,30 +435,29 @@ describe('a tool asks permission', () => {
     expect(JSON.stringify(decision(1))).not.toContain('example.com'); // the app, not the card, builds the site rule
     cleanup();
     mount(fetchAsk({ requestId: 'cc-123', permissionSuggestions: ['x'] }));
-    expect(screen.queryAllByText(/example\.com/).length).toBeLessThan(named);
+    expect(screen.queryByText(/covers this website/)).toBeNull();
     cleanup();
     mount(fetchAsk({ toolName: 'Bash', input: { command: 'ls' } }));
-    expect(screen.queryAllByText(/example\.com/)).toHaveLength(0);
+    expect(screen.queryByText(/covers this website/)).toBeNull();
   });
 
   describe('Full Auto stops for a safety check', () => {
     const stop = (over: Record<string, unknown> = {}) => bashAsk('git push origin master', { denyListed: true, permissionMode: 'full-auto', ...over });
 
-    it('a deny-listed command shows Run it / Deny / Always allow instead of Yes / No; the buttons send the same decisions', async () => {
+    it('a deny-listed command names what it stopped before on a red card; the buttons send the same decisions', async () => {
       mount(stop());
-      expect(btn(RUN)).toBeInTheDocument();
-      expect(btn(DENY)).toBeInTheDocument();
       expect(btn(ALWAYS)).toBeInTheDocument();
-      expect(maybeBtn(YES)).toBeNull();
       const copy = fullAutoStopCopy('git push origin master');
-      expect(screen.getByText(copy.header)).toBeInTheDocument();
+      expect(screen.getByText(copy.header).closest('[data-ask-danger]')).toBeTruthy();
       expect(screen.getByText(copy.subline)).toBeInTheDocument();
-      click(RUN);
+      click(YES);
       await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
       expect(decision()).toEqual({ decision: { behavior: 'allow' } });
       cleanup();
       mount(stop());
-      click(DENY);
+      click(NO);
+      expect(fakes.respond).toHaveBeenCalledTimes(1);
+      click(/^say no$/i);
       await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(2));
       expect(decision(1)).toEqual({ decision: { behavior: 'deny' } });
       cleanup();
@@ -438,53 +465,79 @@ describe('a tool asks permission', () => {
       click(ALWAYS);
       expect(fakes.respond).toHaveBeenCalledTimes(2);
       expect(screen.getByText(/pushing to master/i)).toBeInTheDocument();
-      expect(screen.getByText('git push origin master')).toBeInTheDocument();
+      expect(asked()).toContain('git push origin master');
+      expect(screen.getByText(/force-pushing the branch/)).toBeInTheDocument();
       cleanup();
       mount(stop({ input: {} })); // a command the deny-list cannot classify degrades to the generic header
       expect(screen.getByText(fullAutoStopCopy(undefined).header)).toBeInTheDocument();
     });
 
-    it('Ask mode, or no mode at all (Claude Code asks, old phones), keeps the ordinary Yes / No row', () => {
+    it('Ask mode, or no mode at all (Claude Code asks, old phones), names no Full Auto stop', () => {
       mount(stop({ permissionMode: 'ask' }));
       expect(btn(YES)).toBeInTheDocument();
       expect(btn(ALWAYS)).toBeInTheDocument();
-      expect(maybeBtn(RUN)).toBeNull();
+      expect(screen.queryByText(/Stopped|Full auto/)).toBeNull();
+      expect(screen.getByText(/your published code/).closest('[data-ask-danger]')).toBeTruthy();
       cleanup();
       mount(stop({ permissionMode: undefined }));
       expect(btn(YES)).toBeInTheDocument();
-      expect(maybeBtn(RUN)).toBeNull();
+      expect(screen.queryByText(/Stopped|Full auto/)).toBeNull();
+    });
+
+    it('the broader answer, No and Yes are marked the same way on every kind of card', () => {
+      const tones = (broader: RegExp) => [broader, NO, YES].map((name) => btn(name).dataset.tone);
+      for (const [tool, broader] of [
+        [stop({ permissionMode: 'ask' }), ALWAYS],
+        [stop({ toolName: 'Write', input: { file_path: '/tmp/other/code.ts' }, denyListed: false, external: true }), /for this session/i],
+        [stop(), ALWAYS],
+      ] as const) {
+        mount(tool);
+        expect(tones(broader)).toEqual(['always', 'no', 'yes']);
+        cleanup();
+      }
     });
 
     it('an outside-folder edit asks again before granting every outside folder; a specialist stop names the specialist and never offers that grant', async () => {
-      mount(stop({ toolName: 'Edit', input: { file_path: '/tmp/other/code.ts' }, denyListed: false, external: true }));
-      expect(btn(/approve/i)).toBeInTheDocument();
-      expect(btn(DENY)).toBeInTheDocument();
+      const edit = stop({ toolName: 'Edit', input: { file_path: '/tmp/other/code.ts' }, denyListed: false, external: true });
+      render(<EscCloseProvider>{ui(edit)}</EscCloseProvider>);
+      expect(btn(YES)).toBeInTheDocument();
+      expect(btn(NO)).toBeInTheDocument();
       click(/for this session/i);
       expect(fakes.respond).not.toHaveBeenCalled();
-      click(/back/i);
+      for (const says of [/all outside folders/i, /specialists/i, /resum/i]) expect(screen.getByText(says)).toBeInTheDocument();
+      expect(screen.getByText('/tmp/other/code.ts')).toBeInTheDocument();
+      // Escape is the way back out, and answers nothing.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByText(/all outside folders/i)).toBeNull());
       expect(fakes.respond).not.toHaveBeenCalled();
       click(/for this session/i);
-      click(/confirm/i);
+      click(/for this session/i);
       await waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(1));
       expect(decision()).toEqual({ decision: { behavior: 'allow' }, allowExternalEditsForSession: true });
       cleanup();
 
       const specialist = { childId: 'child-1', agentType: 'worker', title: 'Wanda' };
       mount(stop({ specialist }));
-      expect(screen.getAllByText(/Wanda/).length).toBeGreaterThan(0);
-      expect(btn(DENY)).toBeInTheDocument();
+      expect(screen.getByText(/Wanda is asking/)).toBeInTheDocument();
+      expect(screen.getByText(fullAutoStopCopy('git push origin master').header)).toBeInTheDocument();
+      expect(btn(NO)).toBeInTheDocument();
       expect(maybeBtn(/for this session/i)).toBeNull();
       cleanup();
       mount(stop({ toolName: 'doom_loop', input: { repeated: 'Edit' }, denyListed: false, specialist }));
       expect(screen.getAllByText(/Wanda/).length).toBeGreaterThan(0);
-      expect(btn(DENY)).toBeInTheDocument();
+      expect(screen.getByText(/repeated itself/)).toBeInTheDocument();
+      expect(btn(NO)).toBeInTheDocument();
     });
 
     it('passwordless admin commands offer three scopes, open on the narrowest, and send only the chosen one after confirming', async () => {
       for (const [scope, label] of [['command', /exact command/i], ['full-auto', /full auto/i], ['session', /all for this session/i]] as const) {
         mount(stop({ input: { command: 'sudo true' }, floorStop: 'admin' }));
         click(ALWAYS);
-        expect(screen.getByRole('radio', { name: /exact command/i })).toHaveAttribute('aria-checked', 'true');
+        expect(screen.getByText(/Always allow admin commands/)).toBeInTheDocument();
+        const narrow = screen.getByRole('radio', { name: /exact command/i });
+        expect(narrow).toHaveAttribute('aria-checked', 'true');
+        fireEvent.keyDown(narrow, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(screen.getByRole('radio', { name: /full auto/i }));
         fireEvent.click(screen.getByRole('radio', { name: label }));
         expect(fakes.respond).not.toHaveBeenCalled();
         click(ALWAYS);
@@ -498,7 +551,8 @@ describe('a tool asks permission', () => {
         click(ALWAYS);
         expect(fakes.respond).not.toHaveBeenCalled();
         expect(screen.getAllByRole('radio')).toHaveLength(3);
-        expect(maybeBtn(/back/i)).toBeNull();
+        expect(screen.getByText(/Password entry is still/)).toBeInTheDocument();
+        expect(btn(ALWAYS).closest('[data-ask-danger]')).toBeTruthy();
         expect(btn(ONCE)).toBeInTheDocument();
         cleanup();
       }
@@ -514,7 +568,7 @@ describe('a tool asks permission', () => {
         mount(stop({ input: { command } }));
         expect(screen.getByText(fullAutoStopCopy(command).header)).toBeInTheDocument();
         expect(fullAutoStopCopy(command).header).not.toBe(fullAutoStopCopy(undefined).header);
-        expect(btn(RUN)).toBeInTheDocument();
+        expect(btn(YES)).toBeInTheDocument();
       });
 
     it('a command past the reading limit still stops with a card that can be read and answered', () => {
@@ -522,13 +576,13 @@ describe('a tool asks permission', () => {
       mount(stop({ input: { command }, floorStop: 'protected-config-check' }));
       expect(screen.getByText(fullAutoStopCopy(command, 'protected-config-check').header)).toBeInTheDocument();
       expect(screen.getByText(fullAutoStopCopy(command, 'protected-config-check').subline)).toBeInTheDocument();
-      expect(btn(DENY)).toBeInTheDocument();
+      expect(btn(NO)).toBeInTheDocument();
       expect(maybeBtn(ALWAYS)).toBeNull();
     });
 
     it('an admin command is printed once: the stop does not repeat what the card already shows', () => {
       mount(stop({ input: { command: 'sudo apt-get update' }, floorStop: 'admin' }));
-      expect(screen.getAllByText('sudo apt-get update')).toHaveLength(1);
+      expect(document.body.textContent!.split('sudo apt-get update')).toHaveLength(2);
     });
 
     it('a floor no saved grant can skip offers no Always allow, explains itself in Ask mode, and replaces the no-grant shape note', () => {
@@ -539,13 +593,13 @@ describe('a tool asks permission', () => {
       const notes = new Set<string>();
       for (const [floorStop, command] of floors) {
         mount(stop({ input: { command }, floorStop, permissionMode: 'ask' }));
-        expect(screen.getByText(floorAskNote(floorStop))).toBeInTheDocument();
+        expect(screen.getByText(`${floorAskNote(floorStop)}.`)).toBeInTheDocument();
         expect(maybeBtn(/always/i)).toBeNull();
         notes.add(floorAskNote(floorStop));
         cleanup();
         mount(stop({ input: { command }, floorStop }));
-        expect(btn(RUN)).toBeInTheDocument();
-        expect(btn(DENY)).toBeInTheDocument();
+        expect(btn(YES)).toBeInTheDocument();
+        expect(btn(NO)).toBeInTheDocument();
         expect(maybeBtn(ALWAYS)).toBeNull();
         const copy = fullAutoStopCopy(command, floorStop);
         expect(screen.getByText(copy.header)).toBeInTheDocument();
@@ -559,7 +613,7 @@ describe('a tool asks permission', () => {
       cleanup();
 
       mount(bashAsk('npm test', { permissionMode: 'ask' }));
-      for (const [f] of floors) expect(screen.queryByText(floorAskNote(f))).toBeNull();
+      for (const [f] of floors) expect(screen.queryByText(floorAskNote(f), { exact: false })).toBeNull();
       cleanup();
       const shapeNote = bashNoGrantNote('git push');
       expect(shapeNote).toBeTruthy();
@@ -568,28 +622,38 @@ describe('a tool asks permission', () => {
       cleanup();
       mount(bashAsk('git push', { floorStop: 'secret-path', permissionMode: 'ask' }));
       expect(screen.queryByText(shapeNote!)).toBeNull();
-      expect(screen.getByText(floorAskNote('secret-path'))).toBeInTheDocument();
+      expect(screen.getByText(`${floorAskNote('secret-path')}.`)).toBeInTheDocument();
     });
   });
 });
 
 // ---- a question card --------------------------------------------------------------
+// One question a page. Words typed with nothing picked are the answer; beside one pick they are a note, beside
+// several they join the list.
 describe('a question card', () => {
   const q = (header: string, options: string[], over: Record<string, unknown> = {}) =>
     ({ question: 'Which color?', header, multiSelect: false, options: options.map((label) => ({ label })), ...over });
   const question = (over: Record<string, unknown> = {}, qs: unknown[] = [q('Color', ['Blue', 'Red'])]) =>
     T({ toolUseId: 'tool-q', toolName: 'AskUserQuestion', input: { questions: qs }, status: 'awaiting-approval', requestId: 'native-q1', ...over });
-  const submit = () => screen.getByRole('button', { name: /^submit$/i }) as HTMLButtonElement;
+  const two = (over: Record<string, unknown> = {}) =>
+    question(over, [q('One', ['Blue', 'Red'], { question: 'Same?' }), q('Two', ['Green', 'Yellow'], { question: 'Same?' })]);
+  const submit = () => screen.getByRole('button', { name: /^send$/i }) as HTMLButtonElement;
+  const next = () => screen.getByRole('button', { name: /^next$/i }) as HTMLButtonElement;
+  const back = () => screen.getByRole('button', { name: /^back$/i });
+  const option = (name: RegExp, role = 'radio') => screen.getByRole(role, { name });
+  const on = (el: HTMLElement) => el.getAttribute('aria-checked') === 'true';
+  const pick = (name: RegExp, role = 'radio') => fireEvent.click(option(name, role));
   const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
-  const pick = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
   const sent = (i = 0) => fakes.respond.mock.calls[i][1].decision.updatedInput;
   const sentTimes = (n: number) => vi.waitFor(() => expect(fakes.respond).toHaveBeenCalledTimes(n));
 
-  it('"Other" needs typed text before Submit enables, and its text is sent in place of a label', async () => {
+  it("the person's own words need no pick: an empty or blank box keeps Send off, and the words are the answer", async () => {
     mount(question());
-    pick(/^Other/);
     expect(submit().disabled).toBe(true);
-    fireEvent.change(box(), { target: { value: 'teal, please' } });
+    type('   ');
+    expect(submit().disabled).toBe(true);
+    type('teal, please');
     expect(submit().disabled).toBe(false);
     fireEvent.click(submit());
     await sentTimes(1);
@@ -600,7 +664,7 @@ describe('a question card', () => {
   it('a listed option sends its label, with any typed text as a note in both wire shapes, and no notes when the box is empty', async () => {
     mount(question({ requestId: 'cc-question-1' }));
     pick(/^Blue/);
-    fireEvent.change(box(), { target: { value: 'lighter shade' } });
+    type('lighter shade');
     fireEvent.click(submit());
     await sentTimes(1);
     expect(fakes.respond.mock.calls[0][0]).toBe('cc-question-1');
@@ -619,70 +683,110 @@ describe('a question card', () => {
     expect('annotations' in sent(1)).toBe(false);
   });
 
-  it('multi-select joins "Other" text to the listed labels; Ctrl+Enter in the box submits', async () => {
+  it('multi-select: the typed words join the listed labels', async () => {
     mount(question({}, [q('Color', ['Blue', 'Red'], { multiSelect: true })]));
-    pick(/^Blue/);
-    pick(/^Other/);
-    fireEvent.change(box(), { target: { value: 'green' } });
+    pick(/^Blue/, 'checkbox');
+    type('green');
     fireEvent.click(submit());
     await sentTimes(1);
     expect(sent().answers['Which color?']).toBe('Blue, green');
-    cleanup();
-    mount(question());
-    pick(/^Blue/);
-    fireEvent.change(box(), { target: { value: 'note' } });
-    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
-    await sentTimes(2);
   });
 
-  it('two questions worded alike stay independent through keyboard, notes and submit; a new request resets the card', async () => {
-    const qs = [q('Walls', ['Blue', 'Red']), q('Trim', ['Green', 'Yellow'])];
-    const view = mount(question({}, qs));
-    const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
+  it('Ctrl+Enter inside the box goes on, and on the last page sends', async () => {
+    mount(two());
     pick(/^Blue/);
-    fireEvent.change(boxes[0], { target: { value: 'lighter shade' } });
-    for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: 'ArrowDown' }); // keyboard crosses into the second question
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+    expect(fakes.respond).not.toHaveBeenCalled();
+    type('note');
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+    await sentTimes(1);
+    expect(sent().orderedAnswers).toEqual([{ answer: 'Blue' }, { answer: 'note' }]);
+  });
+
+  it('two questions worded alike stay independent through keyboard, Back and Send', async () => {
+    mount(two());
+    expect(next().disabled).toBe(true);
+    pick(/^Blue/);
+    type('lighter shade');
+    fireEvent.click(next());
+    // The keyboard answers the page on show, never the one before.
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    (document.activeElement as HTMLElement).blur();
     fireEvent.keyDown(window, { key: 'Enter' });
-    const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0; });
-    try { fireEvent.click(screen.getAllByRole('button', { name: /^Other/ })[1]); } finally { frame.mockRestore(); }
-    fireEvent.change(boxes[1], { target: { value: 'teal trim' } });
-    expect(boxes[0].value).toBe('lighter shade');
-    expect(boxes[1].value).toBe('teal trim');
-    expect(document.activeElement).toBe(boxes[1]);
+    expect(on(option(/^Green/))).toBe(true);
+    expect(box().value).toBe('');
+    pick(/^Green/); // taken back, so the typed words are the answer
+    expect(submit().disabled).toBe(true);
+    type('teal trim');
+    fireEvent.click(back());
+    expect(on(option(/^Blue/))).toBe(true);
+    expect(box().value).toBe('lighter shade');
+    fireEvent.click(next());
+    expect(box().value).toBe('teal trim');
     fireEvent.click(submit());
     await sentTimes(1);
     expect(sent().orderedAnswers).toEqual([{ answer: 'Blue', note: 'lighter shade' }, { answer: 'teal trim' }]);
-    cleanup();
-    // WHY: the same card receiving a new pending request must not carry the old answers over.
-    const again = mount(question({}, qs));
+  });
+
+  it('turning the page puts the keyboard on its first choice, never on nothing', () => {
+    mount(two());
+    expect(document.activeElement).toBe(document.body); // appearing takes no focus
     pick(/^Blue/);
-    pick(/^Green/);
+    fireEvent.click(next());
+    expect(document.activeElement).toBe(option(/^Green/));
+    expect(on(option(/^Green/))).toBe(false);
+    fireEvent.click(back());
+    expect(document.activeElement).toBe(option(/^Blue/));
+  });
+
+  it('every page is reachable, and nothing can be sent from a page before the last', async () => {
+    mount(question({}, ['a', 'b', 'c', 'd'].map((n) => q(n, [`${n}1`, `${n}2`], { question: `Question ${n}?` }))));
+    for (const [i, n] of ['a', 'b', 'c', 'd'].entries()) {
+      expect(screen.getByText(`Question ${n}?`)).toBeTruthy();
+      expect(screen.getByText(`${i + 1} of 4`)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^send$/i }) !== null).toBe(i === 3);
+      pick(new RegExp(`^${n}2`));
+      fireEvent.click(i === 3 ? submit() : next());
+    }
+    await sentTimes(1);
+    expect(sent().answers).toEqual({ 'Question a?': 'a2', 'Question b?': 'b2', 'Question c?': 'c2', 'Question d?': 'd2' });
+  });
+
+  it('a new request on the same card resets its answers', () => {
+    const view = mount(question());
+    pick(/^Blue/);
     expect(submit().disabled).toBe(false);
-    again.rerender(ui(question({ requestId: 'native-q2' }, qs)));
+    view.rerender(ui(question({ requestId: 'native-q2' })));
     expect(submit().disabled).toBe(true);
-    view.unmount();
+    expect(on(option(/^Blue/))).toBe(false);
   });
 
   it('Claude Code keys duplicate wording by question text: the later pick and the shared note win, with no ordered answers', async () => {
-    const qs = [q('First', ['Yes', 'No'], { question: 'Same?' }), q('Second', ['Go', 'Stop'], { question: 'Same?' })];
-    mount(question({ requestId: 'cc-question-duplicate' }, qs));
-    pick(/^Yes/);
-    pick(/^Go/);
-    const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
-    fireEvent.change(boxes[0], { target: { value: 'shared note' } });
-    expect(boxes[1].value).toBe('shared note');
+    const tool = two({ requestId: 'cc-question-duplicate' });
+    mount(tool);
+    pick(/^Blue/);
+    type('shared note');
+    fireEvent.click(next());
+    expect(box().value).toBe('shared note');
+    pick(/^Green/);
+    fireEvent.click(back());
+    expect(on(option(/^Blue/))).toBe(false);
+    fireEvent.click(next());
+    expect(on(option(/^Green/))).toBe(true);
     fireEvent.click(submit());
     await sentTimes(1);
-    expect(sent()).toEqual({ questions: qs, answers: { 'Same?': 'Go' }, notes: { 'Same?': 'shared note' }, annotations: { 'Same?': { notes: 'shared note' } } });
+    expect(sent()).toEqual({ questions: (tool.input as any).questions, answers: { 'Same?': 'Green' }, notes: { 'Same?': 'shared note' }, annotations: { 'Same?': { notes: 'shared note' } } });
   });
 
-  it('a Submit that gets no reply is not "expired", keeps the picks and resends them in order; a second Submit clears the notice', async () => {
+  it('a Send that gets no reply is not "expired", keeps the picks and resends them in order; a second Send clears the notice', async () => {
     fakes.respond.mockRejectedValueOnce(new Error('Request permission:respond timed out')).mockResolvedValueOnce(true);
-    mount(question({}, [q('One', ['Blue', 'Red'], { question: 'Same?' }), q('Two', ['Green', 'Yellow'], { question: 'Same?' })]));
+    mount(two());
     pick(/^Blue/);
+    fireEvent.click(next());
     pick(/^Green/);
     fireEvent.click(submit());
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn.t confirm/);
     expect(expiredWasBroadcast()).toBe(false);
     expect(submit().disabled).toBe(false);
     fireEvent.click(submit());
@@ -700,10 +804,14 @@ describe('a question card', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('a Dismiss that gets no reply is not "expired"; a Submit the host says is already closed is', async () => {
-    fakes.respond.mockRejectedValue(new Error('Request permission:respond timed out'));
+  it('Skip sends a No; with no reply it is not "expired", and a Send the host says is already closed is', async () => {
     mount(question());
-    click(/^dismiss$/i);
+    click(/^skip the questions$/i);
+    await waitFor(() => expect(fakes.respond).toHaveBeenCalledWith('native-q1', { decision: { behavior: 'deny' } }));
+    cleanup();
+    fakes.respond.mockReset().mockRejectedValue(new Error('Request permission:respond timed out'));
+    mount(question());
+    click(/^skip the questions$/i);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(expiredWasBroadcast()).toBe(false);
     cleanup();
@@ -722,9 +830,16 @@ describe('a question card', () => {
       { question: 'Second question', header: bad, multiSelect: false, options: [{ label: bad }, { label: 'C', description: bad }] },
       { question: bad, options: 'not-an-array' },
     ]));
+    expect(screen.getByText('Pick one')).toBeTruthy();
+    fireEvent.click(screen.getByText('A'));
+    fireEvent.click(next());
     expect(container.textContent).not.toContain('[object Object]');
-    for (const t of ['Pick one', 'A', 'Second question', 'C']) expect(screen.getByText(t)).toBeTruthy();
+    for (const t of ['Second question', 'C']) expect(screen.getByText(t)).toBeTruthy();
     expect(submit()).toBeTruthy();
+    cleanup();
+    const alone = mount(question({}, [good, { question: bad, options: 'not-an-array' }])).container;
+    expect(submit()).toBeTruthy();
+    expect(alone.textContent).not.toContain('1 of'); // the bad question is gone, not a blank page
   });
 });
 
@@ -803,10 +918,30 @@ describe('the opened body of a card', () => {
     for (let i = 0; i < 5; i++) rerender(el());
     expect(n).toBe(afterFirst);
     if (name === 'Bash') {
-      fireEvent.click(screen.getByText(/show \d+ more lines/i));
-      fireEvent.click(screen.getByText(/show less/i));
+      fireEvent.click(screen.getByText(/5,000 lines/i));
+      expect(screen.getByTestId('command-output').textContent).toContain('output line 0');
+      fireEvent.click(screen.getByText(/5,000 lines/i));
+      expect(screen.queryByTestId('command-output')).toBeNull();
       expect(n).toBe(afterFirst);
     }
+  });
+
+  it('command output is closed until opened, then fills its box 200 lines at a time', () => {
+    const io = installFiringIntersectionObserver();
+    try {
+      const c = body(T2('Bash', { command: 'seq 5000' }, { response: lines(5000, (i) => `out ${i}`) }));
+      expect(c.textContent).not.toContain('out 0');
+      fireEvent.click(screen.getByText(/5,000 lines/i));
+      const shown = () => screen.getByTestId('command-output').querySelectorAll('.step-output-line').length;
+      expect(shown()).toBe(200);
+      act(() => io.fireAll());
+      expect(shown()).toBe(400);
+    } finally { io.restore(); }
+  });
+
+  it("a connected service's result is shown exactly as it came", () => {
+    const c = body(T2('mcp__files__where', { name: 'notes' }, { response: 'Saved to C:\\new\\temp' }));
+    expect(c.textContent).toContain('C:\\new\\temp');
   });
 
   // Tool inputs are unknown JSON from the model: an object survives `x || ''` and then crashes a string
@@ -865,9 +1000,9 @@ describe('the opened body of a card', () => {
     });
 
     it('while it waits for your OK, the card arrives open with every step it would run', () => {
-      mount(wf(undefined, { status: 'awaiting-approval' }));
+      const { container } = mount(wf(undefined, { status: 'awaiting-approval', requestId: 'cc-1' }));
       // No expand click: the steps are what the user is agreeing to, not a folded Yes/No.
-      expect(screen.getByTestId('tool-card-body').textContent).toContain('Check');
+      expect(container.textContent).toContain('1. Check');
     });
 
     it('a stopped workflow with no result gives its own ending, not Claude Code\'s summary line', () => {

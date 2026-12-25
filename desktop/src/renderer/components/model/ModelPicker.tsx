@@ -8,6 +8,7 @@ import { SearchFilterPill } from '../ui/SearchFilterPill';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
+import { useOnWindowFocus } from '../../hooks/useOnWindowFocus';
 import { prefersTouchInput } from '../../utils/touch-input';
 import type { PortableModelRef } from '../../../shared/types';
 
@@ -27,7 +28,7 @@ import {
   isRecommendedOpenRouterModel,
 } from '../../../shared/recommended-models';
 import { matchesQuery } from '../../../shared/text-match';
-import { isLocalEndpoint } from '../../../shared/provider-types';
+import { isDirectProvider, isLocalEndpoint } from '../../../shared/provider-types';
 // WHY: search can match 300+ rows, so the list draws through the shared reveal window.
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -39,8 +40,7 @@ import { useDownloadingModels } from './useDownloadingModels';
 import { ChooseHowPowered, openModelSettings } from './ChooseHowPowered';
 
 import { getCapabilities } from '../../platform';
-import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
-import { showOtherAgents } from '../linked-agents-nav';
+import LinkedAgentSearchRow from '../LinkedAgentSearchRow';
 import { lastInputWasPointer } from '../../utils/input-modality';
 
 export type ModelChoice =
@@ -124,6 +124,9 @@ const BAND_RECOMMENDED = 3;
 const BAND_ANTIGRAVITY = 4;
 const BAND_TERMINAL = 5;
 
+// A service the person added lists its models without a search, unless its catalogue is a marketplace-sized one.
+const ADDED_SERVICE_LISTED_MAX = 100;
+
 /** The band a catalog row belongs to, or undefined (including rows a connected plan replaced). */
 function bandFor(
   modelId: string,
@@ -188,16 +191,6 @@ function rememberRecent(...keys: string[]): string[] {
   return next;
 }
 
-/** The outside agent a search names, when it names one: a model search shows only models, so someone looking for
- *  the Codex or OpenCode PROGRAM would take a model for it. A short fragment ("code", "gemini") is not a name. */
-function agentSearched(q: string): string | null {
-  const hit = KNOWN_LINKED_AGENTS.find(({ name }) => {
-    const n = name.toLowerCase();
-    return q === n || (q.length >= 5 && n.startsWith(q) && n !== 'gemini cli');
-  });
-  return hit?.name ?? null;
-}
-
 function StarGlyph({ filled }: { filled: boolean }) {
   return (
     <svg width={13} height={13} viewBox="0 0 24 24" aria-hidden="true"
@@ -260,7 +253,6 @@ export default function ModelPicker({
   onPrefillMissed,
   defaultOpen = false,
   layout = 'floating',
-  pinSelectedToTop = false,
   hideSearch = false,
   emptyLabel = 'Choose a model…',
   triggerClassName,
@@ -306,8 +298,6 @@ export default function ModelPicker({
    * flow with NO trigger (so pair it with `defaultOpen`). 'flat' is inline with no box of its own.
    */
   layout?: 'floating' | 'inline' | 'flat';
-  // Lists the current `value` first in the favourites view even when it isn't a favourite.
-  pinSelectedToTop?: boolean;
   /** No search field and every model listed, for a list that is always short. */
   hideSearch?: boolean;
   /** Overrides the trigger's `bg-well border-edge`; '' falls back to the shared FIELD default. */
@@ -442,6 +432,8 @@ export default function ModelPicker({
   const reconnectReloadRef = useRef(false);
   const staleLoadRef = useRef(false);
   useOnRemoteReconnect(() => { reconnectReloadRef.current = true; setReload((n) => n + 1); });
+  // A closed list re-reads when it next opens anyway.
+  useOnWindowFocus(() => { if (open) setReload((n) => n + 1); });
 
   useEffect(() => {
     // The first fetch runs while closed (the trigger needs the model's name); after that only an
@@ -670,8 +662,11 @@ export default function ModelPicker({
   const activeFilter = localOnly || sources.size > 0;
 
   const rows = useMemo(() => {
+    const added = new Set(providers.filter((p) => (p.type === 'openai-compatible' || isDirectProvider(p.type))
+      && catalog.filter((c) => c.providerId === p.id).length <= ADDED_SERVICE_LISTED_MAX).map((p) => p.id));
     // The terminal is not a recommendation, so hiding those keeps it.
     const byDefault = (e: Entry) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell'
+      || (added.has(e.sourceId) && !e.unavailable)
       || (e.band !== undefined && !recommendedHidden) || (recent.includes(e.key) && !e.unavailable);
     // Where none of those can be used, the models that can are listed too: never only greyed rows, or none with
     // nothing picked, while one works. A list emptied by hiding recommendations stays as asked.
@@ -693,30 +688,24 @@ export default function ModelPicker({
     const sorted = filtered.slice().sort((a, b) => {
       const byRank = rank(a) - rank(b);
       if (byRank !== 0) return byRank;
-      return (a.band ?? Number.MAX_SAFE_INTEGER) - (b.band ?? Number.MAX_SAFE_INTEGER);
+      // Models with no band sit above the terminal, never below it.
+      return (a.band ?? BAND_TERMINAL - 0.5) - (b.band ?? BAND_TERMINAL - 0.5);
     });
-    // The pin runs AFTER the band sort so it leads the whole list; skipped while searching.
+    // The chosen model leads its own list, even one nothing else would put there. AFTER the band
+    // sort so it leads the whole list; skipped while searching.
     let ordered = sorted;
-    if (pinSelectedToTop && !searching && shown) {
+    if (!searching && shown && shown.runtime !== 'shell') {
       const currentKey = choiceKey(shown);
-      const idx = sorted.findIndex((e) => e.key === currentKey);
-      if (idx > 0) {
-        const reordered = sorted.slice();
-        const [current] = reordered.splice(idx, 1);
-        ordered = [current, ...reordered];
-      } else if (idx === -1) {
-        const hit = entries.find((e) => e.key === currentKey);
-        const passesFilters = hit
-          && (!localOnly || hit.local)
-          && (!sources.size || sources.has(hit.sourceId));
-        if (passesFilters) ordered = [hit, ...sorted];
+      const hit = entries.find((e) => e.key === currentKey);
+      if (hit && (!localOnly || hit.local) && (!sources.size || sources.has(hit.sourceId))) {
+        ordered = [hit, ...sorted.filter((e) => e.key !== currentKey)];
       }
     }
     return [
       ...ordered.filter((e) => e.unavailable === undefined),
       ...ordered.filter((e) => e.unavailable !== undefined),
     ];
-  }, [entries, favorites, recent, searching, localOnly, sources, q, pinSelectedToTop, value, recommendedHidden]);
+  }, [entries, providers, catalog, favorites, recent, searching, localOnly, sources, q, value, terminal?.selected, recommendedHidden]);
 
   // WHY: reset on the query VALUES, not `rows` identity, so starring a row mid-scroll does not
   // collapse the window.
@@ -989,12 +978,7 @@ export default function ModelPicker({
                     </div>
                   ))}
                   {/* Only where a chat's model is chosen, on the computer that runs those programs. */}
-                  {onManageModels && includeNative && getCapabilities().openInOs && agentSearched(q) && (
-                    <div className="px-4 py-2 flex items-center gap-2 text-xs text-fg-dim">
-                      <span className="flex-1 min-w-0">Looking for the {agentSearched(q)} program? Your assistant can hand it tasks.</span>
-                      <Button variant="secondary" size="sm" onClick={() => { setOpen(false); showOtherAgents(); }}>Set up</Button>
-                    </div>
-                  )}
+                  {onManageModels && includeNative && <LinkedAgentSearchRow query={q} className="px-4" onLeave={() => setOpen(false)} />}
                   {visibleRows.map(row)}
                   {/* Rendered only while rows remain, so the observer is torn down once the list is whole. */}
                   {hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}

@@ -78,17 +78,21 @@ describe('permission questions and hook messages', () => {
   });
 
   it('"Always allow" sends Claude Code only the rules it may remember, and a No sends none', async () => {
-    const updates = [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }, { type: 'setMode', mode: 'acceptEdits', destination: 'session' }];
+    const rules = { type: 'addRules', rules: [], behavior: 'allow', destination: 'session' };
+    const mode = { type: 'setMode', mode: 'acceptEdits', destination: 'session' };
+    // A screen can only pick from Claude Code's own offer, sent beside the decision or inside it.
+    const invented = { type: 'setMode', mode: 'bypassPermissions', destination: 'session' };
     const r = rig();
     await r.relay.start();
-    for (const [behavior, updatedPermissions, expected] of [
-      ['allow', updates, { behavior: 'allow', updatedPermissions: [updates[0]] }],
-      ['deny', [updates[0]], { behavior: 'deny' }],
-    ] as const) {
-      const q = await r.ask(`s-${behavior}`);
-      r.relay.respond(q.id, { decision: { behavior }, updatedPermissions });
+    for (const [i, [behavior, offered, inside]] of ([
+      ['allow', [rules, mode], false], ['allow', [mode], true], ['allow', [], true], ['deny', [rules], true],
+    ] as const).entries()) {
+      const q = await r.ask(`s-${i}`, { permission_suggestions: offered });
+      const picked = [...offered, invented];
+      r.relay.respond(q.id, inside ? { decision: { behavior, updatedPermissions: picked } } : { decision: { behavior }, updatedPermissions: picked });
       await q.closed;
-      expect(JSON.parse(q.reply().trim()).decision, behavior).toEqual(expected);
+      const expected = behavior === 'allow' && offered.length ? { behavior, updatedPermissions: offered } : { behavior };
+      expect(JSON.parse(q.reply().trim()).decision, `row ${i}`).toEqual(expected);
     }
   });
 

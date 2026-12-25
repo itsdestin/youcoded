@@ -9,7 +9,7 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { isPartialRead, writeKindKey, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, writeKindKey, toolActionLabel, toolRefusedLabel, toolWantLabel } from '../../utils/tool-group-summary';
 import { didNotRun } from '../../utils/tool-outcome';
 import { notRunKind } from '../../../shared/tool-result-words';
 import { appToolDisplay } from '../../utils/app-tool-words';
@@ -456,7 +456,7 @@ function describeCall(
       const steps = Number(input.steps) || 0;
       return {
         label: 'Continue?',
-        detail: `· Claude has taken ${steps} steps on this task without stopping`,
+        detail: `· The assistant has taken ${steps} steps on this task without stopping`,
       };
     }
 
@@ -465,8 +465,8 @@ function describeCall(
       return {
         label: 'Continue?',
         detail: repeated
-          ? `· Claude keeps repeating the same action (${repeated})`
-          : '· Claude appears to be repeating the same action',
+          ? `· The assistant keeps repeating the same action (${repeated})`
+          : '· The assistant appears to be repeating the same action',
       };
     }
 
@@ -478,4 +478,10 @@ function describeCall(
       return { label: toolName, detail: '' };
     }
   }
+}
+
+/** The line over a specialist's request. An outside agent's step has only a title of its own, which may not follow "wants to". */
+export function askLine(who: string, tool: ToolCallState): { wants: string; label: string } {
+  const { label } = friendlyToolDisplay(tool);
+  return { label, wants: tool.toolName === 'AgentStep' ? `${who} is asking: ${label}` : `${who} wants to ${toolWantLabel(tool.toolName)}` };
 }

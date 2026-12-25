@@ -118,6 +118,11 @@ describe('the paid call, approved', () => {
     expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
     expect(spent().spentUsd).toBeCloseTo(0.07);
   });
+  it('a No carries what the person wrote', async () => {
+    const p = call(); await waitCard();
+    await answer('decline', { note: ' Draw it yourself ' });
+    expect((await p).text).toMatch(/They wrote: Draw it yourself\n/);
+  });
   it('a maker the card never offered is refused by main and the card stays', async () => {
     const p = call(); await waitCard();
     expect(await answer('approve', { maker: 'flux' })).toMatchObject({ ok: false });

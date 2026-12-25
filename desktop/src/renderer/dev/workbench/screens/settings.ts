@@ -145,6 +145,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // scrolled to the end: "Commands that never ask" and the rest of the page's rewritten sections.
   { ...settings('settings/assistant/permissions#explainer', 'dialog'), mark: 'settings/assistant', open: ['What is this?'] },
   { ...settings('settings/assistant/permissions#explainer-never-ask', 'dialog'), mark: 'settings/assistant', open: ['What is this?', { do: 'scroll', dir: 'down', times: 2 }] },
+  // Full auto's automatic check switch, under the modes card.
+  { ...settings('settings/assistant/permissions#auto-check', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
+  { ...settings('settings/assistant/permissions#auto-check-on', 'dialog', 'fold'), params: { autoCheck: '1' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
   // Other agents sit under the specialists, so each of these scrolls down to them. It opens by itself once an agent is found.
@@ -155,7 +158,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }], escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   // The editor. The buttons sit under the tier rows, so scroll to them first.
-  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'], escapeStepsBack: 'Escape closes the new-specialist form; the window stays' },
   { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Edit'], escapeStepsBack: 'Escape closes the specialist form; the window stays' },
   { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Delete'] },

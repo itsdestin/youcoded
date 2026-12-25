@@ -4,6 +4,7 @@ const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
 
 // Title of CC's folder-trust prompt (an ordinary prompt card).
 export const TRUST_PROMPT_TITLE = 'Trust This Folder?';
+export const LOGIN_TITLE = 'Select Login Method';
 /** Claude Code's "Held message from another session" dialog (see OPTION_TITLE_OVERRIDES). */
 export const HELD_MESSAGE_TITLE = 'Message from another session';
 
@@ -22,7 +23,7 @@ const TITLE_OVERRIDES: Record<string, string> = {
   // Theme select, anchored on its heading: 'dark mode' would match ordinary chat.
   'text style that looks best': 'Choose a Theme',
   // Login select, anchored on its heading.
-  'select login method': 'Select Login Method',
+  'select login method': LOGIN_TITLE,
   'dangerously-skip-permissions': 'Skip Permissions Warning',
   'skip all permission': 'Skip Permissions Warning',
   // The bypass warning's own heading.

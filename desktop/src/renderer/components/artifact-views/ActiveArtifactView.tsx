@@ -7,6 +7,7 @@ import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
 import { PartialFileBanner, OlderEncodingBanner } from './PartialFileBanner';
+import { useMeasuredHeight } from '../../hooks/use-measured-height';
 import { canEditArtifact, confirmMessage, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { FileVersionsDialog } from './FileVersionsDialog';
 import { getCapabilities } from '../../platform';
@@ -37,11 +38,11 @@ import { useNarrowByRef } from '../../hooks/use-container-narrow';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
 
 import { openEditorSearch, revealLineIn } from './cm/editor-registry';
-import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft } from './draft-store';
+import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft, fingerprint } from './draft-store';
 import { ScreenMark } from '../../shoot-mode';
 import { isOfficeEditable } from '../office/office-files';
 import { useOfficeAvailable } from '../office/office-availability';
-import { flushOffice } from '../office/office-store';
+import { flushOffice, useSaveState } from '../office/office-store';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { formatBytes } from '../../../shared/format-bytes';
 // Office files edit in the Office editor; lazy, so its code loads only on Edit.
@@ -164,6 +165,8 @@ export interface ArtifactContentInfo {
   sizeBytes?: number;
   /** The file is not UTF-8: shown, never editable, or a save would replace its bytes. */
   olderEncoding?: boolean;
+  /** A password or key file, or a link to one: no draft of it is stored. */
+  secret?: boolean;
   /** Where the host judged a `../` record to be. The record stays relative until repaired,
    *  and byte viewers read by absolute path, so they use this. */
   resolvedPath?: string;
@@ -202,7 +205,8 @@ export interface ActiveArtifactViewProps {
   sessionId: string;
   onContentChange: (content: string | null) => void;
   // Fires whenever editability / edit-mode changes so the host header can update.
-  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }) => void;
+  /** `banner`: a bar floats over the bottom of the file, so the host lifts its own floating buttons. */
+  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean; bannerHeight?: number }) => void;
   /** Fires when the Comments button's state changes; the host draws the
    *  button (and the floating actions, unless commentsActionsInPane). */
   onCommentsStateChange?: (s: CommentsHeaderState) => void;
@@ -252,6 +256,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const mtimeRef = useMemo(() => ({ current: null as number | null }), [artifact.id, projectRoot, artifact.path]);
   // WHY: a watcher may read newer disk metadata; recovery must keep the draft's original base.
   const recoveryBaseRef = useMemo(() => ({ current: null as number | null }), [artifact.id, projectRoot, artifact.path]);
+  // Set only for a restored draft whose file has changed since: it stays flagged until the person decides.
+  const staleBaseRef = useMemo(() => ({ current: null as string | null }), [artifact.id, projectRoot, artifact.path]);
   const rootRef = useRef<HTMLDivElement>(null);
   // Mirrors for the unmount stash, which must read CURRENT values. The host clears content
   // before committing a selection switch, so each selection (and path, for a same-ID rename)
@@ -273,6 +279,17 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const pendingRestoreRef = useRef<ReturnType<typeof takeDraft>>(undefined);
   const firstRunRef = useRef(true);
 
+  // A restored draft goes back into the editor, with the conflict notice if the file is no longer the one it was typed over.
+  const applyDraft = (pending: NonNullable<ReturnType<typeof takeDraft>>, disk: string) => {
+    setDraft(toLf(pending.draft));
+    mtimeRef.current = pending.mtimeMs;
+    recoveryBaseRef.current = pending.mtimeMs;
+    const changed = pending.base !== undefined && pending.base !== fingerprint(toLf(disk)) && toLf(pending.draft) !== toLf(disk);
+    staleBaseRef.current = changed ? pending.base! : null;
+    if (changed) setConflict({ disk });
+    setEditing(true);
+  };
+
   // Reset draft when content reloads from disk (e.g. artifact selection changes)
   useEffect(() => {
     setDraft(base ?? '');
@@ -283,10 +300,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // hidden Edit button.
     if (pending && content !== null && canEditArtifact(contentInfo, content, tier)) {
       pendingRestoreRef.current = undefined;
-      setDraft(toLf(pending.draft));
-      mtimeRef.current = pending.mtimeMs;
-      recoveryBaseRef.current = pending.mtimeMs;
-      setEditing(true);
+      applyDraft(pending, content);
       settleDraft(draftKey(projectRoot, artifact.id), true); // back in the editor
     } else if (pending && content !== null) {
       // Can't be edited any more: the draft stays parked (and listed), never dropped.
@@ -313,10 +327,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (pending && stateRef.current.content !== null
           && canEditArtifact(stateRef.current.contentInfo, stateRef.current.content, tier)) {
         pendingRestoreRef.current = undefined;
-        setDraft(toLf(pending.draft));
-        mtimeRef.current = pending.mtimeMs;
-      recoveryBaseRef.current = pending.mtimeMs;
-        setEditing(true);
+        applyDraft(pending, stateRef.current.content);
         settleDraft(key, true);
       }
     }
@@ -332,9 +343,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         const baseMtimeMs = recoveryBaseRef.current;
         const resolvedPath = cur.contentInfo?.resolvedPath ?? null;
         stashDraft(key, {
-          draft: draftText, mtimeMs: baseMtimeMs, name: artifact.path.split(/[\\/]/).pop() || artifact.path,
+          draft: draftText, mtimeMs: staleBaseRef.current === null ? baseMtimeMs : null,
+          secret: cur.contentInfo?.secret,
+          path: resolvedPath ?? absoluteArtifactPath(projectRoot, artifact),
+          base: staleBaseRef.current ?? fingerprint(toLf(cur.content)),
+          name: artifact.path.split(/[\\/]/).pop() || artifact.path,
           available: () => draftFileStatus(projectRoot, artifact),
-          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs, resolvedPath, ...o }),
+          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs: staleBaseRef.current === null ? baseMtimeMs : null, resolvedPath, ...o }),
         });
       }
     };
@@ -347,8 +362,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     setDraft(value);
     const key = draftKey(projectRoot, artifact.id);
     if (value === base) clearDraft(key);
-    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, name: artifact.path.split(/[\\/]/).pop() });
-  }, [projectRoot, artifact.id, artifact.path, base]);
+    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, path: absolutePath, secret: contentInfo?.secret,
+      base: staleBaseRef.current ?? (base === null ? undefined : fingerprint(base)), name: artifact.path.split(/[\\/]/).pop() });
+  }, [projectRoot, artifact.id, artifact.path, absolutePath, contentInfo?.secret, base]);
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
   // "Load the whole file" is remembered for this file: every later read asks for all of it, or a
@@ -430,7 +446,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         recoveryBaseRef.current = res.mtimeMs;
         const cur = stateRef.current;
         if (cur.editing && cur.content !== null && cur.draft !== toLf(cur.content)) {
-          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, name: artifact.path.split(/[\\/]/).pop() });
+          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, path: absolutePath, secret: res.secret,
+            base: fingerprint(toLf(cur.content)), name: artifact.path.split(/[\\/]/).pop() });
         }
       }
       if (onDiskRead) onDiskRead(res);
@@ -439,6 +456,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (res.truncated || res.olderEncoding) setEditing(false);
     }).catch(() => { /* stale content + no token — save falls back to unguarded */ });
     setEditing(true);
+    staleBaseRef.current = null;
     setConflict(null);
     setSaveError(null);
   }, [office, tier, absolutePath, projectRoot, artifact.id, content, contentInfo, onContentChange, onDiskRead]);
@@ -625,6 +643,22 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
   }, [projectRoot, artifact.id, onDiskRead, fileKey]);
 
+  // Office saves a hand edit by itself, so the file's list is told here or the line under it still reads "viewed".
+  // Once at the first save and once on leaving, not at every autosave.
+  const officeSavedAt = useSaveState(absolutePath).savedAt;
+  const officeRecorded = useRef<{ path: string; at?: string; first: boolean }>({ path: absolutePath, at: officeSavedAt, first: true });
+  useEffect(() => {
+    const seen = officeRecorded.current;
+    if (seen.path !== absolutePath) { officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: true }; return; }
+    if (!officeSavedAt || officeSavedAt === seen.at || (editing && !seen.first) || artifact.discovered) return;
+    officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: !editing };
+    Promise.resolve(window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, {
+      path: artifact.path, kind: artifact.kind, absolutePath: artifact.absolutePath, type: 'edit', author: 'user',
+    }))
+      .then(() => onRestored?.())
+      .catch((e: unknown) => console.warn('[artifacts] saved, but the file history could not be updated:', e));
+  }, [officeSavedAt, editing, absolutePath]);
+
   const dispatch = useArtifactDispatchOptional();
   const drawerExpanded = useArtifactSelectorOptional((s) => s.drawerExpanded);
   // Expose edit control to the host header (SessionDrawer).
@@ -666,14 +700,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, save: () => saveRef.current(), discard: () => cancelRef.current() });
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty]);
-
-  // Tells the host header so it can swap pencil and save/cancel.
-  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
-  // an edit a restore would fight the draft.
-  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
-  useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions() });
-  }, [isEditable, editing, office, textFile, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
   // editor: most read viewers have no edit UI.
@@ -805,19 +831,30 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // The partial-file bar takes the same spot and already means no editing.
   const showOlderEncodingNote = !editing && !showPartialBanner && contentInfo?.olderEncoding === true
     && isTextContentViewer(ViewerComponent);
+  // Tells the host header so it can swap pencil and save/cancel.
+  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
+  // an edit a restore would fight the draft.
+  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
+  // The bar over the file's foot wraps on a phone, so the host needs its real height.
+  const [barRef, barHeight] = useMeasuredHeight();
+
+  useEffect(() => {
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions(), banner: showPartialBanner || showOlderEncodingNote, bannerHeight: barHeight });
+  }, [isEditable, editing, office, textFile, showPartialBanner, showOlderEncodingNote, barHeight, onEditStateChange]);
+
   // A missing file offers its earlier versions only when there is one to bring back.
   const [canRecreate, setCanRecreate] = useState(false);
   const missing = !editing && readState.phase === 'missing';
   useEffect(() => {
     setCanRecreate(false);
-    if (!missing || office || !canSeeVersions()) return;
+    if (!missing || !canSeeVersions()) return;
     let current = true;
     Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
       .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })
       // benign: without the list the pane still says the file is gone, and the header button still opens it.
       .catch(() => {});
     return () => { current = false; };
-  }, [missing, office, projectRoot, artifact.id]);
+  }, [missing, projectRoot, artifact.id]);
   const versionsDialog = (
     <FileVersionsDialog
       open={versionsOpen}
@@ -844,8 +881,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onRetryRead) {
       return (
         <div className="p-4">
-          <ErrorState message="This file is no longer on disk." onRetry={onRetryRead}
-            moreActions={canRecreate ? [{ label: 'Earlier versions', onClick: () => setVersionsOpen(true) }] : undefined} />
+          {/* With a copy to bring back, Try again could not help. */}
+          {canRecreate
+            ? <Callout tone="danger" role="alert" actions={<Button size="sm" variant="primary" onClick={() => setVersionsOpen(true)}>Earlier versions</Button>}>
+                This file is no longer on disk.
+              </Callout>
+            : <ErrorState message="This file is no longer on disk." onRetry={onRetryRead} />}
           {versionsDialog}
         </div>
       );
@@ -931,12 +972,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           scroll away and look complete. */}
       {showPartialBanner && (
         <PartialFileBanner
+          barRef={barRef}
           sizeBytes={contentInfo!.sizeBytes!}
           onLoadFull={loadFull}
           onOpenExternally={() => openFile(absolutePath)}
         />
       )}
-      {showOlderEncodingNote && <OlderEncodingBanner />}
+      {showOlderEncodingNote && <OlderEncodingBanner barRef={barRef} />}
     </div>
     </CommentsCloseContext.Provider>
     </CommentsActionsInPaneContext.Provider>

@@ -32,11 +32,4 @@ export function isValidQuestions(input: Record<string, unknown>): boolean {
   return normalizeQuestions(input).length > 0;
 }
 
-// Shared by ToolCard and AskQuestionCompact.
-export const OTHER = '__other__';
-export const OTHER_LABEL = 'Other';
-export const OTHER_DESCRIPTION = 'Type your own answer';
-
-export function textPlaceholder(sel: Set<string> | undefined): string {
-  return sel?.has(OTHER) ? 'Explain…' : 'Add a note…';
-}
+export const OWN_WORDS = 'Something else…';

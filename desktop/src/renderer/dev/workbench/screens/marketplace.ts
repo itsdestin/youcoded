@@ -42,7 +42,7 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('marketplace/skills#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
   { ...mp('marketplace/skills#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Show games and pinned pages'], mark: 'marketplace', escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the screen stays' },
   { ...mp('marketplace/detail/install#slow', 'dialog'), params: { install: 'slow' } },
-  { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' } },
+  { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' }, sameAs: { name: 'marketplace/detail', why: 'Civic Report is already behind its listing in the practice data, so the plain detail offers Update' } },
   mp('marketplace/theme-detail/install', 'dialog'),
   { ...mp('marketplace/theme-detail/install#failed', 'dialog', 'error-state'), params: { install: 'fail' } },
   { ...mp('marketplace/theme-detail#update', 'dialog'), params: { mpUpdate: '1' } },

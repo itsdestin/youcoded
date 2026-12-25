@@ -21,6 +21,7 @@ import { useAppBackButton } from './hooks/useAppBackButton';
 import { useHostStatusData } from './hooks/useHostStatusData';
 import { useChatFeeds } from './hooks/useChatFeeds';
 import { useArtifactFeeds } from './hooks/useArtifactFeeds';
+import { useShowOpenChat } from './hooks/use-show-open-chat';
 import { arriving, matchModelAlias, matchPermissionMode, type EndedInfo } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
@@ -157,6 +158,7 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
+import { ThemePreviewBar } from './components/ThemePreviewBar';
 import HostFilePicker from './components/HostFilePicker';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
 import { plainMessage, withReason } from './utils/ipc-error';
@@ -179,7 +181,7 @@ import { forgetNativeStartup } from './state/native-startup-store';
 
 /** Remote access batch 2: where a phone's copy of the conversation stands. */
 type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
-import { ThemeProvider } from './state/theme-context';
+import { ThemeProvider, noteThemeBuild } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
 import HandlePrompt from './components/HandlePrompt';
@@ -1191,11 +1193,14 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
-  const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
-    raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
-    // Native /clear is durable-first — see deferUiEffectsToRuntime.
-    deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
-  }));
+  const runSlash = (sid: string, raw: string): boolean => {
+    noteThemeBuild(raw);
+    return runSlashResult(sid, dispatchSlashCommand({
+      raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
+      // Native /clear is durable-first — see deferUiEffectsToRuntime.
+      deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
+    }));
+  };
 
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
@@ -1476,7 +1481,7 @@ function AppInner() {
   const installingRef = useRef(false);
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
-    markKeyboardStartOrClose(openSessionIdRef.current);
+    const stayedHere = markKeyboardStartOrClose(openSessionIdRef.current);
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
@@ -1562,6 +1567,7 @@ function AppInner() {
         initialInput,
       }));
     } catch (err: any) {
+      stayedHere();
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen.
       setStartingSession(false);
@@ -1580,8 +1586,9 @@ function AppInner() {
       }
       return;
     }
-    if (epoch !== sessionEpochRef.current) return;
+    if (epoch !== sessionEpochRef.current) { stayedHere(); return; }
     if (info?.id) adoptCreatedSession(info);
+    else stayedHere();
     setStartingSession(false);
     // WHY patch from the reply: session:created runs before nativeHost.resume
     // resolves the header-derived harnessId, so a resumed pill's announcement
@@ -1592,6 +1599,7 @@ function AppInner() {
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
     if (launchInNewWindow && info?.id) {
+      stayedHere();
       window.claude?.detach?.openDetached?.({ sessionId: info.id });
     }
   }, [currentModel]);
@@ -2255,12 +2263,8 @@ function AppInner() {
       window.claude?.session?.switch?.(id);
     });
   }, [noteUserSwitch]);
-  // A Resume search's "Already open" row. A chat in another window is brought forward there.
-  const showOpenChat = useCallback((id: string) => {
-    const other = registry.has(id) ? undefined : windowDirectory?.windows.find((w: any) => w.sessions?.some((x: any) => x.id === id));
-    if (other) window.claude.detach?.focusAndSwitch?.({ windowId: other.window.id, sessionId: id });
-    else handleSelectSession(id);
-  }, [windowDirectory, handleSelectSession]);
+  // A Resume search's "Already open" row, and a file tapped in a page's chat.
+  const showOpenChat = useShowOpenChat(registry, windowDirectory, handleSelectSession);
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
@@ -2371,7 +2375,9 @@ function AppInner() {
       {/* Main area. A full-screen destination unmounts the chrome (`hidden`) rather than covering it: the chrome's backdrop-filter
           stacking contexts trap z-index. */}
       <div
-        className="flex-1 flex flex-col overflow-hidden relative"
+        // WHY clip, not hidden: a hidden box still scrolls when something inside is scrolled into view, and its snap back
+        // closed the comment menu.
+        className="flex-1 min-h-0 flex flex-col overflow-clip relative"
         data-chat-drop // a file dropped anywhere here goes to the message box (InputBar)
         // WHY not on a phone: each phone page has a solid base, so the chat stays drawn behind and a swipe-away reveals it.
         hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
@@ -2624,6 +2630,7 @@ function AppInner() {
               />
             </div>
           <div
+            data-empty-screen=""
             // WHY scrolls, centred only while it fits: the new-chat form must stay reachable on a sideways phone. Invisible under Welcome
             // back, which takes this screen's place.
             className={`scroll-mask flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center-safe gap-3${firstTimeWelcome ? ' max-sm:justify-start max-sm:pt-2' : ''}${welcomeBackMode ? ' invisible' : ''}`}
@@ -2708,7 +2715,8 @@ function AppInner() {
                         }}
                       />
                     )}
-                    includeTerminal
+                    // A newcomer with no assistant yet must not be able to start a blank command window instead.
+                    includeTerminal={!firstTimeWelcome}
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
                     onManageModels={openModelSettings}
                   />
@@ -2844,7 +2852,8 @@ function AppInner() {
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
         canAskAboutFiles={!!currentSession && !isShellSession}
         connection={phoneConnection}
-        onShowChat={(id) => { handleSelectSession(id); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }}
+        // The page stays when the chat is another window's: that window comes forward instead.
+        onShowChat={(id) => { if (!showOpenChat(id)) dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}
@@ -3083,6 +3092,7 @@ function AppInner() {
       )}
       <StartupNotices />
       <FloatingNotices />
+      <ThemePreviewBar />
       <HostFilePicker />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}

@@ -22,9 +22,17 @@ const draw = (tool: ToolCallState) => { __resetRememberedOpenForTests(); return 
 const open = () => fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
 
 describe('AskAgent card', () => {
+  it('an outside agent’s delete gets the red card and shows the command', () => {
+    const c = draw(call({ toolName: 'AgentStep', input: { step: 's2', title: 'Tidy up', kind: 'execute', command: 'rm -rf build' }, status: 'awaiting-approval', requestId: 'native-9' }));
+    expect(c.querySelector('[data-ask-danger]')).toBeTruthy();
+    expect(c.textContent).toContain('This permanently removes files.');
+    expect(screen.getByTestId('ask-command').textContent).toContain('rm -rf build');
+    expect(c.textContent).not.toMatch(/always allow/i);
+  });
+
   it('shows the task and the warning above the buttons, without Always allow', () => {
     const c = draw(call({ status: 'awaiting-approval', requestId: 'native-1' }));
-    expect(c.textContent).toContain('OpenCode runs on the');
+    expect(c.textContent).toContain('own settings and safety');
     expect(c.textContent).toContain('Find why the date test fails.');
     expect(c.textContent).not.toMatch(/always allow/i);
   });

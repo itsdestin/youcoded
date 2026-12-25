@@ -431,8 +431,8 @@ describe('office, dev, update, account, skills, marketplace, first-run, browser:
 describe('a refused feature has a plain name a phone user can read', () => {
   // WHY a shrink-only list: these namespaces are refused to a phone but have no plain-language name in
   // renderer/remote-unsupported.ts, so a refusal toast would show the raw channel id. Give one a name and delete its entry here, never add one.
-  const UNNAMED = ['account', 'analytics', 'app', 'appearance', 'attention', 'browser', 'buddy', 'chatgpt', 'claude-code', 'clipboard',
-    'detach', 'first-run', 'git', 'network', 'openrouter', 'pages', 'performance', 'remote', 'session', 'shell', 'system', 'ui',
+  const UNNAMED = ['analytics', 'app', 'appearance', 'attention', 'browser', 'buddy', 'chatgpt', 'claude-code', 'clipboard',
+    'detach', 'first-run', 'network', 'openrouter', 'pages', 'performance', 'remote', 'session', 'shell', 'system', 'ui',
     'update', 'voice', 'window'];
   const refused = CHANNEL_TABLE.filter((d) => !phoneOpen(d));
   const prefixOf = (name: string) => name.split(':')[0];

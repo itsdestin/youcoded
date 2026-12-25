@@ -199,6 +199,114 @@ describe('a rule stop inside a batch of calls', () => {
   });
 });
 
+describe('a folder\'s own instructions, and Stop while they are being read', () => {
+  const at = (cwd: string, f: string) => ({ file_path: path.join(cwd, f) });
+  const file = () => fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
+  const writer = (name: string) => fakeTool(name, { permissionSubject: (a: any) => a.file_path });
+
+  it.each([['Read', false], ['Write', true]] as const)('nested instructions on disk reach the model through a %s', async (name, beforeRunning) => {
+    const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'nested-turn-')));
+    try {
+      await fs.mkdir(path.join(cwd, 'pkg'));
+      await fs.writeFile(path.join(cwd, 'pkg', 'CLAUDE.md'), 'NESTED_FROM_DISK');
+      const seen: any[] = [];
+      const tool = writer(name);
+      const model = scriptedModel([stream(toolCallChunk('c', name, at(cwd, 'pkg/a.ts')), finishChunk('tool-calls')),
+        stream(...textChunks('end', 'ok'), finishChunk('stop'))], seen);
+      const session = new HarnessSession(makeOpts({ cwd, tools: [tool], decide: async () => ALLOW,
+        triggers: await buildTriggerIndex(cwd) }), async () => model as any);
+      await session.send('go');
+      expect(JSON.stringify(seen[1])).toContain('NESTED_FROM_DISK');
+      expect((tool as any).calls).toHaveLength(beforeRunning ? 0 : 1);
+    } finally { await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10 }); }
+  });
+
+  it('a Read and a Write in one batch each bring their own folder\'s instructions before the Write runs', async () => {
+    const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'nested-batch-')));
+    try {
+      for (const dir of ['one', 'two']) {
+        await fs.mkdir(path.join(cwd, dir));
+        await fs.writeFile(path.join(cwd, dir, 'CLAUDE.md'), `NOTES_${dir}`);
+      }
+      const seen: any[] = [];
+      const write = writer('Write');
+      const model = scriptedModel([stream(toolCallChunk('r', 'Read', at(cwd, 'one/a.ts')), toolCallChunk('w', 'Write', at(cwd, 'two/b.ts')), finishChunk('tool-calls')),
+        stream(...textChunks('end', 'ok'), finishChunk('stop'))], seen);
+      const session = new HarnessSession(makeOpts({ cwd, tools: [file(), write], decide: async () => ALLOW,
+        triggers: await buildTriggerIndex(cwd) }), async () => model as any);
+      await session.send('go');
+      expect(JSON.stringify(seen[1])).toContain('NOTES_one');
+      expect(JSON.stringify(seen[1])).toContain('NOTES_two');
+      expect((write as any).calls).toHaveLength(0);
+    } finally { await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10 }); }
+  });
+
+  /** An index whose folder read never answers; `asked` settles when the turn starts waiting on it. */
+  const stuck = () => {
+    let waiting!: () => void;
+    const asked = new Promise<void>((resolve) => { waiting = resolve; });
+    const index: TriggerIndex = { match: () => [], prepare: () => { waiting(); return new Promise(() => {}); } };
+    return { asked, index };
+  };
+
+  it('Stop ends a turn that is waiting on a folder that never answers', async () => {
+    const { asked, index } = stuck();
+    const model = scriptedModel([stream(toolCallChunk('c', 'Read', at(process.cwd(), 'a.ts')), finishChunk('tool-calls'))]);
+    const events: TranscriptEvent[] = [];
+    const session = new HarnessSession(makeOpts({ cwd: process.cwd(), tools: [file()], decide: async () => ALLOW, triggers: index }), async () => model as any);
+    session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
+    const turn = session.send('go');
+    await asked;
+    session.interrupt();
+    await turn;
+    expect(events.at(-1)?.type).toBe('user-interrupt');
+  });
+
+  it.each(['Write', 'Edit'])('Stop during that wait means the %s never runs, and every call is answered', async (name) => {
+    const { asked, index } = stuck();
+    const tool = writer(name);
+    const model = scriptedModel([stream(toolCallChunk('c1', name, at(process.cwd(), 'a.ts')), toolCallChunk('c2', name, at(process.cwd(), 'b.ts')), finishChunk('tool-calls'))]);
+    const events: TranscriptEvent[] = [];
+    const session = new HarnessSession(makeOpts({ cwd: process.cwd(), tools: [tool], decide: async () => ALLOW, triggers: index }), async () => model as any);
+    session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
+    const turn = session.send('go');
+    await asked;
+    session.interrupt();
+    await turn;
+    expect((tool as any).calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'tool-result')).toHaveLength(2);
+    expect(events.at(-1)?.type).toBe('user-interrupt');
+  });
+
+  // A queued edit must not ask for approval, or run, after Stop.
+  it.each(['Write', 'Edit', 'Bash'])('Stop while an earlier call runs means a queued %s neither asks nor runs', async (name) => {
+    let started!: () => void; let finish!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const first = fakeTool('Read', { permissionSubject: (a: any) => a.file_path, onExecute: async () => { started(); await finished; return { text: 'read' }; } });
+    const queued = writer(name);
+    const asked: string[] = []; const events: TranscriptEvent[] = [];
+    const model = scriptedModel([
+      stream(toolCallChunk('c1', 'Read', at(process.cwd(), 'a.ts')), toolCallChunk('c2', name, at(process.cwd(), 'b.ts')), finishChunk('tool-calls')),
+      stream(...textChunks('next', 'hello again'), finishChunk('stop'))]);
+    const session = new HarnessSession(makeOpts({ cwd: process.cwd(), tools: [first, queued], triggers: never,
+      decide: async (tool: string) => ({ action: tool === name ? 'ask' : 'allow', denyListed: false }),
+      askUser: async (q: any) => { asked.push(q.toolName); return { behavior: 'allow' } as any; } }), async () => model as any);
+    session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
+    const turn = session.send('go');
+    await running;
+    session.interrupt();
+    finish();
+    await turn;
+    expect(asked).toEqual([]);
+    expect((queued as any).calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'tool-result').map((e) => (e.data as any).toolUseId)).toEqual(['c1', 'c2']);
+    expect(events.filter((e) => e.type === 'user-interrupt')).toHaveLength(1);
+    await session.send('still there?');
+    expect(events.at(-1)?.type).toBe('turn-complete');
+  });
+});
+
 describe('rules triggered by reading a file', () => {
   it('shows a source-labelled MESSAGE and leaves the system prompt alone; an owner\'s rules follow an inherited parent\'s in a narrowed folder', async () => {
     const h = go(TWO_STEP, { triggers: always({ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }) });

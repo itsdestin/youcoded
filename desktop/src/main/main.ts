@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, session, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { documentPrintService } from './office/html-to-pdf';
@@ -18,6 +18,7 @@ import fs from 'fs';
 import { SessionManager } from './session-manager';
 import { ClaudeControlBridge } from './claude-control-bridge';
 import { HookRelay, hookPipeName } from './hook-relay';
+import { askRisk } from './ask-risk';
 import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
@@ -63,6 +64,8 @@ import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from '
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
 import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit, requestRestart } from './app-restart';
+import { liftGpuCrashLimit, gateKeepingGpuLimit } from './quit-gpu-limit';
+import { installSignalQuit } from './signal-quit';
 import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate } from './update-restart';
@@ -525,6 +528,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         hookRelay.respond(requestId, { decision: { behavior: 'allow' } });
         autoApproved = true;
       }
+      const risk = autoApproved ? undefined : askRisk(toolName, toolInput, event.payload?.cwd as string | undefined);
+      if (risk) event.payload.risk = risk;
     }
 
     // One publish numbers the ask, records it and delivers it to watching phones, whether or not remote access is on.
@@ -804,6 +809,8 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
+  // Recovery copies of typing live in the window's storage: ask for them on disk now.
+  try { session?.defaultSession.flushStorageData(); } catch { /* benign: Chromium also writes them on its own */ }
   // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
   // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
   try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
@@ -868,6 +875,7 @@ app.on('window-all-closed', () => {
 
 // before-quit is cancellable, so the async teardown can finish first; will-quit and quit cannot be awaited.
 app.on('before-quit', (e) => {
+  liftGpuCrashLimit(app); // first: at a logout the helpers are already dying (quit-gpu-limit.ts)
   // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below. Let it
   // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts).
   if (shuttingDown) {
@@ -877,7 +885,7 @@ app.on('before-quit', (e) => {
   peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
   void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate
-    gate: (goOn) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn }),
+    gate: gateKeepingGpuLimit(app, (goOn?: () => void) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn })),
     shutdown: () => shutdownApp(),
     quitInstallAllowed: () => !systemShutdown && !!peekUpdateService()?.quitInstallEligible(),
   }).catch(() => {});
@@ -885,9 +893,4 @@ app.on('before-quit', (e) => {
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
 app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
-// OS shutdown, logout, kill and Ctrl+C never reach Electron's quit events. app.exit(): teardown already ran.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    void shutdownApp().finally(() => app.exit(0));
-  });
-}
+installSignalQuit({ app, shutdown: shutdownApp }); // a stop signal saves and exits (signal-quit.ts)

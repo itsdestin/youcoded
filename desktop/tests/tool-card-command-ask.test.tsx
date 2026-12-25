@@ -22,15 +22,16 @@ const ask = (command: string, over: Partial<ToolCallState> = {}) => render(
 describe('a command waiting for a Yes', () => {
   it('shows the command, and says that a delete is permanent', () => {
     ask('rm ~/notes/holiday-list.txt');
-    expect(screen.getByTestId('command-ask').textContent).toContain('rm ~/notes/holiday-list.txt');
+    expect(screen.getByTestId('ask-command').textContent).toContain('rm ~/notes/holiday-list.txt');
     expect(screen.getByText('This permanently removes files.')).toBeTruthy();
   });
   it('says nothing about deleting for a command that does not', () => {
     ask('ls ~/notes');
-    expect(screen.getByTestId('command-ask').textContent).toBe('ls ~/notes');
+    expect(screen.getByTestId('ask-command').textContent).toBe('$ ls ~/notes');
+    expect(screen.queryByText('This permanently removes files.')).toBeNull();
   });
   it('is gone once the command has run', () => {
     ask('rm x', { status: 'complete', requestId: undefined });
-    expect(screen.queryByTestId('command-ask')).toBeNull();
+    expect(screen.queryByTestId('ask-command')).toBeNull();
   });
 });

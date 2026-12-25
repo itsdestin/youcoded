@@ -279,6 +279,18 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
     ]);
     expect(chipLabel()).toBe('1 failed');
   });
+  it('shows everything a Yes would agree to above the buttons', () => {
+    renderChip([
+      toolUse('t1', 'Task', { description: 'Sweep', agent: 'worker' }),
+      { type: 'SPECIALIST_RUN_CHANGED', sessionId: 's1', run: { childId: 'c1', parentToolCallId: 't1', agentType: 'worker', title: 'Nadia', background: true, status: 'running', startedAt: 1 } },
+      { ...toolUse('e1', 'Edit', { file_path: '/w/a.txt', old_string: 'tea', new_string: 'coffee' }), parentAgentToolUseId: 't1' } as ChatAction,
+      { type: 'PERMISSION_REQUEST', sessionId: 's1', toolName: 'Edit', input: { file_path: '/w/a.txt', old_string: 'tea', new_string: 'coffee' }, requestId: 'native-e1', specialist: { parentToolCallId: 't1', childId: 'c1', agentType: 'worker', title: 'Nadia' } } as ChatAction,
+    ]);
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    const ask = screen.getByTestId('helper-card-ask');
+    expect(ask.textContent).toContain('coffee');
+    expect(within(ask).getByRole('button', { name: 'Yes' })).toBeTruthy();
+  });
   it('counts a run whose card is not loaded yet (B6)', () => {
     renderChip([
       { type: 'SPECIALIST_RUN_CHANGED', sessionId: 's1', run: { childId: 'c9', parentToolCallId: 'unloaded', agentType: 'explorer', title: 'Nadia', background: true, status: 'running', startedAt: 1 } },

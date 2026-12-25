@@ -18,7 +18,7 @@ export function replyText(segments: readonly AssistantTurnSegment[]): string {
     .join('\n\n');
 }
 
-export function ReplyCopyButton({ segments, readable }: { segments: readonly AssistantTurnSegment[]; readable: boolean }) {
+export function ReplyCopyButton({ segments, readable, afterCard }: { segments: readonly AssistantTurnSegment[]; readable: boolean; afterCard?: boolean }) {
   const [copied, setCopied] = useState(false);
   // Cleared on unmount, so a late timer never sets state on a gone row.
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -45,7 +45,8 @@ export function ReplyCopyButton({ segments, readable }: { segments: readonly Ass
     // In the bubble's own corner padding, so it adds no height and covers no words. Hidden until the reply is
     // hovered (globals.css) or the button has keyboard focus; a touch screen, which cannot hover, shows it faintly (.touch-faint).
     <span
-      data-reply-copy
+      // 'card': the bubble ends in a card, which a touch screen keeps the button off (globals.css).
+      data-reply-copy={afterCard ? 'card' : ''}
       data-message-find-ignore
       data-no-read
       // The tick is never faint or hidden: it is the answer to the tap.

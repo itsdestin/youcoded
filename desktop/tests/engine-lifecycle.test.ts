@@ -281,10 +281,10 @@ describe('MTP drafting is turned on per model, from the model file', () => {
     await priv(m).refreshMtpModels(); priv(m).writeModelPresets();
     const file = preset();
     if (on) {
-      expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
       expect(file).not.toMatch(/\[gemma-plain-Q8_0\]/);
       // Mixture-of-experts models measured a large writing gain too (Qwen 35B-A3B), so they are not excluded.
-      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
       expect([...priv(m).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
     } else if (_n.startsWith('a model remembered')) {
       // The memory is per model: only the remembered one loses MTP, and the memory never reaches the engine file.
@@ -313,7 +313,7 @@ describe('MTP drafting finds a model that is split into parts or sits in a diffe
     await setCache();
     const m = mgr(); await priv(m).refreshMtpModels(); priv(m).writeModelPresets();
     expect([...priv(m).spawnConfig().mtpModelIds]).toEqual(['qwen-split-UD-Q4_K_XL-00001-of-00002']);
-    expect(preset()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+    expect(preset()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
   });
 
   it('finds the heads of a model in a folder whose name is not its file name, split or single', async () => {

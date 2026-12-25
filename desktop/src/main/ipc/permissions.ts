@@ -5,7 +5,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { takeCommentAnswer } from '../cc-outside-comments';
-import { DECLINED_RESULT } from '../../shared/declined-result';
+import { cleanNote, declinedResult } from '../../shared/declined-result';
 
 let hookRelay: HookRelay | undefined;
 /** Called by registerIpcHandlers with the hook relay (the same object the phone door holds). It is the
@@ -15,9 +15,13 @@ export function bindPermissionHooks(relay: HookRelay | undefined): void { hookRe
 /** A No with no reason reaches Claude Code as "Permission denied by hook": say the person chose it, which also
  *  lets the card read as not run (declined-result.ts). */
 function withDeclineReason(answer: object): object {
-  const outer = answer as { decision?: { behavior?: string; message?: string } };
-  if (outer.decision?.behavior !== 'deny' || outer.decision.message !== undefined) return answer;
-  return { ...outer, decision: { ...outer.decision, message: DECLINED_RESULT } };
+  const outer = answer as { decision?: { behavior?: string; message?: string; note?: unknown } };
+  if (!outer.decision) return answer;
+  // `note` is this app's own field, so it is always taken out.
+  const { note, ...decision } = outer.decision;
+  if (decision.behavior !== 'deny') return { ...outer, decision };
+  const said = cleanNote(note);
+  return { ...outer, decision: { ...decision, message: said ? declinedResult(said) : decision.message ?? declinedResult() } };
 }
 
 export const permissionsChannels: MainChannelDef[] = [

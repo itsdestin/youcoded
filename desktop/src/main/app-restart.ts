@@ -134,8 +134,8 @@ export async function gatedQuit(deps: GatedQuitDeps): Promise<void> {
   if (!(await d.gate(goOn))) return; // held: every request above is forgotten until then, sessions stay tracked
   if (installRestart) { exitAction = installsAtExit ? 'install-relaunch' : 'none'; untrackForTeardown = untrack ?? []; }
   else if (restart) { exitAction = 'relaunch'; untrackForTeardown = untrack ?? []; }
-  // Decided AFTER the gate: the person may have spent a while on the unsaved list. SIGTERM/SIGINT never
-  // come through here at all, so they can never install.
+  // Decided AFTER the gate: the person may have spent a while on the unsaved list. A stop signal never
+  // comes through here (signal-quit.ts), so it can never install.
   // WHY only from 'none': a second quit while an earlier one already set 'relaunch' or
   // 'install-relaunch' must not downgrade it into a plain install.
   else if (!internal && exitAction === 'none' && d.quitInstallAllowed()) exitAction = 'install';

@@ -216,7 +216,7 @@ describe('the order of models in the list', () => {
     // The pinned (current) model is offline and not a favourite: it leads its own group only, never the usable favourite.
     localStorage.setItem('youcoded-model-favorites', JSON.stringify(['off-one:a', 'on-two:d']));
     render(<ModelPicker value={{ runtime: 'native', providerId: 'off-two', modelId: 'c' }} onSelect={noop} includeClaude={false}
-      defaultOpen layout="inline" pinSelectedToTop />);
+      defaultOpen layout="inline" />);
     await waitFor(() => expect(rowNames()).toEqual([
       'Astra selectable second', 'Astra unavailable second', 'Astra unavailable first',
     ]));
@@ -833,6 +833,8 @@ describe('opening, waiting and switching', () => {
 
   it('keeps the model switched away from in the list, with no search', async () => {
     mine();
+    // A curated catalogue, so only recent use can list the other row.
+    world.providers = [{ id: 'mine', type: 'openrouter', label: 'Mine', ready: true }];
     const view = render(<ModelPicker value={value('small')} onSelect={noop} includeClaude={false} />);
     await openPanel();
     expect(screen.queryByRole('button', { name: /Big One/ })).toBeNull();

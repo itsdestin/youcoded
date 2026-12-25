@@ -10,6 +10,7 @@ import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
@@ -18,6 +19,7 @@ import ImportChatsButton from './ImportChatsButton';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
+import { showProject } from '../state/show-project';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -45,6 +47,7 @@ import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
 import { useContentSearch } from './resume-browser/use-content-search';
 import { SearchSnippet } from './resume-browser/SearchSnippet';
+import { useHoldGuide } from './guide/guide-hold';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -212,17 +215,18 @@ interface PastSession {
 }
 
 /** Under an empty list: where imported chats are if there are some, else the way to import them. */
-function ImportedChatsHint({ searching, offerImport }: { searching: boolean; offerImport: boolean }) {
-  const [has, setHas] = useState<boolean | null>(null);
+function ImportedChatsHint({ searching, offerImport, canLeave }: { searching: boolean; offerImport: boolean; canLeave: boolean }) {
+  // The imported chats' folder, '' when there is none, null while unknown.
+  const [folder, setFolder] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     Promise.resolve(window.claude?.folders?.list?.())
-      .then((rows) => { if (alive) setHas(Array.isArray(rows) && rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
-      .catch(() => { if (alive) setHas(false); }); // benign: not known, so nothing is claimed
+      .then((rows) => { if (alive) setFolder((Array.isArray(rows) && rows.find((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)?.path) || ''); })
+      .catch(() => { if (alive) setFolder(''); }); // benign: not known, so nothing is claimed
     return () => { alive = false; };
   }, []);
-  if (has === null) return null;
-  if (!has) {
+  if (folder === null) return null;
+  if (!folder) {
     if (!offerImport || !getCapabilities().openInOs) return null;
     return (
       <ImportChatsButton>{(openImport) => (
@@ -233,7 +237,13 @@ function ImportedChatsHint({ searching, offerImport }: { searching: boolean; off
     );
   }
   if (!searching) return null;
-  return <p className="px-4 -mt-4 pb-6 text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>;
+  return (
+    <div className="px-4 -mt-4 pb-6 flex flex-col items-center gap-2">
+      <p className="text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>
+      {/* Welcome back cannot be left by opening another screen. */}
+      {canLeave && <Button variant="secondary" size="sm" onClick={() => showProject(folder)}>Open imported chats</Button>}
+    </div>
+  );
 }
 
 interface Props {
@@ -332,6 +342,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
 
 function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
+  useHoldGuide(open && !!welcomeBack, 'tips'); // a buddy tip would sit over the window
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -565,7 +576,8 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // Welcome back is left only through its own buttons (Q-where).
     else if (!wb) onClose();
   }, [organizeId, openPill, expandedId, onClose, wb]);
-  useEscClose(open && !renameSession, handleEscClose);
+  const isTop = useEscClose(open && !renameSession, handleEscClose);
+  const panelRef = useDialogFocus(open, isTop);
 
   // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
   // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
@@ -1574,10 +1586,12 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
       <Scrim layer={1} blurBackground={!!wb} onClick={wb ? undefined : onClose} />
       <div className="fixed inset-0 flex items-center justify-center p-4 pointer-events-none" style={{ zIndex: CONTENT_Z[1] }}>
         <OverlayPanel
+          ref={panelRef}
+          tabIndex={-1}
           layer={1}
           // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
           // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
-          className={`w-full pointer-events-auto flex flex-col ${previewOn
+          className={`w-full pointer-events-auto flex flex-col focus:outline-none ${previewOn
             ? 'max-w-250 h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
           style={{ position: 'relative', zIndex: 'auto' }}
@@ -1740,7 +1754,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
                     action={emptyAction}
                   />
                   {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
-                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} />
+                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} canLeave={!welcomeBack} />
                 </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,

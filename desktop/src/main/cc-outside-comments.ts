@@ -1,6 +1,7 @@
 // Claude Code's comment tools reaching a file outside the chat's project: in-project reads are allowed at
 // once, an outside file raises the Yes / Allow for this chat / No card, and the chat-wide answer is recorded
 // and stripped before Claude Code sees it. Grants are in memory only; desktop and Android share this module.
+import { cleanNote } from '../shared/declined-result';
 import * as path from 'path';
 import { promises as fsp } from 'fs';
 import type { EventEmitter } from 'events';
@@ -107,7 +108,8 @@ export function takeCommentAnswer(requestId: string, decision: object): object {
   if (open === undefined) return rest;
   openAsks.delete(requestId);
   const inner = (rest.decision as Record<string, unknown> | undefined) ?? rest;
-  if (inner.behavior === 'deny' && inner.message === undefined) {
+  // A typed note is a reason of its own (main/ipc/permissions.ts puts it in words).
+  if (inner.behavior === 'deny' && inner.message === undefined && !cleanNote(inner.note)) {
     return rest.decision ? { ...rest, decision: { ...inner, message: OUTSIDE_COMMENTS_DECLINED } } : { ...rest, message: OUTSIDE_COMMENTS_DECLINED };
   }
   const info = sessions.get(open.sessionId);

@@ -6,7 +6,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, renderHook, act } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
-import { SpecialistEnvelope } from '../src/renderer/components/SpecialistEnvelope';
+import { hireWords, type HireInput } from '../src/renderer/components/ask-card/hire-words';
+import { AskFrame } from '../src/renderer/components/ask-card/AskCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
@@ -45,9 +46,15 @@ function renderCard(tool: ToolCallState, cwd: string) {
     </ArtifactProvider>,
   );
 }
+/** The hire card's words, framed as the chat frames them. */
+function HireCard(props: HireInput) {
+  const w = hireWords(props);
+  return <div data-testid="specialist-envelope"><AskFrame icon={w.icon} title={w.title} why={w.why}>{w.thing}</AskFrame></div>;
+}
+const toolCard = () => document.querySelector('[data-tool-use-id="tc-1"]')!;
 const allowButton = () => screen.queryByRole('button', { name: /always allow/i });
-/** The one explanatory paragraph under the buttons that says how wide "Always allow" reaches. */
-const grantNote = () => [...document.querySelectorAll('p')].map((p) => p.textContent ?? '').join('|');
+/** The line on the card that says how wide "Always allow" reaches. */
+const grantNote = () => screen.queryByText(/Always allow covers this/)?.textContent ?? '';
 
 describe('approving a helper hire', () => {
   // The note names the folder the grant is pinned to, resolved the way the backend resolves work_dir
@@ -67,7 +74,7 @@ describe('approving a helper hire', () => {
     // Default-closed: nothing is offered before the helper is resolved (a fresh folder, so no warm cache hides it).
     if (cwd === 'cwd-builtin') expect(allowButton()).toBeNull();
     const name = roster.definitions.find((d) => d.id === agent)!.displayName;
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain(name));
+    await waitFor(() => expect(toolCard().textContent).toContain(name));
 
     if (expected === 'no-button') { expect(allowButton()).toBeNull(); expect(grantNote()).toBe(''); return; }
     await waitFor(() => expect(allowButton()).not.toBeNull());
@@ -86,8 +93,8 @@ describe('approving a helper hire', () => {
   it('shows the project file a helper came from, and a helper that never resolves never gets a button', async () => {
     const list = fakeBackend({ ...roster, folders: { personal: '/p', claudeUser: '/c', project: '/proj/.claude/agents' } });
     renderCard(hireCard({ agent: 'repo-reviewer', work_dir: '.' }, 'r-file'), '/work/proj');
-    const env = await waitFor(() => screen.getByTestId('specialist-envelope'));
-    await waitFor(() => expect(env.textContent).toContain('.claude/agents/repo-reviewer.md'));
+    await waitFor(() => expect(toolCard().textContent).toContain('.claude/agents/repo-reviewer.md'));
+    expect(toolCard().textContent).toContain('in this project');
     cleanup();
 
     list.mockClear();
@@ -102,8 +109,10 @@ describe('approving a helper hire', () => {
   it('a non-hire card never makes the backend read its own project\'s helper folders', async () => {
     const list = fakeBackend({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
     renderCard({ toolUseId: 'tc-r', toolName: 'Read', input: { file_path: '/proj/foo.ts' }, status: 'complete' } as ToolCallState, 'cwd-non-hire');
-    // It DOES warm the shared no-folder list (so this is not passing because nothing was called)...
-    await waitFor(() => expect(list).toHaveBeenCalledWith({ cwd: undefined, ensurePersonalFolder: undefined }));
+    // One waiting for a Yes too: that card can also show a hire.
+    renderCard({ toolUseId: 'tc-ask', toolName: 'Read', input: { file_path: '/proj/foo.ts' }, status: 'awaiting-approval', requestId: 'native-read' } as ToolCallState, 'cwd-non-hire');
+    // settle: a wrongly started read would have been made by now
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     // ...but never the folder of the chat it sits in.
     expect(list).not.toHaveBeenCalledWith(expect.objectContaining({ cwd: 'cwd-non-hire' }));
   });
@@ -128,59 +137,47 @@ describe('what the approval card promises, by where the helper came from', () =>
   const hire = { description: 'x', agent: 'whoever', prompt: 'y', work_dir: '.' };
   const show = (definition?: SpecialistDefinitionView) => {
     fakeBackend({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
-    render(<SpecialistEnvelope input={hire} definition={definition} cwd="/work/proj" />);
-    const root = screen.getByTestId('specialist-envelope');
-    return { text: root.textContent ?? '', lead: root.firstElementChild!.textContent ?? '', blocks: root.children.length, warning: root.children.length > 3 ? root.children[2].textContent ?? '' : '' };
+    render(<HireCard input={hire} definition={definition} cwd="/work/proj" />);
+    return screen.getByTestId('specialist-envelope').textContent ?? '';
   };
   const RW = ['Read', 'Write', 'Edit', 'Bash'];
+  const TRUST = { project: /trust where this project/, device: /Open the file/ };
 
-  // blocks: the card is lead + list + footer, plus one more block (the trust warning) only for a helper whose
-  // instructions came from a file rather than from the app.
+  // A trust warning is shown only for a helper whose instructions came from a file rather than from the app.
   it.each<[string, SpecialistDefinitionView | undefined, { has: string[]; not?: string[]; trust: false | 'project' | 'device'; deletes: boolean; commands: boolean }]>([
     ['built-in, read-only', view({ id: 'explorer', displayName: 'Explorer', charter: 'read-only', allowedTools: ['Read', 'Glob', 'Grep', 'WebFetch'], source: 'builtin', grantScope: 'builtin' }),
-      { has: ['Explorer', 'proj/', 'Read, Glob, Grep, WebFetch'], trust: false, deletes: false, commands: false }],
+      { has: ['Hire the Explorer?', 'CanRead files in proj', 'Read, Glob, Grep, WebFetch', "Can'tEdit files", 'outside proj'], not: ['From'], trust: false, deletes: false, commands: false }],
     ['built-in, read-write', view({ id: 'worker', displayName: 'Worker', charter: 'read-write', allowedTools: RW, source: 'builtin', grantScope: 'builtin' }),
-      { has: ['Worker', 'proj/', RW.join(', ')], trust: false, deletes: true, commands: true }],
+      { has: ['Hire the Worker?', 'without asking again', 'outside proj', RW.join(', ')], not: ['From'], trust: false, deletes: true, commands: true }],
     ['a file in the project', view({ id: 'cr', displayName: 'cr', charter: 'read-write', allowedTools: RW, source: 'claude-code', grantScope: 'project', path: '/work/proj/.claude/agents/cr.md' }),
-      { has: ['.claude/agents/cr.md', 'proj/'], not: ['~/.claude'], trust: 'project', deletes: true, commands: true }],
+      { has: ['From.claude/agents/cr.md in this project', 'outside proj'], not: ['~/.claude'], trust: 'project', deletes: true, commands: true }],
     ['a file in the personal folder, no shell', view({ id: 'dw', displayName: 'dw', charter: 'read-write', allowedTools: ['Read', 'Write', 'Edit'], source: 'personal', grantScope: 'user', path: '/home/d/.youcoded/specialists/dw.md' }),
-      { has: ['dw.md', 'proj/', 'Read, Write, Edit'], not: ['.claude/agents'], trust: 'device', deletes: true, commands: false }],
+      { has: ['dw.md in your specialists', "Can'tRun commands.", 'Read, Write, Edit'], not: ['.claude/agents'], trust: 'device', deletes: true, commands: false }],
     ['a file in ~/.claude/agents', view({ id: 'foo', displayName: 'foo', charter: 'read-only', source: 'claude-code', grantScope: 'user', path: '/home/d/.claude/agents/foo.md' }),
-      { has: ['~/.claude/agents/foo.md', 'proj/'], not: ['/specialists'], trust: 'device', deletes: false, commands: false }],
+      { has: ['From~/.claude/agents/foo.md', 'CanRead files in proj'], not: ['/specialists', 'without asking again'], trust: 'device', deletes: false, commands: false }],
     ['a helper that could not be looked up', undefined,
-      { has: ['whoever'], trust: false, deletes: true, commands: false }],
+      { has: ['whoever', 'could not be looked up'], not: ['without asking again', 'Read files'], trust: false, deletes: true, commands: false }],
   ])('%s', (_name, definition, want) => {
-    const { text, lead, blocks } = show(definition);
+    const text = show(definition);
     for (const h of want.has) expect(text).toContain(h);
     for (const h of want.not ?? []) expect(text).not.toContain(h); // the origin is named, and not mistaken for another
-    expect(blocks).toBe(want.trust ? 4 : 3);
+    for (const k of ['project', 'device'] as const) expect(TRUST[k].test(text)).toBe(want.trust === k);
     expect(/delet/i.test(text)).toBe(want.deletes); // a helper that cannot write is not promised a deletion check
-    expect(/commands/i.test(lead)).toBe(want.commands); // only a helper with a shell is said to run commands
-    if (!definition) expect(text).not.toMatch(/Read|Write|Edit/); // no invented tool list for an unknown helper
-  });
-
-  it('warns differently about a project\'s own file than about a file on the device', () => {
-    const warn = (def: SpecialistDefinitionView) => { const w = show(def).warning; cleanup(); return w; };
-    const project = warn(view({ id: 'p', charter: 'read-only', source: 'claude-code', grantScope: 'project', path: '/work/proj/.claude/agents/p.md' }));
-    const device = warn(view({ id: 'd', charter: 'read-only', source: 'personal', grantScope: 'user', path: '/home/d/.youcoded/specialists/d.md' }));
-    expect(project).not.toBe(device);
-    // One key word tells which is which: a repo's file comes from the project, a personal one does not.
-    expect(project).toMatch(/project/i);
-    expect(device).not.toMatch(/project/i);
+    expect(/run commands in proj/.test(text)).toBe(want.commands); // only a helper with a shell is said to run commands
   });
 });
 
 describe('a hire card in a chat whose assistant has tools switched off', () => {
   it('names only the tools the helper will really get, and promises no commands', () => {
     fakeBackend(roster);
-    render(<SpecialistEnvelope
+    render(<HireCard
       input={{ agent: 'worker', prompt: 'y', work_dir: '.' }}
       definition={view({ id: 'worker', displayName: 'Worker', charter: 'read-write', allowedTools: ['Read', 'Write', 'Edit', 'Bash', 'WebFetch'], source: 'builtin', grantScope: 'builtin' })}
       blockedTools={['Bash', 'BashOutput', 'KillShell', 'AskAgent', 'WebFetch', 'WebSearch']}
     />);
     const card = screen.getByTestId('specialist-envelope').textContent!;
     expect(card).toMatch(/Read, Write, Edit/);
-    expect(card).toContain('Cannot run commands.');
+    expect(card).toContain("Can'tRun commands.");
     expect(card).not.toMatch(/Bash|WebFetch|and run commands/);
   });
 });

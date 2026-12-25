@@ -1,5 +1,5 @@
-// page-assistant-session.ts — where a chat for a page meets session start-up and the transcript (pages-finish
-// step 3; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md §B–D). ipc-handlers.ts calls
+// page-assistant-session.ts — where a chat for a page meets session start-up and the transcript.
+// ipc-handlers.ts calls
 // these three at its own points; the logic lives here so that file does not grow.
 import path from 'node:path';
 import { getPagesService } from './pages-service';

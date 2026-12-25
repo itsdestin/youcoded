@@ -30,6 +30,9 @@ import {
 
 // Reducer cases for transcript lines about tool calls.
 
+/** WHY: some producers send 0 or a counter, which would read as a step running since 1970. */
+const eventTime = (ms: number | undefined) => (ms && ms > 1e12 ? ms : undefined);
+
 /** Places a tool id in the current group, creating turn/group if needed. Idempotent by id.
  *  Shared by TRANSCRIPT_TOOL_USE and NATIVE_TOOL_PREPARING and must stay one function, so
  *  the real tool-use replaces a preparing card in place. */
@@ -242,6 +245,7 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             toolUseId: action.toolUseId,
             toolName: action.toolName,
             input: action.toolInput,
+            startedAt: synTool.startedAt ?? eventTime(action.timestamp),
             status: synTool.status,
             requestId: synTool.requestId,
             // These survive the handover to the real tool-use.
@@ -254,6 +258,8 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             // ToolCard gates "Always allow" on this.
             external: synTool.external,
             floorStop: synTool.floorStop,
+            risk: synTool.risk,
+            checkNote: synTool.checkNote,
             permissionMode: synTool.permissionMode,
             chainsHonoured: synTool.chainsHonoured,
             automaticModels: synTool.automaticModels,
@@ -319,6 +325,8 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             denyListed: superseded.denyListed,
             external: superseded.external,
             floorStop: superseded.floorStop,
+            risk: superseded.risk,
+            checkNote: superseded.checkNote,
             permissionMode: superseded.permissionMode,
             chainsHonoured: superseded.chainsHonoured,
             automaticModels: superseded.automaticModels,
@@ -329,6 +337,7 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
         toolUseId: action.toolUseId,
         toolName: action.toolName,
         input: action.toolInput,
+        startedAt: superseded?.startedAt ?? eventTime(action.timestamp),
         ...carriedAsk,
       });
 
@@ -375,7 +384,8 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
         // Lets DiffView number lines absolutely.
         const patch = action.structuredPatch;
         // A result settles the card, so `expired` (kept cards end here) and `passwordAsk` go.
-        const { expired: _settled, passwordAsk: _resolved, ...base } = existing;
+        const { expired: _settled, passwordAsk: _resolved, ...rest } = existing;
+        const base = { ...rest, endedAt: rest.endedAt ?? eventTime(action.timestamp) };
         if (action.isError) {
           toolCalls.set(action.toolUseId, {
             ...base, status: 'failed', error: action.result,

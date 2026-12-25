@@ -80,6 +80,8 @@ describe('the streaming watchdog', () => {
     expect(stallWarnings(root.events)).toHaveLength(1);
     expect(stallWarnings(root.events)[0].data.stallWarning!.willRetry).toBe(false);
     expect(stalledCards(root.events)).toHaveLength(1);
+    // The card counts from the last words, so it is told how long that has been.
+    expect(stalledCards(root.events)[0].data.silentMs).toBeGreaterThanOrEqual(WARN_MS);
     expect(typesOf(root.events)).not.toContain('session-error');
     expect(typesOf(root.events)).not.toContain('turn-complete');
     root.session.interrupt();   // only the person ends it

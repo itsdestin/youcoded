@@ -67,7 +67,8 @@ export function synthesizeLocalThemeEntries(
   const synthesized: ThemeRegistryEntryWithStatus[] = [];
 
   for (const rec of localRecords) {
-    if (marketplaceSlugs.has(rec.slug)) continue;
+    // `_` folders are the app's own (the theme builder's `_preview`), never one of yours.
+    if (marketplaceSlugs.has(rec.slug) || rec.slug.startsWith('_')) continue;
     const m = rec.manifest;
     synthesized.push({
       slug: rec.slug,

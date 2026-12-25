@@ -4,13 +4,15 @@ import { createPortal } from 'react-dom';
 import { OverlayPanel, POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { fieldClasses, FIELD_TRIGGER_STATES, type FieldSize } from './field';
-import { mergeClasses } from './Button';
+import { FOCUS_RING, mergeClasses } from './Button';
 
 /** The one dropdown. No native <select>: its option list is OS-drawn and ignores the theme. */
 
 export type SelectOption = {
   value: string;
   label: string;
+  /** What the closed control says, where the list needs more to choose by. */
+  chosen?: string;
   disabled?: boolean;
 };
 
@@ -30,6 +32,9 @@ export type SelectProps = {
   escapeHost?: boolean;
   /** On a `bg-inset` card, where the default field fill is invisible: the model picker's fill. */
   onCard?: boolean;
+  /** In a row that is already a surface: the words and the arrow, no box of its own. Its list wraps
+   *  long options, since what tells them apart (a price) can come last. */
+  plain?: boolean;
 };
 
 export function Select({
@@ -43,6 +48,7 @@ export function Select({
   menuClassName = '',
   escapeHost = false,
   onCard = false,
+  plain = false,
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -213,10 +219,10 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onKeyDown}
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
-        className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
+        className={plain ? mergeClasses(`flex w-fit max-w-full items-center gap-2 text-left text-fg cursor-pointer rounded-sm coarse-hit disabled:opacity-50 ${FOCUS_RING}`, className) : fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
       >
         <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
-          {selected?.label ?? placeholder}
+          {selected?.chosen ?? selected?.label ?? placeholder}
         </span>
         <ChevronDown className="w-3 h-3 shrink-0 text-fg-muted" />
       </button>
@@ -253,6 +259,7 @@ export function Select({
                   index={i}
                   label={opt.label}
                   disabled={!!opt.disabled}
+                  wrap={plain}
                   selected={opt.value === value}
                   active={i === activeIndex}
                   rowRef={i === activeIndex ? activeRef : undefined}
@@ -269,7 +276,7 @@ export function Select({
 }
 
 const SelectRow = React.memo(function SelectRow(p: {
-  index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
+  index: number; label: string; disabled: boolean; wrap: boolean; selected: boolean; active: boolean;
   rowRef?: React.Ref<HTMLDivElement>;
   onHover: (i: number) => void; onPick: (i: number) => void;
 }) {
@@ -284,7 +291,8 @@ const SelectRow = React.memo(function SelectRow(p: {
       onClick={() => p.onPick(index)}
       className={[
         // coarse-roomy, not coarse-hit: rows are flush, so an overflowing hit box would steal taps.
-        'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer truncate',
+        'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer',
+        p.wrap ? 'break-words' : 'truncate',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         selected
           ? 'bg-accent text-on-accent font-medium'

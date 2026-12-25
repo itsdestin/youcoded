@@ -4,17 +4,32 @@ import { useEffect, useRef, useState } from 'react';
 import type { ToolCallState } from '../../shared/types';
 import type { AssistantTurn } from '../state/chat-types';
 import { waitingAskText } from './tool-card/waiting-ask-text';
+import { useHireCannotStart } from './ask-card/hire-words';
+import { useSpecialistDefinition } from '../hooks/useSpecialists';
+import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 
-// Named only where the arrows really answer: not a question (Up and Down), the plan menu, a helper's click-only
-// request (PermissionButtons.noKeyboard) or a card that can no longer be answered.
-const arrowsAnswer = (tool: ToolCallState) =>
-  tool.toolName !== 'AskUserQuestion' && tool.toolName !== 'ExitPlanMode' && !tool.specialist && !tool.expired && !!tool.requestId;
-const spokenAsk = (tool: ToolCallState) =>
-  arrowsAnswer(tool) ? `${waitingAskText(tool)}. Use left and right arrows to choose, then Enter` : waitingAskText(tool);
+// Keys are named only where they really answer: not the plan menu, a helper's click-only request
+// (PermissionAsk.noKeyboard), a hire that offers only No, or a card that can no longer be answered.
+function spokenAsk(tool: ToolCallState, hireBlocked: boolean): string {
+  const text = waitingAskText(tool);
+  if (tool.expired || !tool.requestId) return text;
+  if (tool.toolName === 'AskUserQuestion') return `${text}. Use up and down arrows to choose, Enter to select, Control Enter to send`;
+  if (tool.toolName === 'ExitPlanMode' || tool.specialist || hireBlocked) return text;
+  return `${text}. Use left and right arrows to choose, then Enter`;
+}
 
-export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
+// The same lookup as ToolCard's buttons, so the hint and the buttons never disagree about a hire.
+function HireAsk({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
+  const definition = useSpecialistDefinition(cwd, String(tool.input.agent));
+  return <>{spokenAsk(tool, useHireCannotStart(true, tool, definition))}</>;
+}
+
+export function ChatAnnouncer({ sessionId, visible, ask, thinking, turnId, turns }: {
+  sessionId?: string;
   visible: boolean;
-  asks: readonly ToolCallState[];
+  /** The request on show, never one waiting behind it. */
+  ask: ToolCallState | null;
   thinking: boolean;
   turnId: string | null;
   turns: ReadonlyMap<string, AssistantTurn>;
@@ -23,7 +38,9 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
   const working = useRef(false);
   // The turn being written: ending it clears `turnId`, so it is remembered here.
   const writing = useRef<string | null>(null);
-  const waiting = asks.length > 0;
+  const waiting = ask !== null;
+  // Only a hire needs a lookup, and mounting it only then keeps every other open chat free of its listeners.
+  const hire = ask?.toolName === 'Task' && !ask.input.task_id && !!ask.input.agent;
   useEffect(() => {
     if (turnId) writing.current = turnId;
     if (thinking) { working.current = true; setReply(''); return; }
@@ -41,7 +58,7 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
     <>
       {/* No role: an always-present "alert" would read as an error box on screen to anything looking for one. */}
       <div aria-live="polite" aria-atomic="true" data-announce="reply" className="sr-only">{visible ? reply : ''}</div>
-      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? spokenAsk(asks[asks.length - 1]) : ''}</div>
+      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{!visible || !ask ? '' : hire ? <HireAsk tool={ask} sessionId={sessionId} /> : spokenAsk(ask, false)}</div>
     </>
   );
 }

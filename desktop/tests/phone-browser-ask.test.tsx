@@ -62,10 +62,10 @@ describe('the phone card', () => {
     return b;
   };
 
-  it('is the same ToolCard ask as on the computer, and answers over browser:answer', async () => {
+  it('is the same card as on the computer, and answers over browser:answer', async () => {
     const b = draw(final);
     expect(screen.getByText(final.message)).toBeInTheDocument();
-    expect(document.querySelector('[data-tool-use-id="browser-ask-p1"]')).not.toBeNull();
+    expect(document.querySelector('.ask-bubble [data-tone="yes"]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'once'));
   });
@@ -73,7 +73,9 @@ describe('the phone card', () => {
   it('No refuses', async () => {
     const b = draw(final);
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'no'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'What to do instead' }), { target: { value: 'Use the other site' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
+    await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p1', 'no', 'Use the other site'));
   });
 
   it('a hand-off says to do it on the computer and offers only I can\'t do this', async () => {

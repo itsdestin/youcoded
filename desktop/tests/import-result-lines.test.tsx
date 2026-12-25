@@ -91,10 +91,18 @@ describe('drops the Files view leaves alone', () => {
   const data = () => ({ types: ['Files'], files: [new File(['x'], 'a.png')] });
   const area = async () => { render(<Harness />); await screen.findByRole('button', { name: '+ Add file' }); return document.querySelector('[data-file-drop]')!; };
 
-  it('a browser page, which has no paths, is not offered the drop', async () => {
+  // Not cancelled, a browser opens the dropped file in place of the app. "none" shows the no-drop cursor.
+  it('a browser page, which has no paths, turns the drop down', async () => {
     setup([], async () => ({ ok: true }));
     delete (window as any).claude.dialog.pathForFile;
-    expect(fireEvent.dragOver(await area(), { dataTransfer: data() })).toBe(true);
+    const el = await area();
+    for (const on of [el, screen.getByRole('button', { name: 'Conversations' })]) {
+      const drag = { ...data(), dropEffect: 'copy' };
+      expect(fireEvent.dragOver(on, { dataTransfer: drag })).toBe(false);
+      expect(drag.dropEffect).toBe('none');
+      expect(fireEvent.drop(on, { dataTransfer: drag })).toBe(false);
+    }
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
   });
 
   it('a picture dragged from the view itself is not an import', async () => {

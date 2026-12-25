@@ -21,7 +21,7 @@ const call = (over: Partial<ToolCallState> = {}) => ({
 describe('a call the person said no to', () => {
   it('is titled as not run, and explains in the person\'s words', () => {
     const { container } = render(<ChatProvider><ToolCard sessionId="s1" tool={call()} /></ChatProvider>);
-    expect(container.textContent).toContain("Didn't run a command");
+    expect(container.textContent).toContain('Permission denied');
     expect(container.textContent).not.toContain('Ran a command');
     fireEvent.click(screen.getAllByRole('button')[0]);
     expect(screen.getByText(/You said no, so/)).toBeTruthy();
@@ -33,6 +33,8 @@ describe('a call the person said no to', () => {
     const { container } = render(<ChatProvider><ToolCard sessionId="s1" tool={call({ error: 'exit 1' })} /></ChatProvider>);
     expect(container.textContent).toContain('Ran a command');
     fireEvent.click(screen.getAllByRole('button')[0]);
-    expect(container.textContent).toContain('Failed');
+    expect(container.textContent).not.toContain('Permission denied');
+    fireEvent.click(screen.getByRole('button', { name: /line of output/ }));
+    expect(container.querySelector('[data-error]')!.textContent).toBe('exit 1');
   });
 });

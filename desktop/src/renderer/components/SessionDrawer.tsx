@@ -16,6 +16,7 @@ import { useMissingArtifacts, refreshMissingArtifacts, checkableArtifactIds } fr
 import { gitFooterState } from '../utils/git-footer';
 import { ActiveArtifactView, type ActiveArtifactHandle, type CommentsHeaderState } from './artifact-views/ActiveArtifactView';
 import { MenuIcon } from './context-menu/menu-icons';
+import { Menu, MenuItem } from './ui/Menu';
 import { CommentsFloatingActions } from './comments/CommentsFloatingActions';
 import { commentTargetFor } from './comments/comment-target';
 import SessionPreviewPane from './SessionPreviewPane';
@@ -143,6 +144,34 @@ function RevealFolderIc({ size = 15 }: { size?: number }) {
 function OpenElsewhereBtn({ office, onOpenExternal }: { office: ReturnType<typeof officeHeaderAction>; onOpenExternal: () => void }) {
   if (office) return <IconBtn title={office.title} glyph={office.glyph} onClick={office.onClick} />;
   return <IconBtn name="external" title="Open with the default app" onClick={onOpenExternal} />;
+}
+
+interface FileAction { label: string; name?: 'share' | 'download' | 'copypath'; glyph?: React.ReactNode; run: () => void }
+
+/** The open file's extra actions: a row of icons, or one "More" menu where the panel is thin. */
+function FileActions({ actions, folded, copied }: { actions: Array<FileAction | false | null | '' | undefined>; folded: boolean; copied: boolean }) {
+  const [open, setOpen] = useState(false);
+  const list = actions.filter((a): a is FileAction => !!a);
+  if (list.length === 0) return null;
+  if (!folded) {
+    return <>{list.map((a) => (a.name === 'copypath'
+      ? <IconBtn key={a.label} name={copied ? 'check' : 'copypath'} title={copied ? 'Copied' : a.label} onClick={a.run} />
+      : <IconBtn key={a.label} name={a.name} glyph={a.glyph} title={a.label} onClick={a.run} />))}</>;
+  }
+  return (
+    <Menu open={open} onOpenChange={setOpen} align="right" label="File actions" className="w-44"
+      trigger={<IconBtn name={copied ? 'check' : undefined} glyph={copied ? undefined : <MoreDots />} title={copied ? 'Copied' : 'More'} onClick={() => setOpen((v) => !v)} />}>
+      {list.map((a) => <MenuItem key={a.label} onSelect={a.run}>{a.label}</MenuItem>)}
+    </Menu>
+  );
+}
+
+function MoreDots() {
+  return (
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+    </svg>
+  );
 }
 
 // React.memo, and the reason it is worth the wrapper: this component lives
@@ -347,7 +376,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const editRef = useRef<ActiveArtifactHandle>(null);
   useFileVersionsScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }));
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean; bannerHeight?: number }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
   // The floating buttons stand on the strip under the file, which can wrap onto more lines.
   const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
@@ -358,7 +387,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     ro.observe(footerEl);
     return () => ro.disconnect();
   }, [footerEl]);
+  // A bar over the foot of the file (Large file, View only) takes the buttons' spot: stand above it.
   const floatBottom = Math.max(36, footerHeight);
+  // 68 clears a one-line bar; a wrapped one (phone width) is taller.
+  const bannerLift = editState.banner ? Math.max(68, (editState.bannerHeight ?? 0) + 22) : 0;
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
@@ -381,12 +413,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const [findOpen, setFindOpen] = useState(false);     // Ctrl+F find-in-document
   const [sortBy, setSortBy] = useState<SortKey>('recent');
   // Taking turns, an open list hides the content: anything opened from elsewhere (a chat pill, a row under
-  // "referenced", a panel dragged thin) must put it away. The maps, not the ids: re-opening the same file counts.
-  const activeMap = useArtifactSelector((s) => s.activeArtifactBySession);
-  const previewMap = useArtifactSelector((s) => s.activeSessionPreviewBySession);
+  // "referenced", a panel dragged thin) must put it away. A count, not the file id: re-opening the same file counts.
+  const openedCount = useArtifactSelector((s) => s.openedCountBySession?.[sessionId]);
+  // Also when nothing is left open: the list shows by itself then, and a leftover "open" would swallow an Escape.
+  const nothingOpen = !active && !activePreview;
   useEffect(() => {
     if (oneAtATime) setListOpen(false);
-  }, [oneAtATime, activeMap, previewMap]);
+  }, [oneAtATime, openedCount, nothingOpen]);
 
   // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
   // parent wraps trigger AND popover in one ref and closes on mousedown outside it.
@@ -1080,12 +1113,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             onOpenExternal={handleOpenExternal}
           />
         )}
-        {active && editState.versions && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={() => editRef.current?.openVersions()} />}
-        {officeVersions.open && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={officeVersions.open} />}
         {officeVersions.dialog}
-        {active && fileExit() && <IconBtn name={fileExit() === 'Share' ? 'share' : 'download'} title={fileExit()!} onClick={handleDownload} />}
-        {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
-        {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
+        {/* A thin panel keeps the name readable: the rarer file actions go behind one button. */}
+        <FileActions folded={tightPanel} copied={copiedPath} actions={!active ? [] : [
+          editState.versions && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: () => editRef.current?.openVersions() },
+          officeVersions.open && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: officeVersions.open },
+          fileExit() && { label: fileExit()!, name: fileExit() === 'Share' ? 'share' as const : 'download' as const, run: handleDownload },
+          { label: 'Copy path', name: 'copypath' as const, run: handleCopyPath },
+          canOpenInOs && { label: 'Reveal in folder', glyph: <RevealFolderIc />, run: handleReveal },
+        ]} />
         {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}
         {!narrowViewport && (
           <IconBtn name={expanded ? 'shrink' : 'expand'} title={expanded ? 'Shrink panel' : 'Expand panel'} active={expanded} onClick={() => dispatch({ type: 'DRAWER_EXPAND_TOGGLED' })} />
@@ -1228,7 +1264,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   the cards' inset). Shown only while the full column is on screen, not over the collapsed rail. */}
               {active && commentsState.paneVisible && (
                 // Lined up with the cards' measured edges (ActiveArtifactView), with or without a scrollbar.
-                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom }}>
+                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom + bannerLift }}>
                   {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
                       pane the send happens out of sight and the button seems dead. */}
                   {/* Same comment location as the open file's own panel (comment-target.ts). */}
@@ -1240,7 +1276,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   inert={!(editState.editing || !showList)}
                   // WHY bottom in style: the iPhone keyboard covered Save/Cancel while editing (it reports its height as
                   // --kb-offset); lift the row by it.
-                  style={{ bottom: `calc(${floatBottom}px + var(--kb-offset, 0px))` }}
+                  style={{ bottom: `calc(${floatBottom + bannerLift}px + var(--kb-offset, 0px))` }}
                   className={`absolute inset-x-0 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
                     editState.editing || !showList ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
                   }`}

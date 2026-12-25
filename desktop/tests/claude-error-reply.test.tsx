@@ -80,7 +80,8 @@ describe('a Claude Code error reply', () => {
     const { container, getByText, getByRole } = draw(t, true);
     expect(getByText(WORDS)).toBeInTheDocument();
     expect(container.querySelectorAll('.assistant-bubble')).toHaveLength(1);
-    expect(getByRole('button', { name: /reasoning/i })).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: /Reasoned/ }));
+    expect(getByText('weighing it up')).toBeInTheDocument();
     cleanup();
     const ended = render(
       <ChatProvider>

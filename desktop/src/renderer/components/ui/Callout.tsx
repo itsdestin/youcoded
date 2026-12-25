@@ -105,7 +105,7 @@ export function Callout({ tone = 'info', title, className = '', collapsible = fa
     return (
       <div role={role} className={`rounded-lg px-2.5 py-1.5 border flex flex-wrap items-center gap-x-3 gap-y-1.5 ${t.surface} ${className}`.trim()}>
         <div className="flex-1 min-w-40">{text}</div>
-        {actions && <div data-parts-agree="notice buttons" className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
+        {actions && <div data-parts-agree="notice buttons" className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
         {onDismiss && <CloseButton size="icon-sm" label="Dismiss" onClick={onDismiss} className="ml-auto shrink-0 -mr-1" />}
         {fold && <div className="basis-full">{fold}</div>}
       </div>
@@ -129,7 +129,7 @@ export function Callout({ tone = 'info', title, className = '', collapsible = fa
           with title AND body; otherwise centre, or a one-line notice looks misaligned. */}
       <div className={`flex flex-wrap ${title && children ? 'items-start' : 'items-center'} gap-x-3 gap-y-2`}>
         <div className="flex-1 min-w-48">{text}</div>
-        <div data-parts-agree="notice buttons" className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
+        <div data-parts-agree="notice buttons" className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
       </div>
       {fold}
     </div>

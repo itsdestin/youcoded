@@ -418,6 +418,7 @@ export const SAMPLE_SVG =
 export const CONTENT: Record<string, string> = {
   // The CSV viewer's sample (see CSV_FILE): neighbourhood survey answers, with a quoted comma and an empty cell to draw.
   'a-survey-csv': 'name,neighbourhood,visits per month,comment\nAda,Eastside,4,"Love it, wish it opened earlier"\nBen,Riverside,1,\nCara,Eastside,6,More plots please\nDev,Hilltop,2,"Tools are great"\nEli,Riverside,0,Did not know it existed\nFay,Hilltop,8,Best part of my week\nGus,Eastside,3,',
+  'edit-ask-header': "import { Link } from './Link';\n\nconst links = ['Recipes', 'Shopping', 'About'];\n\ninterface Props {\n  user: string;\n}\n\nexport function Header({ user }: Props) {\n  return (\n    <header className=\"top\">\n      <h1>Home</h1>\n    </header>\n  );\n}\n",
   // SVG renders as an image but is editable, so its text is fetched too; without an entry here the viewer
   // says the file is gone.
   'a-sent-diagram': SAMPLE_SVG,

@@ -113,12 +113,13 @@ describe.runIf(process.platform === 'linux')('the real helper', () => {
 
   it('opens even if the old copy is never cleaned up by whatever started it, or something else holds the pipe', async () => {
     const out = path.join(dir, 'started');
-    // exec replaces the shell that started `sleep 0`, so nobody collects it: it stays a finished-but-listed process.
-    const parent = spawn('bash', ['-c', 'sleep 0 & echo $!; exec sleep 600'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // exec replaces the shell that started the short sleep, so nobody collects it: it stays a finished-but-listed
+    // process. It must end after the exec, or the shell collects it first and there is nothing to find.
+    const parent = spawn('bash', ['-c', 'sleep 0.5 & echo $!; exec sleep 600'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let helper: any;
     try {
       const pid = await new Promise<number>((r) => parent.stdout!.once('data', (d) => r(Number(String(d).trim()))));
-      await vi.waitFor(() => expect(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')).toContain(') Z '));
+      await vi.waitFor(() => expect(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')).toContain(') Z '), { timeout: 4000 });
       relaunchApp({
         platform: 'linux', electron: true, pid, execPath: '/bin/sh', argv: ['x', '-c', ': > "$0"', out], env: process.env,
         spawn: ((...a: Parameters<typeof spawn>) => (helper = (spawn as any)(...a))) as any, builtin: () => { throw new Error('built-in used'); },

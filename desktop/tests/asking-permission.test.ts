@@ -3,6 +3,8 @@
 // remote phone buffer consistent. SAFETY code: each "must NOT be accepted" row below is a refusal.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PermissionBroker, ASK_REANNOUNCE_MS } from '../src/main/harness/permission-broker';
+import { declinedNote, declinedResult } from '../src/shared/declined-result';
+import { notRunKind } from '../src/shared/tool-result-words';
 
 /** One broker plus everything it announced; ask() hands back the pending answer and the id the card carries. */
 function rig() {
@@ -19,6 +21,17 @@ function rig() {
 }
 
 describe('a question goes out and the answer comes back', () => {
+  it('turns a typed note into the reason the assistant reads, for a No only', async () => {
+    const { broker, ask } = rig();
+    const answer = (decision: object) => { const a = ask(); broker.respond(a.id, { decision }); return a.p; };
+    const said = await answer({ behavior: 'deny', note: 'use the other folder' });
+    expect(said).toMatchObject({ behavior: 'deny', dismissed: true, message: declinedResult('use the other folder') });
+    expect(notRunKind((said as any).message)).toBe('refused');
+    expect(declinedNote((said as any).message)).toBe('use the other folder');
+    expect(((await answer({ behavior: 'deny', note: { a: 1 } })) as any).message).toBeUndefined();
+    expect(((await answer({ behavior: 'allow', note: 'x' })) as any).message).toBeUndefined();
+  });
+
   it('emits a hook-shaped request, resolves on respond(), and announces the question as resolved', async () => {
     const { broker, emitted, ask } = rig();
     const { p, id } = ask({ toolInput: { command: 'npm test' } });

@@ -56,35 +56,25 @@ const renderCompact = (tool: ToolCallState) => render(
 );
 
 describe('the question card in the buddy', () => {
-  it('shows one question at a time, as chips, with the note box hidden until asked for', () => {
+  it('sends both answers on Send', async () => {
     renderCompact(twoQuestions());
-    expect(screen.getByText('What color for the walls?')).toBeTruthy();
-    expect(screen.queryByText('What color for the trim?')).toBeNull();
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getByRole('button', { name: '+ Note' })).toBeTruthy();
-    expect(screen.queryByText('Calm')).toBeNull(); // the explanation is the chip's hover hint, not a line of its own
-  });
-
-  it('moves to the next question when one answer is picked, and sends both answers on Submit', async () => {
-    vi.useFakeTimers();
-    try {
-      renderCompact(twoQuestions());
-      fireEvent.click(screen.getByRole('button', { name: 'Blue' }));
-      act(() => { vi.advanceTimersByTime(200); });
-      expect(screen.getByText('What color for the trim?')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Green' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.click(screen.getByRole('radio', { name: /Blue/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Green/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0][1].decision.updatedInput.orderedAnswers).toEqual([{ answer: 'Blue' }, { answer: 'Green' }]);
   });
 
-  it('the main window keeps its full card: every question at once, each with its note box', () => {
-    render(<ChatProvider><ToolCard tool={twoQuestions()} sessionId="s1" /></ChatProvider>);
+  it('is the main window\'s form: a page a question, each with its explanations and its own box', () => {
+    renderCompact(twoQuestions());
+    expect(screen.getByText('What color for the walls?')).toBeTruthy();
+    expect(screen.getByText('Calm')).toBeTruthy();
+    expect(screen.getByText('1 of 2')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'for the walls' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('What color for the trim?')).toBeTruthy();
-    expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
   });
 });
 

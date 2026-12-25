@@ -18,6 +18,15 @@ describe('PartialFileBanner', () => {
     expect(container.textContent).toMatch(/3\.1\D+8\.8/);
   });
 
+  // On a phone the sentence and the button do not fit on one line: the size must not be cut to "Sh…".
+  it('wraps the button under the sentence instead of cutting the size off', () => {
+    render(<PartialFileBanner sizeBytes={4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
+    const text = screen.getByText(/Showing/);
+    expect(text.className).not.toMatch(/truncate|min-w-0/);
+    // styling-hook: wrapping is what keeps the size from being cut off on a phone; jsdom has no layout
+    expect(text.parentElement!.className).toMatch(/flex-wrap/);
+  });
+
   it('offers to load the rest while the file is under the full-read ceiling', () => {
     render(<PartialFileBanner sizeBytes={4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
     expect(screen.getByRole('button', { name: /load the whole file/i })).toBeInTheDocument();

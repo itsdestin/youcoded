@@ -145,7 +145,7 @@ describe('what a person is told when something on the way to the computer fails'
     const { signInFailureText } = await import('../src/renderer/saved-computer-notices');
     // Giving up waiting is not the computer closing the connection, so it must not say so.
     expect(signInFailureText(events[0])).toBeTruthy();
-    expect(signInFailureText(events[0])).not.toBe(signInFailureText({ type: 'failed', kind: 'closed' }));
+    expect(signInFailureText(events[0])).not.toBe(signInFailureText({ kind: 'closed' }));
   });
 });
 
