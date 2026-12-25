@@ -167,9 +167,9 @@ export interface MeshState {
   needsRepair?: boolean;
   /** Why this device, still listed, must be paired again: 'away' = this device itself was disconnected for longer than the relay keeps things (90 days) and has heard nobody since. */
   pairAgain?: 'away';
-  /** "Enable cloud caching": one value for all the person's devices. */
+  /** "Enable cloud caching?": one value for all the person's devices. */
   cloudCaching?: boolean;
-  /** "Save old chats in full": this computer's own choice. Absent on a phone. */
+  /** "Keep helpers’ work from old chats": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
   /** Stored here for chats that only that switch keeps. Absent: nothing stored, or not measured yet. */
   keepOldChatsBytes?: number;

@@ -16,7 +16,7 @@ const put = (dir: string, chat: string, rel: string, bytes: number) => {
   fs.writeFileSync(file, Buffer.alloc(bytes));
 };
 
-describe('what "Save old chats in full" keeps', () => {
+describe('what "Keep helpers’ work from old chats" keeps', () => {
   it('adds up every file of the chats older than 30 days, and no others', async () => {
     const dir = side();
     put(dir, 'claude-code:old', 'sub/a.jsonl', 700);
