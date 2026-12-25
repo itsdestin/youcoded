@@ -7,6 +7,7 @@ import {
 import type { EngineSettingsFacts } from '../../shared/engine-types';
 import { plainMessage } from '../utils/ipc-error';
 import { isRemoteMode } from '../platform';
+import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { formatGb } from '../../shared/format-bytes';
 import {
   ApplyClearance, Choice, ResetIcon, contextWords, Group, NumberField, ResetAllRow, TunedRow,
@@ -97,28 +98,29 @@ function rate(n: number | null): string { return n == null ? '—' : `${Math.rou
 function SpeedTable({ latest, previous, stale }: { latest: SpeedTestResult; previous?: SpeedTestResult; stale: boolean }) {
   // Memory is only measurable for a model running on the processor; with no reading the column is left out.
   const memory = latest.memoryBytes != null || previous?.memoryBytes != null;
+  const before = useNarrowViewport() ? 'Before' : 'Before your last change';
   const line = (label: string, r: SpeedTestResult, tone: string) => (
     <tr className={tone}>
       <th scope="row" className="pr-4 text-left font-normal whitespace-nowrap">{label}</th>
-      <td className="pr-4">{rate(r.readPerSecond)}</td>
-      <td className="pr-4">{rate(r.writePerSecond)}</td>
+      <td className="pr-4 whitespace-nowrap">{rate(r.readPerSecond)}</td>
+      <td className="pr-4 whitespace-nowrap">{rate(r.writePerSecond)}</td>
       {memory && <td>{r.memoryBytes == null ? '—' : formatGb(r.memoryBytes)}</td>}
     </tr>
   );
   return (
-    <table className="mt-1.5 text-2xs tabular-nums" data-testid="speed-test-result">
+    <table className="text-2xs tabular-nums" data-testid="speed-test-result">
       <thead>
         <tr className="text-fg-muted text-left">
           <td />
-          <th scope="col" className="pr-4 font-normal">Reads a second</th>
-          <th scope="col" className="pr-4 font-normal">Writes a second</th>
+          <th scope="col" className="pr-4 font-normal whitespace-nowrap">Reads a second</th>
+          <th scope="col" className="pr-4 font-normal whitespace-nowrap">Writes a second</th>
           {memory && <th scope="col" className="font-normal">Memory</th>}
         </tr>
       </thead>
       <tbody>
         {stale
-          ? line('Before your last change', latest, 'text-fg-muted')
-          : <>{line('Now', latest, 'text-fg')}{previous && line('Before your last change', previous, 'text-fg-muted')}</>}
+          ? line(before, latest, 'text-fg-muted')
+          : <>{line('Now', latest, 'text-fg')}{previous && line(before, previous, 'text-fg-muted')}</>}
       </tbody>
     </table>
   );
@@ -340,16 +342,23 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
                 onChange={(v) => set('draftAhead', Number(v) === defaultAhead ? null : Number(v))} />} />
           )}
           {api.speedTest && (
-            <SettingRow variant="item" title="Test speed"
-              description={testError
-                ? <span className="text-destructive-fg break-words">{testError}</span>
-                : count > 0 ? 'Apply or discard your changes first, so the test measures what is in force.'
-                  : busy === 'test' ? 'Running the same short task as every time. About a minute.'
-                    : settings.speedTest?.settingsChanged ? 'Settings changed since the last test. Test again to compare.'
-                      : 'Runs the same short task each time, so results can be compared. About a minute.'}
-              control={<Button variant="secondary" size="sm" disabled={off || count > 0} onClick={() => void runTest()}>
-                {busy === 'test' ? 'Testing\u2026' : settings.speedTest ? 'Test again' : 'Run test'}</Button>}
-              below={settings.speedTest ? <SpeedTable latest={settings.speedTest.latest} previous={settings.speedTest.previous} stale={settings.speedTest.settingsChanged === true} /> : undefined} />
+            <>
+              <SettingRow variant="item" title="Test speed"
+                description={testError
+                  ? <span className="text-destructive-fg break-words">{testError}</span>
+                  : count > 0 ? 'Apply or discard your changes first, so the test measures what is in force.'
+                    : busy === 'test' ? 'Running the same short task as every time. About a minute.'
+                      : settings.speedTest?.settingsChanged ? 'Settings changed since the last test. Test again to compare.'
+                        : 'Runs the same short task each time, so results can be compared. About a minute.'}
+                control={<Button variant="secondary" size="sm" disabled={off || count > 0} onClick={() => void runTest()}>
+                  {busy === 'test' ? 'Testing\u2026' : settings.speedTest ? 'Test again' : 'Run test'}</Button>} />
+              {/* Its own full-width box: beside the button the table has no room on a phone. */}
+              {settings.speedTest && (
+                <div className={`${CARD_LEVEL_1} px-3 py-2 overflow-x-auto`}>
+                  <SpeedTable latest={settings.speedTest.latest} previous={settings.speedTest.previous} stale={settings.speedTest.settingsChanged === true} />
+                </div>
+              )}
+            </>
           )}
         </Group>
 
