@@ -5,6 +5,7 @@ import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { FilesWorld, listFiles } from './world';
+import { offHolder } from '../../../src/main/mesh/files/off-holder';
 
 const world = async (names = ['A', 'B'], autoLarge = true): Promise<FilesWorld> => { const w = new FilesWorld(names, { autoLarge, extra: { largeFileBytes: 4000 } }); await w.all(); w.write(names[0], 'seed.txt', 's\n'); await w.quiesce(); return w; };
 const file = (w: FilesWorld, n: string, rel: string): string => path.join(w.devs.get(n)!.root, rel);
@@ -210,4 +211,18 @@ it('nothing is written under a drive that is away, and the note is not taken for
   expect(has(w, 'A', 'usb/v.mp4', v)).toBe(true);
   mounted = true; await sync(w); t.retry();
   await until(w, () => has(w, 'B', 'usb/v.mp4', v));
+}, 900_000);
+
+it('pieces that stop coming for a long while leave the file waiting, and name nobody: the device is still on', async () => {
+  const w = await world(['A', 'B'], false); const v = big();
+  const large = w.devs.get('B')!.transport.large;
+  fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
+  // a link too slow to bring one piece in time: nothing the holder sends for the file ever lands
+  vi.spyOn(large, 'onPiece').mockImplementation(() => undefined);
+  (large as unknown as { o: { pieceWaitMs: number } }).o.pieceWaitMs = 20;
+  await large.get('p1', 'v.mp4');
+  await until(w, () => large.rows('p1')[0]?.state === 'cant-now');
+  const on = (large as unknown as { o: { peers(): string[] } }).o.peers();
+  expect(on).toHaveLength(1);
+  expect(await offHolder([{ id: on[0], name: 'A' }], on, async () => 'A', () => 0)).toBeNull();
 }, 900_000);

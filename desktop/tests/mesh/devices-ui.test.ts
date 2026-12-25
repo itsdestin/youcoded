@@ -367,6 +367,20 @@ describe('the 30-day offer', () => {
     expect(await A.svc.devicesOnline()).toContain(id);
     slow.mockRestore();
   }, 30_000);
+  it('is not made, or acted on, while the answer about who is on is late: a removal is hard to undo', async () => {
+    let t = Date.now();
+    const { A, B } = await away(() => t);
+    await bGone(A, B);
+    t += 40 * DAY;
+    const s = (await A.ui.state()).stale!;
+    expect(s).toBeTruthy();
+    const slow = vi.spyOn(RelayClient.prototype, 'presence').mockImplementation(() => new Promise<string[]>(() => undefined));
+    expect((await A.ui.state()).stale).toBeNull();
+    // refused either way it is worded (the stand-in relay never announces that a device left, so the kept list still holds it here)
+    expect(await A.ui.staleAnswer(s.id, true)).toMatchObject({ ok: false });
+    expect(A.svc.isMember(s.id)).toBe(true);
+    slow.mockRestore();
+  }, 60_000);
   it('appears for a device not heard from for 30 days, once; Keep it ends it for good, also after a restart', async () => {
     let t = Date.now();
     const { A, B } = await away(() => t);

@@ -2639,8 +2639,15 @@ export class MeshService {
       return from ? { ...r, from } : r;
     }));
   }
+  /** Who is on right now, without asking: THE rule for calling a device off or sending it files. The relay's list alone is not it: a device can be connected over the same wifi only, or be sending us data. Undefined: cannot tell. */
+  #onNow(): string[] | undefined {
+    const relay = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    if (!relay) return undefined;
+    const sending = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => this.#fetchClient?.sendingUs(h, HEARD_MS));
+    return [...new Set([...relay, ...(this.#direct?.peerIds() ?? []), ...sending])];
+  }
   async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
-    const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    const on = this.#onNow();
     if (!on) return null;
     const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => ({ id: toHex(d.deviceId), name: d.name }));
     return offHolder(others, on, () => at.addedBy(rel), (id) => this.seen.get(id) ?? this.seen.firstSeen(id));
@@ -2685,7 +2692,7 @@ export class MeshService {
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
-      online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
+      online: (h) => this.#onNow()?.includes(h) ?? true,
       onEvent: (e) => this.o.log(`files-${e.type}`),
       log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -2695,7 +2702,7 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json'), undefined, this.#projectRefs); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
+      link, isMember, online: (h) => this.#onNow()?.includes(h) ?? true, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
@@ -4172,7 +4179,7 @@ export class MeshService {
     link.follow(GROUP_FETCH);
     const side = new SideFiles({
       dir: path.join(this.dir, 'side'), roots, self: toHex(this.id.deviceId), link, clock: this.#clock, log: this.o.log,
-      isMember: (h) => this.isMember(h), online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
+      isMember: (h) => this.isMember(h), online: (h) => this.#onNow()?.includes(h) ?? true,
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false, landed: (chat, keys) => moveHost()?.helpersLanded?.(chat, keys),
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
