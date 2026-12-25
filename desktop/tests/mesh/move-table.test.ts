@@ -12,6 +12,7 @@ import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
+import { createResumeAdmission } from '../../src/main/conversations/resume-admission';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { SessionRecords } from '../../src/main/session-record';
 import { claudeAliasForModelId, resumeModelArg } from '../../src/shared/model-ids';
@@ -48,7 +49,7 @@ const MODELS = { 'claude-code': { has: 'claude-sonnet-9', lacks: 'glm-9', pick: 
 const modelOf = (c: Case): string | null => (c.model === 'own' ? MODELS['claude-code'].own : c.model === 'here' ? MODELS[c.kind].has : MODELS[c.kind].lacks);
 
 interface Start { chat: string; opts: Record<string, unknown>; own?: Record<string, unknown> }
-interface App { live: Map<string, string>; starts: Start[]; records: SessionRecords; host: MoveHostApp }
+interface App { live: Map<string, string>; starts: Start[]; records: SessionRecords; host: MoveHostApp; /** ipc-handlers' createSession for a resume: the real start gate */ resume(id: string, chat: string, opts: Start['opts']): Promise<unknown> }
 disk.timer = (fn, ms) => W.clock.setTimeout(fn, ms);
 const apps: Record<string, App> = {};
 const dev: Record<string, SDev> = {};
@@ -62,6 +63,13 @@ function appOn(d: string): App {
   const live = new Map<string, string>(); const starts: Start[] = [];
   const talk = path.join(dev[d].dir, 'talk-only');
   const records = new SessionRecords(); // the computer's own, so "is a reply running" is answered by the real rule
+  // a launch is recorded only when the gate lets one happen, so `starts` counts programs
+  const gate = createResumeAdmission<{ id: string }>({ acquire: async () => null, release: async () => undefined, getLive: (id) => ([...live.values()].includes(id) ? { id } : undefined) });
+  const starting = new Set<string>();
+  const resume = async (id: string, chat: string, opts: Start['opts']): Promise<unknown> => {
+    starting.add(id);
+    try { return await gate.open(id, async () => { starts.push({ chat, opts }); live.set(chat, id); return { id }; }, false); } finally { starting.delete(id); }
+  };
   const chatOf = (s: string): string | null => [...live].find(([, id]) => id === s)?.[0] ?? null;
   const deps: Partial<MoveHostDeps> = {
     claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
@@ -79,8 +87,11 @@ function appOn(d: string): App {
     createSession: async (opts, own) => {
       const id = opts.resumeSessionId ?? (own as { conversationId: string }).conversationId;
       const chat = [...Object.keys(facts)].find((c) => c.endsWith(id))!;
-      starts.push({ chat, opts: opts as never, ...(own ? { own: own as never } : {}) }); live.set(chat, id); return { id };
+      if (opts.resumeSessionId) await resume(id, chat, opts as never);
+      else { starts.push({ chat, opts: opts as never, ...(own ? { own: own as never } : {}) }); live.set(chat, id); }
+      return { id };
     },
+    startingFor: (id) => starting.has(id),
     sessionFacts: async (s) => { const f = facts[chatOf(s)!]; return { cwd: f.cwd, model: f.model, effort: 'high', fast: false }; },
     modeOf: () => 'normal', holdWaiting: async () => undefined, keepModes: async () => undefined, ownerOf: () => null,
     providerOf: (s) => (chatOf(s)?.startsWith('native:') ? 'p' : null),
@@ -88,7 +99,7 @@ function appOn(d: string): App {
     busy: (s) => records.busy(s),
     talkOnlyDir: async () => { fs.mkdirSync(talk, { recursive: true }); return talk; },
   };
-  return { live, starts, records, host: makeMoveHost(deps as MoveHostDeps) };
+  return { live, starts, records, resume, host: makeMoveHost(deps as MoveHostDeps) };
 }
 
 /** A fresh pair of computers for each case (the store kit removes its folders after every test). */
@@ -212,8 +223,7 @@ async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcom
     // the Resume list's own form (ResumeBrowser handleMeshContinue): its box shows the chat's built-in name, or the device's default for any other
     const recorded = claudeAliasForModelId(modelOf(c) ?? '');
     if (c.action === 'resume' && t.provider === 'claude' && recorded) model = recorded;
-    apps.B.starts.push({ chat, opts: { cwd: talk ? path.join(dev.B.dir, 'talk-only') : t.projectPath, resumeSessionId: r.sessionId, ...(model ? { model } : {}), ...(t.binding ? { binding: t.binding } : {}), ...(talk ? { talkOnly: {} } : {}) } });
-    apps.B.live.set(chat, r.sessionId);
+    await on('B', () => apps.B.resume(r.sessionId, chat, { cwd: talk ? path.join(dev.B.dir, 'talk-only') : t.projectPath, resumeSessionId: r.sessionId, ...(model ? { model } : {}), ...(t.binding ? { binding: t.binding } : {}), ...(talk ? { talkOnly: {} } : {}) }));
   }
   return { asked };
 }
