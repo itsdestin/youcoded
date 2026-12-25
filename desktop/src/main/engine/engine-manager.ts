@@ -1155,6 +1155,8 @@ export class EngineManager extends EventEmitter {
   /** Set while ours is being swapped out; resolves to the standard engine's address, null if ours stays. */
   private abandoning: Promise<string | null> | null = null;
   private waitingToLeave = false;
+  /** Set by stopAll(): nothing may start an engine after it. */
+  private quitting = false;
   private standardFailedAt = -Infinity;
 
   /** Start the engine; if ours will not start, move to the standard one and start that. */
@@ -1186,52 +1188,63 @@ export class EngineManager extends EventEmitter {
     if (this.own.noteCrash()) void this.moveToStandardWhenIdle();
   }
 
-  /** Nothing is held up meanwhile: ours still answers, and a streaming reply is never cut off. */
+  /** After crashes. Ours still answers, so nothing is held up: the standard engine is fetched first if it is
+   *  not here, and a streaming reply is never cut off. */
   private async moveToStandardWhenIdle(): Promise<void> {
     if (this.waitingToLeave) return;
     this.waitingToLeave = true;
     try {
-      while (this.supervisor?.busy()) await new Promise((r) => { setTimeout(r, 250).unref?.(); });
+      if (!(await this.fetchSpare())) return;
+      while (this.supervisor?.busy() && !this.quitting) await new Promise((r) => { setTimeout(r, 250).unref?.(); });
     } finally { this.waitingToLeave = false; }
     await this.moveToStandard();
   }
 
-  /** Serve the standard engine instead of ours: the spare on disk, else a download. Ours is given up only
-   *  once the standard one RUNS here; otherwise the computer is the problem and ours stays. */
+  /** The standard engine on disk beside ours, downloaded if needed. False if it could not be had. It stays
+   *  there even if it will not start, so it is fetched once. */
+  private async fetchSpare(): Promise<boolean> {
+    if (this.acquisition.standard('vulkan')) return true;
+    const asset = pickAsset(process.platform, process.arch, 'vulkan');
+    if (!asset || this.installing || this.quitting || Date.now() - this.standardFailedAt < STANDARD_RETRY_MS) return false;
+    this.installing = true;
+    try {
+      await this.acquisition.install(asset, (p) => { if (p.kind !== 'error') this.emit('install-progress', p); });
+      return true;
+    } catch {
+      this.standardFailedAt = Date.now();
+      return false; // benign: ours stays, and whoever asked reports its own failure
+    } finally { this.installing = false; }
+  }
+
+  /** Serve the standard engine instead of ours. Ours is given up only once the standard one RUNS here;
+   *  otherwise the computer is the problem and ours stays. */
   private moveToStandard(doubtful = false): Promise<string | null> {
     if (this.abandoning) return this.abandoning;
     const version = this.supervisorVersion;
-    if (this.installing || !version || !isOwnVersion(version)) return Promise.resolve(null);
+    if (this.installing || this.quitting || !version || !isOwnVersion(version)) return Promise.resolve(null);
     this.abandoning = (async () => {
-      this.own.setAside(version);
       let url: string | null = null;
+      if (!(await this.fetchSpare())) return null;
+      let release: () => void = () => {};
+      this.swapGate = new Promise<void>((resolve) => { release = resolve; });
+      this.installing = true;
+      this.own.setAside(version);
       try {
-        const spare = this.currentInstall();
-        if (spare && !isOwnVersion(spare.version) && spare.backend === 'vulkan') {
+        const spare = this.acquisition.standard('vulkan');
+        if (spare) {
           await this.rebuildSupervisorNow(spare);
-          url = await this.supervisor!.ensureRunning();
-        } else if (Date.now() - this.standardFailedAt > STANDARD_RETRY_MS) {
-          // Starts wait for the download rather than run the engine that just failed.
-          let release: () => void = () => {};
-          this.swapGate = new Promise<void>((resolve) => { release = resolve; });
-          try {
-            await this.install({ auto: true });
-            const inst = this.currentInstall();
-            if (inst) await this.rebuildSupervisorNow(inst);
-            url = await this.supervisor!.ensureRunning();
-          } finally {
-            if (url === null) this.standardFailedAt = Date.now();
-            this.swapGate = null;
-            release();
-          }
+          if (!this.quitting) url = await this.supervisor!.ensureRunning();
         }
-      } catch { /* benign: ours stays; the caller reports its own error, install() its own */ }
+      } catch { /* benign: ours stays, and the caller reports its own error */ }
       if (url === null) this.own.takeBack(version);
       else {
         this.own.giveUp(version, doubtful);
         const inst = this.currentInstall();
         if (inst && !doubtful) this.acquisition.discard({ ...inst, dir: this.acquisition.installDir(version, 'vulkan') });
       }
+      this.installing = false;
+      this.swapGate = null;
+      release();
       this.emit('status-changed');
       return url;
     })().finally(() => { this.abandoning = null; });
@@ -1833,6 +1846,7 @@ export class EngineManager extends EventEmitter {
 
   /** App-quit teardown: nothing writes or spawns once this resolves. */
   async stopAll(): Promise<void> {
+    this.quitting = true;
     await this.settingsApply.stop();
     if (this.supervisor) await this.supervisor.stop();
   }

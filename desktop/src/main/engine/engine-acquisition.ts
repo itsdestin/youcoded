@@ -128,12 +128,9 @@ export class EngineAcquisition {
     return path.join(this.engineRoot, `${version}-${backend}`);
   }
 
-  /** Newest usable install (marker + binary), preferring the wanted versions (`rank`). preferBackend is the
-   *  one that actually booted: a leftover non-booting dir also has a valid marker and could
-   *  shadow it. */
-  installed(preferBackend?: EngineBackend): InstalledEngine | null {
+  private usable(): InstalledEngine[] {
     let entries: string[] = [];
-    try { entries = fs.readdirSync(this.engineRoot); } catch { return null; }
+    try { entries = fs.readdirSync(this.engineRoot); } catch { return []; } // benign: no engine folder yet
     const found: InstalledEngine[] = [];
     for (const name of entries) {
       // `.unpacking` can hold a valid marker just before the rename; never adopt it.
@@ -150,6 +147,20 @@ export class EngineAcquisition {
         }
       } catch { /* no marker / unreadable → not a usable install; skip */ }
     }
+    return found;
+  }
+
+  /** The newest upstream install of `backend`, whatever is preferred: what ours falls back to. */
+  standard(backend: EngineBackend): InstalledEngine | null {
+    return this.usable().filter((f) => f.backend === backend && !isOwnVersion(f.version))
+      .sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).at(-1) ?? null;
+  }
+
+  /** Newest usable install (marker + binary), preferring the wanted versions (`rank`). preferBackend is the
+   *  one that actually booted: a leftover non-booting dir also has a valid marker and could
+   *  shadow it. */
+  installed(preferBackend?: EngineBackend): InstalledEngine | null {
+    const found = this.usable();
     const wanted = found.flatMap((f) => { const r = this.rank(f.version); return r === null ? [] : [{ f, r }]; })
       .sort((a, b) => a.r - b.r).map((w) => w.f);
     let chosen: InstalledEngine | null = null;

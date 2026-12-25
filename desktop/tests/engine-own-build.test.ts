@@ -443,6 +443,46 @@ describe.skipIf(process.platform !== 'linux')('our own engine build on a Strix H
     await expect(mgr.registryHook().ensureRunning()).resolves.toBe(`url-of-${OWN}`);
   });
 
+  it('while the standard engine downloads after crashes, ours keeps answering', async () => {
+    plant(OWN);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    let finish: () => void = () => {};
+    vi.spyOn(inner.acquisition, 'install').mockImplementation(async () => {
+      await new Promise<void>((r) => { finish = r; });
+      plant(ENGINE_VERSION);
+    });
+    await crashes(mgr, 3);
+    await expect(mgr.registryHook().ensureRunning()).resolves.toBe(`url-of-${OWN}`);
+    finish();
+    await vi.waitFor(() => expect(versions(mgr)).toEqual([ENGINE_VERSION, ENGINE_VERSION]));
+  });
+
+  it('a standard engine that will not start either is downloaded once, not again and again', async () => {
+    plant(OWN);
+    const mgr = manager();
+    fakeSupervisors(mgr, new Set([OWN, ENGINE_VERSION]));
+    for (let i = 0; i < 3; i++) await expect(mgr.registryHook().ensureRunning()).rejects.toThrow('exited during startup');
+    expect(downloaded).toEqual([`${ENGINE_VERSION}-vulkan`]);
+    expect(versions(mgr)).toEqual([OWN, OWN]);
+  });
+
+  it('quitting while a switch waits for a reply starts no engine', async () => {
+    plant(OWN);
+    plant(ENGINE_VERSION);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    let streaming = true;
+    inner.supervisor.busy = () => streaming;
+    await crashes(mgr, 3);
+    await mgr.stopAll();
+    streaming = false;
+    await vi.waitFor(() => expect(inner.waitingToLeave).toBe(false));
+    expect(inner.supervisorVersion).toBe(OWN);
+  });
+
   it('a first install where neither starts does not rule ours out', async () => {
     bootFails.add(OWN);
     bootFails.add(ENGINE_VERSION);

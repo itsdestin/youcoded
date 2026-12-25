@@ -147,8 +147,9 @@ public fork https://github.com/itsdestin/llama.cpp (branch `strix-halo-vulkan`, 
   "status 1" too), too little memory, an unreadable model file. A start that only timed out, a wrong
   checksum and HTTP 404/410 get two tries. Network failures and proxy pages never count. The record
   (`<userData>/engine/own-engine-failures.json`) names one version, so a new build is tried again.
-- **During a move** a streaming reply finishes first and new messages keep using ours; a turn's next
-  request waits for the swap (`fetchImpl`). A spare older than the current standard pin serves until
+- **During a move** after crashes, ours keeps answering while the standard engine downloads and until a
+  streaming reply ends; only the swap itself (one engine start) holds requests (`fetchImpl`). When ours
+  will not start at all, that first message waits for the download. A spare older than the current standard pin serves until
   the next launch updates it, so the card can show "newer engine available" in between.
 - **On disk** ours is `yc-strix-halo-N-vulkan/`, with one standard Vulkan install kept as the spare.
 - **Bumping the standard pin does not move these users.** A test fails until
