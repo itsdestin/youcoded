@@ -143,4 +143,19 @@ describe('projects that are only on other devices', () => {
     render(<Harness />);
     expect(await screen.findByText('Only on Laptop')).toBeInTheDocument();
   });
+
+  it('show under the chip the other device\'s file and chat counts, its size when it sends none, and "Offline" when it is off', async () => {
+    const counted = { ...TAX, files: 12, chats: 1 };
+    const older = { ...TAX, chatId: 'project:old', name: 'Old laptop', bytes: 2 * 1024 ** 2 };
+    const { mesh } = setup({ local: [here], away: [counted, older, { ...PHOTOS, files: 3, chats: 0 }], facts: () => new Promise(() => {}) });
+    render(<Harness />);
+    await vi.waitFor(() => expect(mesh.otherProjects).toHaveBeenCalled());
+    fireEvent.click((await screen.findAllByText('Proj'))[0]);
+    const list = await screen.findByRole('dialog', { name: 'Switch project' });
+    const row = (name: string) => within(list).getByText(name).closest('button')!;
+    expect(row('Tax return').textContent).toContain('12 files · 1 chat');
+    expect(row('Old laptop').textContent).toContain('2.1 MB');
+    expect(row('Photo book').textContent).toContain('Offline');
+    expect(row('Photo book').textContent).not.toContain('3 files');
+  });
 });

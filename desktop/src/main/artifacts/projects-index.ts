@@ -78,6 +78,50 @@ async function countAllFiles(projectRoot: string): Promise<{ count: number; trun
   } catch { return { count: 0, truncated: false }; }
 }
 
+async function chatsBySlug(visit: boolean): Promise<Map<string, number>> {
+  const by = new Map<string, number>();
+  for (const { slug } of await pastChatsByProject(visit)) by.set(slug, (by.get(slug) ?? 0) + 1);
+  return by;
+}
+
+/** The numbers on a project's row. One function for this device's own list and for what it tells the person's other devices, so the two cannot disagree. */
+async function folderCounts(folder: string, chats: Map<string, number>): Promise<{ artifactCount: number; fileCount?: number; fileCountTruncated?: true; conversationCount: number }> {
+  const artifactCount = await countArtifacts(folder);
+  const all = await countAllFiles(folder);
+  let conversationCount = 0;
+  for (const slug of await projectChatSlugs(folder)) conversationCount += chats.get(slug) ?? 0;
+  return { artifactCount, ...(all ? { fileCount: all.count } : {}), ...(all?.truncated ? { fileCountTruncated: true as const } : {}), conversationCount };
+}
+
+export interface RowCounts { files: number; more?: true; chats: number }
+/** How old a remembered count may be before it is worked out again. */
+const COUNTS_FRESH_MS = 60_000;
+/** How long another device's question waits for a first count; it gives up on the whole list after 6 s. */
+const COUNTS_WAIT_MS = 2_000;
+const counted = new Map<string, { at: number; value?: RowCounts; working?: Promise<void> }>();
+let chatScan: { at: number; scan: Promise<Map<string, number>> } | null = null;
+
+/** The row's numbers for another device. Answers from memory and counts again behind it; `undefined` while the first count is still running. */
+export async function countsForPeer(folder: string): Promise<RowCounts | undefined> {
+  const now = Date.now();
+  const entry = counted.get(folder) ?? { at: 0 };
+  counted.set(folder, entry);
+  if (!entry.working && now - entry.at >= COUNTS_FRESH_MS) {
+    // one look through the past chats serves every folder asked about together
+    if (!chatScan || now - chatScan.at >= COUNTS_FRESH_MS) chatScan = { at: now, scan: chatsBySlug(false) };
+    entry.working = chatScan.scan.then((chats) => folderCounts(folder, chats)).then((c) => {
+      entry.value = { files: c.fileCount ?? c.artifactCount, ...(c.fileCountTruncated ? { more: true as const } : {}), chats: c.conversationCount };
+      entry.at = Date.now();
+    }).catch(() => { chatScan = null; /* benign: no numbers this time, the other device shows the size */ }).finally(() => { entry.working = undefined; });
+  }
+  if (!entry.value && entry.working) {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([entry.working, new Promise<void>((done) => { timer = setTimeout(done, COUNTS_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
+  return entry.value;
+}
+
 export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit = false): Promise<{ ok: true; projects: any[] }> {
   let saved: SavedFolder[] = readFolders();
   if (saved.length === 0 && !homeIsAppPrivate()) {
@@ -97,11 +141,7 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit =
   const used = folderUsedAt(savedOnly);
 
   // Global session scan, so only on request.
-  let convBySlug: Map<string, number> | null = null;
-  if (opts?.withCounts) {
-    convBySlug = new Map();
-    for (const { slug } of await pastChatsByProject(visit)) convBySlug.set(slug, (convBySlug.get(slug) ?? 0) + 1);
-  }
+  const convBySlug = opts?.withCounts ? await chatsBySlug(visit) : null;
 
   // The stored artifactCount is stale; count live.
   const computed = await Promise.all(projects.map(async (p) => {
@@ -110,14 +150,7 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit =
     let fileCountTruncated: boolean | undefined;
     let conversationCount: number | undefined;
     if (opts?.withCounts) {
-      artifactCount = await countArtifacts(p.path);
-      const allFiles = await countAllFiles(p.path);
-      if (allFiles !== null) {
-        fileCount = allFiles.count;
-        fileCountTruncated = allFiles.truncated || undefined;
-      }
-      conversationCount = 0;
-      for (const slug of await projectChatSlugs(p.path)) conversationCount += convBySlug!.get(slug) ?? 0;
+      ({ artifactCount, fileCount, fileCountTruncated, conversationCount } = await folderCounts(p.path, convBySlug!));
     } else {
       // Fast path: no disk scan or existence check.
       const sidecar = await readSidecarShared(p.path);

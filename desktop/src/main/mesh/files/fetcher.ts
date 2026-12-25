@@ -345,7 +345,8 @@ export class ProjectFetcher {
   }
   /** Switch a stopped project on again, only now that its copy is about to be asked for: a press that waits, or is cancelled first, changes nothing for the other devices. */
   private async lift(job: string, f: FetchFacts): Promise<void> {
-    if (!(await this.#o.port.isOnline(f.holder))) return;
+    const e = (await this.readJournal()).find((x) => x.job === job);
+    if (!e?.stops || e.lifted || !(await this.#o.port.isOnline(f.holder))) return;   // nearly every copy: nothing was stopped
     let at: StopsSeen | undefined;
     // WHY written down first: a quit right after must still let Cancel stop it again
     await this.writeJournal((j) => j.map((x) => { if (x.job !== job || !x.stops || x.lifted) return x; at = x.stops; return { ...x, lifted: true as const }; }));
@@ -353,6 +354,8 @@ export class ProjectFetcher {
   }
   /** The copy is given up: what it switched on is stopped again, unless another copy of the same project still wants it (that one carries it on). */
   private async putBack(job: string): Promise<void> {
+    // WHY not on a quit: nobody cancelled; the copy continues at the next start
+    if (this.#stopping) return;
     try {
       const all = await this.readJournal(); const e = all.find((x) => x.job === job);
       if (!e?.lifted) return;

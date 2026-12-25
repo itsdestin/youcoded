@@ -1566,9 +1566,6 @@
     "start": 1,
     "close": 1
   },
-  "renderer/state/pending-queue-send.ts": {
-    "allPendingQueueSends": 1
-  },
   "renderer/state/phone-session-actions.ts": {
     "closeSession": 1
   },

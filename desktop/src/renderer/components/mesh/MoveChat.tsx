@@ -168,7 +168,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
 
   const stopWaiting = useRef(stopFlag());
-  // WHY apart from `busy`: Cancel is usable while a move is on its way, and greys only once there is nothing left to cancel
+  // Cancel is usable while a move is on its way, and greys once there is nothing left to cancel. WHY the popup still closes then: asking the other computer to start can go on for minutes
   const [tooLate, setTooLate] = useState(true);
   const deps = useCallback((model?: string): FollowMoveDeps => ({
     // WHY asked again by itself: devices still comparing the chat, a busy device, or one the hand-over has not reached yet, are a wait
@@ -343,7 +343,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (
-    <Dialog open onClose={() => { stopWaiting.current.stopped = true; onClose(); }} busy={step.kind === 'busy' && tooLate} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
+    <Dialog open onClose={() => { stopWaiting.current.stopped = true; onClose(); }} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
         {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>

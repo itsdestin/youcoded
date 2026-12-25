@@ -61,6 +61,8 @@ export interface HolderPort {
   allProjects(): HeldProject[];
   /** When the person last used this folder here (ms), if known. */
   usedAt?(folder: string): number | undefined;
+  /** The numbers on that folder's row here; undefined when not counted yet. */
+  counts?(folder: string): Promise<{ files: number; more?: true; chats: number } | undefined>;
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
   heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
@@ -156,15 +158,18 @@ export class FetchHolder {
     if (kind === KIND_FETCH_LIST) {
       const b = parseListBody(f.body);
       // WHY every paired device (they are all the person's own): a shared project is listed everywhere and can be turned on from any of them
-      const projects = this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder) }));
-      this.send(sender, KIND_FETCH_LISTED, listedBody({ id: b.id, projects }));
-      return;
+      return this.listFor(sender, b.id);
     }
     if (kind === KIND_FETCH_PROBE) { const b = parseProbeBody(f.body); return this.probe(sender, b); }
     if (kind === KIND_FETCH_BEGIN) { const b = parseBeginBody(f.body); return this.begin(sender, b); }
     if (kind === KIND_FETCH_GET) return this.get(sender, parseGetBody(f.body));
     if (kind === KIND_FETCH_END) { this.end(sender, parseEndBody(f.body).id); return; }
     // info / head / chunk are answers: a holder ignores them
+  }
+
+  private async listFor(sender: string, id: string): Promise<void> {
+    const projects = await Promise.all(this.#o.port.allProjects().map(async (h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder), ...(await this.#o.port.counts?.(h.folder)) })));
+    this.send(sender, KIND_FETCH_LISTED, listedBody({ id, projects }));
   }
 
   /** A repeated request (the asker did not get the answer) is answered from memory, never worked out twice. */
@@ -706,6 +711,7 @@ export class FetchClient {
     interface Asked { at: number; n: number; size: number; len: number; ticket: PaceTicket | null }
     const asked = new Map<number, Asked>();   // by the unit the piece starts at
     let done = 0; for (const u of got) done += lengthAt(u * unit, unit);
+    const had = done; const began = Date.now(); let again = 0;
     let next = 0;
     let failed: DownloadResult | null = null; let writes: Promise<void> = Promise.resolve();
     // WHY r+ when continuing: the pieces already in the file are kept; a new file is created exclusively (never over something else)
@@ -751,7 +757,7 @@ export class FetchClient {
         const now = Date.now();
         // WHY asked once, at the FIRST late piece: five retries of 8 s each took ~40 s to notice a device that had simply been switched off; presence knows within moments
         if (this.#o.isOnline && [...asked.values()].some((a) => a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
-        for (const [u, a] of asked) { if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; a.ticket?.late(); if (!ask(u, a.size)) { a.n--; a.at = now - wait + 500; } } }
+        for (const [u, a] of asked) { if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; again++; a.at = now; a.ticket?.late(); if (!ask(u, a.size)) { a.n--; a.at = now - wait + 500; } } }
         while (!failed && asked.size < winNow() && next < units) {
           if (covered(next)) { next++; continue; }
           const size = sizeFrom(next); const len = lengthAt(next * unit, size);
@@ -771,6 +777,8 @@ export class FetchClient {
       if (resume) await resume.save(snap, unit);
     } finally {
       forget(); this.#chunks.delete(key); await fh.close();
+      // WHY one line per copy: how fast a move's files really came (and whether a cut or a re-ask cost time) can only be read on the two real computers
+      this.#o.log?.('fetch-copy', { bytes: done - had, had, ms: Date.now() - began, again, ok: got.size === units && !failed ? 'yes' : 'no' });
       // WHY no `end` after a cut or a suspend: the holder then keeps the prepared file, which is what lets the next try continue; a finished or stopped copy says `end` so the holder deletes it
       const f2 = failed as DownloadResult | null; const keepsHolderFile = (f2 !== null && !f2.ok && f2.reason === 'cut') || signal?.reason === 'suspend';
       if (!keepsHolderFile) this.send(to, KIND_FETCH_END, endBody({ id }));

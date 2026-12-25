@@ -41,6 +41,8 @@ interface RemoteServices {
   /** The id above if this phone has one yet, without making one (an unwatch before any watch is a no-op). */
   currentDocCommentsId(): number | undefined;
   /** Every OTHER phone. `queueWhileRestoring` holds it for one still catching up. */
+  /** This connection's part in a terminal's size (lent-size.ts VisitorSizes). */
+  terminal: { resize(sessionId: string, cols: number, rows: number): void; opened(sessionId: string): void; closed(sessionId: string): void };
   relayToOthers(message: { type: string; payload: unknown }, opts?: { queueWhileRestoring?: boolean }): void;
   /** Send to this computer's own windows only. */
   sendToWindows(channel: string, payload: unknown): void;

@@ -410,7 +410,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
               {countTab === 'dev' && <DevicesTab devices={devices} onRename={handleRenameDevice} onRemove={handleRemoveDevice} syncInProgress={status?.syncInProgress ?? false} lastSyncByDevice={status?.lastSyncByDevice} lastSyncEpoch={status?.lastSyncEpoch ?? null} />}
               {countTab === 'proj' && (() => {
                 const projects = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project');
-                if (projects.length === 0) return <p className="text-2xs text-fg-muted">Turn on sync for a project folder to add it here.</p>;
+                if (projects.length === 0) return <p className="text-2xs text-fg-muted">Enable sync for a project folder to add it here.</p>;
                 // One shared level-2 list, bare rows, like Devices.
                 return (
                   <ul className={`${CARD_LEVEL_2} p-1.5 space-y-0.5`}>

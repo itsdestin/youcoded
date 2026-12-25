@@ -179,6 +179,12 @@ function detectClaudeMods(): Promise<boolean> {
   });
 }
 
+/** Narrower than this a lent width is ignored: Claude Code's menus stop being readable. */
+const MIN_LENT_COLS = 40;
+/** Entering (`h`) or leaving (`l`) the alternate screen. */
+// eslint-disable-next-line no-control-regex
+const ALTERNATE_SCREEN = /\x1b\[\?(?:1049|1047|47)([hl])/g;
+
 interface ManagedSession {
   info: SessionInfo;
   /** Undefined on the unchanged legacy/shell path; false while an enabled bridge launch awaits PTY spawn. */
@@ -191,7 +197,20 @@ interface ManagedSession {
   talkOnly?: boolean;
   /** The line being typed straight into the terminal of a talk-only chat (see sendInput). */
   typedLine?: string;
-  pendingResize?: { cols: number; rows: number };
+  pendingResize?: { cols: number; rows: number; visit?: boolean };
+  /** The size this computer's window or a Remote access visitor asked for last: what a lent width goes back to. */
+  wantSize?: { cols: number; rows: number };
+  /** A Remote access visitor's size, while it is the one set last. `wantSize` stays the window's own. */
+  visit?: { cols: number; rows: number };
+  /** The visit is over but its size stays until somebody here looks (endVisit). */
+  visitOver?: boolean;
+  /** The width a device watching the chat still wants; a size set here or by a visitor ends the wish. */
+  wantsWidth?: number;
+  /** The PTY is narrowed for it now. */
+  widthLent?: boolean;
+  /** The program is drawing full screen (the terminal's alternate screen), and the last bytes seen, for a split code. */
+  fullScreen?: boolean;
+  screenTail?: string;
   // Native sessions have no worker: guard every `session.worker.X`.
   worker?: ChildProcess;
   /** Conversation a `--resume` launch asked for: the only record until the first hook, so a second resume
@@ -521,7 +540,7 @@ export class SessionManager extends EventEmitter {
             current.ptyReady = true;
             if (current.pendingResize) {
               const size = current.pendingResize; current.pendingResize = undefined;
-              this.resizeSession(id, size.cols, size.rows);
+              this.resizeSession(id, size.cols, size.rows, size.visit);
             }
           }
           break;
@@ -534,6 +553,7 @@ export class SessionManager extends EventEmitter {
           break;
         case 'data':
           this.emit('pty-output', id, msg.data, this.chunkNoter?.(id, msg.data) ?? null);
+          this.noteScreenMode(id, msg.data);
           // Type the command onto the prompt, exactly once.
           flushCommand();
           break;
@@ -844,13 +864,81 @@ export class SessionManager extends EventEmitter {
     return true;
   }
 
-  resizeSession(id: string, cols: number, rows: number): boolean {
+  resizeSession(id: string, cols: number, rows: number, visit = false): boolean {
     const session = this.sessions.get(id);
     if (!session || !session.worker) return false;
-    if (session.ptyReady === false) { session.pendingResize = { cols, rows }; return false; } // native sessions have no PTY
+    if (session.ptyReady === false) { session.pendingResize = { cols, rows, visit }; return false; } // native sessions have no PTY
+    // Whoever sets a size takes the width back from a watching device (last one wins, as with Remote access).
+    const over = session.visitOver;
+    session.visitOver = false;
+    // A visitor back at the size still in place: nothing to send (Windows redraws even for the same size).
+    if (visit && over && session.visit?.cols === cols && session.visit.rows === rows) return true;
+    // Before the first visit, the size now is the one to go back to when no window has set one.
+    if (visit) { session.wantSize ??= this.ptySizes.get(id); session.visit = { cols, rows }; }
+    else { session.wantSize = { cols, rows }; session.visit = undefined; this.emit('own-resize', id); }
+    session.widthLent = false; session.wantsWidth = undefined;
     try { session.worker.send({ type: 'resize', cols, rows }); } catch { return false; }
     // No ptySizes.set here: the worker's 'size' message is the one authority, in stream order with the data.
     return true;
+  }
+
+  /**
+   * A paired device looking at this terminal from a narrow screen wants `cols`; null gives the width back. Only the width
+   * changes, never wider than the window's or visitor's own. WHY not resizeSession: that records a size to go back to.
+   */
+  lendWidth(id: string, cols: number | null): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    session.wantsWidth = cols !== null && Number.isInteger(cols) && cols >= MIN_LENT_COLS ? cols : undefined;
+    // Given back whatever the program draws like by now: left narrow, the computer's window would never set it again.
+    if (cols === null) this.sendWidth(id, session, undefined); else this.fitWanted(id, session);
+  }
+
+  /**
+   * The last visitor stopped looking: back to the window's own size. WHY not yet for Claude Code outside full screen:
+   * each new width prints its history again, so a sleeping phone would pile up repeats. It waits for a look here.
+   */
+  endVisit(id: string, looked = false): void {
+    const session = this.sessions.get(id);
+    if (!session?.visit) return;
+    session.visitOver = !looked && session.info.provider === 'claude' && !session.fullScreen;
+    if (session.visitOver) return;
+    session.visit = undefined; session.widthLent = true;   // so it is sent even with no width to lend
+    this.sendWidth(id, session, session.fullScreen ? session.wantsWidth : undefined);
+  }
+
+  /** A window's word that somebody is looking at `id`: a size still waiting for that goes back. */
+  terminalLooked(id: string): void {
+    if (this.sessions.get(id)?.visitOver) this.endVisit(id, true);
+  }
+
+  /** WHY only full screen: there a new width redraws one screen. Outside it Claude Code prints its history again, doubling it. */
+  private fitWanted(id: string, session: ManagedSession): void {
+    if (session.fullScreen) this.sendWidth(id, session, session.wantsWidth);
+  }
+
+  private sendWidth(id: string, session: ManagedSession, cols: number | undefined): void {
+    if (!session.worker || session.ptyReady === false) return;
+    const own = session.visit ?? session.wantSize ?? this.ptySizes.get(id);
+    if (!own) return;
+    const narrow = cols !== undefined && cols < own.cols;
+    if (!narrow && !session.widthLent) return;
+    if (!session.visit) session.wantSize = own;
+    session.widthLent = narrow;
+    try { session.worker.send({ type: 'resize', cols: narrow ? cols : own.cols, rows: own.rows }); } catch { /* benign: worker gone, so is its terminal */ }
+  }
+
+  /** Follows the alternate screen from the program's own output; entering it fits a width still wanted. Leaving resizes nothing. */
+  private noteScreenMode(id: string, data: string): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    const seen = (session.screenTail ?? '') + data;
+    session.screenTail = seen.slice(-7);
+    let full = session.fullScreen ?? false;
+    for (const m of seen.matchAll(ALTERNATE_SCREEN)) full = m[1] === 'h';
+    if (full === (session.fullScreen ?? false)) return;
+    session.fullScreen = full;
+    this.fitWanted(id, session);
   }
 
   /** xterm consumed `chars` of output: lift the PTY worker's brake. Only the renderer knows when. */

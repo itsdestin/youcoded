@@ -27,5 +27,9 @@ export const kindOfChatId = (chat: string): MeshChatKind => {
 
 /** Its file is written by YouCoded (one TranscriptEvent a line), not by Claude Code: the line rules differ. */
 export const writtenByYouCoded = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: true, antigravity: true });
+/** YouCoded's own engine saves each helper's file among the chats, so those are told apart from chats. The others keep theirs elsewhere. */
+export const helpersSitAmongChats = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: true, antigravity: false });
+/** YouCoded's chats run on a model set up on each device, so a device can lack it. The others sign in to their own program. */
+export const needsModelSetUpHere = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: true, antigravity: false });
 /** A phone cannot run Antigravity (Google's program is not in the app), so it is never offered one of its chats: it reads and watches them. */
 export const phoneCannotRun = (platform: string, kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: false, antigravity: true }) && /android|ios|phone|ipad/i.test(platform);

@@ -184,6 +184,18 @@ const bounded = <K, V>(m: Map<K, V>, k: K, v: V): void => { m.set(k, v); if (m.s
 const fitted = (reason: MoveRefusal, detail: string): string | undefined => (reason === 'model-missing' || reason === 'project-missing' ? (Buffer.byteLength(detail) <= OFFER_MAX ? detail : undefined) : detail.slice(0, DETAIL_MAX));
 const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => { const d = detail ? fitted(reason, detail) : undefined; return { id, ok: false, reason, ...(d ? { detail: d } : {}) }; };
 
+/** One move of one chat to one computer, and every press that asked for it. */
+interface Giving {
+  to: string;
+  joined: { press: string | undefined; asker: string; wish: MoveWish }[];
+  /** The hand-over is written: no Cancel undoes it. */
+  written?: true;
+  /** It was stopped because nobody wanted it: a press arriving now starts its own. */
+  over?: true;
+  done?: Promise<AnswerBody>;
+}
+const oneGive = (to: string, wish: MoveWish, asker: string): Giving => ({ to, joined: [{ press: wish.press, asker, wish }] });
+
 export class ChatMover {
   readonly #o: MoverOptions;
   /** Request id -> the answer already given, so a repeat is answered and never done twice. Memory only: the log covers a restart. */
@@ -193,6 +205,8 @@ export class ChatMover {
   readonly #working = new Set<string>();
   /** Chats a give or a take is under way for here. */
   readonly #busy = new Set<string>();
+  /** Gives under way, by chat. */
+  readonly #giving = new Map<string, Giving>();
   /** The numbers this device made up for moves of its chats. */
   readonly #numbers = new Map<string, { chat: string; at: number }>();
   /** Chats being given away from here: sends and starts are refused -> the name to say. */
@@ -312,7 +326,10 @@ export class ChatMover {
       // WHY logged on both sides (and every ask at the other end): a question that went unanswered says which side lost it only when the two logs can be compared
       if (!a) { silent++; unheard++; said('move-ask-unanswered'); continue; }
       if (a.reason !== WORKING) { if (unheard) said('move-ask-answered-late'); return a; }
-      silent = 0; await this.delay(WORKING_STEP_MS);
+      silent = 0;
+      // WHY listened through the gap and not only slept: the answer is sent once, whenever the work ends
+      const sent = await this.listen(r.id, WORKING_STEP_MS);
+      if (sent && sent.reason !== WORKING) return sent;
     }
     if (sentOnce) said('move-ask-gave-up');
     return null;
@@ -332,11 +349,41 @@ export class ChatMover {
     if (p.replyRunning(chat)) return 'reply-running';
     return p.messageWaiting(chat) ? 'message-waiting' : null;
   }
+  /** A move stops only when no press joined to it still wants it: then, what to say. */
+  private unwanted(g: Giving): 'cancelled' | 'error' | null {
+    const off = g.joined.map((j) => this.#presses.refusal(j.press));
+    return off.every((o) => o !== null) ? off[0] : null;
+  }
   private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
-    const p = this.#o.port;
     // WHY a `check` takes no hold: it changes nothing, and a real move pressed while its answer is still out was refused as "busy"
-    if (!check && this.#busy.has(chat)) return no(id, 'busy');
-    if (!check) this.#busy.add(chat);
+    if (check) return this.giving(id, chat, check, wish, oneGive(to, wish, asker));
+    // WHY joined and not refused: two presses for one destination are one move, and both are answered when it is done
+    let g = this.#giving.get(chat);
+    if (g?.to === to && g.over) { await g.done; return this.give(id, chat, to, check, wish, asker); }
+    if (g?.to === to) g.joined.push({ press: wish.press, asker, wish });
+    else {
+      if (this.#busy.has(chat)) return no(id, 'busy');
+      this.#busy.add(chat);
+      g = oneGive(to, wish, asker);
+      this.#giving.set(chat, g);
+      g.done = this.giving(id, chat, check, wish, g).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
+    }
+    return { ...(await this.answerFor(g, wish.press)), id };
+  }
+  /** The move's answer, or at once "cancelled" for a press withdrawn while another still wants the move. */
+  private answerFor(g: Giving, press: string | undefined): Promise<AnswerBody> {
+    const mine = this.#presses.get(press);
+    if (!mine) return g.done!;
+    const withdrawn = new Promise<AnswerBody>((resolve) => {
+      // (looked at a moment later: a close ends every press at once, and then none is "withdrawn while another wants it")
+      const look = (): void => queueMicrotask(() => { if (!g.written && !this.unwanted(g)) resolve(no('', this.#presses.refusal(press)!)); });
+      if (mine.ended.signal.aborted) look(); else mine.ended.signal.addEventListener('abort', look, { once: true });
+    });
+    return Promise.race([g.done!, withdrawn]);
+  }
+  private async giving(id: string, chat: string, check: boolean, wish: MoveWish, g: Giving): Promise<AnswerBody> {
+    const p = this.#o.port;
+    const to = g.to;
     try {
       const cur = await p.hostNow(chat);
       if (cur === 'pending') return no(id, 'chat-checking');
@@ -354,11 +401,11 @@ export class ChatMover {
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
       const fresh = await p.fresh?.(chat);
-      return await this.giveHeld(id, chat, to, check, fresh ? { ...wish, fresh } : wish, asker);
+      return await this.giveHeld(id, chat, check, fresh ? { ...wish, fresh } : wish, g);
     } catch (e) {
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       return no(id, e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error');
-    } finally { if (!check) { this.#busy.delete(chat); this.#leaving.delete(chat); } }
+    }
   }
   private async askReady(to: string, chat: string, fin: FinalCopy | null, check: boolean, wish: MoveWish): Promise<MoveRefusal | 'offline' | 'no-answer' | null> {
     const a = await this.call(to, { id: this.newId(), chat, role: 'ready', check, wish, ...(fin ? { fin } : {}) });
@@ -367,52 +414,69 @@ export class ChatMover {
     if (!a.ok && a.detail) this.#offers.set(chat, a.detail); else this.#offers.delete(chat);
     return a.ok ? null : (a.reason as MoveRefusal);
   }
-  private async giveHeld(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
+  private async giveHeld(id: string, chat: string, check: boolean, wish: MoveWish, g: Giving): Promise<AnswerBody> {
     const p = this.#o.port;
+    const to = g.to;
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
-    const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
+    let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : no(id, why);
-    let fin = check ? null : await p.finalOf(chat);
+    // (timed for the log: the file is read to its end here and again after the program quits)
+    const read = async (): Promise<FinalCopy | null> => { const at = this.now(); try { return await p.finalOf(chat); } finally { this.#o.log?.('move-file-read', { chat: chat.slice(-8), ms: this.now() - at }); } };
+    let fin = check ? null : await read();
     if (!check && !fin) return no(id, 'chat-checking');
     // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
     if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
-    const first = await this.askReady(to, chat, fin, check, w);
+    // WHY another press's model: joined presses are one move, and a person who picked a model must not be told it is missing because the first press picked none, or a missing one
+    const tried = new Set<string | null>();
+    const another = (): MoveWish | undefined => g.joined.map((j) => j.wish).find((x) => x.model !== null && !tried.has(x.model) && !this.#presses.refusal(x.press));
+    const take = (x: MoveWish): void => { w = { ...w, model: x.model, prov: x.prov ?? w.prov }; };
+    const askModel = async (copy: FinalCopy | null): Promise<MoveRefusal | 'offline' | 'no-answer' | null> => {
+      for (;;) {
+        const mine = w.model === null ? another() : undefined; if (mine) take(mine);
+        const why = await this.askReady(to, chat, copy, check, w);
+        if (why !== 'model-missing') return why;
+        tried.add(w.model);
+        const next = another();
+        // (said at once, so a press arriving from here on starts its own move)
+        if (!next) { g.over = true; return why; }
+        take(next);
+      }
+    };
+    const first = await askModel(fin);
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
     const again = this.stays(chat); if (again) return no(id, again);
-    const off = this.#presses.refusal(wish.press); if (off) return no(id, off);
+    const off = this.unwanted(g); if (off) { g.over = true; return no(id, off); }
     const mode = p.modeOf(chat);
     const open = p.runsHere(chat);
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
     // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
     if (open) {
+      const at = this.now();
       const stop = async (): Promise<boolean> => { try { ended = await p.endSession(chat); return true; } catch (e) { this.#o.log?.('move-end-failed'); if (e instanceof Error && e.message === WOULD_NOT_END) return false; throw e; } };
       try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat, wish.press); return no(id, 'error'); } } catch { return no(id, 'error'); }
+      finally { this.#o.log?.('move-quit', { chat: chat.slice(-8), ms: this.now() - at }); }
     }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {
       // the file is read to its end, now that nothing writes it
-      const last = await p.finalOf(chat);
+      const last = await read();
       if (!last) kept = 'chat-checking';
-      else if (finText(last) !== finText(fin!)) kept = await this.askReady(to, chat, last, false, w);
+      else if (finText(last) !== finText(fin!) || (w.model === null && another())) kept = await askModel(last);
       fin = last;
       // the last moment a Cancel counts: once the hand-over is written the chat has moved
-      if (!kept) kept = this.#presses.refusal(wish.press);
+      if (!kept) { kept = this.unwanted(g); if (kept) g.over = true; }
       if (!kept) {
         const entry = await p.handOver(chat, to, fin!, mode);
         if (entry) {
+          g.written = true;
           this.#leaving.delete(chat);
-          p.gone(chat, to, ended.windowId, ended.sessionId, asker === this.#o.self);
-          const yours = (): Promise<AnswerBody | null | 'offline'> => this.call(to, { id: this.newId(), chat, role: 'yours', check: false, entry, wish: w }, { limitMs: START_ANSWER_MS });
-          const until = this.now() + SETTLE_LIMIT_MS;
-          let a = await yours();
-          // WHY asked again and never passed on: the chat HAS moved; "still checking" only says the target has not read or settled the entry yet
-          const unsettled = (): boolean => !!a && a !== 'offline' && !a.ok && a.reason === 'chat-checking';
-          while (unsettled() && this.now() < until && !this.#stopped) { await this.delay(WORKING_STEP_MS); a = await yours(); }
-          // WHY silence is still "moved": the hand-over is written, and the target takes the chat in when it reads it. A target that after all this still has not read it says "still arriving", which the screen waits on
-          return a && a !== 'offline' && !a.ok ? no(id, unsettled() ? 'chat-arriving' : a.reason as MoveRefusal, a.detail) : { id, ok: true };
+          const wanting = g.joined.filter((j) => !this.#presses.refusal(j.press));
+          p.gone(chat, to, ended.windowId, ended.sessionId, (wanting.length ? wanting : g.joined).some((j) => j.asker === this.#o.self));
+          const answer = await this.askStart(g, chat, entry, w);
+          return answer ? no(id, answer.reason, answer.detail) : { id, ok: true };
         }
         kept = 'chat-checking';
       }
@@ -422,9 +486,35 @@ export class ChatMover {
     }
     this.#leaving.delete(chat);
     // WHY asked again: a chat a person closed meanwhile is never started again by a move that did not happen
-    if (this.#presses.get(wish.press)?.closed) return no(id, this.#presses.refusal(wish.press) ?? 'error');
+    if (g.joined.some((j) => this.#presses.get(j.press)?.closed)) { const shut = this.unwanted(g); return shut ? no(id, shut) : refused(kept); }
     if (open) { try { await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ } }
     return refused(kept);
+  }
+
+  /** Ask the target to take the chat in and start it, until it answers. null: it did (or the chat opens there when looked at). */
+  private async askStart(g: Giving, chat: string, entry: string, w: MoveWish): Promise<{ reason: MoveRefusal; detail?: string } | null> {
+    const ask = (reqId: string): Promise<AnswerBody | null | 'offline'> => this.call(g.to, { id: reqId, chat, role: 'yours', check: false, entry, wish: w }, { limitMs: START_ANSWER_MS });
+    const until = this.now() + SETTLE_LIMIT_MS;
+    let reqId = this.newId();
+    let a = await ask(reqId);
+    // WHY asked again and never passed on: the chat HAS moved; "still checking" only says the target has not read or settled the entry yet
+    const unsettled = (): boolean => !!a && a !== 'offline' && !a.ok && a.reason === 'chat-checking';
+    // WHY silence is asked again too: a request lost on the link leaves the chat running nowhere, with nothing else to start it
+    const silent = (): boolean => w.start && (a === null || a === 'offline');
+    while ((unsettled() || silent()) && this.now() < until && !this.#stopped) {
+      await this.delay(WORKING_STEP_MS);
+      // a close, or a later press that took the chat elsewhere, ends the asking
+      if (g.joined.some((j) => this.#presses.get(j.press)?.closed)) break;
+      const at = await this.#o.port.hostNow(chat).catch(() => null /* benign: not readable now: asked on */);
+      if (at && at !== 'pending' && at !== g.to) return { reason: 'stale' };
+      // WHY the same id after silence: the target then does the start once, however many of these reach it
+      if (unsettled()) reqId = this.newId();
+      a = await ask(reqId);
+    }
+    if (a && a !== 'offline') return a.ok ? null : { reason: unsettled() ? 'chat-arriving' : a.reason as MoveRefusal, ...(a.detail ? { detail: a.detail } : {}) };
+    if (!w.start || g.joined.some((j) => this.#presses.get(j.press)?.closed)) return null;
+    // WHY two answers: the computer the chat went to is itself asking (and goes on to start it from its window); anyone else is told the truth about a chat that has moved
+    return g.joined.every((j) => j.asker === g.to) ? { reason: 'error', detail: 'no-answer' } : { reason: 'cannot-start' };
   }
 
   // ---------------------------------------------------------------- the target
@@ -488,7 +578,7 @@ export class ChatMover {
     const seen = (state: 'new' | 'working' | 'answered'): void => { this.#o.log?.('move-ask-heard', { chat: a.chat.slice(-8), role: a.role, state }); };
     if (said) { seen('answered'); this.reply(from, said); return; }
     // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
-    if (this.#working.has(key) || (a.role === 'give' && !a.check && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    if (this.#working.has(key) || (a.role === 'give' && !a.check && this.#busy.has(a.chat) && this.#giving.get(a.chat)?.to !== a.to)) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
     seen('new'); const heard = this.now();
     let answer: AnswerBody;

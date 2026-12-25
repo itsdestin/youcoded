@@ -1,6 +1,7 @@
 // What the one-chat simulator (random-moves-sim.ts) cannot see: SEVERAL chats moving at once between the same devices, a file attached to a message around a move, a program slow to come up,
 // a device that lacks the model, and a chat started on another device and moved before and after its first message. REAL services; the stand-in keeps one app per device.
 //   MOVE_SEEDS=50 npx vitest run tests/mesh/move-together.test.ts      (from desktop/) for more rounds
+import { SideFiles } from '../../src/main/mesh/side-files/sync';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,8 @@ import { disk, resetDisk } from './support/slow-disk';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
+import { ChatMover } from '../../src/main/mesh/move-chat';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { createSessionOpens, type OpenRecord } from '../../src/main/session-opens';
@@ -110,6 +113,200 @@ const say = async (w: World, d: string, chat: string, mark: string, extra = ''):
   fs.appendFileSync(w.file(d, chat), Buffer.concat([cc.user(`${mark} please ${extra}`, { sessionId: sidOf(chat), cwd: os.tmpdir() }), cc.block(`r-${mark}`, 'end_turn', 'text', { sessionId: sidOf(chat) }), cc.turnDuration()]));
   await onDevice(d, () => w.dev[d].svc.chatFeedPoke());
 };
+
+describe('two presses for one destination', () => {
+  // "Move to B" on the computer that runs the chat, "Continue here" on B: one move, started once, both answered when it runs
+  const gaps = [0, 1_000, 2_000, 5_000, 10_000];
+  it.each(gaps.flatMap((gap) => [[gap, 'push'], [gap, 'pull']] as const))('%i ms apart, %s first', async (gap, first) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    // B is slow to answer the hand-over's own question, so the other press lands while the first move still holds the chat (two-computer run: 14 s)
+    const serve = ChatMover.prototype.serve;
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from, a) {
+      if (a.role === 'ready' && a.press === 'pull' && !a.check) await new Promise<void>((d) => { W.clock.setTimeout(d, 12_000); });
+      return serve.call(this, from, a);
+    });
+    let starts = 0;
+    const real = w.run.B.add.bind(w.run.B); w.run.B.add = (x: string) => { if (!w.run.B.has(x)) starts++; return real(x); };
+    /** what each press was told, and whether B was running the chat then */
+    const told: Array<[string, boolean, boolean]> = [];
+    const arriving = (why: string): boolean => why === 'chat-arriving' || why === 'chat-checking';
+    const wait = (ms: number): Promise<void> => new Promise<void>((d) => { W.clock.setTimeout(d, ms); });
+    const push = async (): Promise<void> => {
+      for (;;) {
+        const r = await onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'push' }));
+        if (r.ok || !arriving(r.reason)) { told.push(['push', r.ok, w.run.B.has(c)]); return; }
+        await wait(2_000);
+      }
+    };
+    const ui = new MeshDevicesUi(w.dev.B.svc);
+    const pull = async (): Promise<void> => {
+      for (;;) {
+        const r = await onDevice('B', () => ui.continueHere({ chatId: c, press: 'pull' } as never));
+        if (r.ok || !arriving(r.failure.reason)) {
+          // the window's own resume: of a chat already running, the same session (main/conversations/resume-admission.ts)
+          if (r.ok && !r.started) w.run.B.add(c);
+          told.push(['pull', r.ok, w.run.B.has(c)]); return;
+        }
+        await wait(2_000);
+      }
+    };
+    const later = async (p: () => Promise<void>): Promise<void> => { await wait(gap); await p(); };
+    const both = first === 'push' ? [push(), later(pull)] : [later(push), pull()];
+    let done = false; const all = Promise.all(both).finally(() => { done = true; });
+    await W.until(() => done, 'both answered', 400_000, 500); await all;
+    await W.elapse(10_000, 500);
+    expect(told.sort()).toEqual([['pull', true, true], ['push', true, true]]);
+    expect([NAMES.filter((x) => w.run[x].has(c)), starts]).toEqual([['B'], 1]);
+  }, 300_000);
+});
+
+// "Move to B" on A and "Continue here" on B again, held at B's answer while somebody presses Cancel
+describe('two presses for one destination, one withdrawn', () => {
+  async function held(first: 'push' | 'pull') {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    const serve = ChatMover.prototype.serve;
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from, a) {
+      if (a.role === 'ready' && !a.check) await new Promise<void>((d) => { W.clock.setTimeout(d, 12_000); });
+      return serve.call(this, from, a);
+    });
+    let starts = 0;
+    const real = w.run.B.add.bind(w.run.B); w.run.B.add = (x: string) => { if (!w.run.B.has(x)) starts++; return real(x); };
+    const ui = new MeshDevicesUi(w.dev.B.svc);
+    const told: Partial<Record<'push' | 'pull', string>> = {};
+    const press = {
+      push: () => onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'push' })).then((r) => { told.push = r.ok ? 'ok' : r.reason; }),
+      pull: () => onDevice('B', () => ui.continueHere({ chatId: c, press: 'pull' } as never)).then((r) => { told.pull = r.ok ? 'ok' : r.failure.reason; }),
+    };
+    const cancel = (who: 'push' | 'pull') => onDevice(who === 'push' ? 'A' : 'B', async () => { if (who === 'push') w.dev.A.svc.cancelMove(c, 'push'); else await ui.cancelMove({ chatId: c, press: 'pull' }); });
+    const all = [press[first]()];
+    await W.elapse(1_000, 100);
+    all.push(press[first === 'push' ? 'pull' : 'push']());
+    await W.elapse(4_000, 100);
+    const settle = async (): Promise<void> => { let done = false; const q = Promise.all(all).finally(() => { done = true; }); await W.until(() => done, 'both answered', 400_000, 500); await q; await W.elapse(10_000, 500); };
+    return { w, c, told, cancel, settle, starts: () => starts, runningOn: () => NAMES.filter((x) => w.run[x].has(c)) };
+  }
+  const cases = (['push', 'pull'] as const).flatMap((first) => (['push', 'pull'] as const).map((who) => [first, who] as const));
+
+  it.each(cases)('%s first, %s cancelled: told at once, and the other press still moves the chat', async (first, who) => {
+    const h = await held(first);
+    await h.cancel(who);
+    await W.elapse(3_000, 100);
+    const other = who === 'push' ? 'pull' : 'push';
+    expect([h.told[who], h.told[other]]).toEqual(['cancelled', undefined]);
+    await h.settle();
+    expect([h.told[other], h.runningOn(), h.starts()]).toEqual(['ok', ['B'], 1]);
+  }, 300_000);
+
+  it.each(['push', 'pull'] as const)('%s first, both cancelled: the chat stays where it was', async (first) => {
+    const h = await held(first);
+    await h.cancel('push'); await h.cancel('pull');
+    await h.settle();
+    expect([h.told, h.runningOn(), h.starts()]).toEqual([{ push: 'cancelled', pull: 'cancelled' }, ['A'], 0]);
+    expect((await hostsSeen(h.w, h.c)).every((x) => x === 'A')).toBe(true);
+  }, 300_000);
+});
+
+// The computer the chat goes to lacks its model. "Move to" picked none (or a missing one); "Continue here" picked one that is there.
+describe('two presses with different model choices', () => {
+  it.each([undefined, 'gone'])('the first choice %s: the second press\'s model is used, and both are answered yes', async (firstModel) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    const serve = ChatMover.prototype.serve;
+    const models: string[] = [];
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from, a) {
+      if (a.role === 'ready' && !a.check) {
+        await new Promise<void>((d) => { W.clock.setTimeout(d, 5_000); });
+        models.push(a.mdl);
+      }
+      if (a.role === 'ready' && a.mdl !== 'haiku' && !a.check) { (this as unknown as { reply(to: string, x: object): void }).reply(from, { id: a.id, ok: false, reason: 'model-missing' }); return; }
+      return serve.call(this, from, a);
+    });
+    const told: string[] = [];
+    const move = (press: string, model?: string) => onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, model, { press })).then((r) => { told.push(r.ok ? 'ok' : r.reason); });
+    const all = [move('one', firstModel)];
+    await W.elapse(1_000, 100);
+    all.push(move('two', 'haiku'));
+    let done = false; const q = Promise.all(all).finally(() => { done = true; });
+    await W.until(() => done, 'both answered', 400_000, 500); await q; await W.elapse(10_000, 500);
+    expect([told, models.at(-1), NAMES.filter((x) => w.run[x].has(c))]).toEqual([['ok', 'ok'], 'haiku', ['B']]);
+  }, 300_000);
+});
+
+describe('two presses waiting for one fetch of the chat\'s files', () => {
+  it('goes on while one of them still wants it, and stops when neither does', async () => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    const fetches: AbortSignal[] = [];
+    vi.spyOn(SideFiles.prototype, 'prefetchSideFiles').mockImplementation((_chat: string, _from: string, stop?: AbortSignal) => {
+      fetches.push(stop!);
+      return new Promise((done) => { stop!.addEventListener('abort', () => done({ ok: false, reason: 'stopped' } as never), { once: true }); });
+    });
+    const ui = new MeshDevicesUi(w.dev.B.svc);
+    const push = onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'push' }));
+    await W.elapse(1_000, 100);
+    const pull = onDevice('B', () => ui.continueHere({ chatId: c, press: 'pull' } as never));
+    await W.elapse(3_000, 100);
+    // (the press that asked last is cancelled first)
+    await onDevice('B', async () => { await ui.cancelMove({ chatId: c, press: 'pull' }); });
+    await W.elapse(1_000, 100);
+    expect(fetches.map((f) => f.aborted)).toEqual([false]);
+    await onDevice('A', async () => { w.dev.A.svc.cancelMove(c, 'push'); });
+    await W.elapse(1_000, 100);
+    expect(fetches.map((f) => f.aborted)).toEqual([true]);
+    let done = false; const all = Promise.all([push, pull]).finally(() => { done = true; });
+    await W.until(() => done, 'both answered', 400_000, 500); await all;
+  }, 300_000);
+});
+
+describe('"Move to" whose start request is lost on the link', () => {
+  async function moving(lost: { requestsFor?: number; answersFor?: number }) {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    let from: number | null = null;
+    const asked = new Set<string>();
+    const during = (ms: number | undefined): boolean => ms !== undefined && from !== null && W.clock.now() - from < ms;
+    const serve = ChatMover.prototype.serve;
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, by, a) {
+      if (a.role === 'yours') { from ??= W.clock.now(); asked.add(a.id); if (during(lost.requestsFor)) return; }
+      return serve.call(this, by, a);
+    });
+    const proto = ChatMover.prototype as unknown as { reply(to: string, a: { id: string }): void };
+    const reply = proto.reply;
+    vi.spyOn(proto, 'reply').mockImplementation(function (this: ChatMover, to, a) { if (!(asked.has(a.id) && during(lost.answersFor))) reply.call(this, to, a); });
+    let starts = 0;
+    const real = w.run.B.add.bind(w.run.B); w.run.B.add = (x: string) => { if (!w.run.B.has(x)) starts++; return real(x); };
+    let told: unknown;
+    const q = onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'push' })).then((r) => { told = r.ok ? 'ok' : r.reason; });
+    await W.until(() => told !== undefined, 'answered', 400_000, 500); await q;
+    await W.elapse(10_000, 500);
+    return { told, starts, ids: asked.size, running: NAMES.filter((x) => w.run[x].has(c)) };
+  }
+
+  it('is asked again until the other computer has it, and starts the chat once', async () => {
+    const m = await moving({ requestsFor: 40_000 });
+    expect([m.told, m.running, m.starts, m.ids]).toEqual(['ok', ['B'], 1, 1]);
+  }, 300_000);
+  it('whose answers are lost: the same request again, so the chat still starts once', async () => {
+    const m = await moving({ answersFor: 40_000 });
+    expect([m.told, m.running, m.starts, m.ids]).toEqual(['ok', ['B'], 1, 1]);
+  }, 300_000);
+  it('that never arrives ends as "could not start" there', async () => {
+    const m = await moving({ requestsFor: 10 * 60_000 });
+    expect([m.told, m.running]).toEqual(['cannot-start', []]);
+  }, 300_000);
+});
 
 describe('several chats moving at once between the same devices', () => {
   const seeds = Array.from({ length: Number(process.env.MOVE_SEEDS ?? 2) }, (_, i) => Number(process.env.MOVE_FROM ?? 1) + i);

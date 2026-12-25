@@ -14,7 +14,6 @@ import DeviceNotices from '../src/renderer/components/mesh/DeviceNotices';
 import { StuckStrip } from '../src/renderer/components/mesh/StuckStrip';
 import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
 import { versionWords } from '../src/renderer/components/mesh/mesh-words';
-import { syncDotFor } from '../src/renderer/components/sync-dot-state';
 import type { MeshBridge, MeshDeviceRow, MeshNotice, MeshState } from '../src/shared/mesh-devices-types';
 
 const dev = (id: string, name: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform: 'linux', isThis: false, online: true, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
@@ -122,14 +121,6 @@ describe('the strip for a chat that moved here and cannot run', () => {
     fireEvent.click(screen.getByText('Details'));
     expect(screen.getByRole('alert')).toHaveTextContent('exit code 7');
     expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
-  });
-});
-
-describe('the "Sync is turned off" mark', () => {
-  const status = { enabled: false, spaces: [{ id: 'p', root: '/a' }], recentEvents: [] } as never;
-  it('is not drawn for a paired device, and is for one on its own', () => {
-    expect(syncDotFor('/a', status)).not.toBeNull();
-    expect(syncDotFor('/a', { ...(status as object), meshPaired: true } as never)).toBeNull();
   });
 });
 

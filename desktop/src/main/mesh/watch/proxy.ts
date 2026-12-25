@@ -28,6 +28,7 @@ import { isTypedMessage, needsProgram } from './needs-program';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
 import { TERM_PROTO, type ScreenBody } from './wire';
 import { applyScreenPatch, type WatchScreen } from '../../../shared/watch-screen';
+import { BEAT_MS, SLOW_LINK_MS, START_EXTRA_WAIT_MS, typedAnswerWaitMs } from './times';
 
 /** While the host is offline the watcher quietly asks again every this many heartbeat intervals. */
 const OFFLINE_RETRY_TICKS = 5;
@@ -73,12 +74,8 @@ const TERM_AGAIN_MS = 20_000;
 let callSeq = 0;
 /** Added to a /clear call's wait: longer than the host's own 20 s wait for the new conversation. */
 const CLEAR_EXTRA_WAIT_MS = 20_000;
-/** Added to a send: the host may first have to start the chat, and waits up to 5 s for the program to come up (main/first-start.ts). */
-const START_EXTRA_WAIT_MS = 6_000;
 /** How long after the running computer last said it is starting a chat its "not ready yet" answers are still that start: its own limit (move-follow.ts START_LIMIT_MS) and some. */
 const STARTING_REMEMBERED_MS = 70_000;
-/** How long a message is held for a computer that is there but has not answered. */
-const HOLD_MS = 30_000;
 /** Refusals made before anything ran there, that a fresh look at the chat cures. */
 const PASSING: readonly string[] = ['stale', 'not-watching', 'host-restarted'];
 const SENDS: readonly string[] = ['native:send', 'session:claude-control', 'session:queue-action'];
@@ -136,14 +133,14 @@ export class SessionProxy {
   #bootId: string | null = null;
   #lastBeat = 0;
   #lastBeatAt = 0;
-  #beatMs = 2000;
+  #beatMs = BEAT_MS;
   /** Highest event number applied (from the snapshot's headSeq, then each event). */
   #n = 0;
   #snap: { id: string; of: number; parts: string[] } | null = null;
   #expectSnap: string | null = null;
   #hostProto = 0;
   /** The look-only terminal: the screen as last heard, its frame number, and whether the host is being asked for it. */
-  #term: { screen: WatchScreen | null; rev: number; seq: number; on: boolean; asked: number; said: number; timer: Timer | null } = { screen: null, rev: 0, seq: 0, on: false, asked: 0, said: 0, timer: null };
+  #term: { cols?: number; screen: WatchScreen | null; rev: number; seq: number; on: boolean; asked: number; said: number; timer: Timer | null } = { screen: null, rev: 0, seq: 0, on: false, asked: 0, said: 0, timer: null };
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
@@ -202,7 +199,7 @@ export class SessionProxy {
     this.#awaitingSnapTimer?.cancel();
     const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
     // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
-    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#held ? HOLD_MS : this.#o.snapTimeoutMs ?? 5000) : 0);
+    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#held ? SLOW_LINK_MS : this.#o.snapTimeoutMs ?? 5000) : 0);
   }
   close(): void {
     if (this.#state === 'closed') return;
@@ -289,12 +286,13 @@ export class SessionProxy {
    * The terminal view is open and visible (asked about again and again while it is) or has just gone. Answers what is held: `rev` moves when the screen does.
    * 'old' = the host's app cannot send it.
    */
-  terminal(on: boolean): { rev: number; screen: WatchScreen | null } | 'old' | 'offline' {
+  terminal(on: boolean, cols?: number): { rev: number; screen: WatchScreen | null } | 'old' | 'offline' {
     const t = this.#term;
     if (!on) { this.#stopTerm(); return { rev: t.rev, screen: t.screen }; }
     if (this.#state !== 'live') return 'offline';
     if (this.#hostProto < TERM_PROTO) return 'old';
     t.asked = this.#c.clock.now();
+    const widthChanged = t.cols !== cols; t.cols = cols;
     if (!t.on) {
       t.on = true; this.#sayTerm(true);
       t.timer = this.#c.clock.setInterval(() => {
@@ -302,13 +300,13 @@ export class SessionProxy {
         if (now - t.asked >= TERM_IDLE_MS) this.#stopTerm();
         else if (now - t.said >= TERM_AGAIN_MS && this.#state === 'live') this.#sayTerm(false);
       }, 1000);
-    }
+    } else if (widthChanged) this.#sayTerm(false);
     return { rev: t.rev, screen: t.screen };
   }
   #sayTerm(full: boolean): void {
     this.#term.said = this.#c.clock.now();
     if (full) this.#term.seq = 0;
-    this.out(K.term, { version: this.version, on: true, ack: this.#term.seq, full });
+    this.out(K.term, { version: this.version, on: true, ack: this.#term.seq, full, cols: this.#term.cols });
   }
   #stopTerm(): void {
     const t = this.#term;
@@ -337,8 +335,20 @@ export class SessionProxy {
   }
   hostPresence(present: boolean): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
-    if (!present) this.set('host-offline');
+    if (!present) { this.set('host-offline'); this.#giveUpCalls(); }
     else if (this.#state === 'host-offline') this.ask();
+  }
+  /** The relay says that computer is gone: waiting calls end now, not after their long wait. They stay answerable late, as after a timeout. */
+  #giveUpCalls(): void {
+    for (const [callId, c] of [...this.#calls]) { c.timer.cancel(); this.#giveUp(callId, c.resolve); }
+  }
+  #giveUp(callId: string, resolve: (r: SendResult) => void): void {
+    this.#calls.delete(callId);
+    this.#timedOut.add(callId);
+    // bounded: only the newest answers can still matter, so the oldest are let go
+    if (this.#timedOut.size > 200) this.#timedOut.delete(this.#timedOut.values().next().value as string);
+    // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
+    resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
   }
   #startBeatWatch(): void {
     this.#beatTimer?.cancel();
@@ -412,7 +422,7 @@ export class SessionProxy {
     return new Promise<SendResult>((resolve) => {
       if (!this.out(K.put, body)) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       // not added to #timedOut: a late answer to one piece of an upload confirms nothing the person typed
-      const timer = this.#c.clock.setTimeout(() => { this.#calls.delete(callId); resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId }); }, this.#there() ? HOLD_MS : this.#o.callTimeoutMs ?? 8000);
+      const timer = this.#c.clock.setTimeout(() => { this.#calls.delete(callId); resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId }); }, this.#there() ? typedAnswerWaitMs(this.#beatMs) : this.#o.callTimeoutMs ?? 8000);
       this.#calls.set(callId, { resolve, timer });
     });
   }
@@ -420,7 +430,8 @@ export class SessionProxy {
   #waitFor(channel: string, payload: unknown): number {
     const p = payload as { kind?: string; command?: string; action?: { kind?: string } } | null;
     const clear = channel === 'native:clear' || (channel === 'session:claude-control' && p?.kind === 'command' && p.command === 'clear') || (channel === 'session:queue-action' && p?.action?.kind === 'clear');
-    return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0) + (SENDS.includes(channel) ? START_EXTRA_WAIT_MS : 0);
+    const wait = (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0) + (SENDS.includes(channel) ? START_EXTRA_WAIT_MS : 0);
+    return isTypedMessage(channel, payload) ? Math.max(wait, typedAnswerWaitMs(this.#beatMs)) : wait;
   }
   #held: Promise<void> | null = null;
   /** Keep a message while the view catches up with its computer (the screen says it is connecting). `fresh`: ask again even though the view looks fine. */
@@ -429,7 +440,7 @@ export class SessionProxy {
     this.#sending = message;
     // (a snapshot already on its way is waited for, not asked for twice)
     const ask = fresh || this.#state !== 'connecting';
-    const held = (this.#held = Promise.resolve().then(() => this.#reopen(HOLD_MS + 1000, ask)).finally(() => { this.#held = null; this.#sending = false; }));
+    const held = (this.#held = Promise.resolve().then(() => this.#reopen(SLOW_LINK_MS + 1000, ask)).finally(() => { this.#held = null; this.#sending = false; }));
     return held;
   }
 
@@ -443,7 +454,7 @@ export class SessionProxy {
       if (ask) this.ask();
       else {
         this.#awaitingSnapTimer?.cancel();
-        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, HOLD_MS);
+        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, SLOW_LINK_MS);
       }
     });
   }
@@ -472,14 +483,7 @@ export class SessionProxy {
     return new Promise<SendResult>((resolve) => {
       const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
-      const expire = (): void => {
-        this.#calls.delete(callId);
-        this.#timedOut.add(callId);
-        // bounded: only the newest answers can still matter, so the oldest are let go
-        if (this.#timedOut.size > 200) this.#timedOut.delete(this.#timedOut.values().next().value as string);
-        // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
-        resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
-      };
+      const expire = (): void => this.#giveUp(callId, resolve);
       const again = (): Timer => this.#c.clock.setTimeout(expire, this.#waitFor(channel, payload));
       this.#calls.set(callId, { resolve, again, timer: again() });
     });

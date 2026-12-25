@@ -128,7 +128,8 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_WATCH_TERMINAL, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshWatchTerminalResult> => {
     const watching = remoteChats();
     if (typeof req?.sessionId !== 'string' || !watching?.owns(req.sessionId)) return { ok: false, reason: 'none' };
-    return watching.terminal(req.sessionId, req.on !== false, typeof req.since === 'number' ? req.since : null);
+    const cols = Number.isSafeInteger(req.cols) && (req.cols as number) > 0 ? req.cols : undefined;
+    return watching.terminal(req.sessionId, req.on !== false, typeof req.since === 'number' ? req.since : null, cols);
   } }),
   defineChannel({ name: IPC.MESH_UPLOAD_ATTACHMENT, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshUploadResult> => uploadForWatchedChat(req) }),
 ];

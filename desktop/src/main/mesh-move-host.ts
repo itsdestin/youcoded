@@ -23,6 +23,8 @@ export interface MoveHostDeps {
   busy(sessionId: string): { reply: boolean; waiting: boolean };
   /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
   liveSessionIds?(): string[];
+  /** Send an open session the steps of these helpers again (their files have just arrived). */
+  showHelpers?(sessionId: string, runtime: MeshChatKind, keys: string[]): void;
   /** The app's own teardown (the one session:destroy runs). */
   /** `chat` (when the end is a move away) is told to the window so its old tab can offer to open the chat where it runs now. */
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
@@ -147,6 +149,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
     startNewChat,
+    helpersLanded: (chat, keys) => { const id = sessionOf(chat); if (id) d.showHelpers?.(id, kindOfChatId(chat), keys); },
     hasSession: (chat) => sessionOf(chat) !== null,
     needsUpdate: (chat) => { const s = sessionOf(chat); if (s) tellUpdateNeeded(s, chat); },
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
@@ -206,7 +209,11 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       failures.delete(a.chat);
       const failed = (why: string): false => { failures.set(a.chat, why.slice(0, 500)); return false; };
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
-      if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) return failed('A window on this device was already starting this chat.');
+      // WHY waited out and not refused: a window's start of this conversation is the same start. One that is still not up after it is reported.
+      if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) {
+        for (const until = Date.now() + (d.newChatWaitMs ?? NEW_CHAT_WAIT_MS); d.startingFor(a.sessionId) && !sessionOf(a.chat) && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
+        return sessionOf(a.chat) || d.startingFor(a.sessionId) ? true : failed('A window on this device was already starting this chat.');
+      }
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
       if (!a.talkOnly) {

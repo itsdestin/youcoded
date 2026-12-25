@@ -75,13 +75,13 @@ export function BigCorner({ file }: { file: AwayFile }) {
   return <div className="absolute right-1.5 bottom-1.5 rounded-full border border-edge-dim bg-panel pl-2 pr-1.5 py-1 flex"><BigEnd file={file} /></div>;
 }
 
-/** A row's right end: size, then the control, last on the line. */
-export function BigEnd({ file, onStop }: { file: AwayFile; onStop?: () => void }) {
+/** A row's right end: size, then the control, last on the line. `line`: inside one line of small text, so the ring is no taller than it (its press area stays large). */
+export function BigEnd({ file, onStop, line = false }: { file: AwayFile; onStop?: () => void; line?: boolean }) {
   if (!movable(file)) return null;
   return (
-    <span className="shrink-0 flex items-center gap-2 -my-1">
+    <span className={`shrink-0 flex items-center gap-2 ${line ? '' : '-my-1'}`}>
       {file.size > 0 && <span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>}
-      <BigControl file={file} size="row" onStop={onStop} />
+      <BigControl file={file} size={line ? 'chip' : 'row'} onStop={onStop} />
     </span>
   );
 }

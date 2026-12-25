@@ -37,6 +37,15 @@ const MAX_ROWS = 20;
  * picker, never auto-launches a stored binding; the takeover gate never hard-blocks
  * (resume-lease-gate.ts). Pinned by tests/BuddyResumeList.test.tsx.
  */
+/** What the person picked, in the words a handoff to the main window takes. */
+function carriedPick(c: ModelChoice) {
+  switch (c.runtime) {
+    case 'native': return { binding: { providerId: c.providerId, modelId: c.modelId } };
+    case 'claude': return { model: c.alias };
+    case 'antigravity': return {};
+  }
+}
+
 export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [rows, setRows] = useState<PastSession[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -110,7 +119,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     setError(null);
     setWarning(null);
     // what the person picked goes with a handoff to the main window, so it is not asked for there again (an untouched box is no pick)
-    const carried = choice?.runtime !== picked.runtime ? {} : choice.runtime === 'native' ? { binding: { providerId: choice.providerId, modelId: choice.modelId } } : choice.runtime === 'claude' ? { model: choice.alias } : {};
+    const carried = choice && choice.runtime === picked.runtime ? carriedPick(choice) : {};
     try {
       const native = picked.runtime === 'native';
       if (native) persistLastBinding({ providerId: picked.providerId, modelId: picked.modelId });

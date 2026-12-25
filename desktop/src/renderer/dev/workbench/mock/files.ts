@@ -328,6 +328,8 @@ export function createFileMocks(ctx: MockContext) {
         .filter((p) => !removedProjects.has(p.path))
         // beside projects from other devices (`?away=`), these need a last use for the list to be sorted by; the fourth is unknown
         .map((p, i) => (new URLSearchParams(location.search).has('away') && i < 3 ? { ...p, usedAt: Date.now() - [0, 1, 3][i] * 86_400_000 } : p))
+        // `?long=1`: the longest rows the list has to survive
+        .map((p, i) => (new URLSearchParams(location.search).has('long') && i === 2 ? { ...p, name: 'Quarterly newsletter drafts and mailing lists for the neighbourhood association', path: '/home/destin/Documents/Volunteering/Neighbourhood association/Newsletters/2026/Drafts and mailing lists' } : p))
         .map((p) => ({ ...p, description: descriptionFor(p.path, p.description) })),
     }),
     // Student: every session's drawer lists the Econ 201 files.

@@ -1804,6 +1804,8 @@ export function installShim(): void {
       ackOutput: (_sessionId: string, _chars: number) => {},
       // A phone must not resize the desktop's terminal.
       requestRepaint: (_sessionId: string) => {},
+      // Only somebody at the computer counts as looking at the computer's terminal.
+      terminalLooked: (_sessionId: string) => {},
       // Tracked so its own resolution is not shown as "answered elsewhere" (see hook:event).
       respondToPermission: (requestId: string, decision: object) => {
         answersInFlight.add(requestId);

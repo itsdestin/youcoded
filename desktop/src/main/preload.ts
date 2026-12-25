@@ -490,6 +490,8 @@ contextBridge.exposeInMainWorld('claude', {
     // A hidden window's backlog was cut: ask the program to repaint once (main arbitrates the size nudge).
     requestRepaint: (sessionId: string) =>
       ipcRenderer.send(IPC.TERMINAL_REPAINT, { sessionId }),
+    terminalLooked: (sessionId: string) =>
+      ipcRenderer.send(IPC.TERMINAL_LOOKED, { sessionId }),
     respondToPermission: (requestId: string, decision: object) =>
       ipcRenderer.invoke(IPC.PERMISSION_RESPOND, { requestId, decision }),
     // So a phone's first connect opens what the desktop shows.

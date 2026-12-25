@@ -99,7 +99,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
   const paired = useMeshPaired(); // paired devices sync without the GitHub switch: the line would be false
   const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
-      Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
+      Sync is currently turned off. This project will start syncing once you enable Sync in Settings.
     </Callout>
   );
 

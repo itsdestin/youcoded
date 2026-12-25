@@ -23,10 +23,10 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-cod
 const WATCH = { debounceMs: 100, maxWaitMs: 400 };
 /** Wait on a condition while the world's relay and clock run, in real time slices: edits travel by the folder watch, never by a hand-driven round. */
 const live = (cond: () => boolean | Promise<boolean>, what: string): Promise<void> => vi.waitFor(async () => { await W.until(cond, what, 3_000, 500); }, { timeout: 90_000, interval: 300 });
-async function setup(extra: Record<string, unknown> = {}, extraA: Record<string, unknown> = {}) {
+async function setup(extra: Record<string, unknown> = {}, holder: Record<string, unknown> = {}) {
   W = serviceWorld(['A', 'B'], { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const A = await W.boot('A', { ...extraA, homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
+  const A = await W.boot('A', { ...holder, homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });
@@ -114,6 +114,24 @@ describe('copy a chat\'s project through two real services', () => {
     await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
   });
 
+  it('a stopped project\'s copy cut by quitting is not a cancel: it stays switched on', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup({}, { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) });
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question');
+    if (!facts.ok) throw new Error('no facts');
+    let quit: Promise<unknown> | null = null;
+    B.svc.onFetchEvent((e) => { if (!quit && e.type === 'progress' && e.phase === 'downloading') quit = W.stop('B'); });
+    await settle(B.svc.fetchProject(CHAT), 'the press');
+    await W.until(() => quit !== null, 'B quits mid-copy', 120_000);
+    await quit;
+    const stops = async () => liveStops(await A.svc.settingsOf(`rec:project:id:${facts.facts.project}`)).length;
+    await live(async () => (await stops()) === 0, 'A hears it was switched on');
+    await W.until(() => false, 'nothing', 5_000, 500).catch(() => undefined);
+    expect(await stops()).toBe(0);
+  });
+
   it('removed, then moved by hand: Enable sync finds the folder by its mark and uses it, with no second copy', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
     const listed: string[] = [];
@@ -159,13 +177,13 @@ describe('copy a chat\'s project through two real services', () => {
 
   it('a project on another device is listed with no chat, turns on by its own name, and stays listed while that device is off', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
-    const { A, B } = await setup();
+    const { A, B } = await setup({}, { folderCounts: async () => ({ files: 21, chats: 5 }) });
     await A.svc.shareFolder(folderA);
     const rows = await settle(B.svc.otherProjects(), 'the list');
-    expect(rows).toMatchObject([{ name: path.basename(folderA), devices: [{ name: 'A', online: true }], available: true, bytes: 7 }]);
+    expect(rows).toMatchObject([{ name: path.basename(folderA), devices: [{ name: 'A', online: true }], available: true, bytes: 7, files: 21, chats: 5 }]);
     const online = (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline;
     (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [];
-    expect(await settle(B.svc.otherProjects(), 'the list while A is off')).toMatchObject([{ devices: [{ online: false }], available: false, bytes: 7 }]);
+    expect(await settle(B.svc.otherProjects(), 'the list while A is off')).toMatchObject([{ devices: [{ online: false }], available: false, bytes: 7, files: 21, chats: 5 }]);
     (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = online;
     const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
     expect((await settle(B.svc.fetchProject(rows[0].chatId), 'the start')).ok).toBe(true);

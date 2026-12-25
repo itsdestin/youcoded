@@ -105,7 +105,7 @@ export function DirectRow({ enabled, busy, onToggle }: { enabled: boolean; busy:
   return <SettingRow variant="item" title={directWords.title} control={<Toggle enabled={enabled} disabled={busy} label={directWords.title} onToggle={onToggle} />} />;
 }
 
-/** "Save old chats in full" (computers) and "Enable cloud caching?" (one value for every device): drawn like the same-wifi switch. */
+/** "Save old chats in full" (computers) and "Enable cloud caching" (one value for every device): drawn like the same-wifi switch. */
 export function SwitchRow({ kind, enabled, busy, bytes, onToggle }: { kind: 'cache' | 'old'; enabled: boolean; busy: boolean; bytes?: number; onToggle: () => void }) {
   const title = kind === 'cache' ? switchWords.cacheTitle : switchWords.oldTitle;
   return <SettingRow variant="item" title={title} description={kind === 'cache' ? switchWords.cacheBody : switchWords.oldBody(bytes ? formatBytes(bytes, { trimZero: true, kbDecimals: 0 }) : undefined)} control={<Toggle enabled={enabled} disabled={busy} label={title} onToggle={onToggle} />} />;

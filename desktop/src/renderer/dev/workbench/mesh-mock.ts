@@ -169,7 +169,7 @@ const copyListeners = new Set<(e: MeshFetchEvent) => void>();
 /** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
 const awayParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('away'));
 const AWAY_PROJECTS = [
-  { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, available: true, usedAt: Date.now() - 2 * 86_400_000 },
+  { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, files: 48, chats: 3, available: true, usedAt: Date.now() - 2 * 86_400_000 },
   { chatId: 'project:photos', name: 'Photo book', devices: [{ name: 'Living room Mac mini', online: false }], bytes: null, available: false, usedAt: null },
 ];
 const awayEvent = (): MeshFetchEvent | null => {
@@ -273,7 +273,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
       claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false },
     } }),
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
-    otherProjects: async () => (awayParam() ? AWAY_PROJECTS : []),
+    otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
+      ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
+      : AWAY_PROJECTS),
     fetchProjectFacts: async (req) => {
       if (req.chatId?.startsWith('project:')) return { ok: true, facts: { ...COPY_FACTS, chat: req.chatId, name: 'Tax return 2026', holderName: 'Laptop', holderNames: ['Laptop'] } };
       const c = copyParam();
