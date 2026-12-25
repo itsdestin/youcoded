@@ -94,9 +94,9 @@ describe('the offer\'s second button', () => {
     await waitFor(() => expect(b).toBeEnabled());
     fireEvent.click(b);
     expect(await screen.findByText(C.confirmTitle)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(C.missing('Desktop').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+    // the owner's own words: who has the files, then what travels and what does not
+    expect(screen.getByText(C.missing(facts.name, ['Desktop']))).toBeInTheDocument();
     expect(screen.getByText(C.after)).toBeInTheDocument();
-    expect(screen.getByText(C.stays())).toBeInTheDocument();
     expect(screen.getByText(C.needed(copySize(2 * 1024 ** 3)))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: C.go })).toBeEnabled();
   });

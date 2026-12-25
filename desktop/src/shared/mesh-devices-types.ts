@@ -414,6 +414,8 @@ export interface MeshFetchFacts {
   chat: string;
   /** the device that has the project (hex id) and its name */
   holder: string; holderName: string | null;
+  /** every device that is on and has the project */
+  holderNames?: string[];
   /** the project's stable id, its name and where it would go on this device (the same place relative to the home folder as on the other device) */
   project: string; name: string; destination: string;
   files: number; bytes: number; historyBytes: number;
