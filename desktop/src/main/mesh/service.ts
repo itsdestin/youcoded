@@ -2125,10 +2125,11 @@ export class MeshService {
         if (holder !== selfHex) return { ok: false, reason: holder === 'pending' ? 'chat-checking' : 'stale' };
         step('newsMs');
         this.#takeOvers++;
+        let closed: { windowId: number | null; sessionId?: string } | undefined;
         try {
           await this.#endStaleSession(chat);
           // WHY closed first: a session open here from before writes a file the chat has moved past; it must be gone before this device's program starts
-          if (wish.start && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
+          if (wish.start && moveHost()?.hasSession(chat)) closed = await moveHost()!.endSession(chat);
           await this.onControlChanged(chat);
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
@@ -2145,7 +2146,12 @@ export class MeshService {
           const r = await startUnlessClosed(chat, from, wish);
           step('startMs');
           return r;
-        } finally { this.#takeOvers--; this.o.log('move-arrive-steps', { chat: chat.slice(-8), ...took }); }
+        } finally {
+          this.#takeOvers--; this.o.log('move-arrive-steps', { chat: chat.slice(-8), ...took });
+          // WHY: taken onward before this device's program was up, the tab just closed has no one else to replace it (giving found nothing running)
+          const at = closed?.sessionId === undefined ? selfHex : await hostNow(chat);
+          if (at !== selfHex && at !== null && at !== 'pending' && !moveHost()?.hasSession(chat)) this.bg('show a chat taken onward', this.#watchOpens?.open(chat, closed!.windowId, closed!.sessionId) ?? Promise.resolve());
+        }
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);

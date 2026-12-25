@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { MeshService } from '../../src/main/mesh/service';
+import { WatchOpens } from '../../src/main/mesh/open-watch';
 import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
 
 // Fixed step lists: each must keep every promise (the first three fail when their old fix is switched off).
@@ -130,4 +132,33 @@ describe('random moves between devices', () => {
     }
     expect(failed, failed.join('\n')).toEqual([]);
   }, 24 * 3_600_000);
+});
+
+// Seed 52358 (once in 600 tries), forced: B still has the chat open from before pairing; C runs it. "Continue here" on B and "Move to A" on C are pressed
+// together, and A's press reaches B while B is still receiving the chat: before B has closed its old copy, or after it and before B's program is up.
+describe('a press that takes the chat onward while it is still arriving', () => {
+  it.each(['before', 'after'] as const)('leaves a tab on the computer with the old copy (%s it was closed)', async (when) => {
+    const later = (svc: unknown, ms: number): Promise<void> => new Promise((done) => { (svc as { o: { clock: { setTimeout(fn: () => void, ms: number): void } } }).o.clock.setTimeout(done, ms); });
+    type Held = { onControlChanged(chat: string): Promise<void>; sideFilesBeforeStart(chat: string, ms: number, began?: unknown): Promise<boolean> };
+    const proto = MeshService.prototype as unknown as Held;
+    const realMove = MeshService.prototype.moveChatTo;
+    let both = false, arriving = '', held = false;
+    vi.spyOn(MeshService.prototype, 'moveChatTo').mockImplementation(async function (this: MeshService, to, chat, check, model, o) {
+      if (!check && to !== this.status().deviceId && !both) { both = true; await later(this, 3_000); }
+      else if (!check && both) arriving = this.status().deviceId;
+      return realMove.call(this, to, chat, check, model, o);
+    });
+    const hold = async (svc: MeshService): Promise<void> => { if (!held && arriving === svc.status().deviceId) { held = true; await later(svc, 12_000); } };
+    if (when === 'before') {
+      const real = proto.onControlChanged;
+      vi.spyOn(proto, 'onControlChanged').mockImplementation(async function (this: MeshService, chat: string) { await hold(this); return real.call(this, chat); });
+    } else {
+      const real = proto.sideFilesBeforeStart;
+      vi.spyOn(proto, 'sideFilesBeforeStart').mockImplementation(async function (this: MeshService, chat: string, ms: number, began?: unknown) { if (began) await hold(this); return real.call(this, chat, ms, began); });
+    }
+    const opens = vi.spyOn(WatchOpens.prototype, 'open');
+    await run({ seed: 2, devices: 4, both: 'same', steps: [step('continue', 0), step('say', 0), step('continue', 2), step('say', 2), { k: 'both', to: 0, d: 1, settle: true }] });
+    expect(held, 'the arrival was held').toBe(true);
+    expect(opens, 'the closed tab is named, so the window swaps it').toHaveBeenCalledWith(expect.stringMatching(/^claude-code:/), expect.anything(), expect.stringMatching(/^app-/));
+  }, 300_000);
 });
