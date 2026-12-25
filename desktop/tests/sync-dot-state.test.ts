@@ -24,13 +24,13 @@ describe('findSpaceFor', () => {
 describe('the chip every project has', () => {
   const root = '/p/notes';
   const space = (extra: Record<string, unknown>) => status({ spaces: [{ id: 'project:notes', root, state: 'active', kind: 'project', remote: null, ...extra }] as never });
-  it('says "Only on this device" for one that never left it, on a paired device too', () => {
+  it('says "Only on this device" for one that never left it, with Sync on or off', () => {
     expect(syncPillFor('/elsewhere', status())?.short).toBe('Only on this device');
-    expect(syncPillFor(root, { ...space({}), enabled: false, meshPaired: true })?.short).toBe('Only on this device');
+    expect(syncPillFor(root, { ...space({}), enabled: false })?.short).toBe('Only on this device');
   });
   it('does not say it for a project that may have copies elsewhere', () => {
     expect(syncPillFor(root, space({ state: 'stopped' }))?.short).toBe('Not synced');
-    expect(syncPillFor(root, { ...space({ remote: 'r' }), enabled: false, meshPaired: true })?.short).toBe('Sync off');
+    expect(syncPillFor(root, { ...space({ remote: 'r' }), enabled: false })?.short).toBe('Sync off');
   });
 });
 
@@ -290,7 +290,7 @@ describe('a project kept in step between the person\'s own devices', () => {
 
   it('reads Synced, with GitHub sync off or on, and is found so Stop syncing is offered', () => {
     for (const enabled of [false, true]) {
-      const st = status({ enabled, meshPaired: true, mesh });
+      const st = status({ enabled, mesh });
       expect(syncPillFor(root, st)).toMatchObject({ short: 'Synced', tone: 'ok' });
       expect(findSpaceFor(root, st)?.id).toBe('project:shared');
     }

@@ -2,8 +2,6 @@
 
 export interface SyncStatusData {
   enabled: boolean;
-  /** Added by the screen, not the host: this device is paired with another one (mesh). */
-  meshPaired?: boolean | null;
   /** Folders shared with other devices whose saves keep failing here. Older hosts don't send it. */
   failing?: Array<{ folder: string; why: string }>;
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
@@ -60,8 +58,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
-  // a paired device shares nothing from here while GitHub sync is off, unless an earlier set-up left it a copy elsewhere
-  if (!status.enabled && status.meshPaired && !space.remote) return { color: 'gray', label: ONLY_HERE };
+  // with Sync off, a project that never had an online copy is only here; one that did may be on other devices
+  if (!status.enabled && space.remote === null) return { color: 'gray', label: ONLY_HERE };
   if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you enable Sync in Settings' };
   const last = latestEventFor(space.id, status);
   if (last?.type === 'error') return { color: 'red', label: "Sync isn't working — open Manage projects" };
