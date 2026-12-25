@@ -107,8 +107,8 @@
         var scroller = copy.querySelector('.chat-scroll'), held = copy.querySelector('[data-saved-top]');
         if (scroller) scroller.scrollTop = held ? scroller.scrollTop + held.getBoundingClientRect().top - scroller.getBoundingClientRect().top - Number(held.getAttribute('data-saved-top')) : scroller.scrollHeight;
         var box = copy.querySelector('.input-bar-container textarea'), send = copy.querySelector('.input-bar-container [type="submit"]');
-        var ready = function () { if (send) send.disabled = !box || !box.value.trim(); };
-        ready();
+        var ready = function () { if (send) send.disabled = !box || !box.value.trim() || !!state.held; };
+        state.refresh = ready; ready();
         copy.addEventListener('input', function () {
           state.typed = true; ready();
           box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px';

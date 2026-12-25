@@ -12,7 +12,7 @@ export function savedPlace(): string {
 
 /** Past this the oldest messages are left out: the copy is read before the first paint. */
 const MAX_CHARS = 1_200_000;
-const NOT_THE_CHAT = 'script, noscript, canvas, video, audio, object, embed, iframe, frame, .screen-view, .xterm, [role="dialog"], [role="tooltip"], [data-file-drop-highlight]';
+const NOT_THE_CHAT = 'script, noscript, canvas, video, audio, object, embed, iframe, frame, .screen-view, .xterm, [role="dialog"], [role="tooltip"], [data-file-drop-highlight], .input-bar-mirror-content';
 
 const attributesOf = (el: Element, keep: (name: string) => boolean): Record<string, string> =>
   Object.fromEntries([...el.attributes].filter((a) => keep(a.name)).map((a) => [a.name, a.value]));

@@ -246,6 +246,7 @@ describe('RemoteGate', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Use this phone only' }));
       await waitFor(() => expect(screen.getByText('THE APP')).toBeTruthy());
       expect(lastComputer()).toBeNull();
+      expect(f.shim.disconnectFromHost).toHaveBeenCalled(); // an attempt still hanging would keep the phone waiting
     });
 
     it('Tailscale off on the phone: says so at once, and connects by itself once it is on', async () => {

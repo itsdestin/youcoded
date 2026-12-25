@@ -1609,7 +1609,7 @@ export async function connectToHost(host: string, port: number, password: string
   pending.clear();
 
   // localStorage is written only after auth succeeds.
-  targetUrl = `ws://${host}:${port}/ws`;
+  const mine = targetUrl = `ws://${host}:${port}/ws`;
   preservePlatform = true;
 
   try {
@@ -1627,6 +1627,8 @@ export async function connectToHost(host: string, port: number, password: string
         'queued messages on connectToHost failure fallback');
       pendingSendQueue = [];
     }
+    // Left for the phone or another computer meanwhile: that choice already connects, and its address must stand.
+    if (targetUrl !== mine) throw err;
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');

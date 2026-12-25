@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { leaveDraftAt } from '../state/draft-recovery';
 
-interface Early { send?: () => void; sendAsked?: boolean; typed?: boolean }
+interface Early { send?: () => void; /** Send stays dim while nothing can take a message. */ held?: boolean; refresh?: () => void; sendAsked?: boolean; typed?: boolean }
 const early = (): Early => ((window as unknown as { __ycLastChat?: Early }).__ycLastChat ??= {});
 
 const listeners = new Set<() => void>();
@@ -30,7 +30,7 @@ export const savedChatHeld = (): boolean => !!holder() && (!!sent || !!early().t
 function sendFromCopy(): void {
   const input = box(); const el = holder();
   const text = input?.value.trim();
-  if (!input || !el || !text || sent) return;
+  if (!input || !el || !text || sent || early().held) return;
   const entries = [...el.querySelectorAll('.timeline-entry')];
   const like = [...entries].reverse().find((e) => e.querySelector('.user-bubble'));
   const bubble = (like?.cloneNode(true) as HTMLElement | undefined) ?? document.createElement('div');
@@ -43,6 +43,11 @@ function sendFromCopy(): void {
   const s = scroller(el); if (s) s.scrollTop = s.scrollHeight;
 }
 
+export function holdSending(on: boolean): void {
+  early().held = on;
+  early().refresh?.();
+}
+
 /** Nothing can take the message for now: it goes back in the box, where the notice above it says why. */
 export function returnSentToBox(): void {
   const input = box();
@@ -51,6 +56,7 @@ export function returnSentToBox(): void {
   input.value = [sent.text, input.value].filter((t) => t.trim()).join('\n\n');
   early().typed = true;
   sent = null;
+  early().refresh?.();
 }
 
 /** Where the gate's notice goes: above the copy's message box. */
@@ -110,7 +116,23 @@ export function endSavedChat(): void {
   emit();
 }
 
+/** What the live chat does for itself: the messages end above the message box and its notice, and follow the keyboard. */
+function keepEndInView(): void {
+  const el = holder(); const s = scroller(el); const bar = el?.querySelector<HTMLElement>('.bottom-float');
+  if (!el || !s || !bar || typeof ResizeObserver === 'undefined') return;
+  const isAtEnd = () => s.scrollHeight - s.scrollTop - s.clientHeight < 40;
+  let atEnd = isAtEnd();
+  s.addEventListener('scroll', () => { atEnd = isAtEnd(); }, { passive: true });
+  const sizes = new ResizeObserver(() => {
+    const follow = atEnd;
+    el.style.setProperty('--bottom-chrome-height', `${bar.offsetHeight}px`);
+    if (follow) s.scrollTop = s.scrollHeight;
+  });
+  sizes.observe(s); sizes.observe(bar);
+}
+
 if (typeof document !== 'undefined' && document.getElementById('last-chat')) {
   early().send = sendFromCopy;
   if (early().sendAsked) sendFromCopy();
+  keepEndInView();
 }

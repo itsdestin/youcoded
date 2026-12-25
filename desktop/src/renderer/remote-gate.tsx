@@ -9,7 +9,7 @@ import { askPhoneBackend } from './android-local-bridge';
 import { createPortal } from 'react-dom';
 import { ConnectionBand } from './components/ConnectionStrip';
 import { useVisualViewport } from './hooks/useVisualViewport';
-import { leaveSavedChat, returnSentToBox, savedChatNoticeSlot, useSavedChatShown } from './saved-chat/saved-chat';
+import { holdSending, leaveSavedChat, returnSentToBox, savedChatNoticeSlot, useSavedChatShown } from './saved-chat/saved-chat';
 import { drawsBeforeBackend, onPhoneBackend, phoneBackend, startsOnSetup } from './phone-backend';
 import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
@@ -295,7 +295,7 @@ type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 function SavedChatGate({ trouble, ownBackend, onUsePhoneOnly }: { trouble: boolean; ownBackend: boolean; onUsePhoneOnly?: () => void }) {
   useVisualViewport();
   // Nothing sends by itself after a wait this long, so the words are the person's again.
-  useEffect(() => { if (trouble) returnSentToBox(); }, [trouble]);
+  useEffect(() => { holdSending(trouble); if (trouble) returnSentToBox(); }, [trouble]);
   const slot = savedChatNoticeSlot();
   return slot ? createPortal(<ConnectionBand empty={false} ownBackend={ownBackend} conversationStatus={trouble ? 'reconnecting' : undefined} onUsePhoneOnly={onUsePhoneOnly} />, slot) : null;
 }
@@ -364,7 +364,9 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     const { forgetLastComputer } = await import('./last-computer');
     forgetLastComputer();
     setResume('none');
-  }, []);
+    // Lets go of an attempt still waiting on the computer, which would hold the phone's own connection back until it gave up.
+    await shim?.disconnectFromHost().catch(() => { /* the phone's assistant is not up yet: the shim keeps trying */ });
+  }, [shim]);
 
   useEffect(() => () => { const t = computerRetry.current.timer; if (t) clearTimeout(t); }, []);
 
