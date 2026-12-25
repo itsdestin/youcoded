@@ -2055,6 +2055,8 @@ export class MeshService {
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
+        // WHY here, before the hand-over: an old copy of this chat that will not end would fail the start AFTER the chat had moved, so the person was told "Something went wrong" about a move that happened
+        try { await this.#endStaleSession(chat); } catch { return 'error'; /* benign: nothing is taken, and the move says so */ }
         const here = !row.project || await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project);
         const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.localProjectFolder(row.project), runtime: row.runtime, chat };
         // WHY once per press: a move asks before it copies, before the old program quits and after; only the last lines can have changed since
