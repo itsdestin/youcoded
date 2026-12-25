@@ -31,7 +31,7 @@ function keepDraft(id: string, text: string) {
   if (drafts.size > 20) drafts.delete(drafts.keys().next().value!);
 }
 
-export interface AskWords { icon: Glyph; title: string; why?: ReactNode; thing?: ReactNode }
+export interface AskWords { icon: Glyph; title: string; why?: ReactNode; thing?: ReactNode; /** Beside the title, after the count; gone while a confirm shows its Back. */ aside?: ReactNode }
 
 export interface PermissionAskProps {
   requestId: string;
@@ -187,7 +187,7 @@ export function PermissionAsk(props: PermissionAskProps) {
 
   const confirming = step === 'always' || step === 'outside';
   // A finger has no Esc: without this, a confirm has no way back to No.
-  const aside = confirming ? <>{place.count}<CloseButton size="icon-sm" label="Back" disabled={responding} onClick={back} /></> : place.count;
+  const aside = confirming ? <>{place.count}<CloseButton size="icon-sm" label="Back" disabled={responding} onClick={back} /></> : card?.aside ? <>{place.count}{card.aside}</> : place.count;
   const frame = (words: AskWords, isDanger: boolean, body: ReactNode) => (card
     ? <AskFrame icon={words.icon} title={words.title} why={words.why} danger={isDanger} aside={aside}>{words.thing}{body}{failed}</AskFrame>
     : <div className={isDanger ? 'ask-danger-inline' : undefined}>{(isDanger || step !== 'ask') && <div className="flex items-start gap-2"><p className="min-w-0 flex-1 text-xs font-medium text-fg">{words.title}</p>{confirming && <CloseButton size="icon-sm" label="Back" disabled={responding} onClick={back} />}</div>}{words.why && <div className="text-xs leading-snug text-fg-2">{words.why}</div>}{step !== 'ask' && words.thing}{body}{failed}</div>);

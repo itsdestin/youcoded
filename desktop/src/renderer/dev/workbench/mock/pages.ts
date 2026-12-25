@@ -30,7 +30,7 @@ export function createPagesMock(scenario: string): PagesBridge {
   // first at phone width.
   const pagesKit = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pagesKit') : null;
   if (pagesKit && !site) pages = [...pages, kitPiecesPage(pagesKit === '1' ? null : pagesKit)];
-  // `?inbox=<drawing>`: the drawn Inbox (components/inbox/), first of the built-in pages, listed only on request.
+  // `?inbox=<layout>`: the drawn Inbox (components/inbox/), first of the built-in pages, listed only on request.
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('inbox') && !site) pages = [{ ...INBOX_PAGE_SUMMARY, html: '', data: null }, ...pages];
   // `?pagesMenu=kind` opens its Meal dropdown, to photograph the page kit's own list.
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('pagesMenu') === 'kind') {

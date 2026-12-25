@@ -1,6 +1,6 @@
-{"type": "user_message", "text": "leave the phone number out"}
-{"type": "assistant_text", "partId": "txt-1", "text": "Done. I told **Sign-up page**, and it's carrying on."}
-{"type":"turn_complete"}
+{"type": "user_message", "text": "what needs me right now"}
+{"type": "assistant_text", "partId": "txt-1", "text": "**Five things.** Phone numbers first: it takes a minute, and it's holding up sign-ups."}
+{"type": "turn_complete"}
 {"type": "marker", "label": "Started fresh"}
-{"type": "assistant_text", "partId": "txt-3", "text": "**Here's where things stand:**\n\n- **Let people sign up online:** step 5 of 5. It needs you to pick the welcome email.\n- **Free up space:** waiting for your OK to delete duplicate photos.\n- **What you care about most:** sign-ups open before February.\n\nI checked all of this with your chats just now."}
-{"type":"turn_complete"}
+{"type": "assistant_text", "partId": "txt-3", "text": "**Here's where things stand:**\n\n- **Online sign-ups:** the page works. You need to decide on phone numbers and pick a welcome email.\n- **Laptop space:** 214 second copies are ready to delete, if you say yes.\n- **December newsletter:** ready for you to read.\n- **Budget:** November's amounts are waiting to go in.\n\n**Working now:** Faster photo search, Plant reminders and Recipe import.\n\n**What matters most to you:** sign-ups open before February.\n\nI read my notes and checked every chat just now."}
+{"type": "turn_complete"}

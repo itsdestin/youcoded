@@ -14,8 +14,8 @@ const PATHS: Record<PageIcon, React.ReactNode> = {
   // The lower right is left open so the two shapes never cross.
   office: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 17H5a1 1 0 01-1-1V4a1 1 0 011-1h6l3 3v3M7 8h4M7 12h1M12 12h8v8h-8zM12 16h8M16 12v8" />,
   money: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />,
-  // Automations (built in, step 4): a lightning bolt — work that starts by itself.
   inbox: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 13l2.5-8h11L20 13v6H4v-6zm0 0h4.5a3.5 3.5 0 007 0H20" />,
+  // Automations (built in, step 4): a lightning bolt — work that starts by itself.
   automation: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />,
   game: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 8h12a4 4 0 014 4v2a4 4 0 01-4 4h-1l-2-2H9l-2 2H6a4 4 0 01-4-4v-2a4 4 0 014-4zM8 11v4M6 13h4M15 12h.01M18 14h.01" />,
 };

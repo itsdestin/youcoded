@@ -64,7 +64,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a specialist and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'] },
   { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' } },
-  // The manager as an ordinary chat (manager-chat design round; drawn, nothing behind it works yet).
+  // The manager as an ordinary chat (drawn; nothing behind it works).
   { ...chat('chat#manager', 'view'), session: 'wb-1', params: { seed: 'bubbles-manager-cc' }, newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },

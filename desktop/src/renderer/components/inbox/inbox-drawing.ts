@@ -1,97 +1,153 @@
-// DRAWN, NOT BUILT: made-up chats for the Inbox design round (youcoded-dev
-// docs/active/design/2026-12-21-manager-chat/). Nothing here is real and no button acts.
-// The page is listed only by the practice app (mock-shim.ts, `?inbox=`), never by the app itself.
-import type { PillTone } from '../ui/Pill';
+// DRAWN, NOT BUILT: made-up chats behind the Inbox drawings. Only the practice app lists this page (dev/workbench/mock/pages.ts).
+import type { ToolCallState } from '../../../shared/types';
 import type { PageSummary } from '../../../shared/pages-types';
+import type { Glyph } from '../ask-card/glyphs';
 
 export const INBOX_PAGE_ID = 'builtin:inbox';
-// Pinned: the design proposes it comes pinned (Destin, manager-chat D-2 note: "maybe come pre-pinned?").
 export const INBOX_PAGE_SUMMARY: PageSummary = {
   id: INBOX_PAGE_ID, name: 'Inbox', description: 'Chats that need you.', icon: 'inbox',
   home: { kind: 'builtin' }, pinned: true, updatedAt: '2026-12-22T00:00:00Z', htmlStamp: 0,
 };
 
-export type InboxKind = 'question' | 'permission' | 'stopped' | 'finished';
-export interface InboxItem {
-  id: string; kind: InboxKind; chat: string; project: string; waited: string; status: string; tone: PillTone;
-  /** The chat's own words, or for a stopped chat what the app saw. */
-  ask: string; background?: string; suggests?: string;
-  /** Main action last. */
-  actions: { label: string; danger?: true }[];
-  /** A question also takes the person's own words. */
-  typed?: true;
-}
+const param = (name: string) => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
+/** `?inbox=`: `a` keeps the manager open beside the list, `c` puts its message box under one column. */
+export const inboxLayout = (): 'a' | 'c' => (param('inbox') === 'c' ? 'c' : 'a');
+/** `?inboxState=`: which moment is drawn. */
+export type InboxState = 'main' | 'photos' | 'budget' | 'snooze' | 'stopped' | 'away' | 'clear';
+export const inboxState = (): InboxState => (param('inboxState') as InboxState | null) ?? 'main';
+/** `?inboxTab=`: `manager` opens the manager where it starts closed, `notes` and `notes-more` show its notes. */
+export const inboxTab = () => param('inboxTab');
 
-export const NEEDS_YOU: InboxItem[] = [
-  { id: 'signup', kind: 'question', chat: 'Sign-up page', project: 'Garden planner', waited: '12 min', status: 'Question', tone: 'danger',
-    ask: 'Should the sign-up page ask for a phone number?', background: 'The page is built. Only this question is holding it up.',
-    suggests: 'Leave it out. Fewer boxes means more people finish signing up.', actions: [{ label: 'Ask for it' }, { label: 'Leave it out' }], typed: true },
-  { id: 'photos', kind: 'permission', chat: 'Tidy photo library', project: 'Photo sorter', waited: '35 min', status: 'Permission', tone: 'danger',
-    ask: 'Delete 214 duplicate photos?', background: 'Each one has an identical copy that stays.', actions: [{ label: "Don't allow" }, { label: 'Delete them', danger: true }] },
-  { id: 'report', kind: 'stopped', chat: 'Monthly report', project: 'Budget', waited: '20 min', status: 'Stopped', tone: 'warning',
-    ask: 'The connection dropped partway through.', background: 'It was adding up November. The work so far is saved.', actions: [{ label: 'Continue' }] },
-  { id: 'issue', kind: 'finished', chat: 'December issue', project: 'Newsletter', waited: '3 hr', status: 'Finished', tone: 'ok',
-    ask: 'The December issue is ready to read.', background: 'A tester tried the 6 things you asked for. All 6 worked.', actions: [{ label: 'Clear' }, { label: 'See it' }] },
-];
+/** Everything a person needs who remembers nothing. Required, so no card can leave one out. */
+export interface Story { why: string; now: string; holds: string; takes: string }
+interface Base { id: string; job: string; project: string; chat: string; title: string; waited: string; story: Story }
+interface Option { label: string; leads: string; suggested?: true }
+export type NeedsYou =
+  | (Base & { kind: 'question'; options: Option[] })
+  | (Base & { kind: 'permission'; icon: Glyph; tool: ToolCallState })
+  | (Base & { kind: 'finished'; action: string });
 
-/** One for each way a chat stops (manager-chat: "when would this actually be encountered?"). */
-export const STOPPED: (InboxItem & { job: string })[] = [
-  { id: 's1', job: 'Get the monthly budget report', kind: 'stopped', chat: 'Monthly report', project: 'Budget', waited: '20 min', status: 'Stopped', tone: 'warning',
-    ask: 'The connection dropped partway through.', actions: [{ label: 'Continue' }] },
-  { id: 's2', job: 'Find photos faster', kind: 'stopped', chat: 'Faster photo search', project: 'Photo sorter', waited: '1 hr', status: 'Stopped', tone: 'warning',
-    ask: 'Your plan reached its limit. It resets at 3:00 PM.', actions: [{ label: 'Continue at 3:00 PM' }] },
-  { id: 's3', job: 'Remind members to water their plants', kind: 'stopped', chat: 'Plant reminders', project: 'Garden planner', waited: '9 hr', status: 'Stopped', tone: 'warning',
-    ask: 'YouCoded closed while this chat was working.', actions: [{ label: 'Continue' }] },
-  { id: 's4', job: 'Bring in recipes from the old site', kind: 'stopped', chat: 'Recipe import', project: 'Cookbook', waited: '15 min', status: 'May be stuck', tone: 'warning',
-    ask: 'Nothing has happened for 15 minutes.', actions: [{ label: 'Stop it' }] },
-];
+const SIGN_UPS = { job: 'Let people sign up online', project: 'Garden planner' };
+const tool = (toolName: string, input: Record<string, unknown>): ToolCallState => ({ toolUseId: `inbox-${toolName}`, toolName, input, status: 'awaiting-approval' });
 
-export const WORKING = [
-  { chat: 'Faster photo search', project: 'Photo sorter', doing: 'Testing the new search' },
-  { chat: 'Plant reminders', project: 'Garden planner', doing: 'Building the calendar' },
-  { chat: 'Recipe import', project: 'Cookbook', doing: 'Reading 40 recipes' },
-];
-
-/** What the Garden planner manager remembers. */
-export const NOTES = {
-  project: 'Garden planner', updated: 'Updated 12 min ago',
-  goals: ['Open sign-ups before February', 'Plant reminders on phones'],
-  chats: [{ name: 'Sign-up page', note: 'Built. Waiting for your answer about phone numbers.' }, { name: 'Plant reminders', note: 'Building the calendar.' }],
-  likes: ['Designs come to you before building', 'Short sign-up forms', 'Nothing goes public without your yes'],
-  did: [{ when: 'Today, 9:10', what: 'Started Plant reminders' }, { when: 'Yesterday, 16:40', what: 'Closed Seed list, finished' }],
-  archived: [{ what: 'Make a seed list members can print', when: 'December 21' }, { what: 'Put the garden map on the website', when: 'December 3' }],
+const PHONE: NeedsYou = {
+  ...SIGN_UPS, id: 'phone', kind: 'question', chat: 'Sign-up page', waited: '12m',
+  title: 'Should new members have to give a phone number?',
+  story: {
+    why: 'On November 14 you asked for a way to join the garden club without calling you.',
+    now: 'The sign-up page works. It asks for a name and an email. Nobody else can see it yet.',
+    holds: 'Opening sign-ups', takes: '1 minute. Easy to change later.',
+  },
+  options: [
+    { label: 'Leave it out', leads: 'More people finish signing up. You email them when a plot opens.', suggested: true },
+    { label: 'Ask for it', leads: 'You can call when a plot opens. Some people will give up on the form.' },
+  ],
+};
+const WELCOME: NeedsYou = {
+  ...SIGN_UPS, id: 'welcome', kind: 'question', chat: 'Welcome email', waited: '2h',
+  title: 'What should the welcome email say?',
+  story: {
+    why: 'New members get an email as soon as they sign up online.',
+    now: 'Two drafts are written. Both give the meeting days and where to find the shed key.',
+    holds: 'Opening sign-ups', takes: '10 minutes. Easy to change later.',
+  },
+  options: [
+    { label: 'Short and warm', leads: 'Four lines and a photo of the garden.', suggested: true },
+    { label: 'Everything at once', leads: 'A full page, with the rules and a map of the plots.' },
+  ],
+};
+const PHOTOS: NeedsYou = {
+  id: 'photos', kind: 'permission', icon: 'terminal', job: 'Free up space on your laptop', project: 'Photo sorter', chat: 'Tidy photo library', waited: '35m',
+  title: 'Delete 214 duplicate photos?',
+  story: {
+    why: 'On November 17 you said your laptop was almost full.',
+    now: 'It moved 214 second copies into a folder named Duplicates. One of each photo stays in your library.',
+    holds: 'Freeing up 3 GB', takes: "1 minute. Can't be undone.",
+  },
+  tool: tool('Bash', { command: 'rm -r ~/Pictures/Duplicates' }),
+};
+const ISSUE: NeedsYou = {
+  id: 'issue', kind: 'finished', job: 'Send the December newsletter', project: 'Newsletter', chat: 'December issue', waited: '3h',
+  title: 'The newsletter is ready for you to read', action: 'Read it',
+  story: {
+    why: 'On November 19 you asked for a December issue with the seed swap and the holiday hours.',
+    now: 'It is written and laid out, with four photos. It goes to nobody until you say so.',
+    holds: 'Sending it to 86 members', takes: '5 minutes. Easy to change until it is sent.',
+  },
+};
+const BUDGET: NeedsYou = {
+  id: 'budget', kind: 'permission', icon: 'pencil', job: 'Keep the household budget up to date', project: 'Budget', chat: 'Monthly report', waited: '4h',
+  title: 'Change budget-2026.csv?',
+  story: {
+    why: "You asked for each month's spending to be added up from your bank statement.",
+    now: 'It read the November statement. Three lines of the budget need the real amounts.',
+    holds: 'The November report', takes: '1 minute. Easy to change back.',
+  },
+  tool: tool('Edit', {
+    file_path: 'Documents/Budget/budget-2026.csv',
+    old_string: 'November, Groceries, 400.00\nNovember, Garden supplies, 50.00\nNovember, Power, 90.00',
+    new_string: 'November, Groceries, 438.15\nNovember, Garden supplies, 64.90\nNovember, Power, 91.20',
+  }),
 };
 
-/** A card written for someone who remembers nothing (Destin, manager-chat E-1: "literally no context … on vacation for 5 weeks").
- *  Every field is required on purpose: a chat could not put a card here with one missing. */
-export interface ColdCard {
-  id: string; kind: InboxKind; status: string; tone: PillTone;
-  /** The bigger job, in the words the person used when they asked for it. Leads the card: a chat's own name means nothing later. */
-  job: string; project: string; step: string;
-  ask: string;
-  started: string; now: string; about: string;
-  /** Each choice and what follows from it. Suggested one first. */
-  choices: { label: string; leads: string; }[];
-  effort: string; holding: string; undo: string; waited: string;
-  typed?: true;
-}
-export const COLD: ColdCard[] = [
-  { id: 'c1', kind: 'question', status: 'Question', tone: 'danger', job: 'Let people sign up online', project: 'Garden planner', step: 'Step 4 of 5', waited: '12 min',
-    ask: 'Should new members have to give a phone number?',
-    started: 'On November 14 you asked for a way to join the garden club without calling you.',
-    now: 'The sign-up page is built and works. It asks for a name and an email. Nobody can see it yet.',
-    about: 'You used to call people when a plot opened up. The page can collect numbers for that, or you can email instead.',
-    choices: [{ label: 'Leave it out', leads: 'More people finish signing up. You email them when a plot opens.' }, { label: 'Ask for it', leads: 'You can call people. Some will give up on the form.' }],
-    effort: 'Quick, about 1 minute', holding: 'Opening sign-ups', undo: 'Easy to change later', typed: true },
-  { id: 'c2', kind: 'permission', status: 'Permission', tone: 'danger', job: 'Free up space on your laptop', project: 'Photo sorter', step: 'Step 2 of 3', waited: '35 min',
-    ask: 'Can it delete 214 duplicate photos?',
-    started: 'On December 2 you said your laptop was almost full.', now: 'It found 214 photos that exist twice. Deleting the copies frees 3 GB.', about: 'One of each photo stays.',
-    choices: [{ label: 'Delete them', leads: 'The copies are gone for good.' }, { label: "Don't allow", leads: 'Nothing is deleted.' }],
-    effort: 'Quick, about 1 minute', holding: 'Freeing up space', undo: "Can't be undone" },
-  { id: 'c3', kind: 'question', status: 'Question', tone: 'danger', job: 'Let people sign up online', project: 'Garden planner', step: 'Step 5 of 5', waited: '2 hr',
-    ask: 'What should the welcome email say?',
-    started: '', now: '', about: '', choices: [], effort: 'Needs thought, about 10 minutes', holding: 'Nothing yet', undo: 'Easy to change later' },
-  { id: 'c4', kind: 'finished', status: 'Finished', tone: 'ok', job: 'Send the December newsletter', project: 'Newsletter', step: 'Step 3 of 3', waited: '3 hr',
-    ask: 'The newsletter is ready for you to read.',
-    started: '', now: '', about: '', choices: [], effort: 'About 5 minutes', holding: 'Sending it', undo: 'Easy to change until sent' },
+/** Back after five weeks: the same work, with everything that was still going on long since stopped to wait. */
+const AWAY: NeedsYou[] = [{ ...PHONE, waited: '5w' }, { ...WELCOME, waited: '5w' }, { ...PHOTOS, waited: '5w' }, { ...ISSUE, waited: '4w' }];
+export const needsYou = (state: InboxState): NeedsYou[] => (state === 'away' ? AWAY : state === 'clear' || state === 'stopped' ? [] : [PHONE, WELCOME, PHOTOS, ISSUE, BUDGET]);
+
+/** What the manager last said, for where its conversation is folded away. */
+export const managerLine = (state: InboxState): string => ({
+  stopped: 'Four chats stopped, for four different reasons. Nothing was lost.',
+  away: 'Welcome back. Three jobs finished, and four things need you.',
+  clear: 'Done. That was the last thing waiting for you.',
+}[state as string] ?? 'Five things, about 18 minutes in all.');
+
+export interface Stopped { id: string; job: string; project: string; chat: string; title: string; status: string; detail: string; /** Its one way on: a press, or a time when it carries on by itself. */ action?: string; resumes?: string }
+export const STOPPED: Stopped[] = [
+  { id: 'drop', job: 'Keep the household budget up to date', project: 'Budget', chat: 'Monthly report', status: 'Stopped 50m ago', title: 'The connection dropped',
+    detail: 'It tried twice to carry on by itself. The part of November it had added up is saved.', action: 'Try again' },
+  { id: 'limit', job: 'Find photos faster', project: 'Photo sorter', chat: 'Faster photo search', status: 'Stopped 40m ago', title: 'Your Claude plan reached its limit',
+    detail: 'It carries on by itself when your plan resets. There is nothing to do.', resumes: '10:00 AM' },
+  { id: 'closed', job: 'Remind members to water their plants', project: 'Garden planner', chat: 'Plant reminders', status: 'Stopped 9h ago', title: 'YouCoded closed while it was working',
+    detail: 'It was halfway through the watering calendar. The finished half is saved.', action: 'Continue' },
+  { id: 'stuck', job: 'Bring in recipes from the old site', project: 'Cookbook', chat: 'Recipe import', status: 'Quiet for 45m', title: 'This chat may be stuck',
+    detail: 'It had brought in 26 of 40 recipes when it went quiet. Those stay if you stop it.', action: 'Stop it' },
 ];
+
+export interface Working { chat: string; project: string; doing: string; time: string }
+const WORKING: Working[] = [
+  { chat: 'Faster photo search', project: 'Photo sorter', doing: 'Testing the new search', time: '8m' },
+  { chat: 'Plant reminders', project: 'Garden planner', doing: 'Building the watering calendar', time: '22m' },
+  { chat: 'Recipe import', project: 'Cookbook', doing: 'Reading recipe 26 of 40', time: '35m' },
+];
+export const working = (state: InboxState): Working[] => (state === 'away' || state === 'stopped' ? []
+  : state === 'clear' ? [{ chat: 'Sign-up page', project: 'Garden planner', doing: 'Finishing without a phone number box', time: '2m' }, { chat: 'Welcome email', project: 'Garden planner', doing: 'Putting in the short draft', time: '2m' }, ...WORKING] : WORKING);
+
+export interface Snoozed { title: string; chat: string; project: string; back: string }
+const SNOOZED: Snoozed[] = [{ title: 'Which photo goes on the club banner?', chat: 'Club banner', project: 'Garden planner', back: '4:30 PM' }];
+export const snoozed = (state: InboxState): Snoozed[] => (state === 'away' || state === 'stopped' ? [] : SNOOZED);
+
+/** What the manager keeps. `when` leads each dated line. */
+export const NOTES = {
+  goals: ['Open garden club sign-ups before February', 'Free up space on the laptop', 'Send a newsletter every month'],
+  chats: [
+    { name: 'Sign-up page', value: 'A way to join online. Waiting for your answer about phone numbers.' },
+    { name: 'Welcome email', value: 'Greets each new member. Waiting for you to pick a draft.' },
+    { name: 'Tidy photo library', value: 'Frees up space. Waiting for your yes to delete 214 second copies.' },
+    { name: 'December issue', value: 'The club newsletter. Ready for you to read.' },
+    { name: 'Monthly report', value: 'Adds up what you spend. Waiting to put in November.' },
+  ],
+  likes: [
+    { name: 'Dec 12', value: 'Show designs before building them' },
+    { name: 'Nov 19', value: 'Nothing goes public without your yes' },
+    { name: 'Nov 14', value: 'Keep sign-up forms short' },
+  ],
+  did: [
+    { name: '7:12 AM', value: 'Started Plant reminders' },
+    { name: '7:05 AM', value: 'Started Faster photo search' },
+    { name: 'Dec 21', value: 'Closed Seed list, finished' },
+  ],
+  archived: [
+    { name: 'Dec 21', value: 'Seed list members can print' },
+    { name: 'Dec 3', value: 'Garden map on the website' },
+  ],
+};

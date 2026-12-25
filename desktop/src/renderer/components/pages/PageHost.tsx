@@ -31,8 +31,8 @@ const AUTOMATION_PHOTOS: AutomationsPhoto[] = ['runs', 'subscription', 'add-menu
 import { useAutomations, useAutomationsWaiting } from '../automations/use-automations';
 import { handlePageAutomationMessage, postPageAutomations } from './page-automations-host';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
-import { InboxView } from '../inbox/InboxView';
-import { INBOX_PAGE_ID } from '../inbox/inbox-drawing';
+import { InboxSide, InboxView, type DrawManager } from '../inbox/InboxView';
+import { INBOX_PAGE_ID, inboxLayout } from '../inbox/inbox-drawing';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
@@ -238,8 +238,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const automationsFocus = () => typeof window !== 'undefined' && window.innerWidth < 640;
   useScreenOpen('automations', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID, focus: automationsFocus() }));
   useScreenOpen('automations/first-run', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID }));
-  // Inbox (manager-chat design round): drawn only, listed by the practice app alone.
-  useScreenOpen('inbox', () => dispatch({ type: 'PAGE_OPENED', pageId: INBOX_PAGE_ID, focus: automationsFocus() }));
+  // Drawn only, and listed by the practice app alone. Focused, as its pinned button opens it.
+  useScreenOpen('inbox', () => dispatch({ type: 'PAGE_OPENED', pageId: INBOX_PAGE_ID, focus: true }));
   // One popup screen; its states (`#runs`, `#new`…) pass `autoView` (screens/pages.ts).
   useScreenOpen('automations/details', () => {
     const v = new URLSearchParams(location.search).get('autoView');
@@ -848,8 +848,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The assistant shows over a page that is open and approved, and over one that could not be opened (it is who can
   // fix it). On a phone it is a sheet over the page (no room beside it); on a computer it floats.
   const failedKind = load.state === 'failed' ? load.failure.kind : null;
-  const chatAvailable = open && !!summary && (isInbox || (summary.home.kind !== 'builtin'
-    && ((load.state === 'ready' && !awaitingApproval) || failedKind === 'broken' || failedKind === 'damaged-data')));
+  const chatAvailable = open && !!summary && summary.home.kind !== 'builtin'
+    && ((load.state === 'ready' && !awaitingApproval) || failedKind === 'broken' || failedKind === 'damaged-data');
   const reload = () => setReloadTick((n) => n + 1);
   const tryAgain = () => { setRetrying(true); reload(); };
   const waiting = load.state === 'loading' || load.state === 'failed';
@@ -862,6 +862,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     }, () => setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: 'The page data could not be written.' } }));
   };
   const showChat = chatAvailable && chatOpen;
+  const drawManager: DrawManager = (place) => summary && (
+    <PageChatPane page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
+      status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
+      chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
+      onNewChat={assistant.startNew} onRetry={assistant.open} onHide={() => {}} placeholder="Message the manager..." {...place} />
+  );
 
   // On a short window (large text) these scroll with the list; pinned, they pushed the person's own pages out of view.
   const railButtons = (
@@ -1017,7 +1023,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {open && isAutomations && (
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
-          {open && isInbox && <div className="absolute inset-0"><InboxView chatRoom={showChat && !narrow ? PAGE_CHAT_FLOAT_WIDTH + 24 : 0} /></div>}
+          {open && isInbox && <div className="absolute inset-0"><InboxView manager={drawManager} narrow={phoneLayout} /></div>}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.unreachable} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
@@ -1140,6 +1146,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           </>}
         </div>
+        {open && isInbox && !phoneLayout && inboxLayout() === 'a' && (
+          <aside className={`screen-pane screen-pane--panel inbox-manager relative shrink-0 rounded-xl overflow-hidden bg-canvas${seeThrough ? ' panel-glass' : ''}`}><InboxSide manager={drawManager} /></aside>
+        )}
       </div>
     </div>
     <PageSettingsDialog page={pageSettingsOpen ? summary : null} onClose={() => setPageSettingsOpen(false)} // Connect closes settings; a different page id (Open in Automations) also opens that page.

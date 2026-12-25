@@ -63,13 +63,16 @@ interface PageChatPaneProps {
   onFocused?: () => void;
   /** The person opened a file here. This small chat has no room for the viewer. */
   onOpenFile?: () => void;
+  /** Replaces the header's name and buttons. */
+  header?: React.ReactNode;
+  placeholder?: string;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
 }
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, wantFocus, onFocused, onOpenFile, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, wantFocus, onFocused, onOpenFile, header, placeholder, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -121,6 +124,7 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
             (SectionLabel, as "Built in"), naming the conversation, and the buttons are the page list's quiet icon
             buttons (its fold button's size and stroke). */}
         <div className="page-chat-header absolute top-0 inset-x-0 z-30 select-none flex items-center gap-1 pl-4 pr-2" style={{ height: HEADER_PX }}>
+          {header ?? <>
           {/* The label cuts a long name with "…" (page-chat.css): SectionLabel owns its type, the row its width. */}
           <div className="flex-1 min-w-0"><SectionLabel>{sessionId ? sessionName : 'New chat'}</SectionLabel></div>
           {/* WHY before the icon buttons, in its own colour: it is the one control here that changes what the assistant
@@ -134,19 +138,20 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
           </Tooltip>
           {/* WHY here and not a line under each reply (Undo round, Destin picked "versions"): changes still land at once,
               and taking one back is a trip to this list, like any version history. */}
-          {page.home.kind !== 'builtin' && <Tooltip text="Earlier versions of this page" placement="bottom">
+          <Tooltip text="Earlier versions of this page" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`Earlier versions of ${page.name}`} aria-expanded={popover === 'versions'}
               onClick={() => toggle('versions')} className="w-7 h-7"><VersionsGlyph /></Button>
-          </Tooltip>}
-          {page.home.kind === 'builtin' ? <Button size="sm" variant="secondary" onClick={onNewChat}>Reset</Button> : <Tooltip text="New chat" placement="bottom">
+          </Tooltip>
+          <Tooltip text="New chat" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`New chat about ${page.name}`} disabled={status === 'starting'}
               onClick={() => { setPopover(null); onNewChat(); }} className="w-7 h-7"><PlusGlyph /></Button>
-          </Tooltip>}
+          </Tooltip>
           <Tooltip text="Hide the chat" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`Hide the chat about ${page.name}`} onClick={onHide} className="w-7 h-7">
               <HideDownGlyph />
             </Button>
           </Tooltip>
+          </>}
         </div>
         {popover === 'versions' && <PageVersionsList page={page} onClose={closePopover} beforePutBack={beforePutBack} afterPutBack={afterPutBack} />}
         {popover === 'chats' && (
@@ -159,7 +164,7 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
               providerType={chat?.providerType} onCancelQueued={queueActions.cancel} onEditQueued={queueActions.edit} onSendQueuedNow={queueActions.sendNow} />
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
               <div className="flex flex-col gap-1.5 pb-1.5 empty:hidden">{notice}</div>
-              <InputBar ref={inputBarRef} sessionId={sessionId} compact folder={chat?.cwd} provider={chat?.provider} sendBlocked={!chat}
+              <InputBar ref={inputBarRef} sessionId={sessionId} compact placeholder={placeholder} folder={chat?.cwd} provider={chat?.provider} sendBlocked={!chat}
                 onToast={showRoutineToast} getSessionState={getSessionState} onSendBlocked={onSendBlocked} />
             </div>
             {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}
