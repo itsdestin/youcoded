@@ -133,6 +133,7 @@ export interface MoveTargetPort {
   runsHere(chat: string): boolean;
   startUnderWay(chat: string): boolean;
   replyRunning(chat: string): boolean;
+  replyWhy?(chat: string): string;
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
   providerOf(chat: string): string | null;
@@ -352,7 +353,8 @@ export class ChatMover {
   private stays(chat: string): MoveRefusal | null {
     const p = this.#o.port;
     if (p.startUnderWay(chat)) return 'busy';
-    if (p.replyRunning(chat)) return 'reply-running';
+    // WHY logged: a turn whose end is never heard holds every move, and only the reason says which signal stuck
+    if (p.replyRunning(chat)) { this.#o.log?.('move-reply-running', { chat: chat.slice(-8), why: p.replyWhy?.(chat) ?? '' }); return 'reply-running'; }
     return p.messageWaiting(chat) ? 'message-waiting' : null;
   }
   /** A move stops only when no press joined to it still wants it: then, what to say. */

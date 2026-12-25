@@ -2015,6 +2015,7 @@ export class MeshService {
       },
       startUnderWay: (chat) => this.#starting.has(chat),
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
+      replyWhy: (chat) => moveHost()?.replyWhy?.(chat) ?? '',
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
       savedProvider: (chat) => this.#providers.get(chat),
@@ -2077,7 +2078,7 @@ export class MeshService {
         const free = await this.tooLittleRoom(chat, wish.size);
         if (free !== null) { this.#copyAnswers.set(chat, String(free)); return 'no-room'; }
         // (a copy left open here is closed when the chat arrives; a reply it is still writing is waited for)
-        if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) return 'reply-running';
+        if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) { this.o.log('move-reply-running', { chat: chat.slice(-8), why: moveHost()!.replyWhy?.(chat) ?? '' }); return 'reply-running'; }
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.holds(chat, fin));) {
           if (this.now() >= until) return 'chat-arriving';
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
