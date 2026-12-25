@@ -100,7 +100,10 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   useEffect(() => {
     if (!open) return;
     const unsubscribe = (window as any).claude.syncSpaces.onEvent?.((e: any) => {
-      if (e?.type === 'projects-changed') void load();
+      if (e?.type !== 'projects-changed') return;
+      void load();
+      // the dots too: what a project's sync says may be what changed
+      void (window as any).claude.syncSpaces.status().then((st: SyncStatusData) => setSyncStatus(st), () => { /* benign: the dots stay as they were */ });
     });
     return () => { if (typeof unsubscribe === 'function') unsubscribe(); };
   }, [open, load]);

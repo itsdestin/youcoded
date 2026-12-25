@@ -1707,7 +1707,7 @@ export class MeshProject {
         this.tellWaiting(sender, tip, head);
         continue;
       }
-      this.waitingOn.delete(sender);
+      if (this.waitingOn.delete(sender)) this.o.onAttention?.();
       if (this.state.diverged[sender]) { delete this.state.diverged[sender]; await this.saveState(); if (!Object.keys(this.state.diverged).length) this.clearAttention('diverged'); }
       // WHY no hold for files that execute (owner, 2026-12-11: continuous sync "should literally be the same as enabling the existing sync feature for a project"): they are applied like any other file; the whole-tree scan above still refuses unsafe names and links.
       if (scan.dropped.length && !this.state.noted.includes(tip)) {
@@ -2092,6 +2092,7 @@ export class MeshProject {
   private tellWaiting(peer: string, tip: string, head: string): void {
     if (this.waitingOn.get(peer) === tip) return;
     this.waitingOn.set(peer, tip);
+    this.o.onAttention?.();
     void this.hist.count(head).then((n) => this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, n, false, peer), to: Buffer.from(peer, 'hex') }))
       .catch((cause) => reportFailure({ what: 'tell another device this one is not joining its history by itself', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
