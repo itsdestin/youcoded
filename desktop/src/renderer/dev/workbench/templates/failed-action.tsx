@@ -9,7 +9,7 @@
  */
 import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, SectionLabel } from '../../../components/ui';
 
-export function SendActions({ failed, details, onSend, onEdit }: { failed: boolean; details?: string; onSend: () => void; onEdit: () => void }) {
+function SendActions({ failed, details, onSend, onEdit }: { failed: boolean; details?: string; onSend: () => void; onEdit: () => void }) {
   if (failed) {
     return (
       <Callout tone="danger" role="alert" details={details} actionsPlacement="below" actions={<>

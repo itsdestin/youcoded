@@ -3,7 +3,7 @@
  * @kind surface template
  * @job Small labels lined up: filters beside a search box, a status with its dot, facts, and tags.
  * @picture template/chips-pills-tags
- * @instead Filters shorter than the search box, two sizes of chip in one row, or coloured words
+ * @instead Filters shorter than the search box, two sizes of chip in one row, or colored words
  * @surfaces marketplace/detail, chat/tags, projects/switcher
  * @dont dont/chips-pills-tags
  */

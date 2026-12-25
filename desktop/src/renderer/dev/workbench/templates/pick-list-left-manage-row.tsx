@@ -6,7 +6,7 @@
  * @instead Mixing both looks for the same list
  * @surfaces chat/model-picker
  * @dont dont/menus-and-lists
- * @question Destin has not picked between this and the centred last row in template/quick-picker.
+ * @question Destin has not picked between this and the centered last row in template/quick-picker.
  */
 import { useState } from 'react';
 import { CogIcon } from '../../../components/project-view/icons';

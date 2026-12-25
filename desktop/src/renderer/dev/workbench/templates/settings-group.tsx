@@ -4,8 +4,9 @@
  * @job A few related settings: a small label over one card of rows, a row that folds open, a follow-up button.
  * @picture template/settings-group, template/settings-group#open
  * @instead Switches and words straight on the popup, or a line between settings
- * @surfaces settings/remote, settings/performance#fold-open, settings/development/bug-report, chat/tags
+ * @surfaces settings/remote, settings/performance#fold-open, settings/development/bug-report
  * @dont dont/settings-group
+ * @question Destin has not picked between this and the plain rows in template/settings-group-plain-rows.
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, FoldRow, SectionLabel, SegmentedTabs, SettingRow, Toggle } from '../../../components/ui';

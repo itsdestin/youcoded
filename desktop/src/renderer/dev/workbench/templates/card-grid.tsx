@@ -17,7 +17,7 @@ import { StarIcon } from '../../../components/marketplace/MarketplaceDetailOverl
 export interface Voice { id: string; name: string; author: string; language: string; installs: number; size: string; description: string; installed?: boolean }
 
 /** `statusTone`: finished screens use both, and Destin has not picked. `compact` is set by the grid at phone width. */
-export function VoiceCard({ voice, onOpen, statusTone = 'neutral', compact = false }: { voice: Voice; onOpen: (id: string) => void; statusTone?: 'neutral' | 'ok'; compact?: boolean }) {
+function VoiceCard({ voice, onOpen, statusTone = 'neutral', compact = false }: { voice: Voice; onOpen: (id: string) => void; statusTone?: 'neutral' | 'ok'; compact?: boolean }) {
   const [favorite, setFavorite] = useState(false);
   return (
     <div
