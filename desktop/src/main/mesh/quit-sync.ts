@@ -21,6 +21,8 @@ export interface QuitSyncPort {
 const QUIT_SYNC_WAIT_MS = 3_000;
 /** Lines are queued a moment after they are read: "nothing waits" counts only twice in a row, this far apart. */
 const SETTLE_MS = 150;
+// WHY remembered: closing the last window waits (and may ask), then the quit that follows asks again here. Lines already waited out are not waited for twice; more lines than then are.
+const waitedOut = new Map<string, number>();
 
 export async function waitForSent(p: QuitSyncPort, limitMs = QUIT_SYNC_WAIT_MS): Promise<boolean> {
   if (p.oneDevice()) return true;
@@ -29,10 +31,12 @@ export async function waitForSent(p: QuitSyncPort, limitMs = QUIT_SYNC_WAIT_MS):
   await Promise.race([p.poke().catch((cause) => reportFailure({ what: 'read the chats once more before quitting', cause, where: 'mesh.quit-sync' })), nap(limitMs)]);
   for (let empty = 0; ;) {
     await nap(SETTLE_MS);
-    if (!p.waiting()) { if (++empty >= 2) return true; continue; }
+    const left = p.waiting();
+    if (!left) { if (++empty >= 2) { waitedOut.delete(p.dir); return true; } continue; }
     empty = 0;
     // (offline: nothing is on its way, so there is nothing to wait for)
-    if (!p.connected() || Date.now() >= end) return false;
+    if (!p.connected() || left <= (waitedOut.get(p.dir) ?? 0)) return false;
+    if (Date.now() >= end) { waitedOut.set(p.dir, left); return false; }
   }
 }
 

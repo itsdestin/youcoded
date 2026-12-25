@@ -74,6 +74,7 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
   const h = running; if (!h) return;
   // (a quit with no close window still gives what was just written a moment to leave)
   await sentBeforeQuit(false);
+  runningSvc?.appQuitting();
   await Promise.race([h.stop(), new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); })]);
 }
 

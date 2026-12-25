@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { warnAtQuit, type QuitSyncPort } from '../../src/main/mesh/quit-sync';
+import { waitForSent, warnAtQuit, type QuitSyncPort } from '../../src/main/mesh/quit-sync';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quit-sync-')); });
@@ -31,6 +31,12 @@ describe('quitting', () => {
   });
   it('a read that never finishes does not hold the quit', async () => {
     expect(await warnAtQuit({ ...port(), poke: () => new Promise<void>(() => undefined) }, 300)).toBe(false);
+  });
+  it('lines already waited out are not waited for again; more lines than then are', async () => {
+    let left = 1; let looks = 0; const p = port({ waiting: () => { looks++; return left; } });
+    expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBeGreaterThan(1);
+    looks = 0; expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBe(1);
+    left = 2; looks = 0; expect(await waitForSent(p, 500)).toBe(false); expect(looks).toBeGreaterThan(1);
   });
   it('never tells a person with one device', async () => { expect(await warnAtQuit(port({ one: true, waiting: () => 1, connected: false }))).toBe(false); });
   it('with nobody to reach at all, says it once', async () => {

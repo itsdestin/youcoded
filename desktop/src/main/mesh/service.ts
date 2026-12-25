@@ -438,6 +438,9 @@ const projectFileName = (id: string): string => id.replace(/[^\w.-]/g, '_');
 /** The answer to a copy question one device asks another. */
 export type RemoteCopy = { ok: true; facts?: FetchFacts; job?: string; event?: FetchEvent & { chat: string | null } } | { ok: false; failure: FetchFailure };
 
+/** How long a quit waits for a project's sync round that is under way. */
+const QUIT_ROUND_MS = 300;
+
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -720,6 +723,9 @@ export class MeshService {
     }
   }
   #setPrograms = false;
+  #quitting = false;
+  /** The app is closing: stop() no longer sits out a project's sync round. */
+  appQuitting(): void { this.#quitting = true; }
   async stop(): Promise<void> {
     if (this.#setPrograms) { this.#setPrograms = false; setCarrierPrograms(true); }
     this.#stopped = true; this.#closedForGood = true;
@@ -741,7 +747,9 @@ export class MeshService {
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     await this.#side?.stop().catch((cause) => reportFailure({ what: 'stop fetching the work beside chats when the mesh stops', cause, where: 'mesh.service' }));
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
-    for (const w of [...this.#projectWatchers.values()]) await w.stop(); this.#projectWatchers.clear();
+    // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
+    const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
+    await (this.#quitting ? Promise.race([rounds, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : rounds);
     this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
