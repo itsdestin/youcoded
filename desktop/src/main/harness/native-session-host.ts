@@ -1675,6 +1675,8 @@ export class NativeSessionHost extends EventEmitter {
       this.interrupt(childId);
     }
     const entry = this.live.get(sessionId);
+    // Temporary evidence for a first Stop that did nothing on a chat started from another device.
+    log('INFO', 'NativeSessionHost', 'stop asked', { sessionId, known: !!entry, running: entry?.session.turnRunning ?? false });
     // Cancel asks first so a paused loop unwinds. A background helper's ask survives, like the helper.
     this.broker.cancelSession(sessionId, { ownOnly: true });
     if (entry) entry.compactionGeneration++; // cancels a candidate BEFORE append starts
