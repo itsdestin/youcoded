@@ -21,6 +21,7 @@
 // everywhere and the file's new content starts a NEW version of the same chat from line zero (design 5.3, "rewritten"). A diagnostic is logged
 // (never chat text). A file that merely disappeared (Claude Code deletes old chats) is NOT a rewrite: nothing is created, nothing is deleted.
 // SEAM (not built here): the new version should name the old one as its parent; that link belongs to the control log's version rules.
+import { helpersSitAmongChats } from '../../shared/mesh-chat-kind';
 import { placedNonce } from './chat-fold';
 import { isHelperHeader } from './side-files/helper-header';
 import * as fsp from 'node:fs/promises';
@@ -332,7 +333,7 @@ export class ChatFeed {
     }
     if (c) c.size = st.size;
     // WHY asked only for a file not followed yet, and remembered: the scan looks at every file every 30 s. A first line still being written says nothing yet, so the file waits for the next look.
-    if (!c && root.runtime === 'native') {
+    if (!c && helpersSitAmongChats(root.runtime)) {
       if (this.#helpers.has(file)) return;
       const kind = await this.nativeKind(file);
       if (kind === 'helper') this.#helpers.add(file);

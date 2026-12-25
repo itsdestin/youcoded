@@ -9,7 +9,7 @@ import { RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 
 afterEach(() => { cleanup(); resetWatchStates(); delete (window as any).claude; });
 
-async function rig(state: string) {
+async function rig(state: string, provider = 'claude') {
   let rows = [{ id: 'm1', content: 'the words', text: 'the words', attachments: ['/tmp/a.png'], timestamp: 1 }];
   const unsent = vi.fn(async (r: { drop?: string }) => { if (r.drop) rows = rows.filter((x) => x.id !== r.drop); return rows; });
   const action = vi.fn(async () => ({ status: 'rejected', message: 'x' }));
@@ -17,7 +17,7 @@ async function rig(state: string) {
   applyWatchState({ sessionId: 's1', hostDevice: 'lap', version: 'aa11', state });
   const view = renderHook(() => useUnsentQueued('s1'));
   await waitFor(() => expect(view.result.current).toHaveLength(1));
-  const actions = createConversationQueueActions({ provider: () => 'claude', composer: () => null, session: () => undefined, dispatch: vi.fn(), toast: vi.fn() });
+  const actions = createConversationQueueActions({ provider: () => provider, composer: () => null, session: () => undefined, dispatch: vi.fn(), toast: vi.fn() });
   return { view, unsent, action, actions, id: view.result.current[0].queueId };
 }
 
@@ -55,5 +55,11 @@ describe('unsent messages on a watched chat', () => {
     await t.actions.sendNow('s1', t.id);
     await waitFor(() => expect(t.action).toHaveBeenCalled());
     await waitFor(() => expect(t.view.result.current).toHaveLength(0));
+  });
+  it('Send now in an Antigravity chat never takes Claude Code\'s way of sending', async () => {
+    const t = await rig('live', 'antigravity');
+    await t.actions.sendNow('s1', t.id);
+    expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
+    expect(t.action).not.toHaveBeenCalled();
   });
 });

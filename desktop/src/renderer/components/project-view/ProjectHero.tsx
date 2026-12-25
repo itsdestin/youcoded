@@ -6,7 +6,7 @@ import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
-import { type SyncDot } from '../sync-dot-state';
+import { ONLY_HERE, type SyncDot } from '../sync-dot-state';
 
 // Computed live in ProjectView, not the stored stats.artifactCount.
 interface HeroStats {
@@ -247,11 +247,13 @@ export function ProjectHero({
             onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
           },
         }
-    : sync.spaceId && !sync.stopped
-      // The global switch lives in Settings.
-      ? { short: 'Sync off', tone: 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } }
-      // Same wording as the project switcher's pill.
-      : { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'not-synced', onTurnOn: syncMenu.choose(onTurnOnSync) } };
+    // Same words as the project switcher's chip.
+    : sync.stopped
+      ? { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
+    : !sync.spaceId
+      ? { short: ONLY_HERE, tone: 'text-fg-2', box: { kind: 'not-synced', onTurnOn: syncMenu.choose(onTurnOnSync) } }
+      // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.
+      : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
 
   return (
         // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
@@ -503,13 +505,13 @@ export function ProjectHero({
         document.body,
       )}
 
-      {/* Sync popover, at every width: the only place for the real error and "Turn on sync". On <body>,
+      {/* Sync popover, at every width: the only place for the real error and "Enable sync". On <body>,
           so the project card never cuts it off. */}
       {syncPill && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className={`overlay-no-drag fixed p-3 ${syncPill.box.kind === 'synced' ? 'w-max' : 'w-80'}`}
+          className={`overlay-no-drag fixed p-3 ${syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced' ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
           <SyncBox state={syncPill.box} />

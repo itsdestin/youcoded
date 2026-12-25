@@ -10,7 +10,7 @@ import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
-import React, { lazy, Suspense, useMemo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
@@ -276,8 +276,7 @@ export function ProjectView(props: ProjectViewProps) {
   const [removeError, setRemoveError] = useState<string | null>(null);
 
   // Per-project sync state for the hero and switcher.
-  const [hostSyncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
-  // paired devices: no "Sync is turned off" marks (sync-dot-state.ts). null = not answered yet, treated as paired so the false line never flashes
+  const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   const paired = useMeshPaired();
   // Projects only on the other devices. The screens that open one load only for paired devices.
   const [awayTick, setAwayTick] = useState(0);
@@ -308,7 +307,6 @@ export function ProjectView(props: ProjectViewProps) {
     }, () => { /* benign: the computer also announces the change, which reloads the list */ });
     void (window.claude as any).syncSpaces?.status?.().then((st: SyncStatusData) => setSyncStatus(st), () => { /* benign: the same announcement reloads it */ });
   }, [copies, away]);
-  const syncStatus = useMemo(() => (hostSyncStatus ? { ...hostSyncStatus, meshPaired: paired !== false } : null), [hostSyncStatus, paired]);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
   // Turn-on-sync popup for the active project.

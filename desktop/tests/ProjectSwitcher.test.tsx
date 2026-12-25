@@ -50,7 +50,7 @@ describe('project switcher rows', () => {
     mount();
     expect(within(rowOf('app')).getByText('Synced')).toBeTruthy();
     expect(within(rowOf('themes')).getByText('Sync problem')).toBeTruthy();
-    expect(within(rowOf('notes')).getByText('Not synced')).toBeTruthy();
+    expect(within(rowOf('notes')).getByText('Only on this device')).toBeTruthy();
   });
 
   it('has no marker for the project you are in: the highlight rests on it and follows the pointer', () => {

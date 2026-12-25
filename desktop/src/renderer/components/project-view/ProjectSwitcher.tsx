@@ -188,7 +188,10 @@ export function ProjectSwitcher({
           )}
           {items.map((item, i) => {
             const isHighlighted = i === highlightIndex;
-            const rowClass = `relative flex items-center rounded-md transition-colors border ${isHighlighted ? 'border-accent bg-inset' : 'border-transparent'}`;
+            // Every row is two lines on the same columns: name | (bin) | chips, then folder | counts under the
+            // chips. The middle and last columns are shared with the button so the bin can sit beside the chip.
+            const rowClass = `relative grid grid-cols-[minmax(0,1fr)_auto_fit-content(70%)] rounded-md transition-colors border ${isHighlighted ? 'border-accent bg-inset' : 'border-transparent'}`;
+            const buttonClass = 'col-span-3 col-start-1 row-start-1 grid grid-cols-subgrid content-start px-2 py-2 text-left';
             const rest = {
               onMouseEnter: () => { setHighlightIndex(i); setMoved(true); },
               onMouseMove: () => { if (!isHighlighted || !moved) { setHighlightIndex(i); setMoved(true); } },
@@ -205,19 +208,26 @@ export function ProjectSwitcher({
                     type="button"
                     aria-label={[a.name, `Only on ${awayDevice(a)}`, offline].filter(Boolean).join(', ')}
                     data-project-row=""
-                    className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left"
+                    className={buttonClass}
                     onClick={() => onOpenAway?.(a)}
                   >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium text-fg truncate">{a.name}</span>
-                      {line && <span className="block text-2xs text-fg-muted truncate">{line}</span>}
+                    <span className="col-span-3 grid grid-cols-subgrid items-center" data-centres-agree="project-row-status">
+                      <span className="col-start-1 min-w-0 text-sm font-medium text-fg truncate">{a.name}</span>
+                      <span className="col-start-3 min-w-0 flex justify-end gap-2 pl-2">
+                        {copy?.phase === 'failed' && <Pill tone="danger" dot>Sync problem</Pill>}
+                        <Pill tone="neutral" dot className="min-w-0 shrink!"><span className="truncate">Only on {awayDevice(a)}</span></Pill>
+                      </span>
                     </span>
-                    <span className="min-w-0 max-w-[60%] flex justify-end gap-2">
-                      {copy?.phase === 'failed' && <Pill tone="danger" dot>Sync problem</Pill>}
-                      <Pill tone="neutral" dot>Only on {awayDevice(a)}</Pill>
-                    </span>
+                    {/* Where a project here shows its counts. */}
+                    <span className="col-span-3 flex justify-end min-h-[1lh] text-2xs text-fg-muted whitespace-nowrap">{!coming && offline}</span>
                   </button>
-                  {coming && <span className="shrink-0 flex pr-2"><BigEnd file={awayFile(coming)} onStop={() => stopAway(coming)} /></span>}
+                  {coming && (
+                    // Over the second line's right end (a button cannot hold a button); only the ring takes clicks.
+                    <span className="absolute right-2 bottom-1.5 h-[1lh] flex items-center gap-2 text-2xs text-fg-muted whitespace-nowrap pointer-events-none">
+                      {line}
+                      <span className="flex pointer-events-auto"><BigEnd line file={awayFile(coming)} onStop={() => stopAway(coming)} /></span>
+                    </span>
+                  )}
                 </div>
               );
             }
@@ -242,69 +252,61 @@ export function ProjectSwitcher({
                   // Short name for screen readers and saved click paths.
                   aria-label={[shown, p.missing ? 'Folder missing' : sync?.short].filter(Boolean).join(', ')}
                   data-project-row=""
-                  className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left"
+                  className={buttonClass}
                   onClick={() => onSelect(p)}
                 >
                   {/* No letter tile: the name leads the row. */}
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-sm font-medium text-fg truncate">{shown}</span>
-                    </span>
-                    {/* The counts share the folder's line; the folder gives way first. */}
-                    <span className="flex items-baseline gap-1 min-w-0 text-2xs text-fg-muted">
-                      {!p.missing && (
-                        <>
-                          <span data-counts="" className="shrink-0 whitespace-nowrap">
-                            <b className="font-semibold text-fg-2">{filesLabel}</b> file{files === 1 ? '' : 's'}
-                            {typeof chats === 'number' && (
-                              <> · <b className="font-semibold text-fg-2">{chats}</b> chat{chats === 1 ? '' : 's'}</>
-                            )}
+                  <span className="col-span-3 grid grid-cols-subgrid items-center" data-centres-agree="project-row-status">
+                    <span className="col-start-1 min-w-0 text-sm font-medium text-fg truncate">{shown}</span>
+                    <span className="col-start-3 flex justify-end gap-2 pl-2">
+                      {p.missing && (
+                        <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
+                          <span className="shrink-0 flex">
+                            <Pill tone="warning" dot>Folder missing</Pill>
                           </span>
-                          <span aria-hidden="true">·</span>
-                        </>
+                        </Tooltip>
                       )}
-                      <Tooltip text={p.path}>
-                        <span className="min-w-0 block font-mono truncate">{p.path}</span>
-                      </Tooltip>
+                      {sync && (
+                        <Tooltip text={sync.detail}>
+                          <span className="shrink-0 flex">
+                            <Pill tone={sync.tone} dot>{sync.short}</Pill>
+                          </span>
+                        </Tooltip>
+                      )}
                     </span>
-                    {/* Description line, only when there is one. */}
-                    {desc && (
-                      <Tooltip text={desc}>
-                        <span className="block text-2xs italic text-fg-dim truncate">
-                          “{desc}”
-                        </span>
-                      </Tooltip>
+                  </span>
+                  {/* The counts sit under the chip; the folder is what shortens. */}
+                  <span className="col-span-3 flex items-baseline gap-3 min-w-0 text-2xs text-fg-muted">
+                    <Tooltip text={p.path}>
+                      <span className="min-w-0 flex-1 block font-mono truncate">{p.path}</span>
+                    </Tooltip>
+                    {!p.missing && (
+                      <span data-counts="" className="shrink-0 whitespace-nowrap">
+                        <b className="font-semibold text-fg-2">{filesLabel}</b> file{files === 1 ? '' : 's'}
+                        {typeof chats === 'number' && (
+                          <> · <b className="font-semibold text-fg-2">{chats}</b> chat{chats === 1 ? '' : 's'}</>
+                        )}
+                      </span>
                     )}
                   </span>
-                  {/* Chips at the right edge. */}
-                  <span className="shrink-0 flex items-center gap-2" data-centres-agree="project-row-status">
-                    {p.missing && (
-                      <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
-                        <span className="shrink-0 flex">
-                          <Pill tone="warning" dot>Folder missing</Pill>
-                        </span>
-                      </Tooltip>
-                    )}
-                    {/* Sync status pill. */}
-                    {sync && (
-                      <Tooltip text={sync.detail}>
-                        <span className="shrink-0 flex">
-                          <Pill tone={sync.tone} dot>{sync.short}</Pill>
-                        </span>
-                      </Tooltip>
-                    )}
-
-                  </span>
+                  {/* Description line, only when there is one. */}
+                  {desc && (
+                    <Tooltip text={desc}>
+                      <span className="col-span-3 min-w-0 block text-2xs italic text-fg-dim truncate">
+                        “{desc}”
+                      </span>
+                    </Tooltip>
+                  )}
                 </button>
                 {onDeleteProject && (
-                  // display:none until the highlight is moved here, so the pills sit flush; always
-                  // shown on touch.
+                  // display:none until the highlight is moved here; always shown on touch. It sits left
+                  // of the chip, so the chip and counts never move.
                   <Button
                     variant="ghost"
                     size="icon"
                     aria-label={`Remove ${shown} from your projects`}
                     title="Remove from your projects"
-                    className={`shrink-0 mr-1 hover:text-destructive-fg pointer-coarse:inline-flex ${isHighlighted && moved ? 'inline-flex' : 'hidden'}`}
+                    className={`col-start-2 row-start-1 self-start mt-1 ml-1 z-10 w-7! h-7! hover:text-destructive-fg pointer-coarse:inline-flex ${isHighlighted && moved ? 'inline-flex' : 'hidden'}`}
                     onClick={(e) => { e.stopPropagation(); onDeleteProject(p); }}
                   >
                     <TrashIcon size={14} />

@@ -81,7 +81,9 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   /** The model the person's box holds for `s`, if it is theirs to carry into the resume's questions. */
   const pickedFor = (s: PastSession): { binding: ModelBinding } | { model: string } | null => {
-    if (s.provider === 'native') { const b = bindingFor(s); return b ? { binding: b } : null; }
+    // only a YouCoded chat's row ever holds a binding
+    const b = bindingFor(s);
+    if (b) return { binding: b };
     return isClaudeCode(s.provider) && modelChosen === s.sessionId ? { model } : null;
   };
 

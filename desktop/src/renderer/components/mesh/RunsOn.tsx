@@ -36,12 +36,19 @@ export function fitTo(offer: MeshNewChatOffer, projectName: string | null, choic
   const ok = (kind: MeshNewChatWish['kind']) => offer.kinds.some((k) => k.kind === kind && !k.refusal);
   const project = projectName === null ? NO_FOLDER_CWD
     : (offer.projects.find((p) => p.name === projectName) ?? offer.projects[0])?.path ?? NO_FOLDER_CWD;
-  if (choice?.runtime === 'claude' && ok('claude-code') && offer.claudeModels.includes(choice.alias)) return { project, choice };
-  if (choice?.runtime === 'native' && ok('native')) {
-    const same = offer.nativeModels.catalog.find((m) => m.id === choice.modelId);
-    if (same) return { project, choice: { runtime: 'native', providerId: same.providerId, modelId: same.id } };
+  switch (choice?.runtime) {
+    case 'claude':
+      if (ok('claude-code') && offer.claudeModels.includes(choice.alias)) return { project, choice };
+      break;
+    case 'native': {
+      const same = ok('native') ? offer.nativeModels.catalog.find((m) => m.id === choice.modelId) : undefined;
+      if (same) return { project, choice: { runtime: 'native', providerId: same.providerId, modelId: same.id } };
+      break;
+    }
+    case 'antigravity':
+      if (ok('antigravity') && (!choice.modelId || offer.agyModels.some((m) => m.id === choice.modelId))) return { project, choice };
+      break;
   }
-  if (choice?.runtime === 'antigravity' && ok('antigravity') && (!choice.modelId || offer.agyModels.some((m) => m.id === choice.modelId))) return { project, choice };
   const own = offer.nativeModels.catalog[0];
   const fallback: ModelChoice | null = ok('claude-code') && offer.claudeModels.length
     ? { runtime: 'claude', alias: offer.claudeModels.includes('sonnet') ? 'sonnet' : offer.claudeModels[0] }
@@ -54,9 +61,11 @@ function wishFor(t: Theirs, dangerous: boolean): MeshNewChatWish | null {
   const c = t.choice;
   if (!c) return null;
   const base = { project: t.project === NO_FOLDER_CWD ? null : t.project, provider: null, preset: null, effort: null, fast: null, mode: null };
-  if (c.runtime === 'claude') return { ...base, kind: 'claude-code', model: c.alias, mode: dangerous ? 'bypass' : null };
-  if (c.runtime === 'native') return { ...base, kind: 'native', model: c.modelId, provider: c.providerId };
-  return { ...base, kind: 'antigravity', model: c.modelId ?? null };
+  switch (c.runtime) {
+    case 'claude': return { ...base, kind: 'claude-code', model: c.alias, mode: dangerous ? 'bypass' : null };
+    case 'native': return { ...base, kind: 'native', model: c.modelId, provider: c.providerId };
+    case 'antigravity': return { ...base, kind: 'antigravity', model: c.modelId ?? null };
+  }
 }
 
 type OfferState = { kind: 'loading' } | { kind: 'ok'; offer: MeshNewChatOffer } | { kind: 'no'; reason: MeshNewChatFailure };
