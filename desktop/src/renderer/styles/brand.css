@@ -147,3 +147,17 @@
 @media (max-height: 760px) { .brand-stage { gap: 28px; padding-top: max(24px, 9vh); } }
 /* Phones: brand near the top so both sign-in buttons fit without scrolling. */
 @media (max-width: 640px) { .brand-stage { gap: 20px; padding: max(20px, 5vh) 16px 20px; } }
+
+/* DRAFT: phone setup layouts for the design deck. */
+.brand-stage--phone { box-sizing: border-box; }
+.brand-stage--phone .brand-stage-body { flex: 1; }
+.brand-stage--phone .brand-stage-body::before, .brand-stage--phone .brand-stage-body::after { content: ''; flex: 1 0 0; }
+.brand-stage--centre { padding-top: max(20px, 11vh); }
+.brand-stage--centre .brand-stage-body::before { flex-grow: 1; }
+.brand-stage--centre .brand-stage-body::after { flex-grow: 5; }
+.brand-stage--low { padding-top: max(20px, 14vh); }
+.brand-stage--low .brand-stage-body::before { flex-grow: 5; }
+.brand-stage--low .brand-stage-body::after { flex-grow: 4; }
+.brand-stage--thumb { padding-top: max(20px, 17vh); }
+.brand-stage--thumb .brand-stage-body::before { flex-grow: 6; }
+.brand-stage--thumb .brand-stage-body::after { flex-grow: 1; }

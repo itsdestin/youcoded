@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
+import BrailleSpinner from '../BrailleSpinner';
 import { deviceNoun, getCapabilities } from '../../platform';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
@@ -122,7 +123,7 @@ function Facts({ facts }: { facts: Group['facts'] }) {
 }
 
 // `brand-way` (brand.css) is the white sign-in button.
-function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+function Ways({ ways, onPick, offline, lastWay, waitingFor }: { waitingFor?: WayIn | null; ways: Group['ways']; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
   // Offline, the notice replaces the login buttons only: a local model app and a key both work from here.
   const logins = offline ? ways.filter((w) => w.id !== 'local' && w.id !== 'apikey') : [];
   const shown = ways.filter((w) => !logins.includes(w));
@@ -132,11 +133,13 @@ function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick:
     <div className="flex flex-col gap-2 max-sm:gap-1.5">
       {again && <ErrorState message="No internet connection. Connect, then try again." onRetry={() => onPick(again)} />}
       {shown.map((w) => (
-        <Button key={w.id} variant="secondary" size="lg" className="brand-way w-full" onClick={() => onPick(w.id)}>
+        <Button key={w.id} variant="secondary" size="lg" className="brand-way w-full" onClick={() => onPick(w.id)} disabled={!!waitingFor && waitingFor !== w.id}>
           <WayIcon id={w.id} />
-          <span className="flex-1 text-left">{w.label}</span>
+          <span className="flex-1 text-left">{waitingFor === w.id ? 'Getting ready to sign in…' : w.label}</span>
+          {waitingFor === w.id && <BrailleSpinner size="sm" />}
         </Button>
       ))}
+      {waitingFor && <p className="text-sm text-fg-dim text-center">Your browser opens by itself in a moment.</p>}
       {shown.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
     </div>
   );
@@ -154,7 +157,7 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   );
 }
 
-function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
+function Guided({ list, onPick, initial, offline, lastWay, onBack, waitingFor }: { waitingFor?: WayIn | null; list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
   // Wider column for three marks, on every row so text stays aligned. w-14 for two: w-12
   // squeezes the discs.
@@ -168,7 +171,7 @@ function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Gro
         <Head g={g} big />
         <Facts facts={g.facts} />
         {/* The local model needs no sign-in, so the offline notice does not stand in for it. */}
-        <Ways ways={g.ways} onPick={onPick} offline={offline && g.id !== 'local'} lastWay={lastWay} />
+        <Ways ways={g.ways} onPick={onPick} offline={offline && g.id !== 'local'} lastWay={lastWay} waitingFor={waitingFor} />
         {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
@@ -206,7 +209,7 @@ function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Gro
   );
 }
 
-export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay, onBack }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null; /** "All options" was pressed. */ onBack?: () => void }) {
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay, onBack, waitingFor }: { waitingFor?: WayIn | null; chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null; /** "All options" was pressed. */ onBack?: () => void }) {
   // A phone cannot run a local model yet, so that row is "Coming soon". `?signInPick=<kind>` is
   // the workbench's photo switch.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
@@ -220,5 +223,5 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
   // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
   // offline press, Cancel or failure lands on the three choices with the reason out of sight.
   const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
-  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} onBack={onBack} />;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} onBack={onBack} waitingFor={waitingFor} />;
 }

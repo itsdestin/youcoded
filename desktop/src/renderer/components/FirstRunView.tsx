@@ -123,6 +123,20 @@ function AuthScreen({
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
+  const draftWait = new URLSearchParams(location.search).get('setupWait');
+  if (draftWait === 'card') {
+    return (
+      <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
+        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />Getting ready to sign in…</p>
+        <ProgressBar percent={62} />
+        <p className="text-xs text-fg-muted">Your browser opens to sign in as soon as it finishes.</p>
+        <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
+      </div>
+    );
+  }
+  if (draftWait === 'full') {
+    return <SetupStopped sentence="Your phone is out of storage space." detail="Free some space, then try again." plain busy={false} onRetry={() => {}} />;
+  }
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
     return <ClaudeInstallCard install={claudeInstall} onCancel={onCancel} />;
@@ -201,7 +215,7 @@ function AuthScreen({
     <div className="w-full flex flex-col gap-3">
       {/* Above the choices: under them the reason is off the window, and the press looks like it did nothing. */}
       {agyInstall.error !== null && !agyWaitLeft && <ErrorState mode="recoverable" variant="inline" message={`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()} onRetry={() => pick('antigravity')} />}
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} waitingFor={draftWait === 'button' ? 'claude' : null} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );
@@ -261,6 +275,9 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   // Photo-only build: the step comes from `?firstRun=`, so opening is a no-op.
   useScreenOpen('first-run', () => {});
   const [state, setState] = useState<FirstRunState | null>(null);
+
+  // DRAFT for the design deck.
+  const draftLayout = new URLSearchParams(location.search).get('setupLayout');
 
   // First launch has no theme: the screen paints the brand palette, and the page under it is
   // held on Light until ThemeProvider takes over.
@@ -355,14 +372,14 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     <div className="scroll-mask absolute inset-0 overflow-y-auto">
       {state && <ScreenMark name="first-run" />}
       {/* Fixed top, not centred: centring moved the logo whenever a step's height changed. */}
-      <div className="brand-stage">
+      <div className={`brand-stage${draftLayout ? ` brand-stage--phone brand-stage--${draftLayout}` : ''}`}>
         {/* The wordmark size follows the window so each step stays in view. */}
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
         {launching ? (
           <CompletionCard reopened={!!state?.reopened} />
         ) : (
-          <div className="flex flex-col items-center gap-4 w-full max-w-md">
+          <div className="brand-stage-body flex flex-col items-center gap-4 w-full max-w-md">
             {state && (
               <div className="text-center">
                 {heading && (
