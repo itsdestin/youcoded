@@ -57,8 +57,7 @@ import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS
 const HEADS_PER_PAGE = 500;
 /** At most one message of first copies of old chats in this long. */
 const TELL_GAP_MS = 2_000;
-/** Quiet for this long after the last change, with a device still holding something else: the whole list once. */
-const TELL_SETTLED_MS = 5_000;
+const saidAs = (e: HeadEntry): string => `${e.lines}/${e.hash.toString('hex')}/${e.conversationHash.toString('hex')}/${e.stamp}/${e.state}`;
 /** A chat somebody wrote in this recently is told at once. */
 const TELL_RECENT_MS = 10 * 60_000;
 const DEFAULT_DISCOVERY_MS = 60_000;
@@ -699,7 +698,6 @@ export class Replicator {
     this.#discovery?.cancel();
     this.#gateTimer?.cancel();
     this.#tellTimer?.cancel();
-    this.#settled?.cancel();
     this.#scrub?.cancel();
     for (const s of this.#ctx.sessions.values()) endSession(s);
     this.#ctx.sessions.clear();
@@ -778,14 +776,17 @@ export class Replicator {
   private async sendHeads(to: PeerInfo | null, ask: boolean, known?: HeadEntry[]): Promise<void> {
     // WHY newest first: the other device asks in the order it hears them, so the chats a person is most likely to open arrive first
     const entries = [...(known ?? await this.myEntries())].sort((a, b) => this.recency(b.version) - this.recency(a.version));
+    // WHY noted here too: a whole list can say something newer than the last changes message; if the version then went back, it would look unchanged and never be said again
+    for (const e of entries) { const k = e.version.toString('hex'); if (this.#told.get(k) !== saidAs(e)) { if (to) this.#told.delete(k); else this.#told.set(k, saidAs(e)); } }
     const pages = Math.max(1, Math.ceil(entries.length / HEADS_PER_PAGE));
     for (let i = 0; i < pages; i++) this.#ctx.sendLive(KIND_HEADS, headsBodyOf({ page: i, of: pages, ask: ask && i === 0, heads: entries.slice(i * HEADS_PER_PAGE, (i + 1) * HEADS_PER_PAGE) }), to?.id);
   }
   /** What this device last told all the others about each version, so a message carries only what has changed since. */
   readonly #told = new Map<string, string>();
   #toldAt = Number.NEGATIVE_INFINITY;
+  /** Chats to be said with the next message. */
+  readonly #toSay = new Set<string>();
   #tellTimer: { cancel(): void } | null = null;
-  #settled: { cancel(): void } | null = null;
   #telling: Promise<void> = Promise.resolve();
   // WHY only what changed, never the whole list: sent after every chat of a first copy, a whole list that grows with each one filled the upload and the relay's message allowance, and typed lines waited behind it.
   // A lost message is noticed at the next hello: unequal summaries make both sides send their whole lists.
@@ -793,30 +794,29 @@ export class Replicator {
   private tell(wire: Buffer, firstCopy: boolean): void {
     const d = this.#directory.describe(wire); const said = d ? this.#o.recencyOf?.(d.chatId) ?? 0 : 0;
     const now = this.#ctx.clock.now();
+    if (d) this.#toSay.add(d.chatId);
     const mayWait = firstCopy && !this.isOpened(wire) && said > 0 && now - said > TELL_RECENT_MS;
     if (!mayWait || now - this.#toldAt >= TELL_GAP_MS) this.tellNow();
     else this.#tellTimer ??= this.#ctx.clock.setTimeout(() => this.tellNow(), TELL_GAP_MS - (now - this.#toldAt));
   }
-  // WHY the whole list when a device heard lately is known to hold something else of a chat (a gap): it may have looked before it could act, and needs to look again.
-  private async settled(): Promise<void> {
-    const now = this.#ctx.clock.now(); const near = [...this.#ctx.peers.values()].filter((p) => now - p.lastSeen <= REACH_MS);
-    const differs = (await this.myEntries()).some((e) => { const k = e.version.toString('hex'); const hex = e.hash.toString('hex'); return near.some((p) => { const h = p.heads.get(k); return h !== undefined && (h.lines !== e.lines || h.hash !== hex); }); });
-    if (differs) await this.sendHeads(null, false);
-  }
   private tellNow(): void {
     this.#tellTimer?.cancel(); this.#tellTimer = null;
-    this.#settled?.cancel();
-    this.#settled = this.#ctx.clock.setTimeout(() => { void this.settled().catch((e: unknown) => this.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); }, TELL_SETTLED_MS);
     this.#toldAt = this.#ctx.clock.now();
     // WHY one after another: two looks at the store finishing out of order would tell an older state last
     this.#telling = this.#telling.then(async () => {
       if (this.#stopped) return;
       // WHY every version is looked at, not only the one that prompted this: one change can carry others with it (lines moved to a second version, a child copied from its parent)
-      const changed = (await this.myEntries()).filter((e) => {
-        const k = e.version.toString('hex'); const is = `${e.lines}/${e.hash.toString('hex')}/${e.conversationHash.toString('hex')}/${e.stamp}/${e.state}`;
+      const asked = new Set<string | undefined>(this.#toSay); this.#toSay.clear();
+      const all = await this.myEntries();
+      let changed = all.filter((e) => {
+        const k = e.version.toString('hex'); const is = saidAs(e);
         if (this.#told.get(k) === is) return false;
         this.#told.set(k, is); return true;
       });
+      // WHY the chat's other versions go along: what the others should do about one version of a chat can turn on what is now said about another
+      // (and a chat something was done with is said even when its numbers stand as told: a device that could not act the first time looks again)
+      const chats = new Set([...asked, ...changed.map((e) => this.#directory.describe(e.version)?.chatId)]);
+      changed = all.filter((e) => chats.has(this.#directory.describe(e.version)?.chatId));
       for (let i = 0; i < changed.length; i += HEADS_PER_PAGE) this.#ctx.sendLive(KIND_HEADS, headsBodyOf({ page: 0, of: 1, ask: false, changes: true, heads: changed.slice(i, i + HEADS_PER_PAGE) }));
     }).catch((e: unknown) => this.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' }));
   }
