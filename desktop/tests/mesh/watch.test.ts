@@ -300,12 +300,13 @@ describe('a slow link to a computer that is there', () => {
   };
   const sends = (w: Awaited<ReturnType<typeof setup>>) => w.devs.host.chat.calls.filter((c) => c.channel === 'native:send').length;
 
-  it('a view that calls it offline holds the message and sends it once', async () => {
+  // (a computer the relay says is on is never called offline for being slow: the view stays loading)
+  it('a view still loading holds the message and sends it once', async () => {
     const w = await setup();
     const p = await watch(w);
     w.devs.watcher.lag = 12_000;
     await w.clock.advance(10_000); await settle();
-    expect(p.state).toBe('host-offline');
+    expect(p.state).toBe('connecting');
     const r = await answered(w, p.nativeSend('hello', [], 's1'));
     expect(r).toMatchObject({ state: 'sent' });
     expect(sends(w)).toBe(1);
@@ -314,7 +315,7 @@ describe('a slow link to a computer that is there', () => {
   it('beats heard several seconds late do not make a message too old to take', async () => {
     const w = await setup();
     const p = await watch(w);
-    // (the delay grows a beat at a time, so the view never calls it offline)
+    // (the delay grows a beat at a time, so the view never leaves live)
     for (let lag = 2_000; lag <= 12_000; lag += 2_000) { w.devs.watcher.lag = lag; await w.clock.advance(3_000); await settle(); }
     expect(p.state).toBe('live');
     const r = await answered(w, p.nativeSend('hello', [], 's2'));
@@ -340,7 +341,7 @@ describe('a slow link to a computer that is there', () => {
     const p = await watch(w);
     w.devs.watcher.lag = 12_000;
     await w.clock.advance(10_000); await settle();
-    expect(p.state).toBe('host-offline');
+    expect(p.state).toBe('connecting');
     return { w, p };
   };
   const words = (w: Awaited<ReturnType<typeof setup>>) => w.devs.host.chat.calls.map((c) => (c.payload as { text?: string }).text);
@@ -443,7 +444,7 @@ describe('a slow link to a computer that is there', () => {
     if (up.state !== 'sent') return up;
     return answered(w, p.nativeSend('look', [up.path], 'f1'));
   };
-  it.each([['one piece', 2_000], ['three pieces', 500_000]])('a message with a file of %s goes through a view that calls it offline, the file once', async (_n, size) => {
+  it.each([['one piece', 2_000], ['three pieces', 500_000]])('a message with a file of %s goes through a view that is still loading, the file once', async (_n, size) => {
     const { w, p } = await behind();
     const saved = folder(w);
     const bytes = Buffer.alloc(size, 7);
@@ -469,7 +470,7 @@ describe('a slow link to a computer that is there', () => {
     w.devs.watcher.lag = 600_000;
     await w.clock.advance(10_000); await settle();
     const r = await answered(w, p.nativeSend('hello', [], 's4'));
-    expect(r).toMatchObject({ state: 'not-sent', reason: 'host-offline', keepText: true });
+    expect(r).toMatchObject({ state: 'not-sent', reason: 'connecting', keepText: true });
     expect(sends(w)).toBe(0);
   });
 });

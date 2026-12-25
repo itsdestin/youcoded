@@ -41,7 +41,7 @@ async function offline(k: (typeof KINDS)[number], turns: number) {
   fs.writeFileSync(file, Buffer.concat(lines));
   await A.svc.chatFeedPoke();
   await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === `${k.kind}:${ID}`)?.versions[0]?.lines === lines.length, 'B holds the whole chat', 120_000);
-  await A.svc.stop();
+  await W.stop('A');
   await W.until(async () => !(await B.svc.devicesOnline()).includes(A.svc.status().deviceId), 'B sees A off', 120_000);
   setActiveMeshUi(new MeshDevicesUi(B.svc) as never);
   vi.spyOn(os, 'homedir').mockReturnValue(B.home);

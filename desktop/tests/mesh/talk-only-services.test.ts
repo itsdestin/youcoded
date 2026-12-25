@@ -120,6 +120,7 @@ describe('talk-only through two real services', () => {
 
   it('a device with no Claude sign-in refuses EVERY takeover at the one door: the chat stays where it was and nothing is started', async () => {
     const { A, B, starts, state } = await setup({ signedOut: true });
+    A.carrier.setOnline(false);                                     // the chat's device is off: taking over is the only way
     // the direct door (the chip menu, a move asked for by another device)
     await expect(B.svc.takeOver(CHAT, { reason: 'chip', knowing: true })).rejects.toThrow(/signed-out/);
     // "Continue without project files" and the strips: the screen's own pre-check passes (canStart says yes), the door still refuses, by name

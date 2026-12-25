@@ -6,7 +6,8 @@
 // STATES (what the UI can show later; names are the contract):
 //   connecting     asked, waiting for the host's snapshot
 //   live           filled and the host's heartbeat is being heard
-//   host-offline   no heartbeat for MISS_BEATS beats, or the link says the host is gone. Typing is refused here (see `send`)
+//   host-offline   no first picture, or no heartbeat for MISS_BEATS beats, from a computer that is not on; or the link says the host is gone. Typing is refused here (see `send`)
+//                  WHY only then: on a slow link the picture and the beats wait behind other data, so a computer that is on stays `connecting`
 //   update-needed  this app is older than the host's live protocol: draw from the durable copy only, cannot type, show the update notice
 //   not-hosted     the host says it no longer hosts this chat (the host changed): the caller re-points the proxy
 //   gone           the host no longer has the chat
@@ -50,7 +51,7 @@ export interface ClientOptions {
   snapTimeoutMs?: number;
   /** Heartbeats missed before the host counts as offline. */
   missBeats?: number;
-  /** Is that computer connected right now (the relay's word)? Absent = unknown: nothing is held for it. */
+  /** Is that computer on: the relay says so, or it has just sent us something. Absent = unknown: nothing is held for it, and silence alone means offline. */
   reachable?: (hostDevice: string) => boolean;
   /** Test hook / seam: a protocol number to claim instead of this build's own (to prove version fallback). */
   proto?: number;
@@ -144,6 +145,10 @@ export class SessionProxy {
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
+  /** The view is `connecting` only because beats are late: what arrives still belongs to the picture already shown. */
+  #late = false;
+  /** When this view last asked, or last heard anything about its chat. */
+  #heardAt = 0;
   readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer; /** its ordinary wait, begun again (calls that may follow a start) */ again?: () => Timer }>();
   readonly #timedOut = new Set<string>();
   /** The first answer to an open, for callers that just want to wait for it. */
@@ -165,6 +170,7 @@ export class SessionProxy {
   private set(state: ProxyState): void {
     // WHY: what a person asked for is under way only while the view shows it so. Once it says offline or could not, a later ask (the computer back, or restarted) starts nothing; a new press does.
     if (state !== 'connecting' && state !== 'live') { this.wake = false; this.#sending = false; }
+    if (state !== 'connecting') this.#late = false;
     if (this.#state === state) return;
     this.#state = state;
     for (const l of [...this.#listeners]) l.onState?.(state);
@@ -196,11 +202,24 @@ export class SessionProxy {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
     this.#snap = null;
-    this.#awaitingSnapTimer?.cancel();
+    this.#late = false;
+    this.#heardAt = this.#c.clock.now();
     const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
-    // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
-    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#held ? SLOW_LINK_MS : this.#o.snapTimeoutMs ?? 5000) : 0);
+    this.#awaitFill(sent ? (this.#held ? SLOW_LINK_MS : this.#o.snapTimeoutMs ?? 5000) : 0, sent);
   }
+  /** No answer in time (or the link could not send): a computer that is not on is said to be offline. One that is on is waited for, and asked again only after a long silence (a live-lane ask can be lost). */
+  #awaitFill(ms: number, sent = true): void {
+    this.#awaitingSnapTimer?.cancel();
+    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => {
+      if (this.#state !== 'connecting') return;
+      if (!this.#there()) this.set('host-offline');
+      else if (!sent || this.#c.clock.now() - this.#heardAt >= SLOW_LINK_MS) this.#askOrWait();
+      else this.#awaitFill(this.#o.snapTimeoutMs ?? 5000);
+    }, ms);
+  }
+  // (a link that cannot send is tried again a little later, never at once)
+  // WHY `wake` dropped: a person's press must not start a program long afterwards; the ask that carried it is still in line if the link is only slow
+  #askOrWait(): void { this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state !== 'connecting') return; this.wake = false; this.ask(); }, this.#o.snapTimeoutMs ?? 5000); }
   close(): void {
     if (this.#state === 'closed') return;
     this.out(K.stop, { version: this.version });
@@ -216,6 +235,7 @@ export class SessionProxy {
 
   // ---- frames in
   onOk(b: OkBody): void {
+    this.#heardAt = this.#c.clock.now();
     this.#hostEntry = b.hostEntry; this.#bootId = b.bootId; this.#lastBeat = b.beat; this.#lastBeatAt = this.#c.clock.now(); this.#beatMs = b.beatMs;
     this.#expectSnap = b.snapId;
     this.#hostProto = b.proto;
@@ -230,7 +250,8 @@ export class SessionProxy {
       for (const c of this.#calls.values()) if (c.again) { c.timer.cancel(); c.timer = c.again(); }
       if (this.#state !== 'live') {
         this.set('connecting');
-        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, this.#o.snapTimeoutMs ?? 5000);
+        this.#heardAt = this.#c.clock.now();
+        this.#awaitFill(this.#o.snapTimeoutMs ?? 5000);
         this.#onStarting?.();
       }
       return;
@@ -242,6 +263,7 @@ export class SessionProxy {
   onSnap(b: SnapBody): void {
     const s = this.#snap;
     if (!s || b.snapId !== s.id || b.snapId !== this.#expectSnap || b.index >= s.of) return;
+    this.#heardAt = this.#c.clock.now();
     s.parts[b.index] = b.json;
     let have = 0;
     for (let i = 0; i < s.of; i++) if (s.parts[i] !== undefined) have++;
@@ -266,7 +288,8 @@ export class SessionProxy {
   }
   onLive(b: LiveBody): void {
     // a superseded host's events are ignored (design 5.5)
-    if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || this.#state === 'connecting') return;
+    if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || (this.#state === 'connecting' && !this.#late)) return;
+    this.#caughtUp();
     if (b.n <= this.#n) return;                               // already in the snapshot, or a repeat
     if (b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.ask(); return; }  // a gap: a fresh snapshot, never a guess
     let payload: unknown;
@@ -332,7 +355,9 @@ export class SessionProxy {
     if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.ask(); return; } // the host restarted: fill again
     this.#lastBeat = b.n;
     if (this.#state === 'host-offline') this.ask();                                                          // it is back: events may have been missed, so refill
+    else this.#caughtUp();                                                                                   // (a missed event shows as a gap in the numbers, which refills)
   }
+  #caughtUp(): void { if (this.#late) { this.#lastBeatAt = this.#c.clock.now(); this.set('live'); } }
   hostPresence(present: boolean): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
     if (!present) { this.set('host-offline'); this.#giveUpCalls(); }
@@ -361,8 +386,15 @@ export class SessionProxy {
         return;
       }
       this.#offlineTicks = 0;
-      if (this.#state !== 'live') return;
-      if (this.#c.clock.now() - this.#lastBeatAt > (this.#o.missBeats ?? 3) * this.#beatMs) this.set('host-offline');
+      const silent = this.#c.clock.now() - this.#lastBeatAt;
+      if (this.#late) {
+        if (!this.#there()) this.set('host-offline');
+        else if (silent >= SLOW_LINK_MS) this.ask();   // (it may have restarted, and a restarted computer never beats to a view it forgot)
+        return;
+      }
+      if (this.#state !== 'live' || silent <= (this.#o.missBeats ?? 3) * this.#beatMs) return;
+      if (!this.#there()) { this.set('host-offline'); return; }
+      this.set('connecting'); this.#late = true;
     }, this.#beatMs);
   }
 
@@ -453,8 +485,7 @@ export class SessionProxy {
       this.#onStarting = (): void => { timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
       if (ask) this.ask();
       else {
-        this.#awaitingSnapTimer?.cancel();
-        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, SLOW_LINK_MS);
+        this.#awaitFill(SLOW_LINK_MS);
       }
     });
   }

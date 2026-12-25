@@ -22,7 +22,7 @@ export function useAwayProjects(on: boolean, poll: boolean, reload: unknown): Me
   useEffect(() => {
     if (!on || !poll) return undefined;
     ask();
-    const t = setInterval(ask, AGAIN_MS);
+    const t = setInterval(() => { if (!document.hidden) ask(); }, AGAIN_MS);
     return () => clearInterval(t);
   }, [on, poll, ask]);
   return on ? away : [];
