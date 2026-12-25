@@ -3,7 +3,7 @@
 # Linux tests the nightly build; Windows and Mac install the real installers silently and walk the same steps.
 name: Release walk-through
 on:
-  # WHY (Destin, 2026-12-13): the full walk-through (~$0.10 a run, $2 cap per run) runs every night on its own, on the newest
+  # WHY (Destin, 2026-12-13): the full walk-through (~$0.13 to $0.21 per computer, three computers, $2 cap each) runs every night on its own, on the newest
   # successful master builds, so a break shows up the morning after the change that caused it. 09:30 UTC is two hours after
   # the nightly Desktop CI run (07:23) whose prepared app it tests (that artifact is kept for only one day). Schedules run
   # only from the default branch, so this starts after merge; nothing below depends on a branch name.

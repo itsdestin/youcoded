@@ -35,7 +35,7 @@ const WORDS = {
   marketSearch: 'Search the marketplace',
   install: /^Install$/,               // a listing's install button  // exact: the star and share icons say "Install to favorite/share" and are greyed until installed
   applyTheme: /^(Apply|Use)( theme)?\b/, // an installed theme's apply button                    // the paperclip (InputBar.tsx)
-  modelMenu: 'Model',                   // the session form's model menu (model/ModelPicker.tsx aria-label)
+  modelMenu: /^Model: /,               // the session form's model menu (model/ModelPicker.tsx aria-label)
   modelSearch: 'Search all models',     // its search box
   keySource: 'Anthropic',               // the source shown beside models of the app's own assistant (first-run.ts NATIVE_KEY_LABEL)
   approve: /^(Yes|Allow)\b/,           // a permission card's approve button
@@ -358,7 +358,7 @@ try {
   await step('first-chat-default', 'A new user starts their first session with the default choices and gets a reply', async () => {
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 10_000 }).catch(() => {});
     const start = await openSessionForm();
-    const model = await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).innerText().catch(() => '?');
+    const model = await page.getByRole('button', { name: WORDS.modelMenu }).innerText({ timeout: 5_000 }).catch(() => '?');
     await start.click({ timeout: 15_000 });
     await page.getByPlaceholder(WORDS.messageBox).waitFor({ timeout: 60_000 })
       .catch(() => { throw new Error(`no chat opened after Start (default model shown: ${model.trim()})`); });
@@ -395,7 +395,7 @@ try {
   await step('first-chat-assistant', "A new user chats with the app's own assistant and gets a reply", async () => {
     if (!(await page.getByPlaceholder(WORDS.messageBox).isVisible().catch(() => false))) {
       const start = await openSessionForm();
-      await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).click();
+      await page.getByRole('button', { name: WORDS.modelMenu }).click();
       await page.getByPlaceholder(WORDS.modelSearch).fill('haiku');
       // The app's own assistant lists models under the key's service ("Anthropic"); Claude Code's under its own name.
       const row = page.getByRole('button', { name: /haiku/i }).filter({ hasText: WORDS.keySource }).and(page.locator(':not([disabled])')).first();
@@ -717,7 +717,7 @@ try {
     await dismissSlowWarning();
     await sleep(1500);
     await snap('install-on-start-1-form');
-    notes.push(`form shows model: "${(await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).innerText().catch(() => 'not found')).replace(/\s+/g, ' ').trim()}"`);
+    notes.push(`form shows model: "${(await page.getByRole('button', { name: WORDS.modelMenu }).innerText({ timeout: 5_000 }).catch(() => 'not found')).replace(/\s+/g, ' ').trim()}"`);
 
     // 4. Press Start and watch what a user sees: card/band, MB readings, then the session.
     const t0 = Date.now();
