@@ -221,6 +221,8 @@ export function registerIpcHandlers(
   // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
   const handingOver = new Map<string, string>();
   if (remoteServer) remoteServer.handOverOf = (id) => handingOver.get(id);
+  // A visitor's terminal size goes back only while there is a window here to take it (a hidden one counts).
+  if (remoteServer) remoteServer.hasOwnWindow = () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && windowRegistry?.getKind(w.webContents.id) !== 'buddy');
   // WHY the chat's name also on a plain end: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it
   const endedArgs = (sessionId: string, exitCode: number): unknown[] => {
     if (handingOver.has(sessionId)) return [sessionId, exitCode, null, true, handingOver.get(sessionId)];

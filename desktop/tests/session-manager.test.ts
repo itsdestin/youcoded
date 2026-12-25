@@ -715,6 +715,26 @@ describe('SessionManager', () => {
       const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
       return { id: info.id, screen, sizes, lend: (cols: number | null) => manager.lendWidth(info.id, cols) };
     }
+    it('a visitor’s size is lent: ending the visit restores the window’s own, in either display mode', () => {
+      const t = lending('$ ');
+      manager.resizeSession(t.id, 138, 39);
+      manager.resizeSession(t.id, 50, 47, true);
+      manager.endVisit(t.id); manager.endVisit(t.id);
+      expect(t.sizes()).toEqual(['138x39', '50x47', '138x39']);
+      // no window ever sized it: back to what it was before the first visit
+      const u = lending('$ ');
+      manager.resizeSession(u.id, 50, 47, true); manager.resizeSession(u.id, 60, 40, true); manager.endVisit(u.id);
+      expect(u.sizes()).toEqual(['50x47', '60x40', '120x30']);
+    });
+    it('a watching phone’s width sits on top of a visit, and each gives back only its own', () => {
+      const t = lending();
+      manager.resizeSession(t.id, 100, 47, true);
+      t.lend(50); t.lend(null);
+      expect(t.sizes()).toEqual(['100x47', '50x47', '100x47']);
+      mockWorker.send.mockClear();
+      t.lend(50); manager.endVisit(t.id); t.lend(null);
+      expect(t.sizes()).toEqual(['50x47', '50x30', '120x30']);
+    });
     it('lends it in full screen and gives back what the window or visitor wants now', () => {
       const t = lending();
       t.lend(null); t.lend(39); t.lend(500);              // nothing lent; too narrow; wider than the window

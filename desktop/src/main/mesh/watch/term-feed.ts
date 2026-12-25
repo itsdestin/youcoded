@@ -4,6 +4,7 @@
 // frame per SEND_MIN_MS; and a viewer that has not confirmed the last ones gets nothing more until it does, then the NEWEST screen (never a backlog).
 import { screenPatch, RUN_WIDE, type ScreenRun, type WatchScreen } from '../../../shared/watch-screen';
 import type { WatchClock, Timer } from './clock';
+import { GiveBack, GIVE_BACK_GRACE_MS } from '../../lent-size';
 
 /** The least time between two frames to one viewer. */
 export const TERM_SEND_MIN_MS = 2000;
@@ -32,8 +33,7 @@ export function fitScreen(screen: WatchScreen): WatchScreen {
   return fitted;
 }
 
-/** How long after the last narrow screen stops looking before the width goes back: a glance at another app redraws nothing. */
-export const TERM_WIDTH_GRACE_MS = 15_000;
+export const TERM_WIDTH_GRACE_MS = GIVE_BACK_GRACE_MS;
 
 interface Viewer { cols?: number; device: string; version: string; sent: WatchScreen | null; seq: number; acked: number; at: number; heard: number; gen: number | null }
 
@@ -50,9 +50,9 @@ export interface TermFeedDeps {
 export class TermFeed {
   readonly #by = new Map<string, Viewer>();
   #timer: Timer | null = null;
-  /** version -> the width lent to it now, and the wait before it goes back. */
-  readonly #lent = new Map<string, { back: () => void; wait: Timer | null }>();
-  constructor(private readonly d: TermFeedDeps) {}
+  /** By chat version: the width lent to it now. */
+  readonly #lent: GiveBack;
+  constructor(private readonly d: TermFeedDeps) { this.#lent = new GiveBack(d.clock); }
   get size(): number { return this.#by.size; }
 
   /** The viewer's word: looking (with the last frame it has), or not any more. `full` = it needs a whole screen. */
@@ -71,8 +71,8 @@ export class TermFeed {
     this.one(v);
   }
   forgetDevice(device: string): void { for (const [k, v] of this.#by) if (v.device === device) this.drop(k, 0); }
-  forgetChat(version: string): void { for (const [k, v] of this.#by) if (v.version === version) this.drop(k, 0); this.giveBack(version); }
-  stop(): void { for (const version of [...this.#lent.keys()]) this.giveBack(version); this.#by.clear(); this.idle(); }
+  forgetChat(version: string): void { for (const [k, v] of this.#by) if (v.version === version) this.drop(k, 0); this.#lent.now(version); }
+  stop(): void { this.#lent.all(); this.#by.clear(); this.idle(); }
   private idle(): void { this.#timer?.cancel(); this.#timer = null; }
   private drop(key: string, grace: number): void {
     const v = this.#by.get(key);
@@ -83,20 +83,8 @@ export class TermFeed {
   private width(version: string, grace: number): void {
     let cols: number | undefined;
     for (const v of this.#by.values()) if (v.version === version && v.cols !== undefined) cols = v.cols;
-    const held = this.#lent.get(version);
-    if (cols !== undefined) {
-      held?.wait?.cancel();
-      const back = this.d.lend?.(version, cols);
-      if (back) this.#lent.set(version, { back, wait: null }); else this.#lent.delete(version);
-    } else if (held) {
-      if (grace === 0) this.giveBack(version);
-      else held.wait ??= this.d.clock.setTimeout(() => this.giveBack(version), grace);
-    }
-  }
-  private giveBack(version: string): void {
-    const held = this.#lent.get(version);
-    if (!held) return;
-    this.#lent.delete(version); held.wait?.cancel(); held.back();
+    if (cols !== undefined) this.#lent.hold(version, this.d.lend?.(version, cols) ?? null);
+    else this.#lent.release(version, grace);
   }
 
   private look(): void {

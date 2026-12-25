@@ -427,7 +427,7 @@ const sessionEntries: MainChannelDef[] = [
       }
     },
   }),
-  defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }) => { const o = ops(); o.sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
+  defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }, ctx) => { if (ctx.remote) ctx.remote.terminal.resize(sessionId, cols, rows); else ops().sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
   // The renderer says its terminal is mounted; main then releases the output it buffered. A phone needs no
   // such gate (it replays the PTY buffer on connect), so the message is dropped silently.
   defineChannel({
@@ -506,6 +506,7 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
+      if (typeof req?.sessionId === 'string') ctx.remote?.terminal.opened(req.sessionId);
       // A chat this window only WATCHES (it runs on another device, mesh-remote-chats.ts): answered from the mesh proxy's fill, with the same hold the local path uses below so the
       // answer and the live stream never overlap. A window or a phone shows one; a paired device asking is told the chat is not here.
       const watched = remoteChats();
@@ -584,6 +585,7 @@ const sessionEntries: MainChannelDef[] = [
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       if (ctx.door !== 'desktop' && ctx.audienceId !== undefined && sessionId) {
         ops().windowRegistry?.unsubscribe(sessionId, ctx.audienceId);
+        ctx.remote?.terminal.closed(sessionId);
         // An open still in flight must not deliver its held pushes to a screen that has just said it no longer wants them.
         ctx.runtime?.fills.cancel(`s${ctx.audienceId}`, sessionId);
       }
