@@ -630,8 +630,7 @@
     "set": 1
   },
   "main/models/gpu-detector.ts": {
-    "readLinuxVendor": 1,
-    "readLinuxGfxTarget": 1
+    "readLinuxVendor": 1
   },
   "main/models/manifest-backfill.ts": {
     "kick": 1,

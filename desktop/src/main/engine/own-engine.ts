@@ -18,6 +18,7 @@ export class OwnEngine {
   /** Older builds of ours that failed in this run; only the pinned one is remembered on disk. */
   private failedOlder = new Set<string>();
   private hw: EngineHardware | null | undefined;
+  private count: number | undefined;
 
   constructor(private engineRoot: string, private hardware: () => EngineHardware | null) {}
 
@@ -61,14 +62,17 @@ export class OwnEngine {
 
   private file(): string { return path.join(this.engineRoot, 'own-engine-failures.json'); }
 
+  /** Read once and kept: status() asks often, and only this process writes the file. */
   private failures(): number {
+    if (this.count !== undefined) return this.count;
     try {
       const j = JSON.parse(fs.readFileSync(this.file(), 'utf8'));
-      return j?.version === OWN_ENGINE_VERSION && typeof j.count === 'number' ? j.count : 0;
-    } catch { return 0; }
+      return (this.count = j?.version === OWN_ENGINE_VERSION && typeof j.count === 'number' ? j.count : 0);
+    } catch { return (this.count = 0); }  // benign: no record yet
   }
 
   private write(count: number): void {
+    this.count = count;
     try {
       fs.mkdirSync(this.engineRoot, { recursive: true });
       fs.writeFileSync(this.file(), JSON.stringify({ version: OWN_ENGINE_VERSION, count }));

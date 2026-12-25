@@ -213,7 +213,7 @@ function readKfdGfxTargets(): string[] {
   // No kfd (amdkfd not loaded) = unknown target.
   const base = '/sys/class/kfd/kfd/topology/nodes';
   let nodes: string[] = [];
-  try { nodes = fs.readdirSync(base); } catch { return []; }
+  try { nodes = fs.readdirSync(base); } catch { return []; }  // benign: no kfd = unknown chip
   const ordered = nodes.filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(a) - Number(b));
   const found: string[] = [];
   for (const node of ordered) {
@@ -221,7 +221,7 @@ function readKfdGfxTargets(): string[] {
       const v = parseKfdGfxTargetVersion(fs.readFileSync(`${base}/${node}/properties`, 'utf8'));
       const name = v === null ? null : gfxTargetName(v);
       if (name) found.push(name);
-    } catch { /* unreadable node — skip. */ }
+    } catch { /* benign: unreadable node — skip. */ }
   }
   return found;
 }

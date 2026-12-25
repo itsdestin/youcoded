@@ -1175,7 +1175,7 @@ export class EngineManager extends EventEmitter {
       const deadline = Date.now() + CRASH_SWAP_WAIT_MS;
       while (this.supervisor?.busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
       this.own.block(version);
-      if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
+      if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* benign: already dead */ } }
       this.supervisor = null;
       this.supervisorBinary = null;
       const spare = this.currentInstall();
@@ -1185,7 +1185,7 @@ export class EngineManager extends EventEmitter {
         // Starts wait for the download rather than run the engine that just failed.
         let release: () => void = () => {};
         this.swapGate = new Promise<void>((resolve) => { release = resolve; });
-        try { await this.install({ auto: true }); } catch { /* offline: ours stays until the next launch */ }
+        try { await this.install({ auto: true }); } catch { /* benign: install() already reported it; the next launch retries */ }
         finally { this.swapGate = null; release(); }
       }
       this.emit('status-changed');
