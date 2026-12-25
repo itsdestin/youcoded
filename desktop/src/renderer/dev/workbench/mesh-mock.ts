@@ -79,7 +79,7 @@ function meshVariant(v: string | null): MeshState {
     // design-2 S-4: the same-wifi switch is shown (available), on or off
     case 'direct': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: true, available: true } });
     case 'direct-off': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: false, available: true } });
-    case 'list': case 'chats': case 'chats-flow': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'list': case 'chats': case 'chats-flow': case 'chats-project': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'chats-solo': return base([DESKTOP]);
     // switched on but the engine could not start: `mesh:state` says so and nothing else is filled in
     case 'start-failed': return { on: true, startFailed: true };
@@ -325,7 +325,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
       // `?move=model-resume`: the computer says, at the press, that it cannot run the Claude Code chat's model
       if (new URLSearchParams(location.search).get('move') === 'model-resume' && !req.model) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
-      if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId);
+      if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId, req.binding);
       return { ok: true, sessionId: 'wb-continued', resume: { projectSlug: 'wb-project', projectPath: '/home/workbench/project', provider: 'claude', model: null } };
     },
     // "Run it there" (watching deck 2): `?move=` picks what the practice facts say, `?watch=failed|busy` what the move does. The reply / commands lines come from the practice chat's own state, not from here.

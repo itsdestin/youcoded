@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } 
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
+import { openWhereItRuns } from '../src/renderer/components/mesh/resume-elsewhere';
 import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
@@ -414,5 +415,22 @@ describe('the wide list’s preview of a chat still arriving', () => {
     await act(async () => { m.mesh.poke(); });
     await waitFor(() => expect(read).toHaveBeenCalled());
     expect(screen.queryByText('Downloading messages...')).toBeNull();
+  });
+});
+
+describe('a chat already answered "Continue here" on another screen', () => {
+  it('is continued and opened without asking a second time', async () => {
+    const r = row('a', 'first chat', { deviceOnline: false });
+    let answer!: () => void;
+    const m = mount([r], { chats: vi.fn().mockResolvedValue([r.mesh]) });
+    const { setElsewhereAsker } = await import('../src/renderer/components/mesh/resume-elsewhere');
+    setElsewhereAsker((q) => { answer = q.go; });
+    await screen.findByText('first chat');
+    await act(async () => { await openWhereItRuns(r.mesh!.chatId, undefined, () => undefined); });
+    await act(async () => { answer(); });
+    await waitFor(() => expect(m.mesh.continueHere).toHaveBeenCalledWith(expect.objectContaining({ chatId: r.mesh!.chatId })));
+    await waitFor(() => expect(m.onResume).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Continue here' })).toBeNull();
+    setElsewhereAsker(null);
   });
 });
