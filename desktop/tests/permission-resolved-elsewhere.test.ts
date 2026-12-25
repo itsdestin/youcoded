@@ -125,6 +125,29 @@ describe('answered elsewhere, against the events that follow it', () => {
     expect((tool(s).subagentSegments as any[])[0]).toMatchObject({ status: 'failed', error: EXPIRED });
   });
 
+  it('a losing answer from a second screen never fails the card the first answer settled', () => {
+    for (const silent of [true, false]) {
+      let s = withAsk('r1');
+      s = chatReducer(s, { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId: 's1', requestId: 'r1', silent });
+      s = chatReducer(s, { type: 'PERMISSION_EXPIRED', sessionId: 's1', requestId: 'r1', reason: 'delivery-failed' });
+      expect(tool(s).status).toBe('running');
+      expect(tool(s).error).toBeUndefined();
+    }
+  });
+
+  it('a losing answer leaves a settled helper ask alone too', () => {
+    const base = withAsk('other');
+    const session = base.get('s1')!;
+    const toolCalls = new Map(session.toolCalls);
+    toolCalls.set('t1', { ...toolCalls.get('t1')!, status: 'running', requestId: undefined, subagentSegments: [
+      { type: 'tool', id: 'seg', toolUseId: 'n1', toolName: 'Bash', input: {}, status: 'awaiting-approval', requestId: 'nested' },
+    ] as any });
+    let s: ChatState = new Map(base).set('s1', { ...session, toolCalls });
+    s = chatReducer(s, { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId: 's1', requestId: 'nested' });
+    s = chatReducer(s, { type: 'PERMISSION_EXPIRED', sessionId: 's1', requestId: 'nested', reason: 'delivery-failed' });
+    expect(tool(s).subagentSegments![0]).toMatchObject({ status: 'running' });
+  });
+
   it('the note and the resolved id survive the real tool-use reclaiming a synthetic card', () => {
     // On a phone the ask usually precedes the transcript and binds a synthetic card; the replacing
     // tool-use must keep the recorded resolution.

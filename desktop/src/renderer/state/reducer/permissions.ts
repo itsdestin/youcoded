@@ -374,7 +374,7 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           requestId: undefined,
           resolvedRequestId: undefined,
           error: 'This request closed before an answer reached it.',
-        }), /* matchResolved */ true);
+        }), /* matchResolved */ action.reason !== 'delivery-failed');
         if (nested) { next.set(action.sessionId, { ...session, toolCalls: nested }); return next; }
       }
 
@@ -383,7 +383,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
         const heldHere = tool.status === 'awaiting-approval' && tool.requestId === action.requestId;
         // A cancelled native ask arrives Resolved THEN Expired: the card is already 'running' with the
         // note, and the expiry (nobody answered) must still reach it.
-        const clearedByResolution = tool.status === 'running' && tool.resolvedRequestId === action.requestId;
+        // Not for 'delivery-failed': that is one screen's late answer, and another screen's already counted.
+        const clearedByResolution = action.reason !== 'delivery-failed' && tool.status === 'running' && tool.resolvedRequestId === action.requestId;
         if (heldHere && action.reason === 'hook-closed') {
           // 'hook-closed': Claude Code's own menu may still be on screen. Keep the card awaiting (status
           // dot and send gates stay correct), drop the dead requestId, mark `expired`; the menu-gone
