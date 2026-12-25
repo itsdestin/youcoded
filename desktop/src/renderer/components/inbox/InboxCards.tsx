@@ -58,8 +58,7 @@ export function OpenCard({ item, reveal, snoozing }: { item: NeedsYou; reveal?: 
 }
 
 function Answer({ title, options }: { title: string; options: Extract<NeedsYou, { kind: 'question' }>['options'] }) {
-  // Starts on the suggested one, so agreeing with it is one press.
-  const [picked, setPicked] = useState(() => options.findIndex((o) => o.suggested));
+  const [picked, setPicked] = useState(-1);
   const [words, setWords] = useState('');
   return (
     <>
