@@ -93,7 +93,7 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   const off = waitingOn(folderPath, status);
   if (off !== null && dot.label === (off ? copyWords.waiting(off) : 'Waiting')) return { tone: 'neutral', short: 'Waiting', detail: waitingSentence(off) };
   if (dot.label === ONLY_HERE) return { tone: 'neutral', short: ONLY_HERE, detail: dot.label };
-  if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
+  if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Sync paused', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };
 }
 

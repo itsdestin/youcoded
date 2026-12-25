@@ -475,7 +475,7 @@ export const backupWords = {
   notSwitchedOn: 'Devices is not switched on.',
   noGithub: 'No GitHub backup was found.',
   failed: "Couldn't restore from your backup.",
-  pickTitle: 'Restore from which backup?',
+  pickTitle: 'Choose a backup to restore',
   providerName: { github: 'GitHub', drive: 'Google Drive', icloud: 'iCloud' } as const,
 } as const;
 
