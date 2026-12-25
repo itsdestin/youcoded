@@ -391,6 +391,7 @@ export const CHAT: readonly ScreenEntry[] = [
     { name: 'first-run#draft-full', params: { setupLayout: 'low', setupWait: 'full' } },
   ]).flatMap((d) => [
     { name: d.name, tags: ['first-run', 'view', 'narrow'], viewport: { width: 412, height: 890 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
+    { name: `${d.name}-flip`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 790 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
     { name: `${d.name}-small`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 360, height: 640 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', ...d.params } },
   ]),
   { name: 'first-run#today-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 412, height: 890 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' } },

@@ -149,8 +149,8 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   return (
     <div className="flex items-start gap-3">
       <div className="flex-1 min-w-0">
-        <h3 className={`brand-heading text-fg ${big ? 'text-xl max-sm:text-lg' : 'text-lg'}`}>{g.title}</h3>
-        <p className="text-sm text-fg-dim">{g.summary}</p>
+        <h3 className={`brand-heading text-fg ${big ? 'text-xl max-sm:text-base' : 'text-lg'}`}>{g.title}</h3>
+        <p className="text-sm max-sm:text-sm-tight text-fg-dim">{g.summary}</p>
       </div>
       <span className="brand-badge shrink-0">{g.badge}</span>
     </div>
