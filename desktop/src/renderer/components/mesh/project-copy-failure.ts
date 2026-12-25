@@ -1,6 +1,7 @@
 // project-copy-failure.ts — a failed or refused copy as words (docs/error-message-standards.md): a specific sentence ONLY for a reason the engine truly names, anything else the general error.
 import type { MeshFetchFailure } from '../../../shared/mesh-devices-types';
-import { copyWords as C } from './mesh-words';
+import { copyWords as C, watchWords } from './mesh-words';
+import { noConnectionNow } from './no-connection';
 
 export type CopyFailureWords = { message: string; title?: undefined; explainer?: undefined } | { message?: undefined; title: string; explainer: string };
 
@@ -9,7 +10,7 @@ export function copyFailure(f: MeshFetchFailure | undefined, holderName?: string
     case 'not-enough-space': return { message: C.noSpace(f.freeBytes) };
     // WHY its own sentence (owner: "must fail loudly and truthfully, not generically"): the engine names exactly this refusal, and nothing was copied
     case 'held-files': return { message: C.heldFiles };
-    case 'holder-offline': return { message: C.holderOff(holderName ?? 'The other device') };
+    case 'holder-offline': return { message: noConnectionNow() ? watchWords.offlineHere : C.holderOff(holderName ?? 'The other device') };
     // DRAFT sentences for the two reasons the engine added (U8); each is true of exactly that reason
     // the engine's closed `why` is logged for whoever investigates; one sentence covers every kind until the owner words each (D6)
     case 'holder-cannot-share': console.warn('[project-copy] the other device would not share the location:', f.why ?? 'no reason given'); return { message: C.cannotShare };

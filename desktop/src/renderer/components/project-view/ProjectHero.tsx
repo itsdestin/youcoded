@@ -43,7 +43,7 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
-  /** The device that is off and that this project is waiting for. */
+  /** The device this project is waiting for; '' when nothing may be said about it. */
   waitingFor?: string | null;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
@@ -250,8 +250,8 @@ export function ProjectHero({
             onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
           },
         }
-    : sync.waitingFor
-      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: copyWords.waitingDetail(sync.waitingFor), onStop } }
+    : sync.waitingFor != null
+      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: sync.waitingFor ? copyWords.waitingDetail(sync.waitingFor) : '', onStop } }
     // Same words as the project switcher's chip.
     : sync.stopped
       ? { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }

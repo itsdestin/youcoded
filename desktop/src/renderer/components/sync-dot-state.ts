@@ -63,7 +63,7 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   // WHY not "only here": Stop syncing leaves a copy on every device that had the project
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
   const off = waitingOn(folderPath, status);
-  if (off !== null) return { color: 'gray', label: copyWords.waiting(off) };
+  if (off !== null) return { color: 'gray', label: off ? copyWords.waiting(off) : 'Waiting' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
   // with Sync off, a project that never had an online copy is only here; one that did may be on other devices
@@ -83,7 +83,7 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   if (dot.color === 'green') return { tone: 'ok', short: 'Synced', detail: dot.label };
   if (dot.color === 'red') return { tone: 'danger', short: 'Sync problem', detail: dot.label };
   const off = waitingOn(folderPath, status);
-  if (off !== null && dot.label === copyWords.waiting(off)) return { tone: 'neutral', short: 'Waiting', detail: copyWords.waitingDetail(off) };
+  if (off !== null && dot.label === (off ? copyWords.waiting(off) : 'Waiting')) return { tone: 'neutral', short: 'Waiting', detail: off ? copyWords.waitingDetail(off) : '' };
   if (dot.label === ONLY_HERE) return { tone: 'neutral', short: ONLY_HERE, detail: dot.label };
   if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };

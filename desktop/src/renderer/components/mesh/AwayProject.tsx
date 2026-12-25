@@ -10,7 +10,8 @@ import { SameProjectCard } from './SameProjectCard';
 import { CopyConfirmCard } from './TalkOnlyOffer';
 import { copyFacts, earlyRefusal, startCopy } from './project-copy-actions';
 import { copyFailure } from './project-copy-failure';
-import { copyWords as CW, sameProjectWords } from './mesh-words';
+import { copyWords as CW, sameProjectWords, watchWords } from './mesh-words';
+import { useNoConnection } from './no-connection';
 import { awayFile, awayWait, stopAway } from './away-ring';
 
 /** How soon the other device is asked again while it is off. */
@@ -37,6 +38,7 @@ export function AwayProjectWindow({ project, onClose }: { project: MeshOtherProj
     ask();
     return () => { live = false; clearTimeout(timer); };
   }, [project.chatId, asked]);
+  const noConnection = useNoConnection();
   const offline = error?.reason === 'holder-offline' || (!facts && !project.available);
   const reload = (): void => { dismissCopy(project.chatId); setError(undefined); setAsked((n) => n + 1); };
   const go = async (existing?: 'combine' | 'apart'): Promise<void> => {
@@ -64,7 +66,7 @@ export function AwayProjectWindow({ project, onClose }: { project: MeshOtherProj
   const shown = facts ?? { chat: project.chatId, holderName: holder, holderNames: (on.length ? on : project.devices).map((d) => d.name), name: project.name, needBytes: 0, freeBytes: 0, enough: true, approx: false } as MeshFetchFacts;
   return (
     <Dialog open onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
-      <CopyConfirmCard facts={shown} sizing={!facts} offHint={offline ? (holder ? CW.offHint(holder) : CW.offHintUnnamed) : undefined}
+      <CopyConfirmCard facts={shown} sizing={!facts} offHint={offline ? (noConnection ? watchWords.offlineHere : holder ? CW.offHint(holder) : CW.offHintUnnamed) : undefined}
         busy={busy} waiting={false} error={offline ? undefined : error} onGo={() => void go()} onCancel={onClose} onRetry={reload} />
     </Dialog>
   );
@@ -75,6 +77,7 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
   const coming = copy && copy.phase !== 'failed' && copy.phase !== 'stopped' ? copy : null;
   const f = copy?.phase === 'failed' && copy.failure ? copyFailure(copy.failure, copy.holderName) : null;
   const offName = project.devices[0]?.name;
+  const noConnection = useNoConnection();
   const enable = <Button size="lg" onClick={onTurnOn} disabled={!project.available}>Enable sync</Button>;
   return (
     <div className="w-full max-w-[1100px] mx-auto px-2 sm:px-4 pt-4 flex-1 flex flex-col gap-3 sm:gap-4 min-h-0">
@@ -103,7 +106,7 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
             <p className="text-sm text-fg-muted max-w-sm">This project is not synced to this device. Enable sync, or create a new project.</p>
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="secondary" size="lg" onClick={onAdd}>Create a new project</Button>
-              {!project.available && offName ? <Tooltip text={CW.offHint(offName)} anchorToParent>{enable}</Tooltip> : enable}
+              {!project.available && offName ? <Tooltip text={noConnection ? watchWords.offlineHere : CW.offHint(offName)} anchorToParent>{enable}</Tooltip> : enable}
             </div>
           </>
         )}

@@ -12,6 +12,7 @@ import { NO_FOLDER_CWD } from '../../../shared/no-folder';
 import { deviceNoun } from '../../platform';
 import { MonitorIcon, PhoneIcon } from './MonitorIcon';
 import { deviceLabel, failureWords } from './mesh-words';
+import { useNoConnection } from './no-connection';
 
 const HERE = '';
 /** How long one press keeps trying while the other device is briefly busy or connecting. */
@@ -169,6 +170,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   }, [device]);
 
   const { setAway } = form;
+  const noConnection = useNoConnection();
   const ready = !!wish;
   const skips = !!wish && wish.mode === 'bypass';
   useEffect(() => {
@@ -179,7 +181,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   const icon = (phone: boolean) => <span className="flex w-3 h-3 shrink-0">{phone ? <PhoneIcon /> : <MonitorIcon />}</span>;
   const options = [
     { value: HERE, label: `This ${deviceNoun()}`, icon: icon(deviceNoun() === 'phone') },
-    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
+    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && !noConnection }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
   ];
   const offer = state.kind === 'ok' ? state.offer : null;
   const usable = (kind: MeshNewChatWish['kind']) => !!offer?.kinds.some((k) => k.kind === kind && !k.refusal);

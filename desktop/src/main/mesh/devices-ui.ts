@@ -207,7 +207,8 @@ export class MeshDevicesUi {
       on: true, inSet, relay: st.relay,
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
-      devices: inSet ? rows : [],
+      devices: inSet ? (svc.knowsWhoIsOn() ? rows : rows.map(({ unreachableMs: _unknown, ...r }): MeshDeviceRow => r)) : [],
+      ...(inSet && !svc.knowsWhoIsOn() ? { noConnection: true as const } : {}),
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
       ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),

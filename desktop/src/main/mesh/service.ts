@@ -292,6 +292,8 @@ const NEWS_STEP_MS = 250;
 const SIDE_FILES_ANSWER_MS = 30_000;
 /** Begins the token of a stop that only undoes a "sync it again" that came to nothing. */
 const UNDO = 'u-';
+/** How long after start a waiting project says nothing while the relay has not yet said who is on. */
+const SETTLE_MS = 5_000;
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
@@ -994,7 +996,9 @@ export class MeshService {
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
-    carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); });
+    carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); this.o.onPresenceChange?.(); /* this device's own connection coming or going */ });
+    this.#startedAt = this.now();
+    this.#clock.setTimeout(() => this.lookAtProjects(), SETTLE_MS);
     carrier.onPresence?.(() => this.tellWhere());
     // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
     if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
@@ -3125,8 +3129,15 @@ export class MeshService {
   #shown = '';
   /** Projects whose join is up to a device that is off (no question while it is: nothing could answer it). */
   waitingProjects(): Array<{ folder: string; device: string }> {
-    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device' })));
+    const knows = this.knowsWhoIsOn();
+    if (!knows && this.now() - this.#startedAt < SETTLE_MS) return [];
+    // WHY an empty name: with no answer about who is on, or with that device on the same wifi, nothing may call it off. The screens then say only "Waiting".
+    const named = (d: string): string => (!knows || this.#direct?.peerIds().includes(d) ? '' : this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device');
+    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) })));
   }
+  /** False with no connection of this device's own, and until the relay has answered: then no other device may be called off. */
+  knowsWhoIsOn(): boolean { const c = this.#base; return !!c && (c.heard?.() ?? c.connected); }
+  #startedAt = 0;
   async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }

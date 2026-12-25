@@ -6,17 +6,18 @@ import { formatFileSize } from '../../../shared/remote-file-limits';
 import { Callout } from '../ui';
 import { DownloadIcon } from '../project-view/detail-tool-icons';
 import { getProjectFile, stopProjectFile, type AwayFile } from './project-files';
+import { noConnectionNow, useNoConnection } from './no-connection';
 
 const movable = (f: MeshProjectFile): boolean => f.state === 'not-here' || f.state === 'downloading';
 
 /** The words under a name when the file cannot come yet; null while it can. */
 export function bigLine(f: MeshProjectFile): string | null {
-  if (f.state === 'cant-now') return f.from ? `Waiting for ${f.from}` : 'Waiting';
+  if (f.state === 'cant-now') return f.from && !noConnectionNow() ? `Waiting for ${f.from}` : 'Waiting';
   return f.state === 'no-room' ? 'Not enough room' : null;
 }
 
 const sentence = (f: MeshProjectFile): string => {
-  if (f.state === 'cant-now') return f.from ? `${f.from} is off. This carries on by itself when it is back on.` : '';
+  if (f.state === 'cant-now') return f.from && !noConnectionNow() ? `${f.from} is off. This carries on by itself when it is back on.` : '';
   return f.free === undefined ? 'Not enough room.' : `Not enough room. ${formatFileSize(f.free)} free on this device.`;
 };
 
@@ -93,6 +94,7 @@ export function BigChipEnd({ file }: { file: AwayFile }) {
 
 /** The file screen's body until the file is here. */
 export function BigViewer({ file, onStop }: { file: AwayFile; onStop?: () => void }) {
+  useNoConnection(); // drawn again when the connection comes or goes
   return (
     <div className="h-full flex flex-col items-center justify-center gap-2 px-4">
       {movable(file)

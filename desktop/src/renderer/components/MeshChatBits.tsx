@@ -19,15 +19,17 @@ import { deviceLabel, failureWords, stuckWords, watchWords } from './mesh/mesh-w
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
+import { noConnectionNow, useNoConnection } from './mesh/no-connection';
 
 /** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
-const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
+const rowLabel = (f: MeshChatFact, noConnection: boolean): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline && !noConnection });
 
 export function DeviceChip({ fact }: { fact: MeshChatFact }) {
+  const noConnection = useNoConnection();
   return (
     <span className="flex items-center gap-1 min-w-0 shrink-0 max-w-full">
       <MonitorIcon />
-      <span className="truncate">{rowLabel(fact)}</span>
+      <span className="truncate">{rowLabel(fact, noConnection)}</span>
     </span>
   );
 }
@@ -84,7 +86,7 @@ export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undef
  */
 function continueFailure(failure: MeshFailure, name: string): string {
   // WHY the approved S-12 sentence (Destin: "why is it being on phone a problem? why can i not open my conversation without the phone?"): it says the chat is stored there and when it will open.
-  if (failure.reason === 'chat-unreachable') return watchWords.storedOffline(name);
+  if (failure.reason === 'chat-unreachable') return noConnectionNow() ? watchWords.offlineHere : watchWords.storedOffline(name);
   const w = failureWords(failure);
   return 'message' in w ? w.message : 'Could not continue this chat here. Try again.';
 }
@@ -100,6 +102,7 @@ export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: 
 export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: MeshPrompt | null; onContinue: () => void; onClose: () => void }) {
   // Esc closes only this question, not the Resume list under it (the app's Esc stack: the newest layer first).
   useEscClose(!!prompt, prompt?.tooLate && prompt.busy ? () => {} : onClose);
+  const noConnection = useNoConnection();
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
   const tooLate = !!busy && !!prompt.tooLate;
@@ -121,7 +124,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
     );
   }
   return (
-    <Dialog open onClose={onClose} busy={tooLate} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+    <Dialog open onClose={onClose} busy={tooLate} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : noConnection ? 'Waiting' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
         <Button variant="primary" onClick={onClose}>OK</Button>
       ) : (<>
@@ -130,7 +133,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </>)}>
         <OneJobText>
           {away
-            ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
+            ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : noConnection ? watchWords.offlineHere : watchWords.storedOffline(name)}</p>
             : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
             : <p>Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}

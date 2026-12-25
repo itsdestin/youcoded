@@ -174,6 +174,8 @@ export interface MeshState {
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */
   relay?: string;
+  /** This device cannot tell who is on: no screen may call another device off. */
+  noConnection?: true;
   devices?: MeshDeviceRow[];
   hosting?: MeshHosting | null;
   joining?: MeshJoining | null;

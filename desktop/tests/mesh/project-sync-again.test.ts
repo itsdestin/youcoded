@@ -148,6 +148,14 @@ describe('a stopped project synced again', () => {
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); everAsked ||= await asked(); return false; }, 'a long while', 60_000, 2000).catch(() => undefined);
     expect(everAsked).toBe(false);
     expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
+    // A's own connection goes: it cannot say B is off, so it names nobody; just after a start it says nothing at all
+    A.carrier.setOnline(false);
+    expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: '' }]);
+    const early = vi.spyOn(A.svc as unknown as { now(): number }, 'now').mockReturnValue(0);
+    expect(A.svc.waitingProjects()).toEqual([]);
+    early.mockRestore();
+    A.carrier.setOnline(true);
+    expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
     spy.mockRestore();
     // and straight after A itself restarts
     await W.stop('A');

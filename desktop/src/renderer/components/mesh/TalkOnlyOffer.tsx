@@ -17,7 +17,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, CARD_LEVEL_2, Dialog, ErrorState, OneJobCard, OneJobText, ProgressBar, Tooltip } from '../ui';
 import { memoWhileClosed } from '../memo-while-closed';
 import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure } from '../../../shared/mesh-devices-types';
-import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
+import { copyWords as CW, copySize, talkOfferWords as W, watchWords } from './mesh-words';
+import { noConnectionNow } from './no-connection';
 import { copyFailure } from './project-copy-failure';
 import { copyFacts, earlyRefusal, startCopy, showChatHere } from './project-copy-actions';
 import { bindCopySession, dismissCopy, getCopy, setSwitching, whenCopyEnds } from '../../state/project-copy';
@@ -103,7 +104,7 @@ type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kin
 
 /** The reason the second button is greyed, as the hover hint. */
 export function hintFor(f: MeshFetchFailure, hostName: string | null): string {
-  if (f.reason === 'holder-offline') { const n = f.holderName ?? hostName; return n ? CW.offHint(n) : CW.offHintUnnamed; }
+  if (f.reason === 'holder-offline') { if (noConnectionNow()) return watchWords.offlineHere; const n = f.holderName ?? hostName; return n ? CW.offHint(n) : CW.offHintUnnamed; }
   if (f.reason === 'destination-exists') return CW.alreadyThere;
   return CW.unavailableHint;
 }

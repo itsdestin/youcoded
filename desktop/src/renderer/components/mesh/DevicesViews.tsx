@@ -16,6 +16,7 @@ import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
 import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W, watchWords } from './mesh-words';
 import { formatBytes } from '../../../shared/format-bytes';
+import { useNoConnection } from './no-connection';
 
 const Gear = () => (
   <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -46,13 +47,13 @@ const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 const SUPER_HOST_BOX_MS = 3_600_000;
 const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' AM', ' am').replace(' PM', ' pm');
 
-function rowStatus(d: MeshDeviceRow, now: number): string {
+function rowStatus(d: MeshDeviceRow, now: number, noConnection: boolean): string {
   // WHY first, even for this device: the holder fetching back what it let go says so on its own card
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
   if (d.updateNeeded) return `${watchWords.updateNeeded} · ${kindLabel(d.platform)}`;
   // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>".
   if (d.superHost && d.unreachableMs != null) return `${W.notReachableSince(clockTime(now - d.unreachableMs))} · ${kindLabel(d.platform)}`;
-  const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
+  const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : noConnection ? 'Waiting' : W.offline;
   return `${status} · ${kindLabel(d.platform)}`;
 }
 
@@ -68,6 +69,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
 export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything, so only then does the box say so. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+  const noConnection = useNoConnection();
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -77,7 +79,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     const control = d.isThis
       ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
       : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
-    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now)} control={control} />;
+    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now, noConnection)} control={control} />;
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
     // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
