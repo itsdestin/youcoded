@@ -121,19 +121,20 @@ function useDelayed(on: boolean, ms: number): boolean {
 
 /** What the Mesh's list says about the watched chat. Undefined until answered; null when the list has no such chat. */
 // WHY only this chat is asked for: it is asked again at every change, and reading every chat the person has each time froze the app's main process.
-function useWatchedFact(chatId: string | undefined): MeshChatFact | null | undefined {
-  const [fact, setFact] = useState<MeshChatFact | null>();
+// A tab whose chat id is not known reads the whole list and is matched by the version a start-failed record names.
+function useWatchedFact(chatId: string | undefined, version: string | undefined): MeshChatFact | null | undefined {
+  const [seen, setSeen] = useState<{ of: string; fact: MeshChatFact | null }>();
+  const of = chatId ?? version;
   useEffect(() => {
     const b = bridge();
-    setFact(undefined);
-    if (!b?.chats || !chatId) return undefined;
+    if (!b?.chats || !of) return undefined;
     let live = true;
-    const ask = (): void => { void b.chats(chatId).then((facts) => { if (live) setFact(facts.find((f) => f.chatId === chatId) ?? null); }, () => undefined /* benign: asked again at the next change */); };
+    const ask = (): void => { void b.chats(chatId).then((facts) => { if (live) setSeen({ of, fact: facts.find((f) => (chatId ? f.chatId === chatId : f.startFailed?.version === version)) ?? null }); }, () => undefined /* benign: asked again at the next change */); };
     ask();
     const off = b.onNoticesChanged?.(ask);
     return () => { live = false; off?.(); };
-  }, [chatId]);
-  return fact;
+  }, [chatId, version, of]);
+  return seen && seen.of === of ? seen.fact : undefined;
 }
 
 /** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
@@ -151,10 +152,10 @@ function useStartFailed(sessionId: string | null, version: string | undefined, f
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
   const stuck = useChatStuck(sessionId);
-  const fact = useWatchedFact(watch?.chatId);
+  const fact = useWatchedFact(watch?.chatId, watch?.version);
   useStartFailed(sessionId, watch?.version, fact);
   const marked = useUpdateNeededTab(sessionId);
-  const watchedMarked = !!fact?.updateNeeded;
+  const watchedMarked = !!watch?.chatId && !!fact?.updateNeeded;
   // speaks before everything else: nothing this build offers to do with the chat would be right
   if (marked || watchedMarked) return <div className="px-2 sm:px-3 pb-1.5" data-watch-strip=""><StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip></div>;
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
