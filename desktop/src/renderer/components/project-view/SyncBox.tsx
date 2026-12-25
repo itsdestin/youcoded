@@ -7,7 +7,8 @@ export type SyncBoxState =
   | { kind: 'failed'; detail: string | null; again: boolean; onRetry: (() => void) | null; onStop: (() => void) | null; onReport: () => void; onDiagnose: () => void }
   | { kind: 'off'; onOpenSettings: () => void }
   | { kind: 'not-synced'; onTurnOn: () => void }
-  | { kind: 'stopped'; onTurnOn: () => void };
+  | { kind: 'stopped'; onTurnOn: () => void }
+  | { kind: 'waiting'; detail: string; onStop: (() => void) | null };
 
 function Line({ text, action, onClick }: { text: string; action: string; onClick: () => void }) {
   return (
@@ -22,6 +23,14 @@ export function SyncBox({ state }: { state: SyncBoxState }) {
   if (state.kind === 'off') return <Line text="Sync is turned off." action="Open Settings" onClick={state.onOpenSettings} />;
   if (state.kind === 'not-synced') return <Button variant="primary" size="sm" onClick={state.onTurnOn}>Enable sync</Button>;
   if (state.kind === 'stopped') return <Line text="Sync stopped. Each device keeps its copy." action="Enable sync" onClick={state.onTurnOn} />;
+  if (state.kind === 'waiting') {
+    return (
+      <div className="flex flex-col gap-2">
+        <span className="text-xs text-fg-2">{state.detail}</span>
+        {state.onStop && <div className="flex justify-end"><Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button></div>}
+      </div>
+    );
+  }
   if (state.kind === 'synced') {
     return (
       <div className="flex justify-end gap-2">

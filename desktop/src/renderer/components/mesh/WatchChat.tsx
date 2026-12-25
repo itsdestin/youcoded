@@ -13,7 +13,7 @@ import { dropEngineStuck, setChatStuck, useChatStuck } from '../../state/chat-st
 import { StuckStrip } from './StuckStrip';
 import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
-import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
 import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
 import { MoveDialog, SignInHere } from './MoveChat';
@@ -119,50 +119,45 @@ function useDelayed(on: boolean, ms: number): boolean {
 }
 
 
-/** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
-function useStartFailed(sessionId: string | null, version: string | undefined): void {
+/** What the Mesh's list says about the watched chat. Undefined until answered; null when the list has no such chat. */
+// WHY only this chat is asked for: it is asked again at every change, and reading every chat the person has each time froze the app's main process.
+// A tab whose chat id is not known reads the whole list and is matched by the version a start-failed record names.
+function useWatchedFact(chatId: string | undefined, version: string | undefined): MeshChatFact | null | undefined {
+  const [seen, setSeen] = useState<{ of: string; fact: MeshChatFact | null }>();
+  const of = chatId ?? version;
   useEffect(() => {
     const b = bridge();
-    // no longer watched: the chat runs here (or left), so what the record said about it goes
-    if (sessionId && !version) dropEngineStuck(sessionId);
-    if (!b?.chats || !sessionId || !version) return undefined;
+    if (!b?.chats || !of) return undefined;
     let live = true;
-    const ask = (): void => { void b.chats().then((facts) => {
-      if (!live) return;
-      const f = facts.find((c) => c.startFailed?.version === version);
-      const s = f?.startFailed;
-      if (!f || !s) { dropEngineStuck(sessionId); return; }
-      const known = { chatId: f.chatId, from: s.from, engine: true as const };
-      setChatStuck(sessionId, s.signedOut ? { kind: 'signed-out', ...known } : s.missing ? { kind: 'missing', missing: s.missing, ...known } : { kind: 'failed', detail: s.detail, ...known });
-    }, () => undefined /* benign: asked again at the next change */); };
+    const ask = (): void => { void b.chats(chatId).then((facts) => { if (live) setSeen({ of, fact: facts.find((f) => (chatId ? f.chatId === chatId : f.startFailed?.version === version)) ?? null }); }, () => undefined /* benign: asked again at the next change */); };
     ask();
     const off = b.onNoticesChanged?.(ask);
     return () => { live = false; off?.(); };
-  }, [sessionId, version]);
+  }, [chatId, version, of]);
+  return seen && seen.of === of ? seen.fact : undefined;
 }
 
-/** A watched chat the Mesh's own list marks as needing a newer YouCoded. */
-function useWatchedNeedsUpdate(chatId: string | undefined): boolean {
-  const [needs, setNeeds] = useState(false);
+/** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
+function useStartFailed(sessionId: string | null, version: string | undefined, fact: MeshChatFact | null | undefined): void {
   useEffect(() => {
-    const b = bridge();
-    if (!b?.chats || !chatId) { setNeeds(false); return undefined; }
-    let live = true;
-    const ask = (): void => { void b.chats().then((facts) => { if (live) setNeeds(facts.some((f) => f.chatId === chatId && f.updateNeeded)); }, () => undefined /* benign: asked again at the next change */); };
-    ask();
-    const off = b.onNoticesChanged?.(ask);
-    return () => { live = false; off?.(); };
-  }, [chatId]);
-  return needs;
+    // no longer watched: the chat runs here (or left), so what the record said about it goes
+    if (sessionId && !version) dropEngineStuck(sessionId);
+    if (!sessionId || !version || fact === undefined) return;
+    const s = fact?.startFailed?.version === version ? fact.startFailed : undefined;
+    if (!fact || !s) { dropEngineStuck(sessionId); return; }
+    const known = { chatId: fact.chatId, from: s.from, engine: true as const };
+    setChatStuck(sessionId, s.signedOut ? { kind: 'signed-out', ...known } : s.missing ? { kind: 'missing', missing: s.missing, ...known } : { kind: 'failed', detail: s.detail, ...known });
+  }, [sessionId, version, fact]);
 }
 
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
   const stuck = useChatStuck(sessionId);
-  useStartFailed(sessionId, watch?.version);
+  const fact = useWatchedFact(watch?.chatId, watch?.version);
+  useStartFailed(sessionId, watch?.version, fact);
   const marked = useUpdateNeededTab(sessionId);
-  const watchedMarked = useWatchedNeedsUpdate(watch?.chatId);
+  const watchedMarked = !!watch?.chatId && !!fact?.updateNeeded;
   // speaks before everything else: nothing this build offers to do with the chat would be right
   if (marked || watchedMarked) return <div className="px-2 sm:px-3 pb-1.5" data-watch-strip=""><StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip></div>;
   // a chat that moved here and cannot run speaks first: it is this device's own chat now

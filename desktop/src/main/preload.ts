@@ -1114,7 +1114,7 @@ contextBridge.exposeInMainWorld('claude', {
     state: () => ipcRenderer.invoke(IPC.MESH_STATE),
     notices: () => ipcRenderer.invoke(IPC.MESH_NOTICES),
     // The Resume list's chats from every paired device (see MeshChatFact). A window the Mesh is off for gets [] / a named "off".
-    chats: () => ipcRenderer.invoke(IPC.MESH_CHATS),
+    chats: (chatId?: string) => ipcRenderer.invoke(IPC.MESH_CHATS, ...(chatId ? [{ chatId }] : [])),
     restoreFromGithub: () => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_GITHUB, {}),
     projectFiles: (req: { folder: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILES, req),
     watchedFiles: (req: { chatId: string; paths: string[] }) => ipcRenderer.invoke(IPC.MESH_WATCHED_FILES, req),

@@ -53,6 +53,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   // WHY tokens and not true/false: every Stop adds its own token; "sync it again" lifts only the tokens its maker has SEEN, so a stop made at the same time still holds
   stops: { scope: 'project', type: 'text', max: 4000, merge: 'union' },
   onAgain: { scope: 'project', type: 'text', max: 4000, merge: 'union' },
+  // one device's own "I switched these stops off and have not taken it back" (a record per device); empty once it has
+  keeping: { scope: 'project', type: 'text', max: 4000, allowEmpty: true, merge: 'newest' },
   // the whole set's switch for the relay holding messages for devices that are off ("Enable cloud caching"); every device applies it, so it reads the same everywhere
   cloudCaching: { scope: 'set', type: 'bool', merge: 'newest' },
   // what the super-host says about itself to the others (super-host-projects.ts SuperHostStatus, JSON)
