@@ -223,9 +223,9 @@ export function ProjectSwitcher({
                   </button>
                   {coming && (
                     // Over the second line's right end (a button cannot hold a button); only the ring takes clicks.
-                    <span className="absolute right-2 bottom-2 h-[1lh] flex items-center gap-2 text-2xs text-fg-muted whitespace-nowrap pointer-events-none">
+                    <span className="absolute right-2 bottom-1.5 h-[1lh] flex items-center gap-2 text-2xs text-fg-muted whitespace-nowrap pointer-events-none">
                       {line}
-                      <span className="flex pointer-events-auto"><BigEnd file={awayFile(coming)} onStop={() => stopAway(coming)} /></span>
+                      <span className="flex pointer-events-auto"><BigEnd line file={awayFile(coming)} onStop={() => stopAway(coming)} /></span>
                     </span>
                   )}
                 </div>
