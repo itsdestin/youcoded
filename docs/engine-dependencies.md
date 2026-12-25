@@ -111,8 +111,8 @@ already inside `rebuildSupervisor` (supervisor still 'stopped') counts in
 (3) **Capped retries.** A new build that downloads but will not START counts in
 `<userData>/engine/auto-update-failures.json` (per pin); after 2 the background stops
 re-downloading it until the next pin. Offline or a postponed swap never counts; the
-Settings Update button is never capped. Guards: `engine-manager.test.ts` → "launch
-auto-update" → "the swap itself"; `engine-acquisition.test.ts` → "beforeReveal".
+Settings Update button is never capped. Guards: `engine-lifecycle.test.ts` → "launch
+auto-update" → "the swap itself"; `getting-the-model-engine.test.ts` → "an install the caller postpones".
 <!-- verify: {"path": "youcoded/desktop/src/main/engine/engine-manager.ts", "contains": "autoUpdateOnLaunch"} -->
 
 **A new install must PROVE it boots before it replaces the old one.**
