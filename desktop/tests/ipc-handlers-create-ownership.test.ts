@@ -463,6 +463,22 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
   });
 
   // Reviewer item 1 + round 4: every start the WINDOW makes itself (Resume list, "Continue here") is decided from the control log in one place.
+  // WHY here: the folder arrives already real (a resume or a move), so the trust question must be judged by the folder itself
+  describe('a "No folder" chat from another device', () => {
+    afterEach(() => setActiveMeshUi(null));
+    const OWN = path.join('/tmp', 'No folder');   // '/tmp' is the fixture's userData
+    const THEIRS = '/home/other/.config/youcoded/No folder';
+    const trusted = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).projects?.[OWN]?.hasTrustDialogAccepted; } catch { return undefined; } };
+    it.each([['resumed', { cwd: THEIRS }], ['moved here', { cwd: OWN, meshStart: true }]])('%s: starts in this device\'s No folder, and Claude Code is not asked to trust it', async (_how, from) => {
+      fs.mkdirSync(OWN, { recursive: true }); fs.rmSync(path.join(os.homedir(), '.claude.json'), { force: true });
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => (d === THEIRS ? OWN : d), chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'none-1', name: 'x', skipPermissions: false, ...from });
+      const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(o).toMatchObject({ cwd: OWN, resumeSessionId: 'none-1' }); expect(o).not.toHaveProperty('talkOnly');
+      expect(trusted()).toBe(true);
+    });
+  });
+
   describe('a start the window makes of a talk-only chat', () => {
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
