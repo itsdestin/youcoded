@@ -150,7 +150,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { /** which program this is (each start is another) */ program?: number; /** says that it started, if it has not yet */ report?: (() => Promise<void>) | null; wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -219,12 +219,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return marksOf(native ? JSON.stringify(rebuildHistory(store(d).readEvents(SESSION, folder[d]))) : fs.readFileSync(file, 'utf8'));
   };
   const write = async (d: string, lines: Line[]): Promise<void> => {
+    await app[d].report?.();
     if (!native) { fs.appendFileSync(app[d].file!, Buffer.concat(lines as Buffer[])); return; }
     for (const e of lines as TranscriptEvent[]) await store(d).append(folder[d], e);
   };
   const event = (type: string, data: object): TranscriptEvent => ({ type, sessionId: SESSION, uuid: randomUUID(), timestamp: W.clock.now(), data }) as unknown as TranscriptEvent;
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
   // WHY the app's REAL once-only gate: a hand-over starts the program itself and the window then resumes the same conversation. The app answers with the running session; a second program would write a file the Mesh does not follow.
+  let programs = 0;
   const gates: Record<string, ReturnType<typeof createResumeAdmission<true>>> = {};
   const gate = (d: string): ReturnType<typeof createResumeAdmission<true>> => (gates[d] ??= createResumeAdmission<true>({
     acquire: async () => ({ ok: true }), release: async () => undefined,
@@ -245,9 +247,19 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
-    // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
-    if (native) await as(d, () => dev[d].svc.sessionAppeared(CHAT));
-    else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
+    // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on.
+    // WHY late: a real program says it has started 0.4-5 s after it was started, and the app goes on meanwhile.
+    const program = app[d].program = ++programs; const run = runOf(d);
+    const report = async (): Promise<void> => {
+      if (app[d].report !== report) return;
+      app[d].report = null;
+      if (!app[d].open || app[d].program !== program || runOf(d) !== run || dead.has(d)) return;
+      if (native) await as(d, () => dev[d].svc.sessionAppeared(CHAT));
+      else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
+      await as(d, () => dev[d].svc.chatFeedPoke());
+    };
+    app[d].report = report;
+    W.clock.setTimeout(() => { void report().catch(() => undefined /* benign: the device was stopped meanwhile */); }, 400 + ((seq.seed * 7919 + program * 104_729) % 4_600));
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
   let unslow: (() => void) | null = null;
@@ -256,6 +268,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** A line the program writes on its way out: a last finished reply. */
   const lastWords = async (d: string, file: string): Promise<void> => {
     const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
+    await app[d].report?.();
     const sid = path.basename(file, '.jsonl');
     if (native) { for (const e of [event('user-message', { text: `«p${num}» please` }), event('assistant-text', { text: r }), event('turn-complete', { model: 'synthetic-model-1' })]) await store(d).append(folder[d], e); return; }
     fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: folder[d] }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()]));
@@ -319,7 +332,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       await resume(d, f); return true;
     },
   });
-  bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => null,
+  bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => (here()?.open ? `program-${here()!.program ?? 0}` : null),
     open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => end() } as never);
 
   // the watching side of each device's app: a tab of the chat as it runs elsewhere (a built-in chat keeps its id there)
@@ -590,7 +603,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         app[writer].waiting = false;
         const num = ++n; const p = note(writer, 'p', num);
         const side = onItsOwnCopy(writer); if (side) afterExit.add(p);
-        if (s.k === 'say') { const r = note(writer, 'r', num); if (side) afterExit.add(r); if (num % 3 === 0) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(num % 3 === 0 && !native ? reply.slice(0, 1) : num % 3 === 0 ? reply.slice(0, -1) : reply)]); }
+        if (s.k === 'say') { const r = note(writer, 'r', num); if (side) afterExit.add(r); const bare = (seq.seed + num * 37) % 149 === 0; if (bare) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(bare && !native ? reply.slice(0, 1) : bare ? reply.slice(0, -1) : reply)]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
         if (s.k === 'stopped') return append(writer, [prompt(writer, p), ...answer(writer, `half${num}`, null), stopped()]);
         app[writer].replying = true; pending[writer] = num;

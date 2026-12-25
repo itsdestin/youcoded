@@ -113,7 +113,8 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       if (++calm < 3) continue;
       // (once per call: a fetch still unanswered keeps looking, and its answer may be waiting on virtual time)
       if (looked || polls.size === 0) return;
-      looked = true; calm = 0; await new Promise((r) => setTimeout(r, 30));
+      looked = true; calm = 0;
+      const due = [...polls]; while (due.some((id) => polls.has(id)) && performance.now() - t0 < maxMs) await new Promise((r) => setTimeout(r, 2));
     }
     throw new Error(`world did not go quiet in ${maxMs} ms: ${JSON.stringify(process.getActiveResourcesInfo())}`);
   }
