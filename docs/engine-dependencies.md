@@ -151,7 +151,7 @@ public fork https://github.com/itsdestin/llama.cpp (branch `strix-halo-vulkan`, 
 
 **Rebuild and re-pin:**
 1. In the fork, put the new changes on `strix-halo-vulkan`. Put the build branch `yc-release-build`
-   on top of it (it holds `.github/workflows/yc-engine.yml`, and deletes the five upstream workflows
+   on top of it (it adds the one workflow, `YC engine build`, and deletes the five upstream workflows
    that would also run on a tag push; re-check that list after moving to a newer upstream). Re-copy
    the build and pack steps from `release.yml`'s `ubuntu-vulkan` x64 job if upstream changed them, and
    update the commit named in the release notes.

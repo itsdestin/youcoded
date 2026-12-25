@@ -512,8 +512,8 @@ describe.skipIf(!posix)('EngineAcquisition — devices in the marker', () => {
 describe.skipIf(!posix)('EngineAcquisition — a probe that will not stop', () => {
   // The cap is for a binary wedged in a driver call, where a catchable signal does nothing. This one ignores
   // SIGTERM. Run through the production seam with short timings; 250ms is far more than `sh` needs to set its
-  // trap.
-  const PROBE = { timeoutMs: 250, deadlineMs: 750 };
+  // trap. The outer deadline is far later: on a busy machine reaping the killed child takes over half a second.
+  const PROBE = { timeoutMs: 250, deadlineMs: 4_000 };
 
   it('gives up on an unkillable --list-devices and installs anyway, saying why', async () => {
     const hang = makeFixtureArchive(
