@@ -10,7 +10,7 @@ import { ErrorState, LoadingState, Select, Toggle } from '../ui';
 import type { NewSessionFormState } from '../NewSessionForm';
 import { NO_FOLDER_CWD } from '../../../shared/no-folder';
 import { deviceNoun } from '../../platform';
-import { MonitorIcon } from './MonitorIcon';
+import { MonitorIcon, PhoneIcon } from './MonitorIcon';
 import { deviceLabel, failureWords } from './mesh-words';
 
 const HERE = '';
@@ -167,10 +167,10 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   }, [setAway, away, ready, busy, skips, start]);
   useEffect(() => () => setAway(null), [setAway]);
 
-  const icon = <span className="flex w-3 h-3 shrink-0"><MonitorIcon /></span>;
+  const icon = (phone: boolean) => <span className="flex w-3 h-3 shrink-0">{phone ? <PhoneIcon /> : <MonitorIcon />}</span>;
   const options = [
-    { value: HERE, label: `This ${deviceNoun()}`, icon },
-    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online }), disabled: !d.online && d.id !== device, icon })),
+    { value: HERE, label: `This ${deviceNoun()}`, icon: icon(deviceNoun() === 'phone') },
+    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
   ];
   const offer = state.kind === 'ok' ? state.offer : null;
   const usable = (kind: MeshNewChatWish['kind']) => !!offer?.kinds.some((k) => k.kind === kind && !k.refusal);
