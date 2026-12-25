@@ -21,8 +21,13 @@ const GAVE_UP_MS = 4 * 60_000;
 let W: ReturnType<typeof serviceWorld>;
 disk.timer = (fn, ms) => W.clock.setTimeout(fn, ms);
 beforeEach(() => { tagDevices(); });
-// (stopping three computers takes over 30 s on a busy machine, and a clean-up cut short leaves the spies stacked for the next seed)
-afterEach(async () => { resetDisk(); bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); }, 180_000);
+// (stopping can wait on the world's clock, so time moves while it does; a clean-up cut short leaves the spies stacked for the next seed)
+afterEach(async () => { resetDisk(); bindMeshHost(null); bindMoveHost(null); if (W) {
+    let stopped = false; const all = W.stopAll().finally(() => { stopped = true; });
+    // (paced by real time: the disk needs real seconds, and the hook's own limit ends a stop that never comes)
+    while (!stopped) { await new Promise((r) => setTimeout(r, 50)); if (!stopped) await W.elapse(1_000, 1_000); }
+    await all;
+  } vi.restoreAllMocks(); }, 180_000);
 
 const rng = (seed: number): ((n: number) => number) => { let a = seed >>> 0; return (n) => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); }; };
 
