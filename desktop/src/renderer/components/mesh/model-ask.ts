@@ -26,7 +26,7 @@ async function askingForModel(key: string, press: string | undefined, chatId: st
   // kept only while this resume goes on: the same press asking again, or the next question it leads to
   const done = (r: MeshContinueResult): MeshContinueResult => {
     const why = r && !r.ok ? r.failure.reason : null;
-    if (pick && (why === 'project-missing' || why === 'chat-arriving' || why === 'chat-checking')) held.set(key, { pick, press: why === 'project-missing' ? null : press ?? null });
+    if (pick && (why === 'project-missing' || why === 'chat-arriving' || why === 'chat-checking' || why === 'reply-running' || why === 'message-waiting')) held.set(key, { pick, press: why === 'chat-arriving' || why === 'chat-checking' ? press ?? null : null });
     else held.delete(key);
     return r;
   };
