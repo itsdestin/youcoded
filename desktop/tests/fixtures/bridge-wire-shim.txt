@@ -467,6 +467,9 @@ inbox.onChanged |  | fn | fn | fn
 inbox.snooze#0 | inbox:snooze {} wait 30000 | = | = | reject unsupported
 inbox.snooze#1 | inbox:snooze {"itemId":"s0","until":"s1"} wait 30000 | = | = | reject unsupported
 inbox.snooze#2 | inbox:snooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"until":{"raw":true}} wait 30000 | = | = | reject unsupported
+inbox.stoppedAction#0 | inbox:stopped-action {} wait 30000 | = | = | reject unsupported
+inbox.stoppedAction#1 | inbox:stopped-action {"itemId":"s0","action":"s1"} wait 30000 | = | = | reject unsupported
+inbox.stoppedAction#2 | inbox:stopped-action {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 30000 | = | = | reject unsupported
 inbox.unsnooze#0 | inbox:unsnooze {} wait 30000 | = | = | reject unsupported
 inbox.unsnooze#1 | inbox:unsnooze {"itemId":"s0"} wait 30000 | = | = | reject unsupported
 inbox.unsnooze#2 | inbox:unsnooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

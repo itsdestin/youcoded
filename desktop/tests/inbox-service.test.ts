@@ -30,6 +30,7 @@ async function make(o: { open?: InboxSession[]; now?: number; over?: Partial<Inb
     reopen: vi.fn(async () => 's9'),
     send: vi.fn(async () => true),
     now: () => clock.now,
+    stopped: { online: async () => true, carryOn: async () => false, interrupt: () => {}, limit: async () => false, limitTyped: () => {}, screen: () => null, escape: () => false, replyFinished: async () => null },
     ...o.over,
   });
   await service.start();

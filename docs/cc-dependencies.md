@@ -604,6 +604,13 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** (1) every command fails with "no shell"; (2) sign-in on the iPhone opens nothing, or the sign-in page never returns to the app; (3) the iPhone shows Claude as signed out or "unknown"; (4) Claude Code cannot be installed on the iPhone at all.
 - **Review trigger:** CC CHANGELOG entries touching login/OAuth, the Bash tool's shell detection, `auth status`, or supported Linux builds.
 
+### Claude Code's own wait for a plan limit
+
+- **Files:** `desktop/src/main/limit-resume.ts`, `desktop/src/main/inbox/inbox-service.ts`, `inbox/cut-off.ts`.
+- **Depends on (measured 2026-12-25, CC 2.1.358, fake local server with a fake claude.ai token, no network):** a 5-hour refusal resetting within a day opens no menu; Claude Code prints "set to continue automatically at <time>", keeps the footer "Continuing automatically at <time> · esc to cancel" (then "Continuing shortly · esc to cancel") and continues by itself; Esc prints "Automatic continue cancelled". A refusal resetting days out opens a menu instead ("Stop and wait for limit to reset" / "Wait here, then continue automatically at …" / "Upgrade your plan").
+- **If it changes:** the Inbox shows a button where Claude Code is in fact waiting by itself, or its Cancel does nothing (Esc is sent only while the footer is on screen).
+- **Also:** the Inbox tells a cut-off reply by the conversation file's last reply lacking a `stop_reason` other than `tool_use` (`inbox/cut-off.ts`).
+
 ### Folder trust record (Desktop + Android + iPhone)
 
 - **What:** before a Claude Code chat starts in the app's own "No folder" folder, the app writes `projects[<folder>].hasTrustDialogAccepted = true` into `~/.claude.json` (`trustAppOwnedFolder`, `desktop/src/main/mcp-reconciler.ts`; called from `startSession` in `ipc-handlers.ts`), so Claude Code does not ask "Do you trust the files in this folder?" about a folder the user never chose.

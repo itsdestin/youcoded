@@ -284,6 +284,7 @@ export function registerIpcHandlers(
     claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
     nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
     chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+    inbox: getInboxService,
   });
   runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
@@ -769,7 +770,7 @@ export function registerIpcHandlers(
 
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
-  sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
+  sessionManager.on('session-exit', (sessionId: string, exitCode: number, _provider?: string, ended?: SessionInfo) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
     // conversation (a later listener drops it).
@@ -777,6 +778,10 @@ export function registerIpcHandlers(
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
     if (exitCode !== 0) crashedChats.add(sessionId);
+    // A move to another device stops the program on purpose.
+    if (exitCode !== 0 && ended && isClaudeCode(ended.provider) && !handoffAttempts?.hasSession(sessionId)) {
+      getInboxService()?.crashed({ id: sessionId, conversationId: conversation ?? null, name: ended.name, cwd: ended.cwd, provider: 'claude' });
+    }
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
     if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
@@ -1085,6 +1090,8 @@ export function registerIpcHandlers(
   });
 
   const localModels = wireLocalModelPushes({ engineManager, modelManager, nativeHost, remoteServer, send, publish });
+
+  nativeHost.on('cut-off', (sessionId: string, midChange: boolean) => getInboxService()?.cutOff(sessionId, midChange));
 
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
@@ -1558,6 +1565,7 @@ export function registerIpcHandlers(
     userData: app.getPath('userData'), records: runtime.records, sessions: sessionManager, claudeIds: sessionIdMap, screens,
     claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
     nativeHost, agy: runtime.agy,
+    limit: limitResume,
     createSession: (opts) => createSession(null, opts),
     push: (snapshot) => {
       remoteServer?.broadcast({ type: IPC.INBOX_CHANGED, payload: snapshot });

@@ -8,9 +8,17 @@ import type { SessionRecords } from '../session-record';
 import { mediaAskWaits } from '../../shared/media-types';
 import { buildInbox, askKind, askTitle, payloadOf, type ListAsk, type ListSaved, type ListSession, type ListWait } from './inbox-list';
 import { withoutSecrets, type InboxStore, type SavedAsk } from './inbox-store';
+import { StopBook, stopView, type LimitNote, type StopChat } from './stops';
+import { CarryOn } from './carry-on';
+import type { InboxStop, InboxStopAction } from '../../shared/inbox-types';
 
 const DEBOUNCE_MS = 100;
 const CLOSED_KEPT_MS = 10 * 60_000;
+/** A cut-off mark nobody came back to. */
+const CUT_OFF_KEPT_MS = 30 * 86_400_000;
+/** Claude Code's footer while it waits for a limit to reset by itself (2.1.358), and what it says once cancelled. */
+const CC_CARRIES_ON = /(Continuing automatically at [^\n]*?|Continuing shortly)\s*·\s*esc to cancel/i;
+const CC_CANCELLED = /Automatic continue cancelled/i;
 /** setTimeout fires at once above this. */
 const TIMER_MAX_MS = 2_147_483_647;
 
@@ -39,6 +47,19 @@ export interface InboxServiceDeps {
   /** Send a message into an open chat; false = it was not sent. */
   send(sessionId: string, provider: InboxProvider, text: string): Promise<boolean>;
   now?(): number;
+  /** Stopped chats. */
+  stopped: {
+    online(): Promise<boolean>;
+    carryOn(sessionId: string, provider: InboxProvider): Promise<boolean>;
+    interrupt(sessionId: string, provider: InboxProvider): void;
+    /** The plan-limit timer's own buttons (limit-resume.ts). */
+    limit(sessionId: string, action: 'arm' | 'cancel' | 'continue'): Promise<boolean>;
+    limitTyped(sessionId: string): void;
+    /** Claude Code's visible screen. */
+    screen(sessionId: string): string | null;
+    escape(sessionId: string): boolean;
+    replyFinished(conversationId: string, cwd: string): Promise<boolean | null>;
+  };
 }
 
 /** One line: the terminal would read a newline as Enter. */
@@ -67,13 +88,62 @@ export class InboxService {
   private readonly closed = new Map<string, { as: InboxClosedAs; at: number }>();
   private readonly pressed = new Set<string>();
   private readonly answering = new Map<string, Promise<boolean>>();
+  readonly stops: StopBook;
+  readonly carry: CarryOn;
+  /** Conversations already looked at for a cut-off in this run. */
+  private readonly cutChecked = new Set<string>();
 
-  constructor(private readonly deps: InboxServiceDeps) { this.now = deps.now ?? Date.now; }
+  constructor(private readonly deps: InboxServiceDeps) {
+    this.now = deps.now ?? Date.now;
+    this.stops = new StopBook({
+      now: this.now,
+      online: () => deps.stopped.online(),
+      changed: () => { this.carry?.watch(); this.schedule(); },
+      fresh: (id) => this.carry.fresh(id),
+      cleared: (r) => {
+        const conversation = r.reason === 'cut-off' ? this.chat(r.sessionId)?.conversationId : null;
+        if (conversation && deps.store.data.cutOff?.[conversation] !== undefined) { delete deps.store.data.cutOff[conversation]; deps.store.save(); }
+      },
+    });
+    const tries = () => (deps.store.data.tries ??= {});
+    this.carry = new CarryOn({
+      book: this.stops,
+      chat: (id) => this.chat(id),
+      tries: {
+        get: (key) => tries()[key] ?? 0,
+        set: (key, n) => {
+          if ((tries()[key] ?? 0) === n) return;
+          if (n) tries()[key] = n; else delete tries()[key];
+          deps.store.save();
+        },
+      },
+      now: this.now,
+      online: () => deps.stopped.online(),
+      asking: (id) => this.asking(id),
+      working: (id) => deps.records.facts(id)?.working === true,
+      send: (id, provider) => deps.stopped.carryOn(id, provider),
+    });
+  }
+
+  private chat(sessionId: string): StopChat | null {
+    return this.deps.sessions().find((s) => s.id === sessionId) ?? null;
+  }
+
+  private asking(sessionId: string): boolean {
+    return this.deps.records.askEntries(sessionId).length > 0 || this.waitsOf(sessionId).length > 0;
+  }
 
   async start(): Promise<void> {
     await this.deps.store.load();
     if (this.stopped) return;
-    for (const a of Object.values(this.deps.store.data.asks)) this.seen.set(a.id, a.since);
+    const data = this.deps.store.data;
+    for (const a of Object.values(data.asks)) this.seen.set(a.id, a.since);
+    // Whatever was still working when the last run ended did not finish.
+    const cutOff = { ...data.cutOff, ...data.working };
+    for (const [id, at] of Object.entries(cutOff)) if (this.now() - at > CUT_OFF_KEPT_MS) delete cutOff[id];
+    data.cutOff = cutOff;
+    data.working = {};
+    this.deps.store.save();
     this.started = true;
     this.offs = [
       this.deps.records.addSummaryListener(() => this.schedule()),
@@ -84,8 +154,14 @@ export class InboxService {
 
   /** Quitting: chats closing from here on must not erase what is saved. */
   async stop(): Promise<void> {
-    if (!this.stopped && this.started) this.collect();
+    if (!this.stopped && this.started) {
+      this.collect();
+      const { working } = this.deps.store.data;
+      for (const id of Object.keys(working ?? {})) working![id] = this.now();
+      this.deps.store.save();
+    }
     this.stopped = true;
+    this.carry.stop();
     for (const off of this.offs) off();
     this.offs = [];
     if (this.timer) clearTimeout(this.timer);
@@ -111,10 +187,131 @@ export class InboxService {
         else if (ev?.type === 'PermissionResolved' && this.closed.get(id)?.as !== 'closed') this.close(id, 'answered');
       }
       this.schedule();
-    } else if (type === 'session:live') this.schedule();
+    } else if (type === 'session:live') {
+      const live = payload as { sessionId?: string; kind?: string; state?: string };
+      if (live.kind === 'attention' && live.sessionId && live.state) this.stops.noteAttention(live.sessionId, live.state);
+      this.schedule();
+    }
     // Streamed words change nothing here; turns starting and ending arrive as summary changes.
-    else if (type === 'transcript:event' && ['tool-use', 'tool-result', 'user-message'].includes(ev?.type ?? '')) this.schedule();
+    else if (type === 'transcript:event') {
+      this.stops.noteTranscript(payload as never);
+      if (['tool-use', 'tool-result', 'user-message'].includes(ev?.type ?? '')) this.schedule();
+    }
   }
+
+  // ── Stopped chats ────────────────────────────────────────────────────────
+
+  /** The chat's program ended by itself. */
+  crashed(chat: StopChat): void {
+    if (this.stopped || !this.started) return;
+    delete this.deps.store.data.working?.[chat.conversationId ?? ''];
+    this.stops.crashed(chat);
+  }
+
+  /** The built-in assistant found, on reopening, that the last reply never ended. */
+  cutOff(sessionId: string, midChange: boolean): void {
+    if (!this.stopped && this.started) this.stops.cutOff(sessionId, { midChange });
+  }
+
+  /** The person typed, sent or pressed Stop in a chat. */
+  typed(sessionId: string): void {
+    const r = this.stops.get(sessionId);
+    if (r && !r.held && r.reason !== 'stuck') { r.held = 'cancelled'; delete r.nextAt; this.stops.put(r); }
+  }
+
+  interrupted(sessionId: string): void {
+    this.deps.stopped.limitTyped(sessionId);
+    this.stops.clear(sessionId);
+  }
+
+  limitNoted(sessionId: string, note: LimitNote | null): void { this.stops.limit(sessionId, note); }
+
+  private stopList(): InboxStop[] {
+    const out: InboxStop[] = [];
+    for (const r of this.stops.all()) {
+      const chat = this.chat(r.sessionId) ?? r.chat;
+      if (!chat) continue;
+      if (r.limit?.phase === 'theirs') {
+        const screen = this.deps.stopped.screen(r.sessionId) ?? '';
+        if (CC_CANCELLED.test(screen) && !CC_CARRIES_ON.test(screen)) { delete r.limit.resetsAt; r.limit.phase = 'past'; r.held = 'cancelled'; }
+      }
+      out.push(stopView(r, chat, this.now(), { tries: this.carry.triesOf(r.sessionId), asking: this.asking(r.sessionId) }));
+    }
+    return out;
+  }
+
+  /** The one button of a stopped card. False = nothing was done. A press the card no longer offers does nothing. */
+  async stoppedAction(itemId: string, action: InboxStopAction): Promise<boolean> {
+    const view = this.stopList().find((s) => s.id === itemId);
+    if (!view || view.action !== action || this.stopped) return false;
+    const { sessionId } = view;
+    const record = this.stops.get(sessionId)!;
+    const { stopped } = this.deps;
+    switch (action) {
+      case 'stop':
+        stopped.interrupt(sessionId, view.provider);
+        this.stops.clear(sessionId);
+        return true;
+      case 'cancel':
+        if (view.carry?.by === 'claude') {
+          // Esc only while its own footer offers it: anywhere else the key means something different.
+          if (!CC_CARRIES_ON.test(stopped.screen(sessionId) ?? '') || !stopped.escape(sessionId)) return false;
+          record.held = 'cancelled';
+          record.limit = { phase: 'past' };
+          this.stops.put(record);
+          return true;
+        }
+        return record.reason === 'limit' ? stopped.limit(sessionId, 'cancel') : this.carry.cancel(sessionId);
+      case 'arm':
+        return stopped.limit(sessionId, 'arm');
+      case 'retry':
+      case 'continue':
+        // A limit the timer still holds is sent by the timer, so its wait ends with the send. The card is taken first,
+        // or a second press would send again before the chat has shown anything.
+        if (record.limit?.phase === 'missed') {
+          this.stops.take(sessionId);
+          this.carry.fresh(sessionId);
+          const sent = await stopped.limit(sessionId, 'continue');
+          if (!sent && !this.stops.get(sessionId)) this.stops.put(record);
+          return sent;
+        }
+        stopped.limitTyped(sessionId);
+        return this.carry.continueNow(sessionId);
+      default:
+        return false;
+    }
+  }
+
+  /** Claude Code chats: keep the marks a restart turns into cut-off cards, and look at the ones left from last time. */
+  private noteCutOffs(sessions: ListSession[]): boolean {
+    const data = this.deps.store.data;
+    const before = Object.keys(data.working ?? {}).sort().join();
+    const working: Record<string, number> = {};
+    for (const s of sessions) {
+      if (s.provider !== 'claude' || !s.conversationId) continue;
+      if (this.deps.records.facts(s.id)?.working) { working[s.conversationId] = data.working?.[s.conversationId] ?? this.now(); continue; }
+      const at = data.cutOff?.[s.conversationId];
+      if (at === undefined || this.cutChecked.has(s.conversationId)) continue;
+      this.cutChecked.add(s.conversationId);
+      void this.lookAtCutOff(s.id, s.conversationId, s.cwd, at);
+    }
+    data.working = working;
+    return before !== Object.keys(working).sort().join();
+  }
+
+  private async lookAtCutOff(sessionId: string, conversationId: string, cwd: string, at: number): Promise<void> {
+    const { store, stopped, records } = this.deps;
+    const finished = await stopped.replyFinished(conversationId, cwd);
+    // A question kept from before has its own card.
+    const asked = Object.values(store.data.asks).some((a) => a.conversationId === conversationId);
+    if (finished === false && !asked && !this.stopped && !records.facts(sessionId)?.working && !this.stops.get(sessionId)) {
+      this.stops.cutOff(sessionId, { at, appClosed: true });
+    } else if (store.data.cutOff) {
+      delete store.data.cutOff[conversationId];
+      store.save();
+    }
+  }
+
 
   private close(id: string, as: InboxClosedAs): void { this.closed.set(id, { as, at: this.now() }); }
 
@@ -127,6 +324,7 @@ export class InboxService {
 
   /** The person closed this chat: what it asked goes with it. */
   chatClosed(sessionId: string, conversationId: string | null): void {
+    this.stops.closed(sessionId);
     const { asks } = this.deps.store.data;
     for (const a of Object.values(asks)) {
       if (this.liveIn.get(a.id) === sessionId || (conversationId !== null && a.conversationId === conversationId)) this.forget(a.id);
@@ -175,6 +373,12 @@ export class InboxService {
       sessions.push({ ...s, summary, asks, waits: this.waitsOf(s.id), runningTool: records.runningToolOf(s.id) });
     }
 
+    if (this.noteCutOffs(sessions)) dirty = true;
+    // A conversation opened again is no longer the chat that crashed.
+    for (const r of this.stops.all()) {
+      if (r.chat?.conversationId && sessions.some((s) => s.conversationId === r.chat!.conversationId && s.id !== r.sessionId)) this.stops.clear(r.sessionId);
+    }
+
     for (const a of Object.values(store.data.asks)) {
       if (live.has(a.id)) continue;
       const holder = this.liveIn.get(a.id);
@@ -215,7 +419,8 @@ export class InboxService {
     const saved: ListSaved[] = Object.values(asks).filter((a) => !live.has(a.id)).map((a) => ({
       ...a, sessionId: sessions.find((s) => s.conversationId === a.conversationId)?.id ?? null,
     }));
-    const snapshot = buildInbox({ sessions, saved, snoozes, backgrounds, seen: this.seen, closed: Object.fromEntries([...this.closed].map(([id, c]) => [id, c.as])), now, fullItemId });
+    const stops = this.started && !this.stopped ? this.stopList() : [];
+    const snapshot = buildInbox({ sessions, saved, stops, snoozes, backgrounds, seen: this.seen, closed: Object.fromEntries([...this.closed].map(([id, c]) => [id, c.as])), now, fullItemId });
     for (const item of snapshot.items) if (!this.seen.has(item.id)) this.seen.set(item.id, item.waitingSince);
     // Sightings of things that are gone are dropped, so the map cannot grow for the life of the app.
     const present = new Set(snapshot.items.map((i) => i.id));

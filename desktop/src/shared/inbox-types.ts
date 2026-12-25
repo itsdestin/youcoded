@@ -3,18 +3,32 @@
 /** 'elsewhere' is answered in the chat itself; its card only opens it. */
 export type InboxKind = 'question' | 'permission' | 'plan' | 'elsewhere' | 'stopped' | 'finished' | 'working';
 
-type InboxStopReason = 'offline' | 'limit' | 'cut-off' | 'crashed' | 'stuck' | 'error';
+export type InboxStopReason = 'offline' | 'limit' | 'cut-off' | 'crashed' | 'stuck' | 'error';
 
-/** A chat that stopped by itself. Nothing produces these yet. */
+/** The one thing a stopped card can do. 'open' is the renderer's own; the rest go to `inbox:stopped-action`. */
+export type InboxStopAction = 'retry' | 'continue' | 'arm' | 'stop' | 'cancel' | 'open';
+
+/** A chat that stopped without finishing. Every field is something the app saw, never a guess. */
 export interface InboxStop {
   id: string;
   sessionId: string;
   conversationId: string | null;
   name: string;
   cwd: string;
+  provider: InboxProvider;
   reason: InboxStopReason;
   at: number;
+  action: InboxStopAction;
+  /** A plan limit's reset. */
   resetsAt?: number;
+  /** It will carry on by itself: at this time, or (no time) when the connection is back. 'claude': Claude Code's own wait. */
+  carry?: { at?: number; by?: 'claude' };
+  /** Why it waits for the person although its kind of stop can carry on. */
+  waits?: 'cancelled' | 'tried-twice' | 'mid-change' | 'unsent' | 'asking';
+  /** The failed reply's own words, first line. */
+  detail?: string;
+  /** YouCoded itself closed while this chat was working. */
+  appClosed?: true;
 }
 
 /** The written background of a card. Nothing produces these yet. */
@@ -81,11 +95,13 @@ export interface InboxChannelTypes {
   'inbox:list': { request: { itemId?: string } | undefined; response: InboxSnapshot };
   'inbox:snooze': { request: { itemId: string; until: number }; response: boolean };
   'inbox:unsnooze': { request: { itemId: string }; response: boolean };
+  'inbox:stopped-action': { request: { itemId: string; action: InboxStopAction }; response: boolean };
 }
 
 export interface InboxBridge {
   list: (itemId?: string) => Promise<InboxSnapshot>;
   snooze: (itemId: string, until: number) => Promise<boolean>;
   unsnooze: (itemId: string) => Promise<boolean>;
+  stoppedAction: (itemId: string, action: InboxStopAction) => Promise<boolean>;
   onChanged: (cb: (snapshot: InboxSnapshot) => void) => () => void;
 }

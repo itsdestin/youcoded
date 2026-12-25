@@ -1,5 +1,6 @@
 // How a live chat reaches disk and comes back: events queued on its one append chain, a summary committed against the
 // exact events it retired, and the saved exact history a resume restores.
+import { changesThings } from '../inbox/stops';
 import { randomUUID } from 'node:crypto';
 import { log } from '../logger';
 import type { TranscriptEvent, EventOf } from '../../shared/types';
@@ -235,20 +236,28 @@ export class ChatHistory {
   /** On reopen (no reply can be in flight): a last reply with no ending was cut off (the chat closed, a quit, a
    *  crash; the file cannot say which, so no cause is named) and would read as finished. Its ending is saved as a passing failure, which every screen already knows how to replay.
    *  Never fails the resume. */
-  async endCutOffReply(sessionId: string, cwd: string): Promise<void> {
+  async endCutOffReply(sessionId: string, cwd: string): Promise<{ midChange: boolean } | null> {
     try {
       const events = await this.deps.store.readEventsAsync(sessionId, cwd);
       let last: TranscriptEvent | undefined;
       for (let i = events.length - 1; i >= 0 && !last; i--) {
         const type = events[i].type;
-        if (CONTINUATION_BOUNDARY.has(type) || type === 'context-clear') return;
+        if (CONTINUATION_BOUNDARY.has(type) || type === 'context-clear') return null;
         if (REPLY_ACTIVITY.has(type)) last = events[i];
       }
-      if (!last) return;
+      if (!last) return null;
+      const open = new Map<string, string>();
+      for (const e of events) {
+        const d = e.data as { toolUseId?: string; toolName?: string };
+        if (e.type === 'tool-use' && d.toolUseId) open.set(d.toolUseId, String(d.toolName));
+        else if (e.type === 'tool-result' && d.toolUseId) open.delete(d.toolUseId);
+      }
       await this.deps.store.append(cwd, { type: 'session-error', sessionId, uuid: randomUUID(), timestamp: last.timestamp,
         data: { text: 'This reply didn\'t finish.', errorCode: 'cut-off', errorKind: 'temporary' } });
+      return { midChange: [...open.values()].some(changesThings) };
     } catch (error) {
       log('WARN', 'NativeSessionHost', 'could not mark a cut-off reply', { sessionId, error: String(error) });
+      return null;
     }
   }
 

@@ -65,6 +65,8 @@ export interface LimitResumeWiring {
   claudeQueue?: ConversationQueueBridge['action'];
   nativeContinue(sessionId: string): boolean;
   chatgptStatus(): ChatGptAccountStatus | null;
+  /** The Inbox, which shows the stop and owns what may carry on by itself (main/inbox/). */
+  inbox?: () => Pick<import('./inbox/inbox-service').InboxService, 'limitNoted' | 'typed' | 'carry'> | null;
 }
 
 /** Claude Code's plan numbers, as its status line saved them (hook-scripts/statusline.sh). */
@@ -103,6 +105,10 @@ export function wireLimitResume(w: LimitResumeWiring): LimitResume {
     write: (s, text) => { const ok = w.sessions.sendInput(s, text); if (ok) w.screens.noteInput(s, text); return ok; },
   });
   return new LimitResume({
+    noted: (id, note) => w.inbox?.()?.limitNoted(id, note),
+    typed: (id) => w.inbox?.()?.typed(id),
+    mayArm: (id) => w.inbox?.()?.carry.mayArm(id) ?? false,
+    claim: (id, auto) => { const inbox = w.inbox?.(); return inbox ? !!inbox.carry.claim(id, auto) : !auto; },
     engine,
     working,
     store: limitResumeFile(path.join(w.userData, 'limit-resume.json')),

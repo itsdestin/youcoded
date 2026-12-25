@@ -2116,6 +2116,7 @@ export function installShim(): void {
       list: (itemId?: string) => invoke('inbox:list', { itemId }),
       snooze: (itemId: string, until: number) => invoke('inbox:snooze', { itemId, until }),
       unsnooze: (itemId: string) => invoke('inbox:unsnooze', { itemId }),
+      stoppedAction: (itemId: string, action: string) => invoke('inbox:stopped-action', { itemId, action }),
       onChanged: subscribe('inbox:changed'),
     },
     // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.

@@ -381,3 +381,66 @@ describe('two chats waiting for the same reset', () => {
     expect(sends).toEqual(['cc', 'nat']);
   });
 });
+
+describe('arming by itself', () => {
+  const chatgpt = () => ({ type: 'session-error', sessionId: 'nat', uuid: `u${Math.random()}`, timestamp: NOW, data: { text: chatGptLimitMessage('5-hour', iso(RESET)) } });
+  const hitNative = async (r: ReturnType<typeof rig>) => { r.limit.noteTranscript(chatgpt() as never); await r.limit.ready; await Promise.resolve(); };
+
+  it('arms the built-in assistant\'s wait, claims the stop, and sends once', async () => {
+    const claim = vi.fn(() => true);
+    const r = rig({ mayArm: () => true, claim });
+    await hitNative(r);
+    expect(r.view('nat')?.phase).toBe('waiting');
+    await r.at(RESET + FIRE_GRACE_MS);
+    await r.at(RESET + FIRE_GRACE_MS + 5000);
+    expect(claim).toHaveBeenCalledWith('nat', true);
+    expect(r.h.sent).toEqual(['nat']);
+  });
+
+  it('never arms a Claude Code chat by itself', async () => {
+    const r = rig({ mayArm: () => true });
+    await r.hit();
+    expect(r.view()?.phase).toBe('offer');
+  });
+
+  it('turns into a button, sending nothing, when the stop may not be claimed', async () => {
+    const r = rig({ mayArm: () => true, claim: () => false });
+    await hitNative(r);
+    await r.at(RESET + FIRE_GRACE_MS);
+    expect(r.h.sent).toEqual([]);
+    expect(r.view('nat')?.phase).toBe('missed');
+  });
+
+  it('never re-arms a cancelled wait, even when the same stop is refused again', async () => {
+    const r = rig({ mayArm: () => true });
+    await hitNative(r);
+    await r.limit.action('nat', 'cancel');
+    await hitNative(r);
+    expect(r.view('nat')?.phase).toBe('offer');
+    await r.at(RESET + FIRE_GRACE_MS);
+    expect(r.h.sent).toEqual([]);
+  });
+
+  it('never arms a wait restored after a restart', async () => {
+    const r = rig({ mayArm: () => true }, { 'native:nat': RESET });
+    await r.limit.ready;
+    await r.at(NOW);
+    expect(r.view('nat')?.phase).toBe('offer');
+  });
+
+  it('is cancelled by Stop', async () => {
+    const r = rig({ mayArm: () => true });
+    await hitNative(r);
+    r.limit.noteTranscript({ type: 'user-interrupt', sessionId: 'nat', uuid: 'i', timestamp: NOW + 1 } as never);
+    await r.at(RESET + FIRE_GRACE_MS);
+    expect(r.h.sent).toEqual([]);
+  });
+
+  it('tells the Inbox when Claude Code is waiting by itself', async () => {
+    const noted = vi.fn();
+    const r = rig({ noted });
+    r.h.screen = 'set to continue automatically at 3:50am\n  Continuing automatically at 3:50am · esc to cancel';
+    await r.hit();
+    expect(noted).toHaveBeenLastCalledWith('cc', { phase: 'theirs', resetsAt: RESET });
+  });
+});

@@ -1507,8 +1507,9 @@ export class NativeSessionHost extends EventEmitter {
     if (header.sessionKind === 'specialist') return false;
     start.value.connect();
     // Before the history is rebuilt or any screen reads it.
-    await this.history.endCutOffReply(sessionId, cwd);
+    const cut = await this.history.endCutOffReply(sessionId, cwd);
     this.assertStartup(start);
+    if (cut) this.emit('cut-off', sessionId, cut.midChange);
     // Unknown or legacy ids map to Assistant; the header is not rewritten.
     const preset = await this.resumedPreset(header);
     this.assertStartup(start);

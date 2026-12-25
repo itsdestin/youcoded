@@ -1562,7 +1562,10 @@ describe('NativeSessionHost', () => {
 
       hang = false;
       const second = make();
+      const told: unknown[] = [];
+      second.on('cut-off', (id: string, midChange: boolean) => told.push([id, midChange]));
       expect(await second.resume('cut', root)).toBe(true);
+      expect(told).toEqual([['cut', false]]);
       expect(endings()).toMatchObject([{ data: { text: "This reply didn't finish.", errorCode: 'cut-off', errorKind: 'temporary' } }]);
       await second.destroyAll();
       const third = make();

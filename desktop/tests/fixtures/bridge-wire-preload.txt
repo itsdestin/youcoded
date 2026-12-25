@@ -504,6 +504,9 @@ inbox.onChanged |  | fn | fn | fn
 inbox.snooze#0 | invoke inbox:snooze {"itemId":"<undefined>","until":"<undefined>"} | = | = | =
 inbox.snooze#1 | invoke inbox:snooze {"itemId":"s0","until":"s1"} | = | = | =
 inbox.snooze#2 | invoke inbox:snooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"until":{"raw":true}} | = | = | =
+inbox.stoppedAction#0 | invoke inbox:stopped-action {"itemId":"<undefined>","action":"<undefined>"} | = | = | =
+inbox.stoppedAction#1 | invoke inbox:stopped-action {"itemId":"s0","action":"s1"} | = | = | =
+inbox.stoppedAction#2 | invoke inbox:stopped-action {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} | = | = | =
 inbox.unsnooze#0 | invoke inbox:unsnooze {"itemId":"<undefined>"} | = | = | =
 inbox.unsnooze#1 | invoke inbox:unsnooze {"itemId":"s0"} | = | = | =
 inbox.unsnooze#2 | invoke inbox:unsnooze {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

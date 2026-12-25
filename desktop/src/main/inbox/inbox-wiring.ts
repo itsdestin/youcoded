@@ -13,6 +13,9 @@ import { continueClaude } from '../limit-resume-wiring';
 import { reportFailure } from '../report-failure';
 import { InboxStore } from './inbox-store';
 import { InboxService, setInboxService, type InboxSession } from './inbox-service';
+import { ccTranscriptPath, replyFinished } from './cut-off';
+import { checkInternet } from '../network-check';
+import type { LimitResume } from '../limit-resume';
 
 /** How long a reopened chat gets to be ready for the answer. Under a phone's 30 s wait for a reply. */
 const READY_WAIT_MS = 20_000;
@@ -25,8 +28,9 @@ export interface InboxWiring {
   claudeIds: ReadonlyMap<string, string>;
   screens: Pick<SessionScreens, 'screenText' | 'queueInputSafe' | 'noteInput'>;
   claudeQueue?: ConversationQueueBridge['action'];
-  nativeHost: Pick<NativeSessionHost, 'getBinding' | 'send'>;
-  agy: Pick<AgyManager, 'send'>;
+  nativeHost: Pick<NativeSessionHost, 'getBinding' | 'send' | 'continueTurn' | 'interrupt'>;
+  agy: Pick<AgyManager, 'send' | 'stop'>;
+  limit: Pick<LimitResume, 'action' | 'noteTyped'>;
   /** A refusal (the chat is open on another device) has no id. */
   createSession(opts: Parameters<SessionManager['createSession']>[0]): Promise<{ id: string } | { status: string }>;
   push(snapshot: InboxSnapshot): void;
@@ -62,6 +66,16 @@ export function wireInbox(w: InboxWiring): InboxService {
     return [{ id: s.id, conversationId, name: s.name, cwd: s.cwd, provider, ...(binding ? { binding: { providerId: binding.providerId, modelId: binding.modelId } } : {}) }];
   });
 
+  /** Type into an idle Claude Code chat through every guard continueClaude has. */
+  const typeInto = (sessionId: string, text?: string) => continueClaude(sessionId, {
+    inputSafe: (s) => w.screens.queueInputSafe(s),
+    screen: (s) => w.screens.screenText(s),
+    working: (s) => w.records.facts(s)?.working === true,
+    queue: w.claudeQueue,
+    write: (s, t) => { const ok = w.sessions.sendInput(s, t); if (ok) w.screens.noteInput(s, t); return ok; },
+  }, text);
+  const key = (sessionId: string, bytes: string) => { const ok = w.sessions.sendInput(sessionId, bytes); if (ok) w.screens.noteInput(sessionId, bytes); return ok; };
+
   const service = new InboxService({
     records: w.records,
     sessions,
@@ -92,14 +106,30 @@ export function wireInbox(w: InboxWiring): InboxService {
         case 'antigravity':
           return w.agy.send(sessionId, text, []).then((r) => r.status === 'delivered' || r.status === 'uncertain');
         case 'claude':
-          return until(async () => (await continueClaude(sessionId, {
-            inputSafe: (s) => w.screens.queueInputSafe(s),
-            screen: (s) => w.screens.screenText(s),
-            working: (s) => w.records.facts(s)?.working === true,
-            queue: w.claudeQueue,
-            write: (s, t) => { const ok = w.sessions.sendInput(s, t); if (ok) w.screens.noteInput(s, t); return ok; },
-          }, text)) ? 'sent' : 'not-yet');
+          return until(async () => (await typeInto(sessionId, text)) ? 'sent' : 'not-yet');
       }
+    },
+    stopped: {
+      online: () => checkInternet(),
+      carryOn: async (sessionId, provider) => {
+        switch (provider) {
+          case 'native': return w.nativeHost.continueTurn(sessionId); // from its history: no message is made up
+          case 'claude': return typeInto(sessionId);
+          case 'antigravity': return false;
+        }
+      },
+      interrupt: (sessionId, provider) => {
+        switch (provider) {
+          case 'native': w.nativeHost.interrupt(sessionId); return;
+          case 'antigravity': void w.agy.stop(sessionId); return;
+          case 'claude': key(sessionId, '\x1b'); return;
+        }
+      },
+      limit: async (sessionId, action) => (await w.limit.action(sessionId, action)).ok,
+      limitTyped: (sessionId) => w.limit.noteTyped(sessionId),
+      screen: (sessionId) => w.screens.screenText(sessionId),
+      escape: (sessionId) => key(sessionId, '\x1b'),
+      replyFinished: (conversationId, cwd) => replyFinished(ccTranscriptPath(conversationId, cwd)),
     },
   });
   setInboxService(service);

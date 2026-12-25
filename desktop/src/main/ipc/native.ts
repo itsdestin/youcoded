@@ -1,5 +1,6 @@
 // The assistant's own session channels (native:*), served to the computer's windows and to a phone. With no
 // runtime yet they answer "not live".
+import { getInboxService } from '../inbox/inbox-service';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -184,6 +185,7 @@ export const nativeChannels: MainChannelDef[] = [
     // While a reply runs, Stop means the reply: a message on its way to the queue still goes there.
     if (ctx.runtime?.nativeHost.isIdle(sessionId)) for (const callOff of preparing.get(sessionId) ?? []) callOff();
     ctx.runtime?.nativeHost.interrupt(sessionId);
+    getInboxService()?.interrupted(sessionId);
   } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going; the host refuses unless idle.

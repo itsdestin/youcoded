@@ -102,6 +102,7 @@ export function buildInbox(input: ListInput): InboxSnapshot {
     const chat = { sessionId: s.id, conversationId: s.conversationId, name: s.name, cwd: s.cwd, provider: s.provider };
     const background = s.conversationId ? input.backgrounds?.[s.conversationId] : undefined;
     const before = items.length;
+    const stop = input.stops?.find((x) => x.sessionId === s.id);
     for (const a of s.asks) {
       const payload = payloadOf(a.event);
       const id = String(payload._requestId ?? '');
@@ -111,8 +112,10 @@ export function buildInbox(input: ListInput): InboxSnapshot {
       if (a.expired) add({ ...chat, id, kind: 'elsewhere', title });
       else add({ ...chat, id, kind: askKind(payload), title, ask: askOf(id, payload), ...(background ? { background } : {}) });
     }
-    for (const w of s.waits) add({ ...chat, id: w.id, kind: 'elsewhere', title: w.text }, w.at);
-    if (items.length > before) continue;
+    // Claude Code's limit menu is the limit card's to speak for.
+    for (const w of stop?.reason === 'limit' ? s.waits.filter((x) => !x.id.startsWith('prompt:')) : s.waits) add({ ...chat, id: w.id, kind: 'elsewhere', title: w.text }, w.at);
+    // A stopped chat is its stop card, not also "working" or "finished".
+    if (items.length > before || stop) continue;
     const sum = s.summary;
     if (sum.awaitingCount > 0 || sum.attention === 'stalled') {
       add({ ...chat, id: `wait:${s.id}:${sum.alerts ?? 0}`, kind: 'elsewhere', title: describeWait(undefined, sum) });
@@ -128,7 +131,9 @@ export function buildInbox(input: ListInput): InboxSnapshot {
   }
 
   for (const stop of input.stops ?? []) {
-    add({ id: stop.id, kind: 'stopped', sessionId: stop.sessionId, conversationId: stop.conversationId, name: stop.name, cwd: stop.cwd, provider: 'claude', title: stop.reason, stop }, stop.at);
+    // A chat with a question open may look quiet; the question is the card.
+    if (stop.reason === 'stuck' && items.some((i) => i.sessionId === stop.sessionId)) continue;
+    add({ id: stop.id, kind: 'stopped', sessionId: stop.sessionId, conversationId: stop.conversationId, name: stop.name, cwd: stop.cwd, provider: stop.provider, title: stop.reason, stop }, stop.at);
   }
 
   for (const q of input.saved) {
@@ -138,5 +143,6 @@ export function buildInbox(input: ListInput): InboxSnapshot {
   }
 
   items.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.waitingSince - b.waitingSince || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { items, dot: items.some((i) => DOT.has(i.kind) && !i.snoozedUntil), closed: input.closed };
+  // One that carries on by itself is not waiting for anyone.
+  return { items, dot: items.some((i) => DOT.has(i.kind) && !i.snoozedUntil && !i.stop?.carry), closed: input.closed };
 }

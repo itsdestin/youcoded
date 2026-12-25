@@ -26,6 +26,11 @@ export interface InboxFile {
   /** Item id → when the snooze ends. */
   snoozes: Record<string, number>;
   asks: Record<string, SavedAsk>;
+  /** Automatic continues in a row, by conversation: a finished turn or a message from the person clears it. */
+  tries?: Record<string, number>;
+  /** Claude Code conversations with a reply running now, and since when. What is left at the next start was cut off. */
+  working?: Record<string, number>;
+  cutOff?: Record<string, number>;
   // Not written yet, by conversation id unless said otherwise.
   backgrounds?: Record<string, InboxBackground>;
   jobNames?: string[];

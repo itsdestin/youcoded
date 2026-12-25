@@ -15,6 +15,7 @@ export function createInboxMock(): InboxBridge {
     list: async () => drawnSnapshot(items),
     snooze: async (itemId, until) => change(itemId, until),
     unsnooze: async (itemId) => change(itemId),
+    stoppedAction: async () => true,
     onChanged: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
   };
 }

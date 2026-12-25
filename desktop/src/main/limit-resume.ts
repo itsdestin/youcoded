@@ -22,9 +22,11 @@ const FIND_RESET_MS = 60_000;
 const SAVED_KEPT_MS = 8 * 86_400_000;
 
 /** Events that mean the chat moved on without us: someone typed, or a turn is running. */
-const MOVED_ON = new Set(['user-message', 'assistant-text', 'tool-use', 'assistant-thinking', 'context-clear']);
+const MOVED_ON = new Set(['user-message', 'assistant-text', 'tool-use', 'assistant-thinking', 'context-clear', 'user-interrupt']);
 /** Claude Code 2.1.3xx can wait for the reset by itself and says so on screen; then this app stays out of it. */
 const CC_WAITS_ITSELF = /set to continue automatically|continuing automatically/i;
+/** Its footer while the wait is live. The older line above stays on screen after a cancel. */
+const CC_WAIT_LIVE = /(Continuing automatically at [^\n]*?|Continuing shortly)\s*·\s*esc to cancel/i;
 
 interface Window { utilization: number | null; resets_at: string }
 export interface UsageWindows { five_hour?: Window | null; seven_day?: Window | null; other?: Array<Window & { minutes?: number }> | null }
@@ -41,7 +43,7 @@ export function resetTimeFrom(usage: UsageWindows | null | undefined, words: str
     .filter((t): t is number => t !== null);
   if (full.length) return Math.max(...full);
   // Claude Code's numbers can trail its refusal by a request; its own words still say which window.
-  if (/your session limit/i.test(words)) return future(usage?.five_hour);
+  if (/your (session|5-hour) limit/i.test(words)) return future(usage?.five_hour);
   if (/your weekly limit/i.test(words)) return future(usage?.seven_day);
   // ChatGPT's sentence names its window too (chatGptLimitMessage), and its numbers can stop short of 100%.
   const named = /ChatGPT's (5-hour|weekly|(\d+)-day) session limit/.exec(words);
@@ -93,6 +95,14 @@ export interface LimitResumeDeps {
   send(sessionId: string): Promise<boolean>;
   store: { load(): Promise<Record<string, number>>; save(chats: Record<string, number>): Promise<void> };
   now?(): number;
+  /** The Inbox's view of this chat's limit stop (main/inbox/). null: the wait was let go. */
+  noted?(sessionId: string, note: { phase: 'offer' | 'waiting' | 'missed' | 'past' | 'theirs'; resetsAt?: number } | null): void;
+  /** The person typed or sent something here. */
+  typed?(sessionId: string): void;
+  /** Arm without being asked. Never for Claude Code, which waits by itself or asks the person in its own menu. */
+  mayArm?(sessionId: string): boolean;
+  /** Take the chat's stop before sending; false = it must not be sent. `auto`: nobody pressed for this wait. */
+  claim?(sessionId: string, auto: boolean): boolean;
 }
 
 interface Stop {
@@ -106,6 +116,10 @@ interface Stop {
   uuid: string;
   words: string;
   giveUpAt: number;
+  /** The wait was armed by the app, not the person. */
+  auto?: boolean;
+  /** The person cancelled this stop's wait: it is never armed by itself again. */
+  cancelled?: boolean;
 }
 
 export class LimitResume {
@@ -135,11 +149,13 @@ export class LimitResume {
     if (isLimitStop(event, engine)) {
       // Still armed and refused again with nobody having typed (a notice, a retry of Claude Code's own): stay armed.
       if (stop?.phase === 'waiting') { stop.since = event.timestamp; stop.uuid = event.uuid; return; }
-      this.drop(event.sessionId);
+      this.stops.delete(event.sessionId);
+      if (stop) { this.remember(stop.key, null); this.publish(event.sessionId); }
       const key = this.deps.liveChats().find((c) => c.sessionId === event.sessionId)?.key ?? null;
       this.stops.set(event.sessionId, {
         key, engine, resetsAt: 0, since: event.timestamp, uuid: event.uuid,
         words: (event.data as { text?: string } | undefined)?.text ?? '', giveUpAt: this.now() + FIND_RESET_MS,
+        ...(stop?.cancelled ? { cancelled: true } : {}),
       });
       void this.findReset(event.sessionId);
       this.schedule();
@@ -154,16 +170,19 @@ export class LimitResume {
 
   /** The person typed or sent something in this chat (terminal keys, a chat send). */
   noteTyped(sessionId: string): void {
+    this.deps.typed?.(sessionId);
     if (this.stops.has(sessionId)) this.drop(sessionId);
   }
 
   /** Raw terminal input. Escape sequences alone (focus, cursor reports, arrows) are not typing, and neither are the
    *  keys that answer a card (choosing "Stop and wait" on Claude Code's limit menu must not take the offer away). */
   noteInput(sessionId: string, text: unknown): void {
-    if (typeof text !== 'string' || !this.stops.has(sessionId) || this.deps.cardOpen(sessionId)) return;
+    if (typeof text !== 'string' || this.deps.cardOpen(sessionId)) return;
     // eslint-disable-next-line no-control-regex
     const typed = text.replace(/\x1b(\[[0-9;?<>]*[a-zA-Z~]|O[a-zA-Z]|[\]P][^\x07\x1b]*(\x07|\x1b\\))/g, '');
-    if (typed) this.drop(sessionId);
+    if (!typed) return;
+    this.deps.typed?.(sessionId);
+    this.drop(sessionId);
   }
 
   /** The chat was closed: the wait is off. A saved one stays, because closing the window ends chats that come back
@@ -183,10 +202,13 @@ export class LimitResume {
     const stop = this.stops.get(sessionId);
     if (!stop?.phase) return { ok: false };
     if (action === 'arm' && stop.phase === 'offer') {
+      stop.auto = false;
+      stop.cancelled = false;
       this.set(sessionId, stop, this.now() < stop.resetsAt ? 'waiting' : 'missed');
       return { ok: true };
     }
     if (action === 'cancel' && stop.phase === 'waiting') {
+      stop.cancelled = true;
       this.set(sessionId, stop, 'offer');
       return { ok: true };
     }
@@ -210,13 +232,13 @@ export class LimitResume {
       // A send or a lookup above outlasts a tick: the next one may have handled this chat already.
       if (this.stops.get(sessionId) !== stop) continue;
       if (this.deps.engine(sessionId) === null) { this.forget(sessionId); continue; }
-      if (stop.engine === 'claude' && CC_WAITS_ITSELF.test(this.deps.screen(sessionId) ?? '')) { this.drop(sessionId); continue; }
+      if (this.leftToClaude(sessionId, stop)) continue;
       if (!stop.phase) {
         if (now > stop.giveUpAt) this.stops.delete(sessionId);
         else await this.findReset(sessionId);
       } else if (stop.phase === 'offer') {
         // Past the reset there is nothing left to wait for.
-        if (now >= stop.resetsAt) this.drop(sessionId);
+        if (now >= stop.resetsAt) { this.deps.noted?.(sessionId, { phase: 'past', resetsAt: stop.resetsAt }); this.forget(sessionId); }
         else this.publish(sessionId);
       } else if (stop.phase === 'waiting' && now >= stop.resetsAt + FIRE_GRACE_MS) {
         if (now > stop.resetsAt + LATE_MS) this.set(sessionId, stop, 'missed');
@@ -229,6 +251,9 @@ export class LimitResume {
 
   /** One send. Removed first, so no second tick or second screen can send it again; still limited = a new stop, a new offer. */
   private async fire(sessionId: string, stop: Stop): Promise<boolean> {
+    // A press on 'missed' is the person's own; a wait that ran out is `auto` unless they armed it.
+    const auto = stop.phase === 'waiting' && !!stop.auto;
+    if (stop.phase === 'waiting' && this.deps.claim && !this.deps.claim(sessionId, auto)) { this.set(sessionId, stop, 'missed'); return false; }
     this.drop(sessionId);
     let sent = false;
     try { sent = await this.deps.send(sessionId); } catch (e) { reportFailure({ where: 'LimitResume', what: 'send continue', cause: e }); }
@@ -240,6 +265,19 @@ export class LimitResume {
     return sent;
   }
 
+  /** Claude Code is waiting for the reset by itself (its screen says so): then the app stays out of it. */
+  private leftToClaude(sessionId: string, stop: Stop): boolean {
+    if (stop.engine !== 'claude') return false;
+    const screen = this.deps.screen(sessionId) ?? '';
+    if (!CC_WAITS_ITSELF.test(screen)) return false;
+    if (CC_WAIT_LIVE.test(screen)) this.deps.noted?.(sessionId, { phase: 'theirs', ...(stop.resetsAt ? { resetsAt: stop.resetsAt } : {}) });
+    this.stops.delete(sessionId);
+    this.remember(stop.key, null);
+    this.publish(sessionId);
+    this.schedule();
+    return true;
+  }
+
   private async findReset(sessionId: string): Promise<void> {
     const stop = this.stops.get(sessionId);
     if (!stop || stop.phase) return;
@@ -247,10 +285,11 @@ export class LimitResume {
     try { usage = await this.deps.usage(stop.engine); } catch (e) { reportFailure({ where: 'LimitResume', what: 'read the plan usage', cause: e }); }
     if (this.stops.get(sessionId) !== stop || stop.phase) return; // the chat moved on while reading
     const resetsAt = resetTimeFrom(usage, stop.words, this.now());
-    if (resetsAt === null) return;
-    if (stop.engine === 'claude' && CC_WAITS_ITSELF.test(this.deps.screen(sessionId) ?? '')) { this.drop(sessionId); return; }
-    stop.resetsAt = resetsAt;
-    this.set(sessionId, stop, 'offer');
+    stop.resetsAt = resetsAt ?? 0;
+    if (this.leftToClaude(sessionId, stop) || resetsAt === null) return;
+    const auto = stop.engine !== 'claude' && !stop.cancelled && !!this.deps.mayArm?.(sessionId);
+    stop.auto = auto;
+    this.set(sessionId, stop, auto ? 'waiting' : 'offer');
   }
 
   /** A wait saved by an earlier run, once its chat is open again. */
@@ -271,6 +310,7 @@ export class LimitResume {
     stop.phase = phase;
     this.remember(stop.key, phase === 'offer' ? null : stop.resetsAt);
     this.publish(sessionId);
+    this.deps.noted?.(sessionId, { phase, resetsAt: stop.resetsAt });
     this.schedule();
   }
 
@@ -280,6 +320,7 @@ export class LimitResume {
     this.stops.delete(sessionId);
     this.remember(stop.key, null);
     this.publish(sessionId);
+    this.deps.noted?.(sessionId, null);
     this.schedule();
   }
 
