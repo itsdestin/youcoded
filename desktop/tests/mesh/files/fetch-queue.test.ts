@@ -1,0 +1,139 @@
+// A person's press while another project is copying is kept, shown as under way, and started when the one before ends (one copy runs at a time).
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { CHAT, jobRig, until } from './fetch-rig';
+import { FilesWorld } from './world';
+
+const B = 'native:chat-two';
+type Rig = Awaited<ReturnType<typeof jobRig>>;
+const jobOf = (s: unknown): string => (s as { job: string }).job;
+const of = (r: Rig, job: string) => r.events.filter((e) => e.job === job);
+const end = (r: Rig, job: string) => of(r, job).find((e) => e.type !== 'progress');
+const journal = (r: Rig): Array<{ job: string }> => (JSON.parse(fs.readFileSync(r.journal, 'utf8')) as { jobs: Array<{ job: string }> }).jobs;
+
+/** A second project on the other device, asked for by chat B. */
+async function second(r: Rig): Promise<void> {
+  const w = new FilesWorld(['C'], { projectId: 'p2' }); const c = await w.device('C'); w.write('C', 'b.txt', 'y');
+  const folder = path.join(r.homeA, 'second');
+  // (a folder name that is not on this disk: the rig's two devices share one computer)
+  r.chats.set(B, { id: 'p2', project: c.project, folder, name: 'second' });
+}
+
+/** A copies (its pieces are held back until `go`); chat B asks for the same project, so its turn comes when A ends. */
+async function twoPresses(fo: Parameters<typeof jobRig>[2] = {}, before: (r: Rig) => void = () => undefined) {
+  const r = await jobRig({}, {}, fo); r.world.write('A', 'a.txt', 'x'); await second(r);
+  let held = true; r.drop.push((k) => held && k === 'fetch.chunk');
+  before(r);
+  const a = await r.fetcher.start(CHAT); expect(a.ok).toBe(true);
+  const b = await r.fetcher.start(B); expect(b.ok).toBe(true);
+  return { r, a: jobOf(a), b: jobOf(b), go: () => { held = false; } };
+}
+
+describe('a second press while a project is copying', () => {
+  it('waits as under way, however long, and finishes after the first: one done for each', async () => {
+    let clock = Date.now();
+    const { r, a, b, go } = await twoPresses({ now: () => clock });
+    expect(of(r, b)).toEqual([expect.objectContaining({ type: 'progress', phase: 'preparing' })]);
+    expect(await r.fetcher.start(B)).toEqual({ ok: true, job: b });   // the same press again
+    clock += 30 * 24 * 3600_000;   // no limit of its own on the wait
+    expect(end(r, b)).toBeUndefined();
+    go(); await until(() => !!end(r, b));
+    const folders = r.registered.map((x) => x.folder);
+    expect(folders).toHaveLength(2); expect(new Set(folders).size).toBe(2);
+    expect(end(r, a)).toMatchObject({ type: 'done' }); expect(end(r, b)).toMatchObject({ type: 'done' });
+    await r.fetcher.idle(); expect(journal(r)).toEqual([]);
+  }, 60_000);
+
+  it.each(['failed', 'stopped'] as const)('starts when the first is %s', async (how) => {
+    const { r, a, b, go } = await twoPresses();
+    if (how === 'stopped') r.fetcher.cancel(a);
+    else {   // someone's own file takes the first one's folder while it downloads
+      await until(() => r.sent.some((m) => m.kind === 'fetch.chunk'));
+      const taken = path.join(r.homeB, 'YouCoded Projects', 'work'); fs.mkdirSync(taken, { recursive: true }); fs.writeFileSync(path.join(taken, 'mine.txt'), 'mine');
+    }
+    go();
+    await until(() => !!end(r, b), 60_000);
+    expect(end(r, a)).toMatchObject({ type: 'failed' });
+    expect(end(r, b)).toMatchObject({ type: 'done' });
+  }, 90_000);
+
+  it('Stop while it waits: told as stopped, never started, nothing left behind', async () => {
+    const { r, a, b, go } = await twoPresses();
+    expect(r.fetcher.cancel(b)).toBe(true);
+    await until(() => !!end(r, b));
+    expect(end(r, b)).toEqual({ type: 'failed', job: b, failure: { reason: 'cancelled' } });
+    expect(journal(r).map((e) => e.job)).not.toContain(b);
+    go(); await r.fetcher.idle();
+    expect(end(r, a)).toMatchObject({ type: 'done' }); expect(of(r, b)).toHaveLength(2);
+  }, 60_000);
+
+  it('quit while it waits: it takes its turn at the next start', async () => {
+    const { r, a, b, go } = await twoPresses();
+    await until(() => journal(r).length === 2);
+    r.fetcher.suspendAll(); await r.fetcher.idle();
+    expect(journal(r).map((e) => e.job)).toContain(b);
+    go();
+    const next = r.newFetcher(); r.events.length = 0;
+    await next.sweep();
+    await until(() => !!end(r, b), 60_000);
+    expect(end(r, b)).toMatchObject({ type: 'done' });
+    await next.idle(); expect(journal(r)).toEqual([]);
+    expect(a).not.toBe(b);
+  }, 90_000);
+
+  it('the other computer still busy when its turn comes: it keeps asking, past the limit of a first press', async () => {
+    const { r, b, go } = await twoPresses({ pressWaitMs: 1 });
+    const orig = r.client.begin.bind(r.client); let busy = 3;
+    r.client.begin = async (...x: Parameters<typeof orig>) => (x[1] === 'p2' && busy-- > 0 ? { ok: false as const, reason: 'busy' as const } : orig(...x));
+    go(); await until(() => !!end(r, b), 60_000);
+    expect(end(r, b)).toMatchObject({ type: 'done' }); expect(busy).toBeLessThan(1);
+  }, 90_000);
+
+  it('another chat of the same project: by its turn the project is here, so it ends done with no second copy', async () => {
+    const { r, b, go } = await twoPresses({}, (rig) => rig.chats.set(B, rig.chats.get(CHAT)!));
+    go(); await until(() => !!end(r, b), 60_000);
+    expect(end(r, b)).toMatchObject({ type: 'done' }); expect(r.registered).toHaveLength(1);
+  }, 90_000);
+
+  it('a screenless super-host does not queue: it looks again itself', async () => {
+    const { r, go } = await twoPresses();
+    r.chats.set('native:chat-three', r.chats.get(B)!);
+    expect(await r.fetcher.start('native:chat-three', 'beside')).toEqual({ ok: false, failure: { reason: 'busy' } });
+    go(); await r.fetcher.idle();
+  }, 60_000);
+});
+
+describe('"Is this the same project?" answered yes while another project is copying', () => {
+  async function yesWhileCopying() {
+    const joined: string[] = [];
+    const r = await jobRig({}, { joinExisting: async (folder) => { joined.push(folder); return { done: async () => true, leave: async () => undefined }; } });
+    r.world.write('A', 'a.txt', 'x'); await second(r);
+    let held = true; r.drop.push((k) => held && k === 'fetch.chunk');
+    const a = await r.fetcher.start(CHAT); expect(a.ok).toBe(true);
+    // the folder the second chat wants is already here and not synced
+    const mine = path.join(r.homeB, 'mine'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'mine.txt'), 'mine');
+    r.port.chatFolder = async () => mine;
+    return { r, a: jobOf(a), joined, go: () => { held = false; } };
+  }
+  it('the other computer only busy when it is pressed: it waits, then combines', async () => {
+    const joined: string[] = [];
+    const r = await jobRig({}, { joinExisting: async (folder) => { joined.push(folder); return { done: async () => true, leave: async () => undefined }; } });
+    r.world.write('A', 'a.txt', 'x');
+    r.port.chatFolder = async () => r.homeB; fs.writeFileSync(path.join(r.homeB, 'mine.txt'), 'mine');
+    const orig = r.client.begin.bind(r.client); let busy = 2;
+    r.client.begin = async (...x: Parameters<typeof orig>) => (busy-- > 0 ? { ok: false as const, reason: 'busy' as const } : orig(...x));
+    const s = await r.fetcher.start(CHAT, 'combine'); await r.fetcher.idle();
+    expect(end(r, jobOf(s))).toMatchObject({ type: 'done' }); expect(joined).toHaveLength(1);
+  }, 60_000);
+
+  it('without the answer it is asked, as before; with it, it waits and then combines', async () => {
+    const { r, a, joined, go } = await yesWhileCopying();
+    expect(await r.fetcher.start(B)).toEqual({ ok: false, failure: { reason: 'destination-exists' } });
+    const b = await r.fetcher.start(B, 'combine'); expect(b.ok).toBe(true);
+    expect(joined).toEqual([]);
+    go(); await until(() => !!end(r, jobOf(b)), 60_000);
+    expect(end(r, a)).toMatchObject({ type: 'done' });
+    expect(end(r, jobOf(b))).toMatchObject({ type: 'done' }); expect(joined).toHaveLength(1);
+  }, 90_000);
+});
