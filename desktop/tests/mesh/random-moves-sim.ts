@@ -697,6 +697,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         cut = true; removed.add(d);
         // what only the removed device ever held goes with it
         gone(d);
+        // (a tab still on its way to the computer being removed closes: the app gives that up, the chat then runs nowhere and stays in the list)
+        if (app[d].open) for (const x of live()) if (!app[x].tab) app[x].wants = false;
         await outOfMesh(d, s.settle);
         Object.assign(app[d], { open: false, replying: false });
         await dev[d].svc.stop(); dev[d].carrier.setOnline(false);
