@@ -8,6 +8,8 @@ import { disk, resetDisk } from './support/slow-disk';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
+import { ChatMover } from '../../src/main/mesh/move-chat';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { createSessionOpens, type OpenRecord } from '../../src/main/session-opens';
@@ -110,6 +112,55 @@ const say = async (w: World, d: string, chat: string, mark: string, extra = ''):
   fs.appendFileSync(w.file(d, chat), Buffer.concat([cc.user(`${mark} please ${extra}`, { sessionId: sidOf(chat), cwd: os.tmpdir() }), cc.block(`r-${mark}`, 'end_turn', 'text', { sessionId: sidOf(chat) }), cc.turnDuration()]));
   await onDevice(d, () => w.dev[d].svc.chatFeedPoke());
 };
+
+describe('two presses for one destination', () => {
+  // "Move to B" on the computer that runs the chat, "Continue here" on B: one move, started once, both answered when it runs
+  const gaps = [0, 1_000, 2_000, 5_000, 10_000];
+  it.each(gaps.flatMap((gap) => [[gap, 'push'], [gap, 'pull']] as const))('%i ms apart, %s first', async (gap, first) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    // B is slow to answer the hand-over's own question, so the other press lands while the first move still holds the chat (two-computer run: 14 s)
+    const serve = ChatMover.prototype.serve;
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from, a) {
+      if (a.role === 'ready' && a.press === 'pull' && !a.check) await new Promise<void>((d) => { W.clock.setTimeout(d, 12_000); });
+      return serve.call(this, from, a);
+    });
+    let starts = 0;
+    const real = w.run.B.add.bind(w.run.B); w.run.B.add = (x: string) => { if (!w.run.B.has(x)) starts++; return real(x); };
+    /** what each press was told, and whether B was running the chat then */
+    const told: Array<[string, boolean, boolean]> = [];
+    const arriving = (why: string): boolean => why === 'chat-arriving' || why === 'chat-checking';
+    const wait = (ms: number): Promise<void> => new Promise<void>((d) => { W.clock.setTimeout(d, ms); });
+    const push = async (): Promise<void> => {
+      for (;;) {
+        const r = await onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'push' }));
+        if (r.ok || !arriving(r.reason)) { told.push(['push', r.ok, w.run.B.has(c)]); return; }
+        await wait(2_000);
+      }
+    };
+    const ui = new MeshDevicesUi(w.dev.B.svc);
+    const pull = async (): Promise<void> => {
+      for (;;) {
+        const r = await onDevice('B', () => ui.continueHere({ chatId: c, press: 'pull' } as never));
+        if (r.ok || !arriving(r.failure.reason)) {
+          // the window's own resume: of a chat already running, the same session (main/conversations/resume-admission.ts)
+          if (r.ok && !r.started) w.run.B.add(c);
+          told.push(['pull', r.ok, w.run.B.has(c)]); return;
+        }
+        await wait(2_000);
+      }
+    };
+    const later = async (p: () => Promise<void>): Promise<void> => { await wait(gap); await p(); };
+    const both = first === 'push' ? [push(), later(pull)] : [later(push), pull()];
+    let done = false; const all = Promise.all(both).finally(() => { done = true; });
+    await W.until(() => done, 'both answered', 400_000, 500); await all;
+    await W.elapse(10_000, 500);
+    expect(told.sort()).toEqual([['pull', true, true], ['push', true, true]]);
+    expect([NAMES.filter((x) => w.run[x].has(c)), starts]).toEqual([['B'], 1]);
+  }, 300_000);
+});
 
 describe('several chats moving at once between the same devices', () => {
   const seeds = Array.from({ length: Number(process.env.MOVE_SEEDS ?? 2) }, (_, i) => Number(process.env.MOVE_FROM ?? 1) + i);

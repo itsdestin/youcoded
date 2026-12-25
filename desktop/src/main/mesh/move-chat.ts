@@ -193,6 +193,8 @@ export class ChatMover {
   readonly #working = new Set<string>();
   /** Chats a give or a take is under way for here. */
   readonly #busy = new Set<string>();
+  /** Gives under way, by chat: where to, and the answer they will all have. */
+  readonly #giving = new Map<string, { to: string; done: Promise<AnswerBody> }>();
   /** The numbers this device made up for moves of its chats. */
   readonly #numbers = new Map<string, { chat: string; at: number }>();
   /** Chats being given away from here: sends and starts are refused -> the name to say. */
@@ -333,10 +335,19 @@ export class ChatMover {
     return p.messageWaiting(chat) ? 'message-waiting' : null;
   }
   private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
-    const p = this.#o.port;
     // WHY a `check` takes no hold: it changes nothing, and a real move pressed while its answer is still out was refused as "busy"
-    if (!check && this.#busy.has(chat)) return no(id, 'busy');
-    if (!check) this.#busy.add(chat);
+    if (check) return this.giving(id, chat, to, check, wish, asker);
+    // WHY joined and not refused: two presses for one destination are one move, and both are answered when it is done
+    const under = this.#giving.get(chat);
+    if (under?.to === to) return { ...(await under.done), id };
+    if (this.#busy.has(chat)) return no(id, 'busy');
+    this.#busy.add(chat);
+    const done = this.giving(id, chat, to, check, wish, asker).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
+    this.#giving.set(chat, { to, done });
+    return done;
+  }
+  private async giving(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
+    const p = this.#o.port;
     try {
       const cur = await p.hostNow(chat);
       if (cur === 'pending') return no(id, 'chat-checking');
@@ -358,7 +369,7 @@ export class ChatMover {
     } catch (e) {
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       return no(id, e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error');
-    } finally { if (!check) { this.#busy.delete(chat); this.#leaving.delete(chat); } }
+    }
   }
   private async askReady(to: string, chat: string, fin: FinalCopy | null, check: boolean, wish: MoveWish): Promise<MoveRefusal | 'offline' | 'no-answer' | null> {
     const a = await this.call(to, { id: this.newId(), chat, role: 'ready', check, wish, ...(fin ? { fin } : {}) });

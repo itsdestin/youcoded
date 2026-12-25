@@ -283,7 +283,6 @@ export interface InboxItem { from: string; counter: number; text: string }
 const HELD_WAIT_MS = 8_000;
 const NEWS_STEP_MS = 250;
 /** How long a moved chat's start waits for files that did not come beforehand. The screen waits longer than this plus the fetch before it (continue-wait.ts). */
-const SIDE_FILES_LIMIT_MS = 5 * 60_000;
 /** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
 const SIDE_FILES_ANSWER_MS = 30_000;
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
@@ -2055,6 +2054,8 @@ export class MeshService {
           // WHY only for a press this device said yes to and that still lives: a hand-over nobody is waiting on must not start a program (the chat starts when opened). Said `ok`: it HAS moved, and a close after that only ends it
           const press = this.presses.get(wish.press);
           if (!wish.start || !press?.ready || press.closed) return { ok: true };
+          // (a later press on a third device may have taken it on while its files were looked at)
+          if ((await hostNow(chat)) !== selfHex) return { ok: false, reason: 'stale' };
           return await startUnlessClosed(chat, from, wish);
         } finally { this.#takeOvers--; }
       },
@@ -2138,11 +2139,11 @@ export class MeshService {
     // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
     if (began && coming?.entry !== began.entry) {
       const ahead = this.#sideAhead.get(chat); this.#sideAhead.delete(chat);
-      // WHY short when everything came (a last look for what is new) or the early fetch used its whole limit: the chat is here now and takes no message until it starts
+      // WHY always short: the chat is here now and takes no message until it starts, and what has not come is owed and added under it
       const waitedOut = !!ahead && ahead.doneAt === undefined;
       // WHY stopped: it only fills our own copy and holds the turn; the fetch below is written down as owed and puts files in place, keeping what has arrived
       if (waitedOut) ahead.stop.abort();
-      const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok || waitedOut ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
+      const next = { entry: began.entry, done: false, until: this.now() + SIDE_CATCH_UP_MS, gone: Promise.resolve() };
       next.gone = this.fetchSideFiles(chat, began.from)
         .then((r) => {
           if (r.ok) return;

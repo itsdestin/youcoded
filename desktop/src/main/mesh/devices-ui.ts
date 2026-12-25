@@ -532,8 +532,9 @@ export class MeshDevicesUi {
     // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
-    const r = await this.continueHereNow(req);
-    log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
+    const steps: Record<string, number> = {}; const began = Date.now();
+    const r = await this.continueHereNow(req, (step) => { steps[step] = Date.now() - began; });
+    log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }), ms: Date.now() - began, ...steps });
     return r;
   }
   private async moveEmptyHere(req: MeshContinueRequest, chatId: string, model: string | undefined, provider: string | undefined): Promise<MeshContinueResult> {
@@ -542,7 +543,7 @@ export class MeshDevicesUi {
     const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, model, { start: true, ...(provider ? { provider } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
     return r.ok ? { ok: true, sessionId: chatId.slice(chatId.indexOf(':') + 1), started: true } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
-  private async continueHereNow(req: MeshContinueRequest): Promise<MeshContinueResult> {
+  private async continueHereNow(req: MeshContinueRequest, at: (step: string) => void = () => undefined): Promise<MeshContinueResult> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('off');
     let chatId = req.chatId;
@@ -602,7 +603,9 @@ export class MeshDevicesUi {
     if (before && !before.isThisDevice) this.#cameFrom.set(chatId, before.device);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
-    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId ?? alias, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing, ...(req.press ? { press: req.press } : {}) }) : null;
+    // WHY started by the hand-over itself (`start`): a press on the other computer joins this one, and the chat must not wait for this window to get round to it. The window's own resume then finds it running.
+    // (a chat without its project is started below, with choices only this call has)
+    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId ?? alias, { ...(pick ? { provider: pick.providerId } : {}), start: !projectMissing, talk: projectMissing, ...(req.press ? { press: req.press } : {}) }) : null;
     // WHY 'offline' takes it here after all: nothing could even be sent to that device, so it is silent AND not connected, whatever the list still showed
     if (before && asked && !(!asked.ok && asked.reason === 'offline')) {
       const r = asked;
@@ -610,6 +613,8 @@ export class MeshDevicesUi {
         // WHY looked into and not guessed (two devices wanting one chat): the cause is told only when it is KNOWN, i.e. the chat now runs somewhere else than before
         const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts())?.find((c) => c.chatId === chatId) : undefined;
         if (now && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
+        // it has moved and would not start: said the same way as when this window's own start fails
+        if (r.reason === 'cannot-start') return this.startFailedHere(chatId, 'cannot-start');
         // WHY a flag-free fall-through when it arrived anyway (two-computer run 18: the other device's "Move to <this device>" pressed at the same moment): the outcome asked for is the outcome that happened
         if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason, r.detail) };
       }
@@ -632,9 +637,12 @@ export class MeshDevicesUi {
         return fail(agy ?? 'error');
       }
     }
+    at('moved');
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
+    at('placed');
     // the window starts the chat itself, so the wait for the files beside it is asked here
     if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
+    at('files');
     // the chat is here by now, so a late Cancel changes nothing; closed while it was on its way, nothing is started for it
     const off = svc.presses.closedOff(press); if (off) return { ok: false, failure: { reason: off } };
     const st = svc.hostStatus(chatId);
@@ -655,6 +663,7 @@ export class MeshDevicesUi {
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
+    at('facts');
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
     const own = builtIn ? await svc.bindingHere(chatId, pick) : null;
     const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: (await svc.claudeModelMissing?.(chatId)) ? null : (await svc.pickedModel?.(chatId)) ?? f.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } : undefined;
@@ -791,6 +800,8 @@ export class MeshDevicesUi {
     let chat: string | null | undefined = req.chatId;
     if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
     if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
+    // (the same press asked again after its chat left: the tab that named it has ended)
+    if (!chat && req.press) chat = svc.presses?.get(req.press)?.chat;
     if (!chat) return { failure: { reason: 'chat-not-found' } };
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
