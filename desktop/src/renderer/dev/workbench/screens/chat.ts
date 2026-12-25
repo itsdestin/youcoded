@@ -7,9 +7,6 @@ const STEPS_ROW = 'Edited 2 files, tested twice and pushed to master';
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
-  // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
-  { ...chat('chat#reply-copy', 'view'), session: 'wb-1', open: [{ do: 'hover', target: { role: 'button', label: 'Copy reply' } }] },
-  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, sameAs: { name: 'chat#window-decided', why: 'the faint copy button is part of the ordinary phone view' } },
   // The message box's "@" file list and the card a very long paste becomes.
   chat('chat/at-files', 'view'),
   { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
@@ -47,7 +44,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#phone-tailscale-off', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting', tailscale: 'off' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' } },
   { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' } },
-  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, sameAs: { name: 'chat#reply-copy-phone', why: 'The plain phone chat, kept under both names for the decks that point at them.' } },
+  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {} },
   { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, sameAs: { name: 'chat#phone', why: 'since the build the phone bar IS the phone screen; kept under this name for the phone-menu decks' } },
   { ...chat('chat#phone-unreachable', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, waitMs: 16_000 },
   { ...chat('chat#phone-catching-up', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', conversation: 'restoring' } },
