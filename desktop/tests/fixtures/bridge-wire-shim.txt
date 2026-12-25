@@ -478,6 +478,9 @@ mesh.cancelFetchProject#2 | mesh:fetch-project-cancel {"sessionId":"s","id":"i",
 mesh.cancelMove#0 | mesh:cancel-move "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.cancelMove#1 | mesh:cancel-move "s0" wait 30000 | = | = | reject unsupported
 mesh.cancelMove#2 | mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#0 | mesh:cancel-open-chat {} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#1 | mesh:cancel-open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
+mesh.cancelOpenChat#2 | mesh:cancel-open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.chats#0 | mesh:chats "<undefined>" wait 30000 | [] | [] | []
 mesh.chats#1 | mesh:chats {"chatId":"s0"} wait 30000 | [] | [] | []
 mesh.chats#2 | mesh:chats {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | [] | [] | []
@@ -492,13 +495,13 @@ mesh.directGet | mesh:direct-get "<undefined>" wait 30000 | = | = | reject unsup
 mesh.directSet#0 | mesh:direct-set {} wait 30000 | = | = | reject unsupported
 mesh.directSet#1 | mesh:direct-set {"enabled":"s0"} wait 30000 | = | = | reject unsupported
 mesh.directSet#2 | mesh:direct-set {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
-mesh.fetchProject#0 | mesh:fetch-project "<undefined>" wait 30000 | = | = | reject unsupported
-mesh.fetchProject#1 | mesh:fetch-project "s0" wait 30000 | = | = | reject unsupported
-mesh.fetchProject#2 | mesh:fetch-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.fetchProject#0 | mesh:fetch-project "<undefined>" wait 180000 | = | = | reject unsupported
+mesh.fetchProject#1 | mesh:fetch-project "s0" wait 180000 | = | = | reject unsupported
+mesh.fetchProject#2 | mesh:fetch-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 180000 | = | = | reject unsupported
 mesh.fetchProjectActive | mesh:fetch-project-active {} wait 30000 | = | = | reject unsupported
-mesh.fetchProjectFacts#0 | mesh:fetch-project-facts "<undefined>" wait 30000 | = | = | reject unsupported
-mesh.fetchProjectFacts#1 | mesh:fetch-project-facts "s0" wait 30000 | = | = | reject unsupported
-mesh.fetchProjectFacts#2 | mesh:fetch-project-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.fetchProjectFacts#0 | mesh:fetch-project-facts "<undefined>" wait 180000 | = | = | reject unsupported
+mesh.fetchProjectFacts#1 | mesh:fetch-project-facts "s0" wait 180000 | = | = | reject unsupported
+mesh.fetchProjectFacts#2 | mesh:fetch-project-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 180000 | = | = | reject unsupported
 mesh.getProjectFile#0 | mesh:project-file-get "<undefined>" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
 mesh.getProjectFile#1 | mesh:project-file-get "s0" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
 mesh.getProjectFile#2 | mesh:project-file-get {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}

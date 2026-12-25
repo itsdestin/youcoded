@@ -47,6 +47,7 @@ import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { onWanted, takeWanted } from './mesh/resume-elsewhere';
+import { beginOpening } from './mesh/chat-opening';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { continueWhenArrived, stopFlag } from './mesh/continue-wait';
 import type { MeshContinueResult } from '../../shared/mesh-devices-types';
@@ -1029,7 +1030,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!f || route === 'normal') return false;
     if (route === 'offline' || route === 'away') { setMeshPrompt({ kind: route, fact: f }); return true; }
     const open = () => (window as any).claude.mesh?.openChat(f.chatId);
-    let r = await open();
+    const run = beginOpening(f.chatId);
+    if (!run) return true;
+    let r = await open().finally(() => run.done());
+    if (run.stopped && !r?.ok) return true;   // the card was closed while it waited
     // A chat whose messages are still coming is asked for again by itself, as the Continue here bar does; closing the list stops it.
     if (meshOpenStep(r, !!wb) === 'checking') {
       meshPress.current.stopped = true;

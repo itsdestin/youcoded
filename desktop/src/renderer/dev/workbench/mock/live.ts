@@ -1,4 +1,5 @@
 import type { NativePermissionMode } from '../../../../shared/permission-types';
+import { movesAway } from '../mesh-chats';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../../shared/native-startup';
 import type { SessionLive } from '../../../../shared/session-live-types';
 import type { TranscriptEvent, DelegatedModelsView } from '../../../../shared/types';
@@ -287,7 +288,12 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       summarySubs.add(say); say();
       return () => { summarySubs.delete(say); };
     },
-    sessionDestroyed: (cb) => { subs.destroyed.add(cb); return () => { subs.destroyed.delete(cb); }; },
+    sessionDestroyed: (cb) => {
+      subs.destroyed.add(cb);
+      // `?mesh=chats-project&moved=1`: the second open chat moves to another computer and no new tab is ever named
+      if (movesAway()) setTimeout(() => (cb as (...a: unknown[]) => void)('wb-2', 0, null, true, 'claude-code:wb-mc-3'), 1500);
+      return () => { subs.destroyed.delete(cb); };
+    },
     sessionHandedOver: (cb) => { subs.handedOver.add(cb); return () => { subs.handedOver.delete(cb); }; },
     sessionRenamed: (cb) => { subs.renamed.add(cb); return () => { subs.renamed.delete(cb); }; },
     sessionMetaChanged: (cb) => { subs.meta.add(cb); return () => { subs.meta.delete(cb); }; },
