@@ -2,7 +2,8 @@
 // WHY one object: this was three maps in service.ts plus a note on disk, each written by hand at different places; every fix to "the chat resumed an old file" was one of them falling behind.
 // WHY the placement journals (become-host.ts) are still read: they are what finishes a placement a kill left half done; a chat with a record is decided by its record unless a LATER placement exists.
 import nodePath from 'path';
-import { loadAdoptions, loadAliases, saveAdoption } from './become-host';
+import { dropPending, loadAdoptions, loadAliases, loadPending, saveAdoption, savePending, type PendingFile } from './become-host';
+import { descendsFrom } from './transcript-place';
 
 type Fs = Parameters<typeof saveAdoption>[0];
 const idOf = (file: string): string => nodePath.basename(file, '.jsonl');
@@ -30,6 +31,10 @@ export class ChatFiles {
     await saveAdoption(fs, dir, { v: 1, chat, file, at, ...(under ? { under } : {}) });
     this.follow(chat, file, under);
   }
+  /** Noted the moment a session names its new file, BEFORE the slower check that it is this chat's: an app killed during the check still finds the file at its next start. */
+  async intend(fs: Fs, dir: string, p: Omit<PendingFile, 'v'>): Promise<void> { await savePending(fs, dir, { v: 1, ...p }); }
+  /** The check is over (the file was recorded, or it is not this chat's). */
+  async settled(fs: Fs, dir: string, file: string): Promise<void> { await dropPending(fs, dir, file); }
   /** At start. `placed` hears every placement (old files stay known as this chat's), `adopted` every file taken up after one. */
   async load(fs: Fs, dir: string, placed: (chat: string, file: string, at: number) => void, adopted: (chat: string, file: string) => void): Promise<void> {
     this.clear();
@@ -38,5 +43,11 @@ export class ChatFiles {
     for (const a of (await loadAliases(fs, dir)).sort((x, y) => x.at - y.at)) { this.follow(a.chat, a.dest); last.set(a.chat, a.at); placed(a.chat, a.dest, a.at); }
     // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
     for (const a of await loadAdoptions(fs, dir)) { if (a.at > (last.get(a.chat) ?? 0)) this.follow(a.chat, a.file, a.under); adopted(a.chat, a.file); }
+    // a kill between a note and its record: the same check now, and only while the chat is still on the file that session was started on
+    for (const p of await loadPending(fs, dir)) {
+      const now = this.fileFor(p.chat);
+      if ((now === null || now === p.from) && p.at > (last.get(p.chat) ?? 0) && await descendsFrom(p.from, p.file)) { await this.record(fs, dir, p.chat, p.file, p.at, p.under); adopted(p.chat, p.file); }
+      await dropPending(fs, dir, p.file);
+    }
   }
 }

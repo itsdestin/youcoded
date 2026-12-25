@@ -88,6 +88,21 @@ export async function loadAliases(fs: Fs, dir: string): Promise<AliasJournal[]> 
 /** WHY (run 12): the file Claude Code actually writes after a resume is a NEW file; the chat is bound to it (service.adoptSessionFile). Remembered here, beside the placement journals, so a restart still follows that file. */
 export interface AdoptedFile { v: 1; chat: string; file: string; at: number; /** the takeover it was adopted under */ under?: string }
 const adoptPath = (dir: string, chat: string): string => nodePath.join(dir, `adopted-${hash16(chat)}.json`);
+/** A resumed session named its new file and the check that it really is that chat's has not finished. */
+export interface PendingFile extends AdoptedFile { from: string }
+const pendingPath = (dir: string, file: string): string => nodePath.join(dir, `pending-${hash16(file)}.json`);
+export async function savePending(fs: Fs, dir: string, p: PendingFile): Promise<void> { await mkdirDurable(fs, dir); await writeFileAtomic(fs, pendingPath(dir, p.file), Buffer.from(JSON.stringify(p))); }
+export async function dropPending(fs: Fs, dir: string, file: string): Promise<void> { await fs.unlink(pendingPath(dir, file)).catch(() => undefined /* benign: already gone */); }
+export async function loadPending(fs: Fs, dir: string): Promise<PendingFile[]> {
+  const out: PendingFile[] = [];
+  let names: string[] = []; try { names = await fs.readdir(dir); } catch { return out; /* benign: no placed folder yet, so nothing is pending */ }
+  for (const n of names) {
+    if (!/^pending-[0-9a-f]{40}\.json$/.test(n)) continue;
+    try { const j = JSON.parse((await fs.readFile(nodePath.join(dir, n)))?.toString('utf8') ?? 'null') as PendingFile | null; if (j && j.v === 1 && typeof j.chat === 'string' && typeof j.file === 'string' && typeof j.from === 'string' && typeof j.at === 'number') out.push(j); }
+    catch { /* benign: a damaged note is treated as absent */ }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
 export async function saveAdoption(fs: Fs, dir: string, a: AdoptedFile): Promise<void> { await mkdirDurable(fs, dir); await writeFileAtomic(fs, adoptPath(dir, a.chat), Buffer.from(JSON.stringify(a))); }
 export async function loadAdoptions(fs: Fs, dir: string): Promise<AdoptedFile[]> {
   const out: AdoptedFile[] = [];

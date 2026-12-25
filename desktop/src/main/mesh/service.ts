@@ -3675,9 +3675,6 @@ export class MeshService {
     // WHY the hook's report is checked, never trusted: the new file must sit in the SAME project folder as the file the session was started on, under one of this device's Claude chat folders (a forged or stray path binds nothing) ...
     const root = (this.o.chatRoots ?? []).find((r) => r.runtime === 'claude-code' && path.resolve(file).startsWith(path.resolve(r.dir) + path.sep));
     if (!root || path.dirname(path.resolve(file)) !== path.dirname(path.resolve(startedOn)) || !file.endsWith('.jsonl')) return;
-    // ... and must really descend from it: a resume copies the started-on file whole, so its bytes are the start of the new file. Another conversation (an in-session /resume, a second chat of the project) fails this and stays its own chat.
-    // WHY the refusal is named once per file (review): it used to return silently, so a chat left unbound could not be told apart from one that was never asked about
-    if (!(await descendsFrom(startedOn, file))) { if (!this.#refusedAdopt.has(file)) { this.#refusedAdopt.add(file); this.o.log('adopt-refused', { reason: 'not-a-resume-of-the-start-file' }); } return; }
     // WHY exact matches only: the chat whose bound file, followed file, or own id-named file IS the started-on file (no prefix-stripped ids, so two kinds of chat can never collide)
     const hits = new Set<string>();
     for (const [c, f] of this.#chatFile) if (f === startedOn) hits.add(c);
@@ -3691,7 +3688,14 @@ export class MeshService {
     const chat = [...hits][0];
     this.#oldSession.delete(chat);   // a restarted session: it writes a file that is followed
     if (!this.runsHere(chat) || this.#chatFile.fileFor(chat) === file) return;
-    await this.bindChatFile(chat, file);
+    // WHY noted first: the check below reads both files whole, and the person can type meanwhile. Killed there, the next start would resume the old file and the message would be on no screen.
+    const fs = this.o.chatFs ?? realFs; const dir = path.join(this.dir, 'placed');
+    await this.#chatFile.intend(fs, dir, { chat, from: startedOn, file, at: this.now(), under: this.#hostEntries.get(chat) ?? undefined });
+    // ... and must really descend from it: a resume copies the started-on file whole, so its bytes are the start of the new file. Another conversation (an in-session /resume, a second chat of the project) fails this and stays its own chat.
+    // WHY the refusal is named once per file (review): it used to return silently, so a chat left unbound could not be told apart from one that was never asked about
+    if (await descendsFrom(startedOn, file)) await this.bindChatFile(chat, file);
+    else if (!this.#refusedAdopt.has(file)) { this.#refusedAdopt.add(file); this.o.log('adopt-refused', { reason: 'not-a-resume-of-the-start-file' }); }
+    await this.#chatFile.settled(fs, dir, file);
   }
   /** Make `file` the file the feed follows for `chat` and remember it across a restart, then point the feed at it. */
   // WHY one at a time: two re-points of the feed at once (a placement and the session start that follows it) forgot and re-found the chat's file over each other and left the chat with no followed file.
