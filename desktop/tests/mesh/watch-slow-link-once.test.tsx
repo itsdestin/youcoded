@@ -2,7 +2,6 @@
 // A message typed into a chat another computer runs, over a link that is slow or drops, must run there ONCE, however often the person presses Send on the words that came back.
 // The real message box and send code on one side, the real watch protocol, send ledger and heartbeat (2 s, as shipped) between; only the chat's program is fake.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 vi.setConfig({ testTimeout: 120_000 });
