@@ -43,11 +43,16 @@ function grantFolderName(workDir: unknown, sessionCwd?: string): string {
   return parts[parts.length - 1] || 'this project';
 }
 
-export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+/** A second place that draws this card (the Inbox). It sends the answer itself, and puts its own buttons and facts
+ *  on the card; the card then takes no Enter for a Yes and is not the chat's announced step. */
+export interface AskHost { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode; cwd: string }
+
+export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId, host }: { tool: ToolCallState; sessionId?: string; host?: AskHost }) {
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
   const place = useAskQueuePlace();
-  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
+  const storeCwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
+  const cwd = host?.cwd ?? storeCwd;
   const { requestId, input } = tool;
   const isTask = tool.toolName === 'Task';
   const taskId = isTask ? asString(input.task_id) : '';
@@ -105,9 +110,11 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
           danger={dangerOf({ ...tool, command: asString(input.command) || undefined })?.note} onDismiss={settle} />;
   } else if (tool.toolName === 'AskUserQuestion' && isValidQuestions(input)) {
     // Keyed: the picks belong to this request, never the next one.
-    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} asker={who || undefined} onResponded={answered} onFailed={undeliverable} />;
+    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} asker={who || undefined} host={host}
+      onResponded={host ? undefined : answered} onFailed={host ? undefined : undeliverable} />;
   } else if (nativePlan) {
-    card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} allows={input.allowedPrompts} returnMode={tool.permissionMode} onResponded={answered} onFailed={undeliverable} />;
+    card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} allows={input.allowedPrompts} returnMode={tool.permissionMode} host={host}
+      onResponded={host ? undefined : answered} onFailed={host ? undefined : undeliverable} />;
   } else if (isPlan && sessionId) {
     card = (
       <PlanApprovalCard
@@ -130,8 +137,9 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
       <PermissionAsk
         key={requestId}
         requestId={requestId}
-        card={words}
-        noKeyboard={!!tool.specialist}
+        card={host ? { ...words, aside: host.aside, thing: <>{host.above}{words.thing}</> } : words}
+        answer={host?.answer}
+        noKeyboard={!!tool.specialist || !!host}
         // The engine answers these with words of its own, and an outside agent takes only a yes or a no.
         noNote={budget || tool.toolName === 'AgentStep'}
         suggestions={tool.permissionSuggestions}
@@ -158,10 +166,10 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
           : definition.grantScope === 'user' ? "Always allow covers this specialist in every project. If its file changes, you'll be asked again."
           : definition.grantScope === 'project' ? `Always allow covers this specialist in ${grantFolderName(input.work_dir, cwd)} only, because it is defined inside the project. If its file changes, you'll be asked again.`
           : undefined}
-        onResponded={answered}
-        onFailed={undeliverable}
+        onResponded={host ? undefined : answered}
+        onFailed={host ? undefined : undeliverable}
         // A phone answers at once (state/phone-actions.ts); the computer's window and a helper's request do not.
-        onAnswerNow={(decision) => !!sessionId && !tool.specialist && answerPermission({
+        onAnswerNow={host ? undefined : (decision) => !!sessionId && !tool.specialist && answerPermission({
           sessionId, requestId, decision, dispatch,
           tools: () => chatStore.getSession(sessionId).toolCalls,
           broadcast: (a) => window.claude?.remote?.broadcastAction?.(a),
@@ -170,6 +178,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
       />
     );
   }
+  if (host) return <>{card}</>;
   return (
     <div data-tool-use-id={tool.toolUseId}>
       <ApprovalGroup label={waitingAskText(tool)} sessionId={sessionId}>{card}</ApprovalGroup>

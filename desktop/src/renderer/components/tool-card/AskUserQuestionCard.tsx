@@ -1,7 +1,8 @@
 // The question form: one question a page, with Back, a box for the person's own words, the count and Next on one line.
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { ToolCallState } from '../../../shared/types';
-import { Button, CheckboxMark, CloseButton, Textarea } from '../ui';
+import { Button, CheckboxMark, CloseButton, Pill, Textarea } from '../ui';
+import { AskFrame } from '../ask-card/AskCard';
 import { BackIcon } from '../Icons';
 import { isTypingTarget, isInteractiveTarget, keepTypedTextOnEsc } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
@@ -13,14 +14,22 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
 // pick they ride along as a note; with several picks allowed they join the list.
 
-export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
+/** A suggestion is only ever one the question itself marks. */
+const RECOMMENDED = /\s*\(recommended\)/i;
+
+export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed, host }: {
   tool: ToolCallState;
   requestId: string;
   onResponded?: () => void;
   onFailed?: () => void;
   /** A specialist's own question names it. */
   asker?: string;
+  /** On the Inbox (ToolAskCard's AskHost): its own route and parts, the Inbox's heading, no Skip, and no option
+   *  highlighted until the person moves to one. */
+  host?: { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode };
 }) {
+  const send = useCallback((decision: object) => (host ? host.answer(decision) : window.claude.session.respondToPermission(requestId, decision)), [host, requestId]);
+  const none = host ? -1 : 0;
   // Fix: render (and echo back) the NORMALIZED questions, never the raw input —
   // see normalizeQuestions. Memoized so the array identity is stable for
   // the hook deps below.
@@ -40,7 +49,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   const at = Math.min(page, questions.length - 1);
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const unconfirmed = failure !== null;
-  const [focusedOption, setFocusedOption] = useState(0);
+  const [focusedOption, setFocusedOption] = useState(none);
 
   const answered = (qi: number) => {
     const key = keyFor(questions[qi].question, qi);
@@ -96,7 +105,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       }
     }
     const hasNotes = Object.keys(notesObj).length > 0;
-    await respond(() => window.claude.session.respondToPermission(requestId, {
+    await respond(() => send({
       decision: {
         behavior: 'allow',
         updatedInput: {
@@ -109,17 +118,17 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         },
       },
     }));
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond]);
+  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond, send]);
 
   const handleDeny = useCallback(async () => {
-    await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
-  }, [requestId, respond]);
+    await respond(() => send({ decision: { behavior: 'deny' } }));
+  }, [respond, send]);
 
   const q = questions[at];
   const key = keyFor(q.question, at);
   const last = at === questions.length - 1;
   const turned = useRef(false);
-  const goTo = (next: number) => { turned.current = true; setPage(next); setFocusedOption(0); };
+  const goTo = (next: number) => { turned.current = true; setPage(next); setFocusedOption(none); };
   // The control that turned the page can be gone or disabled on the new one, which would drop a keyboard's place.
   useEffect(() => {
     if (turned.current) cardRef.current?.querySelector<HTMLElement>('[data-ask-option="0"]')?.focus();
@@ -143,7 +152,8 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
       // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
-      if (popupOpen()) return;
+      // The Inbox is itself on the Escape stack, so only what is above it counts there.
+      if (popupOpen(host ? { aboveScreen: true } : undefined)) return;
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
@@ -173,9 +183,68 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place]);
+  }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place, host]);
 
   const picked = answers[key];
+  const form = (
+    <>
+        <div className="ask-panel p-1" role={q.multiSelect ? 'group' : 'radiogroup'} aria-labelledby={`ask-q-${requestId}`}>
+          {q.options.map((opt, oi) => {
+            const on = picked?.has(opt.label) ?? false;
+            const suggested = !!host && RECOMMENDED.test(opt.label);
+            return (
+              <button
+                key={oi} type="button" role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on}
+                disabled={responding} data-ask-option={oi} data-on={on || undefined}
+                data-current={oi === focusedOption || undefined} className="ask-option"
+                onClick={() => handleSelect(key, opt.label, q.multiSelect)}
+                onFocus={() => setFocusedOption(oi)}
+              >
+                <span className="h-5 flex items-center">{q.multiSelect ? <CheckboxMark checked={on} /> : <span className="ask-dot" data-on={on || undefined} aria-hidden="true" />}</span>
+                {/* A short explanation shares the line; one that does not fit goes under the name. */}
+                <span className={`min-w-0 flex flex-wrap items-baseline gap-x-2.5${suggested ? ' flex-1' : ''}`}>
+                  <span className="font-medium text-fg break-words">{suggested ? opt.label.replace(RECOMMENDED, '') : opt.label}</span>
+                  {opt.description && <span className="text-xs leading-snug text-fg-dim break-words">{opt.description}</span>}
+                </span>
+                {suggested && <span className="h-5 flex items-center"><Pill tone="info">Suggested</Pill></span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="ask-form-foot">
+          {at > 0 && <Button variant="secondary" size="icon" aria-label="Back" disabled={responding} onClick={() => goTo(at - 1)}><BackIcon className="w-4 h-4" /></Button>}
+          <Textarea
+            ref={(el) => { textRefs.current[key] = el; }}
+            key={key} size="sm" rows={1} className="ask-note" disabled={responding}
+            value={text[key] ?? ''} placeholder={OWN_WORDS} aria-label={OWN_WORDS}
+            onChange={(e) => {
+              const value = e.target.value;
+              setText((prev) => ({ ...prev, [key]: value }));
+              // Grow with the text instead of scrolling inside a one-line box.
+              e.target.style.height = 'auto';
+              e.target.style.height = `${e.target.scrollHeight}px`;
+            }}
+            onKeyDown={(e) => {
+              keepTypedTextOnEsc(e);
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); next(); }
+            }}
+          />
+          {questions.length > 1 && <span className="text-xs text-fg-dim tabular-nums whitespace-nowrap">{at + 1} of {questions.length}</span>}
+          <Button disabled={responding || !(last ? allAnswered : answered(at))} onClick={next}>{last ? 'Send' : 'Next'}</Button>
+        </div>
+      {unconfirmed && <div className="px-1.5 pt-2"><UnconfirmedNote /></div>}
+    </>
+  );
+  if (host) {
+    return (
+      <div ref={cardRef} data-ask-card>
+        <AskFrame icon="question" title={<span id={`ask-q-${requestId}`}>{q.question}</span>} why={asker ? `${asker} is asking.` : undefined} aside={<>{place.count}{host.aside}</>}>
+          {host.above}
+          {form}
+        </AskFrame>
+      </div>
+    );
+  }
   return (
     <div ref={cardRef} data-ask-card>
       <div className="flex items-start gap-2 px-1.5 pt-0.5 pb-2.5 select-none">
@@ -183,49 +252,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         {place.count && <span className="text-xs leading-5 text-fg-dim tabular-nums whitespace-nowrap">{place.count}</span>}
         <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onFocus={() => setFocusedOption(-1)} onClick={() => void handleDeny()} />
       </div>
-      <div className="ask-panel p-1" role={q.multiSelect ? 'group' : 'radiogroup'} aria-labelledby={`ask-q-${requestId}`}>
-        {q.options.map((opt, oi) => {
-          const on = picked?.has(opt.label) ?? false;
-          return (
-            <button
-              key={oi} type="button" role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on}
-              disabled={responding} data-ask-option={oi} data-on={on || undefined}
-              data-current={oi === focusedOption || undefined} className="ask-option"
-              onClick={() => handleSelect(key, opt.label, q.multiSelect)}
-              onFocus={() => setFocusedOption(oi)}
-            >
-              <span className="h-5 flex items-center">{q.multiSelect ? <CheckboxMark checked={on} /> : <span className="ask-dot" data-on={on || undefined} aria-hidden="true" />}</span>
-              {/* A short explanation shares the line; one that does not fit goes under the name. */}
-              <span className="min-w-0 flex flex-wrap items-baseline gap-x-2.5">
-                <span className="font-medium text-fg break-words">{opt.label}</span>
-                {opt.description && <span className="text-xs leading-snug text-fg-dim break-words">{opt.description}</span>}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="ask-form-foot">
-        {at > 0 && <Button variant="secondary" size="icon" aria-label="Back" disabled={responding} onClick={() => goTo(at - 1)}><BackIcon className="w-4 h-4" /></Button>}
-        <Textarea
-          ref={(el) => { textRefs.current[key] = el; }}
-          key={key} size="sm" rows={1} className="ask-note" disabled={responding}
-          value={text[key] ?? ''} placeholder={OWN_WORDS} aria-label={OWN_WORDS}
-          onChange={(e) => {
-            const value = e.target.value;
-            setText((prev) => ({ ...prev, [key]: value }));
-            // Grow with the text instead of scrolling inside a one-line box.
-            e.target.style.height = 'auto';
-            e.target.style.height = `${e.target.scrollHeight}px`;
-          }}
-          onKeyDown={(e) => {
-            keepTypedTextOnEsc(e);
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); next(); }
-          }}
-        />
-        {questions.length > 1 && <span className="text-xs text-fg-dim tabular-nums whitespace-nowrap">{at + 1} of {questions.length}</span>}
-        <Button disabled={responding || !(last ? allAnswered : answered(at))} onClick={next}>{last ? 'Send' : 'Next'}</Button>
-      </div>
-      {unconfirmed && <div className="px-1.5 pt-2"><UnconfirmedNote /></div>}
+      {form}
     </div>
   );
 }

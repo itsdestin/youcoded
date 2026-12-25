@@ -8,7 +8,8 @@ import { PageGlyph, PagesIcon } from './pages/page-icons';
 import { usePages } from './pages/use-pages';
 import { pagesOffered } from './pages/pages-offered';
 import { useAutomationsWaiting } from './automations/use-automations';
-import { MAX_PINNED_PAGES } from '../../shared/pages-types';
+import { INBOX_PAGE_ID, MAX_PINNED_PAGES } from '../../shared/pages-types';
+import { useInboxDot } from './inbox/use-inbox';
 import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
 import { goPhone, type PhoneDest } from './header/phone-tabs';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
@@ -40,6 +41,7 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const { rows } = useOverflowRows(props, (fn) => fn);
   const { pages } = usePages();
   const waitingFor = useAutomationsWaiting();
+  const inboxWaits = useInboxDot();
   const updates = useUpdates();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
   const tile = (k: string, dest: PhoneDest): PlaceTile => {
@@ -63,10 +65,11 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
     ...(pagesOffered() ? pages : []).filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
       onOpen: () => goPhone({ page: p.id }),
-      ...(waitingFor.pages.has(p.id) ? { dot: 'bg-amber-500' } : {}),
+      ...(waitingFor.pages.has(p.id) || (inboxWaits && p.id === INBOX_PAGE_ID) ? { dot: 'bg-amber-500' } : {}),
     })),
   ];
-  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : waitingFor.total > 0 && pagesOffered() ? 'bg-amber-500' : null} />;
+  const pinnedInboxWaits = inboxWaits && more.some((t) => t.key === `page:${INBOX_PAGE_ID}`);
+  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : (waitingFor.total > 0 && pagesOffered()) || pinnedInboxWaits ? 'bg-amber-500' : null} />;
 }
 
 /** The ☰ inside the phone bar's name button. No badge: each dot sits on its own tile. */

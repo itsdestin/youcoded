@@ -1,10 +1,10 @@
 // What the manager keeps between jobs: five notes that open in place.
 import { useState, type ReactNode } from 'react';
-import { FoldRow } from '../ui';
-import { AskFacts } from '../ask-card/AskCard';
-import { KindIcon, type Glyph } from '../ask-card/glyphs';
-import { QuietButton } from './InboxParts';
-import { NOTES } from './inbox-drawing';
+import { FoldRow } from '../../../components/ui';
+import { AskFacts } from '../../../components/ask-card/AskCard';
+import { KindIcon, type Glyph } from '../../../components/ask-card/glyphs';
+import { QuietButton } from '../../../components/inbox/InboxParts';
+import { NOTES } from './drawing';
 
 export function InboxNotes({ more = false }: { more?: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(more ? ['likes', 'did', 'archived'] : ['goals', 'chats']));

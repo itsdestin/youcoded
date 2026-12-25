@@ -23,7 +23,7 @@ import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
 import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
-import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, INBOX_PAGE_ID, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
 /** The photo-only states of the automation popup (`?autoView=`, screens/pages.ts). */
@@ -31,8 +31,9 @@ const AUTOMATION_PHOTOS: AutomationsPhoto[] = ['runs', 'subscription', 'add-menu
 import { useAutomations, useAutomationsWaiting } from '../automations/use-automations';
 import { handlePageAutomationMessage, postPageAutomations } from './page-automations-host';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
-import { InboxSide, InboxView, type DrawManager } from '../inbox/InboxView';
-import { INBOX_PAGE_ID, inboxLayout } from '../inbox/inbox-drawing';
+import { InboxView } from '../inbox/InboxView';
+import { inboxExtras } from '../inbox/inbox-extras';
+import { useInboxDot } from '../inbox/use-inbox';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
@@ -238,7 +239,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const automationsFocus = () => typeof window !== 'undefined' && window.innerWidth < 640;
   useScreenOpen('automations', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID, focus: automationsFocus() }));
   useScreenOpen('automations/first-run', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID }));
-  // Drawn only, and listed by the practice app alone. Focused, as its pinned button opens it.
+  // Focused, as its pinned button opens it.
   useScreenOpen('inbox', () => dispatch({ type: 'PAGE_OPENED', pageId: INBOX_PAGE_ID, focus: true }));
   // One popup screen; its states (`#runs`, `#new`…) pass `autoView` (screens/pages.ts).
   useScreenOpen('automations/details', () => {
@@ -862,12 +863,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     }, () => setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: 'The page data could not be written.' } }));
   };
   const showChat = chatAvailable && chatOpen;
-  const drawManager: DrawManager = (place) => summary && (
-    <PageChatPane page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
-      status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
-      chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
-      onNewChat={assistant.startNew} onRetry={assistant.open} onHide={() => {}} placeholder="Message the manager..." {...place} />
-  );
+  const InboxSide = inboxExtras().Side;
 
   // On a short window (large text) these scroll with the list; pinned, they pushed the person's own pages out of view.
   const railButtons = (
@@ -1023,7 +1019,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {open && isAutomations && (
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
-          {open && isInbox && <div className="absolute inset-0"><InboxView manager={drawManager} narrow={phoneLayout} /></div>}
+          {open && isInbox && <div className="absolute inset-0"><InboxView narrow={phoneLayout} sessions={sessions} onOpenChat={(id) => onShowChat?.(id)} /></div>}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.unreachable} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
@@ -1146,8 +1142,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           </>}
         </div>
-        {open && isInbox && !phoneLayout && inboxLayout() === 'a' && (
-          <aside className={`screen-pane screen-pane--panel inbox-manager relative shrink-0 rounded-xl overflow-hidden bg-canvas${seeThrough ? ' panel-glass' : ''}`}><InboxSide manager={drawManager} /></aside>
+        {open && isInbox && !phoneLayout && InboxSide && (
+          <aside className={`screen-pane screen-pane--panel inbox-manager relative shrink-0 rounded-xl overflow-hidden bg-canvas${seeThrough ? ' panel-glass' : ''}`}><InboxSide sessions={sessions} /></aside>
         )}
       </div>
     </div>
@@ -1220,7 +1216,8 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
   // Pages-finish step 4 (Q-blocked note: "a visual indication that something behind that button
   // … is waiting"): a dot on the page whose automation waits, and on Automations itself.
   const waiting = useAutomationsWaiting();
-  const waits = page.id === INBOX_PAGE_ID ? true : page.id === AUTOMATIONS_PAGE_ID ? waiting.total > 0 : waiting.pages.has(page.id);
+  const inboxWaits = useInboxDot();
+  const waits = page.id === INBOX_PAGE_ID ? inboxWaits : page.id === AUTOMATIONS_PAGE_ID ? waiting.total > 0 : waiting.pages.has(page.id);
   return (
     <div
       role="button"

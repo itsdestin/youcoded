@@ -1,4 +1,3 @@
-import { INBOX_PAGE_SUMMARY } from '../../../components/inbox/inbox-drawing';
 import { seedPages } from '../fixtures/pages';
 import { seedSitePages } from '../fixtures/site-pages';
 import { kitPiecesPage } from '../fixtures/kit-pieces-page';
@@ -6,6 +5,7 @@ import { createMapleHouse } from '../fixtures/home-page';
 import {
   AUTOMATIONS_PAGE_SUMMARY,
   OFFICE_PAGE_SUMMARY,
+  INBOX_PAGE_SUMMARY,
   type PagesBridge,
   type PageDocument,
   type PageSummary,
@@ -30,8 +30,9 @@ export function createPagesMock(scenario: string): PagesBridge {
   // first at phone width.
   const pagesKit = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pagesKit') : null;
   if (pagesKit && !site) pages = [...pages, kitPiecesPage(pagesKit === '1' ? null : pagesKit)];
-  // `?inbox=<layout>`: the drawn Inbox (components/inbox/), first of the built-in pages, listed only on request.
-  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('inbox') && !site) pages = [{ ...INBOX_PAGE_SUMMARY, html: '', data: null }, ...pages];
+  // Built in like Office. `?inbox=1` pins it, as the app does on first run; unpinned otherwise, so other pictures keep
+  // their header.
+  if (!site) pages = [{ ...INBOX_PAGE_SUMMARY, pinned: typeof location !== 'undefined' && !!new URLSearchParams(location.search).get('inbox'), html: '', data: null }, ...pages];
   // `?pagesMenu=kind` opens its Meal dropdown, to photograph the page kit's own list.
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('pagesMenu') === 'kind') {
     pages = pages.map((p) => (p.id !== 'page-kit-pieces' ? p : { ...p, data: { ...((p.data as Record<string, unknown> | null) ?? {}), demoMenu: 'k-meal' } }));

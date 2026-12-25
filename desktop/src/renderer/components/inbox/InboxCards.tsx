@@ -1,121 +1,208 @@
-// The Inbox's cards. A question and a permission are drawn with the chat's own card parts, so they look the same in both places.
-import { useState } from 'react';
-import { Button, Pill, Textarea } from '../ui';
+// The Inbox's cards. A question, a permission and a plan are the chat's own cards, so they look the same in both places.
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Button, ErrorState, LoadingState, Pill } from '../ui';
 import type { PillTone } from '../ui/Pill';
+import type { InboxItem } from '../../../shared/inbox-types';
+import type { ToolCallState } from '../../../shared/types';
 import { AskFrame } from '../ask-card/AskCard';
 import { KindIcon, type Glyph } from '../ask-card/glyphs';
+import { dangerOf } from '../ask-card/danger';
 import { toolWords } from '../ask-card/tool-words';
-import { OWN_WORDS } from '../ask-question-normalize';
-import { PermissionAsk } from '../tool-card/PermissionAsk';
+import { ToolAskCard } from '../ToolAskCard';
+import { hookEventToAction } from '../../state/hook-dispatcher';
+import { useChatDispatch } from '../../state/chat-context';
+import { answerFromInbox } from '../../state/inbox-answer';
+import type { ChatAction } from '../../state/chat-types';
 import { asString } from '../../utils/tool-input';
-import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine, WritingStory } from './InboxParts';
-import type { NeedsYou, Snoozed, Stopped, Working } from './inbox-drawing';
+import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine } from './InboxParts';
+import { inboxExtras } from './inbox-extras';
+import { ageWords, backAtWords, doingWords } from './inbox-words';
 
-function look(item: NeedsYou): { icon: Glyph; tone: PillTone; status: string } {
-  if (item.kind === 'question') return { icon: 'question', tone: 'danger', status: `Question · ${item.waited}` };
-  if (item.kind === 'permission') return { icon: item.icon, tone: 'danger', status: `Permission · ${item.waited}` };
-  return { icon: 'finished', tone: 'ok', status: `Finished · ${item.waited}` };
+/** An item as a card shows it. */
+export interface Shown { item: InboxItem; project: string }
+
+/** The ask as the chat's cards read it, through the same reading of the hook's fields. */
+function askTool(item: InboxItem): ToolCallState | null {
+  if (!item.ask) return null;
+  const action = hookEventToAction({ type: 'PermissionRequest', sessionId: item.sessionId ?? '', payload: { ...item.ask.payload, _requestId: item.ask.requestId } } as never);
+  if (action?.type !== 'PERMISSION_REQUEST') return null;
+  const { type: _type, sessionId: _session, toolName, input, ...rest } = action;
+  return { ...rest, toolName, input, toolUseId: item.ask.requestId, status: 'awaiting-approval' } as ToolCallState;
 }
 
-export function ClosedCard({ item, onOpen }: { item: NeedsYou; onOpen: () => void }) {
+/** A card's title: a permission's is the heading the chat's card carries. */
+function titleOf(item: InboxItem): string {
+  const tool = item.kind === 'permission' && !item.saved ? askTool(item) : null;
+  if (!tool) return item.title;
+  return dangerOf({ ...tool, command: asString(tool.input.command) || undefined })?.title ?? toolWords(tool, item.cwd).title;
+}
+
+const reasons: Record<string, string> = {
+  offline: 'The connection dropped', limit: 'Your plan reached its limit', 'cut-off': 'It was cut off while working',
+  crashed: 'This chat closed unexpectedly', stuck: 'This chat may be stuck', error: 'The last reply failed',
+};
+
+function look(item: InboxItem): { icon: Glyph; tone: PillTone; status: string } {
+  const age = ageWords(item.waitingSince);
+  switch (item.kind) {
+    case 'question': return { icon: 'question', tone: 'danger', status: `Question · ${age}` };
+    case 'permission': {
+      const tool = item.saved ? null : askTool(item);
+      return { icon: tool ? toolWords(tool, item.cwd).icon : 'terminal', tone: 'danger', status: `Permission · ${age}` };
+    }
+    case 'plan': return { icon: 'list', tone: 'danger', status: `Plan · ${age}` };
+    case 'finished': return { icon: 'finished', tone: 'ok', status: `Finished · ${age}` };
+    case 'stopped': return { icon: 'stopped', tone: 'warning', status: `Stopped ${age} ago` };
+    default: return item.mayNeedYou ? { icon: 'question', tone: 'warning', status: `May need you · ${age}` } : { icon: 'question', tone: 'danger', status: `Waiting · ${age}` };
+  }
+}
+
+export function ClosedCard({ item, project, onOpen }: Shown & { onOpen: () => void }) {
   const { icon, tone, status } = look(item);
+  const title = titleOf(item);
+  const takes = item.background?.takes;
   return (
     <button type="button" aria-expanded={false} onClick={onOpen} className="inbox-card inbox-closed bg-inset border border-edge-card card-raised card-interactive">
       <span className="flex items-start gap-2">
         <span className="h-5 flex items-center"><KindIcon name={icon} className="w-4 h-4 text-accent" /></span>
-        <span className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg">{item.title}</span>
+        <span className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg break-words">{title}</span>
         <span className="h-5 flex items-center"><Pill tone={tone} dot>{status}</Pill></span>
       </span>
-      <WhereLine project={item.project} more={item.chat} last={item.story.takes && `About ${item.story.takes.split('.')[0]}`} />
+      <WhereLine project={project} more={item.name === title ? '' : item.name} last={takes && `About ${takes.split('.')[0]}`} />
     </button>
   );
 }
 
-export function OpenCard({ item, reveal, snoozing }: { item: NeedsYou; reveal?: boolean; snoozing?: boolean }) {
-  const { icon, tone, status } = look(item);
-  const tools = <CardTools tone={tone} status={status} chat={item.chat} snoozing={snoozing} />;
-  const story = item.writing ? <WritingStory /> : <StoryFacts story={item.story} chat={item.chat} project={item.project} saved={item.saved} />;
-  if (item.kind === 'permission') {
-    return (
-      <Card reveal={reveal}>
-        <PermissionAsk requestId={`native-inbox-${item.id}`} toolName={item.tool.toolName} permissionMode="ask" noKeyboard
-          command={asString(item.tool.input.command) || undefined} filePath={asString(item.tool.input.file_path) || undefined}
-          card={{ icon: item.icon, title: item.title, aside: tools, thing: <>{story}{toolWords(item.tool).thing}</> }}
-          // Taken here, so a press on a drawing never reaches a real request.
-          onAnswerNow={() => true} />
-      </Card>
+/** A truncated ask is fetched whole before anything on it can be agreed to. */
+function useWholeAsk(item: InboxItem) {
+  const cut = item.ask?.truncated ? item.ask.requestId : null;
+  const [got, setGot] = useState<{ id: string; item: InboxItem | null } | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!cut) return;
+    let gone = false;
+    setGot(null);
+    window.claude.inbox!.list(item.id).then(
+      (s) => { if (!gone) { const whole = s.items.find((i) => i.id === item.id); setGot({ id: cut, item: whole?.ask && !whole.ask.truncated ? whole : null }); } },
+      () => { if (!gone) setGot({ id: cut, item: null }); },
     );
-  }
+    return () => { gone = true; };
+  }, [cut, item.id, tries]);
+  if (!cut) return { whole: item, failed: false, retry: () => {} };
+  const mine = got?.id === cut ? got : null;
+  return { whole: mine?.item ?? null, failed: !!mine && !mine.item, retry: () => setTries((n) => n + 1) };
+}
+
+export interface OpenCardProps extends Shown {
+  reveal?: boolean;
+  onOpenChat: () => void;
+  /** The press came too late: the card is replaced by what happened. */
+  onGone: (how: 'already-answered' | 'closed') => void;
+}
+
+export function OpenCard({ item, project, reveal, onOpenChat, onGone }: OpenCardProps) {
+  const dispatch = useChatDispatch();
+  const [failed, setFailed] = useState<{ again: () => void } | null>(null);
+  const { icon, tone, status } = look(item);
+  const snooze = (minutes: number) => { void window.claude.inbox!.snooze(item.id, Date.now() + minutes * 60_000); };
+  const tools = <CardTools tone={tone} status={status} chat={item.name} onOpen={onOpenChat} onSnooze={snooze} />;
+  const chat = `${item.name}, in ${project}${!item.saved ? ''
+    : item.kind !== 'question' ? '. It closed with YouCoded. Open it to carry on, and it will ask again.'
+    : item.sessionId ? '. It asked before YouCoded restarted. Your answer is sent to it.'
+    : '. It closed with YouCoded. Your answer opens it again.'}`;
+  const story = <StoryFacts background={item.background} chat={chat} />;
+
+  const tell = useCallback((action: ChatAction) => {
+    dispatch(action);
+    (window.claude as { remote?: { broadcastAction?: (a: ChatAction) => void } }).remote?.broadcastAction?.(action);
+  }, [dispatch]);
+  const answer = useCallback(async (decision: object): Promise<boolean> => {
+    setFailed(null);
+    const result = await answerFromInbox({ sessionId: item.sessionId, requestId: item.ask!.requestId, decision, dispatch: tell });
+    if (result === 'answered') return true;
+    if (result === 'failed') setFailed({ again: () => { void answer(decision); } });
+    else onGone(result);
+    return false;
+  }, [item, tell, onGone]);
+
+  // A Claude Code plan is accepted only in its own menu, and a saved permission has no chat waiting on it.
+  const here = !!item.ask && (item.kind === 'question'
+    || (!item.saved && (item.kind === 'permission' || (item.kind === 'plan' && item.provider === 'native'))));
+  const { whole, failed: unloaded, retry } = useWholeAsk(item);
+  const tool = here && whole ? askTool(whole) : null;
+
+  if (item.kind === 'stopped') return <StoppedCard item={item} project={project} reveal={reveal} tools={tools} onOpenChat={onOpenChat} />;
   return (
     <Card reveal={reveal}>
-      <AskFrame icon={icon} title={item.title} aside={tools}>
-        {story}
-        {item.kind === 'question' ? <Answer title={item.title} options={item.options} />
-          : <div className="ask-foot"><Button size="footer" className="flex-1">{item.action}</Button></div>}
+      {tool ? (
+        <ToolAskCard tool={tool} sessionId={item.sessionId ?? undefined} host={{ answer, aside: tools, above: story, cwd: item.cwd }} />
+      ) : (
+        <AskFrame icon={icon} title={titleOf(item)} aside={tools}>
+          {story}
+          {!here ? <div className="ask-foot"><Button size="footer" className="flex-1" onClick={onOpenChat}>Open the chat</Button></div>
+            : unloaded ? <ErrorState message="The whole request could not be loaded." onRetry={retry} />
+            : <LoadingState what="the request" />}
+        </AskFrame>
+      )}
+      {failed && (
+        <div className="pt-2">
+          <ErrorState message="Your answer did not reach the chat. It is still waiting." onRetry={failed.again} moreActions={[{ label: 'Open the chat', onClick: onOpenChat }]} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** What a press that came too late found. */
+export function GoneCard({ item, how, onDismiss }: { item: InboxItem; how: 'already-answered' | 'closed'; onDismiss: () => void }) {
+  return (
+    <Card>
+      <AskFrame icon="finished" title={titleOf(item)}>
+        <WayOn words={how === 'already-answered' ? 'Already answered. Your press changed nothing.' : 'This question closed before your answer arrived.'}>
+          <Button variant="secondary" onClick={onDismiss}>OK</Button>
+        </WayOn>
       </AskFrame>
     </Card>
   );
 }
 
-function Answer({ title, options }: { title: string; options: Extract<NeedsYou, { kind: 'question' }>['options'] }) {
-  const [picked, setPicked] = useState(-1);
-  const [words, setWords] = useState('');
+function StoppedCard({ item, project, reveal, tools, onOpenChat }: Shown & { reveal?: boolean; tools: ReactNode; onOpenChat: () => void }) {
+  const drawn = inboxExtras().stopWords?.(item);
   return (
-    <>
-      <div className="ask-panel p-1" role="radiogroup" aria-label={title}>
-        {options.map((o, i) => (
-          <button key={o.label} type="button" role="radio" aria-checked={i === picked} data-on={i === picked || undefined} className="ask-option" onClick={() => setPicked(i === picked ? -1 : i)}>
-            <span className="h-5 flex items-center"><span className="ask-dot" data-on={i === picked || undefined} aria-hidden="true" /></span>
-            <span className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2.5">
-              <span className="font-medium text-fg">{o.label}</span>
-              <span className="text-xs leading-snug text-fg-dim">{o.leads}</span>
-            </span>
-            {o.suggested && <span className="h-5 flex items-center"><Pill tone="info">Suggested</Pill></span>}
-          </button>
-        ))}
-      </div>
-      <div className="ask-form-foot">
-        <Textarea size="sm" rows={1} className="ask-note" value={words} placeholder={OWN_WORDS} aria-label={OWN_WORDS} onChange={(e) => setWords(e.target.value)} />
-        <Button disabled={picked < 0 && !words.trim()}>Send</Button>
-      </div>
-    </>
-  );
-}
-
-export function StoppedCard({ item }: { item: Stopped }) {
-  return (
-    <Card>
-      <AskFrame icon="stopped" title={item.title} aside={<CardTools tone="warning" status={item.status} chat={item.chat} />}>
-        <WayOn words={item.detail} where={<WhereLine project={item.project} more={item.chat} />}>{item.action ? <Button>{item.action}</Button> : <Pill tone="info">Carries on at {item.resumes}</Pill>}</WayOn>
+    <Card reveal={reveal}>
+      <AskFrame icon="stopped" title={drawn?.title ?? reasons[item.stop?.reason ?? ''] ?? 'This chat stopped'} aside={tools}>
+        <WayOn words={drawn?.detail ?? ''} where={<WhereLine project={project} more={item.name} />}>
+          {drawn?.resumes ? <Pill tone="info">Carries on at {drawn.resumes}</Pill> : <Button onClick={drawn?.action ? undefined : onOpenChat}>{drawn?.action ?? 'Open the chat'}</Button>}
+        </WayOn>
       </AskFrame>
     </Card>
   );
 }
 
-export function WorkingRows({ rows }: { rows: Working[] }) {
+export function WorkingRows({ rows }: { rows: Shown[] }) {
   return (
     <Card>
-      {rows.map((w) => (
-        <div key={w.chat} className="inbox-row">
-          <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm leading-5 font-medium text-fg">{w.chat}</span><Pill tone="ok" dot>Working {w.time}</Pill></span>
-          <WhereLine project={w.project} more={w.doing} />
+      {rows.map(({ item, project }) => (
+        <div key={item.id} className="inbox-row">
+          <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm leading-5 font-medium text-fg">{item.name}</span><Pill tone="ok" dot>Working {ageWords(item.waitingSince)}</Pill></span>
+          <WhereLine project={project} more={doingWords(item.tool)} />
         </div>
       ))}
     </Card>
   );
 }
 
-export function SnoozedRows({ rows }: { rows: Snoozed[] }) {
+export function SnoozedRows({ rows }: { rows: Shown[] }) {
   return (
     <Card>
-      {rows.map((s) => (
-        <div key={s.title} className="inbox-row">
+      {rows.map(({ item, project }) => (
+        <div key={item.id} className="inbox-row">
           <span className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 text-sm leading-5 font-medium text-fg">{s.title}</span>
-            <Pill>Back at {s.back}</Pill>
-            <QuietButton label="Bring back now"><KindIcon name="back" className="w-4 h-4" /></QuietButton>
+            <span className="min-w-0 flex-1 text-sm leading-5 font-medium text-fg">{titleOf(item)}</span>
+            <Pill>{backAtWords(item.snoozedUntil!)}</Pill>
+            <QuietButton label="Bring back now" onClick={() => { void window.claude.inbox!.unsnooze(item.id); }}><KindIcon name="back" className="w-4 h-4" /></QuietButton>
           </span>
-          <WhereLine project={s.project} more={s.chat} />
+          <WhereLine project={project} more={item.name} />
         </div>
       ))}
     </Card>

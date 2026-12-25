@@ -39,6 +39,8 @@ export interface PermissionAskProps {
   card?: AskWords;
   /** A request that is not a tool call (the browser's, a picture's): its own answer route and button words. */
   custom?: { yes?: string; no?: string; yesDisabled?: boolean; chat?: string; /** Its answer can carry what the person writes with a No. */ note?: boolean; answer: (decision: object) => Promise<unknown> };
+  /** Sends a tool call's answer in place of the chat's own route, keeping the card's look. */
+  answer?: (decision: object) => Promise<unknown>;
   toolName?: string;
   command?: string;
   /** An outside agent's command: it colours the card, and no rule is ever offered for it. */
@@ -84,7 +86,7 @@ export function PermissionAsk(props: PermissionAskProps) {
   const {
     requestId, card, custom, toolName, command, agentCommand, filePath, site, suggestions, denyListed, floorStop, risk, checkNote, external, permissionMode,
     chainsHonoured, folderName, specialistName, suppressAlwaysAllow, alwaysAllowNote, blocked = false, noKeyboard = false, noNote = false,
-    onResponded, onFailed, onAnswerNow, answerUnconfirmed = false,
+    onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, answer,
   } = props;
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const place = useAskQueuePlace();
@@ -120,8 +122,8 @@ export function PermissionAsk(props: PermissionAskProps) {
   const send = useCallback(async (decision: object) => {
     if (performance.now() < place.readyAt) return;
     if (onAnswerNow?.(decision)) return;
-    await respond(() => (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
-  }, [place, onAnswerNow, respond, custom, requestId]);
+    await respond(() => (custom ? custom.answer(decision) : answer ? answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
+  }, [place, onAnswerNow, respond, custom, answer, requestId]);
   const yes = () => void send(ALLOW);
   const hasNote = (!custom || custom.note === true) && !noNote && !requestId.startsWith('agy:');
   const no = () => { if (hasNote) setStep('note'); else void send(DENY); };

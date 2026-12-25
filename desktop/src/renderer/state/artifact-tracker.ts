@@ -1,3 +1,4 @@
+import { INBOX_PAGE_ID } from '../../shared/pages-types';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import type { ArtifactAction } from './artifact-actions';
 
@@ -171,7 +172,8 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'PAGES_VIEW_CLOSED':
       return { ...s, pagesViewOpen: false };
     case 'PAGE_OPENED':
-      return { ...s, openPageId: a.pageId, lastPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus,
+      // The Inbox opens without the list of pages, however it was reached; the Pages button still brings the list.
+      return { ...s, openPageId: a.pageId, lastPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus || a.pageId === INBOX_PAGE_ID,
         pageChatAsk: a.chat ? s.pageChatAsk + 1 : s.pageChatAsk };
     // The open page was deleted. Focus goes too: a focused view hides the panel, the only
     // way on.

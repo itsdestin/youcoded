@@ -32,6 +32,7 @@ import { withCatchAll, NAMESPACES, applyFailSwitch, applyStallSwitch } from './m
 import { setLatency, getLatency, delay } from './mock/latency';
 import { createDocCommentsMock } from './mock/doc-comments';
 import { createPagesMock } from './mock/pages';
+import { createInboxMock } from './mock/inbox';
 import { createOfficeMock } from './mock/office';
 import { createVoiceMock } from './mock/voice-engine';
 import { createUsageViewMock } from './mock/usage-view';
@@ -109,13 +110,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).
     automations: createAutomationsMock(activeScenario),
-    // Nothing draws the Inbox yet; an empty list.
-    inbox: {
-      list: async () => ({ items: [], dot: false, closed: {} }),
-      snooze: async () => true,
-      unsnooze: async () => true,
-      onChanged: () => () => {},
-    },
+    inbox: createInboxMock(),
     // Pages sharing: every pageshare:* channel answers with sample states (page-share-mock.ts).
     pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),

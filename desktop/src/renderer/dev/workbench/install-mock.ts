@@ -8,6 +8,7 @@ import { SCENARIO_IDS, type ScenarioId } from './scenarios';
 import { FakePartySocket, isWorkbenchFakeParty } from './fake-party';
 import { __setPartySocketFactory } from '../../game/party-client';
 import type { WidgetId } from '../../state/status-widgets';
+import { registerInboxDrawings } from './inbox/register';
 import { installWorkerApiMock } from './fixtures/marketplace/worker-api-mock';
 import { setConnectionMode } from '../../platform';
 
@@ -66,6 +67,7 @@ function declarePlatform(): void {
 }
 
 export function installMock(): void {
+  registerInboxDrawings();
   if ((window as any).claude) return;
   declarePlatform();
   const scenario = currentScenario();

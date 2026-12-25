@@ -170,33 +170,31 @@ const R5: readonly ScreenEntry[] = [
   ...['b', 'c'].flatMap((k) => [r3(`pages/library/r5-file-${k}`), r3(`pages/library/r5-file-${k}-phone`, true)]),
 ];
 
-// The drawn Inbox (components/inbox/) in its two layouts: nothing behind it works. The manager's words come from `seed`.
-const inbox = (layout: 'a' | 'c', name: string, words: string, params: Record<string, string> = {}, phone = false): ScreenEntry => ({
-  ...pg(`inbox#${layout}-${name}`, 'view', 'manager', ...(phone ? ['narrow'] : [])),
-  params: { inbox: layout, seed: `bubbles-manager-${words}-cc`, ...params }, ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
+// The Inbox (components/inbox/) on a made-up list (inbox/drawing.ts). `manager` draws the unbuilt manager around it.
+const inbox = (name: string, params: Record<string, string> = {}, phone = false): ScreenEntry => ({
+  ...pg(`inbox#${name}`, 'view', 'inbox', ...(phone ? ['narrow'] : [])),
+  params: { inbox: '1', ...params }, ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
 });
-const INBOX: readonly ScreenEntry[] = (['a', 'c'] as const).flatMap((l) => {
-  // The manager is always in view beside the list; under one column it is opened to be seen.
-  const seen: Record<string, string> = l === 'c' ? { inboxTab: 'manager' } : {};
-  return [
-    inbox(l, 'main', 'waiting'),
-    ...['writing', 'thin', 'saved'].map((s) => inbox(l, s, 'waiting', { inboxState: s })),
-    inbox(l, 'delete', 'waiting', { inboxState: 'photos' }),
-    { ...inbox(l, 'delete-always', 'waiting', { inboxState: 'photos' }), open: ['Always allow'] },
-    inbox(l, 'edit', 'waiting', { inboxState: 'budget' }),
-    inbox(l, 'snooze', 'waiting', { inboxState: 'snooze' }),
-    inbox(l, 'stopped', 'stopped', { inboxState: 'stopped' }),
-    inbox(l, 'away', 'away', { inboxState: 'away' }),
-    inbox(l, 'reset', 'fresh', seen),
-    inbox(l, 'notes', 'waiting', { inboxTab: 'notes' }),
-    inbox(l, 'notes-more', 'waiting', { inboxTab: 'notes-more' }),
-    inbox(l, 'clear', 'clear', { inboxState: 'clear' }),
-    inbox(l, 'phone', 'waiting', {}, true),
-    inbox(l, 'phone-delete', 'waiting', { inboxState: 'photos' }, true),
-    inbox(l, 'phone-manager', 'waiting', { inboxTab: 'manager' }, true),
-    inbox(l, 'phone-notes', 'waiting', { inboxTab: 'notes' }, true),
-  ];
-});
+const managed = (name: string, words: string, params: Record<string, string> = {}, phone = false): ScreenEntry =>
+  inbox(name, { inboxManager: '1', seed: `bubbles-manager-${words}-cc`, ...params }, phone);
+const INBOX: readonly ScreenEntry[] = [
+  inbox('main'),
+  ...['thin', 'saved', 'stopped', 'elsewhere', 'plan', 'clear'].map((s) => inbox(s, { inboxState: s })),
+  inbox('delete', { inboxState: 'photos' }),
+  { ...inbox('delete-always', { inboxState: 'photos' }), open: ['Always allow'] },
+  inbox('edit', { inboxState: 'budget' }),
+  { ...inbox('snooze'), open: ['Snooze'] },
+  inbox('phone', {}, true),
+  inbox('phone-delete', { inboxState: 'photos' }, true),
+  inbox('phone-thin', { inboxState: 'thin' }, true),
+  managed('manager', 'waiting'),
+  managed('manager-reset', 'fresh'),
+  managed('manager-notes', 'waiting', { inboxTab: 'notes' }),
+  managed('manager-notes-more', 'waiting', { inboxTab: 'notes-more' }),
+  managed('manager-away', 'away', { inboxState: 'away' }),
+  managed('manager-phone', 'waiting', {}, true),
+  { ...managed('manager-phone-open', 'waiting', {}, true), open: ['Ask the manager'] },
+];
 
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),

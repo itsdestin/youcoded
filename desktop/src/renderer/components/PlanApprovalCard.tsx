@@ -37,12 +37,13 @@ function allowedWords(allows: unknown): string {
   return said.length ? `Yes also allows, without asking again: ${said.join(', ')}.` : '';
 }
 
-function PlanFrame({ plan, allows, why, under, children }: { plan: string; allows?: unknown; why?: ReactNode; under?: ReactNode; children?: ReactNode }) {
+function PlanFrame({ plan, allows, why, under, aside, above, children }: { plan: string; allows?: unknown; why?: ReactNode; under?: ReactNode; aside?: ReactNode; above?: ReactNode; children?: ReactNode }) {
   const place = useAskQueuePlace();
   const allowed = allowedWords(allows);
   return (
     <div data-testid="plan-approval-card">
-      <AskFrame icon="list" title="Go ahead with this plan?" why={allowed ? <>{why}{why ? ' ' : ''}{allowed}</> : why} aside={place.count}>
+      <AskFrame icon="list" title="Go ahead with this plan?" why={allowed ? <>{why}{why ? ' ' : ''}{allowed}</> : why} aside={aside ? <>{place.count}{aside}</> : place.count}>
+        {above}
         {plan && (
           <div className="ask-panel overflow-hidden">
             <div className="ask-plan scroll-mask-y overflow-y-auto px-3 py-2 text-sm text-fg" tabIndex={0}><MarkdownContent content={plan} /></div>
@@ -155,7 +156,7 @@ export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
 const MODE_NAMES: Partial<Record<NativePermissionMode, string>> = { ask: 'Ask first', 'auto-edit': 'Auto edit', 'full-auto': 'Full auto' };
 
 /** The same card for a YouCoded-engine chat in plan mode: the answer goes to our own permission broker. */
-export function NativePlanCard({ requestId, plan, allows, returnMode, onResponded, onFailed }: {
+export function NativePlanCard({ requestId, plan, allows, returnMode, onResponded, onFailed, host }: {
   requestId: string;
   plan: string;
   allows?: unknown;
@@ -163,17 +164,19 @@ export function NativePlanCard({ requestId, plan, allows, returnMode, onResponde
   returnMode?: NativePermissionMode;
   onResponded?: () => void;
   onFailed?: () => void;
+  /** The Inbox's own route and parts (ToolAskCard's AskHost). */
+  host?: { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode };
 }) {
   const [feedback, setFeedback] = useState('');
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
-  const answer = (decision: object) => void respond(() => window.claude.session.respondToPermission(requestId, { decision }));
+  const answer = (decision: object) => void respond(() => (host ? host.answer({ decision }) : window.claude.session.respondToPermission(requestId, { decision })));
   const text = feedback.trim();
   const back = returnMode && MODE_NAMES[returnMode];
   // Without words a No keeps the chat in plan mode, to go on discussing.
   const no = () => answer(text ? { behavior: 'deny', updatedInput: { feedback: text } } : { behavior: 'deny' });
 
   return (
-    <PlanFrame plan={plan} allows={allows} why={back ? `Yes switches to ${back} and carries it out.` : 'Yes carries it out.'} under={failure ? <UnconfirmedNote /> : undefined}>
+    <PlanFrame plan={plan} allows={allows} why={back ? `Yes switches to ${back} and carries it out.` : 'Yes carries it out.'} under={failure ? <UnconfirmedNote /> : undefined} aside={host?.aside} above={host?.above}>
       <PlanFeedback value={feedback} onChange={setFeedback} onSend={no} disabled={responding} label="What to change?" />
       <div className="ask-foot-pair ask-foot-snug">
         <AskButton tone="no" disabled={responding} onClick={no}>No</AskButton>

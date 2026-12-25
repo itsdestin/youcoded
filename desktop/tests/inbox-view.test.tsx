@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+// The Inbox page on a list from main: what each card shows, what a press sends, and what it says when it was too late.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react';
+import { InboxView } from '../src/renderer/components/inbox/InboxView';
+import { resetInboxStore } from '../src/renderer/components/inbox/use-inbox';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
+import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
+import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
+import type { InboxItem, InboxSnapshot } from '../src/shared/inbox-types';
+
+let items: InboxItem[];
+let closed: InboxSnapshot['closed'];
+let push: (s: InboxSnapshot) => void;
+let respond: ReturnType<typeof vi.fn>;
+let list: ReturnType<typeof vi.fn>;
+let snooze: ReturnType<typeof vi.fn>;
+let opened: ReturnType<typeof vi.fn>;
+
+const snap = (): InboxSnapshot => ({ items, closed, dot: items.length > 0 });
+const item = (id: string, o: Partial<InboxItem> = {}): InboxItem => ({
+  id, kind: 'question', sessionId: `s-${id}`, conversationId: `c-${id}`, name: `Chat ${id}`, cwd: '/home/me/garden', provider: 'claude',
+  title: `Title ${id}`, waitingSince: Date.now() - 12 * 60_000, ...o,
+});
+const question = (id: string, q: string, o: Partial<InboxItem> = {}): InboxItem => item(id, {
+  title: q,
+  ask: { requestId: id, payload: { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: q, options: [{ label: 'Red (Recommended)' }, { label: 'Blue' }] }] } } },
+  ...o,
+});
+const permission = (id: string, command: string, o: Partial<InboxItem> = {}): InboxItem => item(id, {
+  kind: 'permission', title: `Wants to run: ${command}`, ask: { requestId: id, payload: { tool_name: 'Bash', tool_input: { command } } }, ...o,
+});
+
+beforeEach(() => {
+  resetInboxStore();
+  items = []; closed = {};
+  respond = vi.fn().mockResolvedValue(true);
+  list = vi.fn(async () => snap());
+  snooze = vi.fn().mockResolvedValue(true);
+  opened = vi.fn();
+  (window as any).claude = {
+    session: { respondToPermission: respond },
+    remote: { broadcastAction: vi.fn() },
+    inbox: { list, snooze, unsnooze: vi.fn(), onChanged: (cb: typeof push) => { push = cb; return () => {}; } },
+  };
+});
+afterEach(cleanup);
+
+/** The page host is itself on the Escape stack while the Inbox shows. */
+function AsPage({ children }: { children: React.ReactNode }) {
+  useEscClose(true, () => {}, { screen: true });
+  return <>{children}</>;
+}
+async function show() {
+  render(<EscCloseProvider><ArtifactProvider value={{ state: initialArtifactState, dispatch: () => {} }}><ChatProvider><AsPage><InboxView narrow={false} onOpenChat={opened} /></AsPage></ChatProvider></ArtifactProvider></EscCloseProvider>);
+  await act(async () => {});
+}
+const update = async () => { await act(async () => { push(snap()); }); };
+const press = async (name: string | RegExp, role = 'button') => { await act(async () => { fireEvent.click(screen.getByRole(role, { name })); }); };
+
+describe('the Inbox page', () => {
+  it('says nothing needs you', async () => {
+    await show();
+    expect(screen.getByText('Nothing needs you')).toBeTruthy();
+  });
+
+  it('opens one card at a time, with nothing picked, and sends the answer the chat would send', async () => {
+    items = [question('q1', 'Which colour?'), question('q2', 'Which size?')];
+    await show();
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(screen.getAllByRole('radio').some((r) => r.getAttribute('aria-checked') === 'true')).toBe(false);
+    expect(screen.getByText('Suggested')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Skip the questions' })).toBeNull();
+    const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    await press(/^Red/, 'radio');
+    await press('Send');
+    expect(respond).toHaveBeenCalledWith('q1', { decision: { behavior: 'allow', updatedInput: expect.objectContaining({ answers: { 'Which colour?': 'Red (Recommended)' } }) } });
+  });
+
+  it('takes the keyboard on the open card only, and Enter alone picks nothing', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(screen.getAllByRole('radio').some((r) => r.getAttribute('aria-checked') === 'true')).toBe(false);
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(screen.getByRole('radio', { name: /^Red/ }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('never says Yes on an Enter', async () => {
+    items = [permission('p', 'npm install')];
+    await show();
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(respond).not.toHaveBeenCalled();
+    await press('Yes');
+    expect(respond).toHaveBeenCalledWith('p', { decision: { behavior: 'allow' } });
+  });
+
+  it('shows no Why, Now or written-background line without a background, only the chat', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    expect(screen.queryByText('Why')).toBeNull();
+    expect(screen.queryByText('Now')).toBeNull();
+    expect(screen.queryByText(/Writing the background/)).toBeNull();
+    expect(screen.getByText('Chat q1, in garden')).toBeTruthy();
+    expect(screen.getByText('garden')).toBeTruthy(); // the group, by project
+  });
+
+  it('groups by job where a background names one', async () => {
+    items = [question('q1', 'Which colour?', { background: { job: 'Open sign-ups', why: 'You asked.' } })];
+    await show();
+    expect(screen.getByText('Open sign-ups')).toBeTruthy();
+    expect(screen.getByText('You asked.')).toBeTruthy();
+  });
+
+  it('says a press was too late, and keeps saying it after the card left the list', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    respond.mockResolvedValue(false);
+    closed = { q1: 'answered' };
+    items = [];
+    await press(/^Blue/, 'radio');
+    await press('Send');
+    await update();
+    expect(screen.getByText(/Already answered/)).toBeTruthy();
+    await press('OK');
+    expect(screen.getByText('Nothing needs you')).toBeTruthy();
+  });
+
+  it('says a question closed', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    respond.mockResolvedValue(false);
+    closed = { q1: 'closed' };
+    await press(/^Blue/, 'radio');
+    await press('Send');
+    expect(screen.getByText('This question closed before your answer arrived.')).toBeTruthy();
+  });
+
+  it('keeps the card and offers to try again when the answer did not arrive', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    respond.mockResolvedValue(false);
+    await press(/^Blue/, 'radio');
+    await press('Send');
+    expect(screen.getByText('Your answer did not reach the chat. It is still waiting.')).toBeTruthy();
+    respond.mockResolvedValue(true);
+    await press('Try again');
+    expect(respond).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetches the whole request before offering a Yes on a cut one', async () => {
+    const cut = permission('p', 'echo…', { ask: { requestId: 'p', truncated: true, payload: { tool_name: 'Bash', tool_input: { command: 'echo…' } } } });
+    items = [cut];
+    let finish!: () => void;
+    list.mockImplementation((id?: string) => (id
+      ? new Promise((resolve) => { finish = () => resolve({ items: [permission('p', 'echo the whole thing')], closed: {}, dot: true }); })
+      : Promise.resolve(snap())));
+    await show();
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    await act(async () => { finish(); });
+    expect(list).toHaveBeenCalledWith('p');
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy();
+    expect(screen.getByTestId('ask-command').textContent).toContain('echo the whole thing');
+  });
+
+  it('opens a saved permission by reopening its chat, never answering it', async () => {
+    items = [permission('p', 'ls', { saved: true, sessionId: null, projectSlug: '-home-me-garden' })];
+    const resumed = vi.fn();
+    window.addEventListener('youcoded:resume-session', (e) => resumed((e as CustomEvent).detail), { once: true });
+    await show();
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    await press('Open the chat');
+    expect(resumed).toHaveBeenCalledWith(expect.objectContaining({ claudeSessionId: 'c-p', projectSlug: '-home-me-garden', projectPath: '/home/me/garden' }));
+  });
+
+  it('opens the chat for what is answered there', async () => {
+    items = [item('f', { kind: 'finished' })];
+    await show();
+    await press('Open the chat');
+    expect(opened).toHaveBeenCalledWith('s-f');
+  });
+
+  it('says what a working chat is doing in plain words', async () => {
+    items = [item('w', { kind: 'working', title: '', tool: 'Bash' }), item('x', { kind: 'working', title: '', tool: 'SomeRawTool' })];
+    await show();
+    expect(screen.getByText(/Running a command/)).toBeTruthy();
+    expect(screen.queryByText(/SomeRawTool|Bash/)).toBeNull();
+  });
+
+  it('snoozes for one of the six times and lists what is snoozed', async () => {
+    items = [question('q1', 'Which colour?'), question('q2', 'Which size?', { snoozedUntil: Date.now() + 60_000 })];
+    await show();
+    expect(screen.getByText('Snoozed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bring back now' })).toBeTruthy();
+    await press('Snooze');
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(6);
+    const before = Date.now();
+    await act(async () => { fireEvent.click(within(menu).getByText('1 hour')); });
+    expect(snooze.mock.calls[0][0]).toBe('q1');
+    expect(snooze.mock.calls[0][1] - before).toBeGreaterThanOrEqual(3_600_000);
+  });
+
+  it('has no manager of its own', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    expect(screen.queryByRole('button', { name: /manager/i })).toBeNull();
+  });
+});

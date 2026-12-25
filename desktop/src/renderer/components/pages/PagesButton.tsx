@@ -4,7 +4,8 @@
 import { pagesOffered } from './pages-offered';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { Tooltip } from '../ui';
-import { MAX_PINNED_PAGES } from '../../../shared/pages-types';
+import { INBOX_PAGE_ID, MAX_PINNED_PAGES } from '../../../shared/pages-types';
+import { useInboxDot } from '../inbox/use-inbox';
 import { PageGlyph, PagesIcon } from './page-icons';
 import { usePages } from './use-pages';
 import { useAutomationsWaiting } from '../automations/use-automations';
@@ -42,22 +43,25 @@ export function PinnedPageButtons({ className = '' }: { className?: string } = {
   // Selected before the early return (hook order).
   const focusedId = useArtifactSelector((s) => (s.pageViewOpen && s.pageFocus ? s.openPageId : null));
   const { pages } = usePages();
+  const inboxWaits = useInboxDot();
   const pinned = pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES);
   if (pinned.length === 0 || !pagesOffered()) return null;
   return (
     <>
       {pinned.map((p) => {
         const active = p.id === focusedId;
+        const waits = inboxWaits && p.id === INBOX_PAGE_ID;
         return (
           <Tooltip key={p.id} text={active ? 'Back to chat' : p.name} placement="bottom">
             <button
               type="button"
-              className={`${HEADER_ICON_BUTTON} ${active ? 'text-fg bg-inset' : ''} ${className}`}
+              className={`relative ${HEADER_ICON_BUTTON} ${active ? 'text-fg bg-inset' : ''} ${className}`}
               onClick={() => dispatch(active ? { type: 'PAGE_VIEW_CLOSED' } : { type: 'PAGE_OPENED', pageId: p.id, focus: true })}
               aria-label={`Open ${p.name}`}
               aria-pressed={active}
             >
               <PageGlyph icon={p.icon} customIcon={p.customIcon} />
+              {waits && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Something is waiting for you" data-inbox-waiting />}
             </button>
           </Tooltip>
         );
