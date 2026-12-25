@@ -379,6 +379,15 @@ export class SessionProxy {
    * checksum matched; any refusal or silence stops the upload and the host drops what it held. The answer's `path` is the path ON THE HOST, which is what the message must name.
    */
   async uploadFile(name: string, bytes: Buffer): Promise<{ state: 'sent'; path: string } | { state: 'not-sent'; reason: string }> {
+    // (a file goes with a typed message, so it is held and tried again like one)
+    await this.#holdForFile();
+    let r = await this.#upload(name, bytes);
+    if (r.state === 'not-sent' && PASSING.includes(r.reason) && this.#there()) { await this.#hold(true, false); r = await this.#upload(name, bytes); }
+    return r;
+  }
+  #there(): boolean { return !!this.#o.reachable?.(this.hostDevice); }
+  async #holdForFile(): Promise<void> { if ((this.#state === 'connecting' || this.#state === 'host-offline') && this.#there()) await this.#hold(false, false); }
+  async #upload(name: string, bytes: Buffer): Promise<{ state: 'sent'; path: string } | { state: 'not-sent'; reason: string }> {
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) return { state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state };
     if (bytes.length < 1) return { state: 'not-sent', reason: 'empty' };
     if (bytes.length > PUT_LIMITS.maxBytes) return { state: 'not-sent', reason: 'too-big' };
@@ -389,6 +398,7 @@ export class SessionProxy {
     const of = Math.ceil(bytes.length / PUT_LIMITS.chunkBytes);
     let last: SendResult | null = null;
     for (let index = 0; index < of; index++) {
+      await this.#holdForFile();
       // the host entry and process are read AGAIN for each piece: if the chat moved or the host restarted mid-upload the piece is refused, never applied to the new host
       if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) return { state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state };
       const data = bytes.subarray(index * PUT_LIMITS.chunkBytes, (index + 1) * PUT_LIMITS.chunkBytes).toString('base64');
@@ -402,7 +412,7 @@ export class SessionProxy {
     return new Promise<SendResult>((resolve) => {
       if (!this.out(K.put, body)) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       // not added to #timedOut: a late answer to one piece of an upload confirms nothing the person typed
-      const timer = this.#c.clock.setTimeout(() => { this.#calls.delete(callId); resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId }); }, this.#o.callTimeoutMs ?? 8000);
+      const timer = this.#c.clock.setTimeout(() => { this.#calls.delete(callId); resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId }); }, this.#there() ? HOLD_MS : this.#o.callTimeoutMs ?? 8000);
       this.#calls.set(callId, { resolve, timer });
     });
   }
@@ -414,9 +424,9 @@ export class SessionProxy {
   }
   #held: Promise<void> | null = null;
   /** Keep a message while the view catches up with its computer (the screen says it is connecting). `fresh`: ask again even though the view looks fine. */
-  #hold(fresh = false): Promise<void> {
+  #hold(fresh = false, message = true): Promise<void> {
     if (this.#held) return this.#held;
-    this.#sending = true;
+    this.#sending = message;
     // (a snapshot already on its way is waited for, not asked for twice)
     const ask = fresh || this.#state !== 'connecting';
     const held = (this.#held = Promise.resolve().then(() => this.#reopen(HOLD_MS + 1000, ask)).finally(() => { this.#held = null; this.#sending = false; }));
@@ -440,10 +450,9 @@ export class SessionProxy {
   /** WHY held and not refused (live, a slow link): a message to a computer that is there waits for the view to catch up; it is refused only when that computer says no, or stays silent. */
   async #call(channel: string, payload: unknown): Promise<SendResult> {
     const message = isTypedMessage(channel, payload);
-    const there = (): boolean => !!this.#o.reachable?.(this.hostDevice);
-    if (message && (this.#state === 'connecting' || this.#state === 'host-offline') && there()) await this.#hold();
+    if (message && (this.#state === 'connecting' || this.#state === 'host-offline') && this.#there()) await this.#hold();
     let r = await this.#once(channel, payload);
-    if (message && r.state === 'not-sent' && PASSING.includes(r.reason) && there()) { await this.#hold(true); r = await this.#once(channel, payload); }
+    if (message && r.state === 'not-sent' && PASSING.includes(r.reason) && this.#there()) { await this.#hold(true); r = await this.#once(channel, payload); }
     if (message && r.state === 'not-sent') this.#o.log?.('watch-not-sent', { why: r.reason });
     return r;
   }

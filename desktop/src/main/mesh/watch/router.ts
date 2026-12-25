@@ -352,7 +352,8 @@ export class SessionRouter {
     if (!this.#watchers.get(b.version)?.has(from)) return fail('not-watching');
     if (this.#o.port.hostEntryOf(b.version) !== b.hostEntry) return fail('host-changed');
     if (b.bootId !== this.bootId) return fail('host-restarted');
-    if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > MAX_BEAT_LAG) return fail('stale');
+    // (a file is part of the message it is attached to, and one that arrives late does nothing by itself)
+    if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > MAX_TYPED_BEAT_LAG) return fail('stale');
     const seenKey = `put:${key}:${b.index}`;
     // WHY answered, not failed: a duplicated piece (the link delivering twice) must not destroy an honest upload that is part-way; it is told 'repeat' and the upload carries on
     if (this.#seen.has(seenKey)) return answer('repeat');
