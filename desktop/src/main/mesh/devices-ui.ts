@@ -1042,7 +1042,7 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'busy': return { reason: 'target-busy' };
     case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
-    case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
+    case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': case 'cancelled': return { reason };
     default: return { reason: 'error' };
   }
 }

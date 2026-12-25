@@ -29,6 +29,14 @@ describe('first start of a session', () => {
     const f = new FirstStarts(); f.expect('d', 'c'); f.closing('d'); f.ended('d', 0);
     expect(await f.outcome('c')).toBe('closed');
   });
+  it('logs launched, first output and ready once each, however long the program takes', async () => {
+    vi.useFakeTimers(); const said: string[] = [];
+    const f = new FirstStarts(5000, (event, x) => said.push(`${event} ${x.ms}`));
+    f.expect('d', 'c'); await vi.advanceTimersByTimeAsync(20_000);
+    f.output('d', 'x'); f.output('d', 'y'); await vi.advanceTimersByTimeAsync(7_000);
+    f.up('d'); f.up('d'); f.output('d', 'z'); f.ended('d', 0);
+    expect(said).toEqual(['start-launched 0', 'start-first-output 20000', 'start-ready 27000']);
+  });
   it('a session still alive after a short wait counts as up, and a chat nobody started is not judged', async () => {
     vi.useFakeTimers(); const f = new FirstStarts(5000); f.expect('d', 'c'); const r = f.outcome('c');
     await vi.advanceTimersByTimeAsync(5000);

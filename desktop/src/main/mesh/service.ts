@@ -2027,7 +2027,10 @@ export class MeshService {
         const done = await this.sideFilesAhead(chat, wish.press);
         return this.presses.refusal(wish.press) ?? (done ? null : 'chat-arriving');
       },
-      cancelPrepare: (chat, press) => { const a = this.#sideAhead.get(chat); if (a && a.press === press) { a.stop.abort(); this.#sideAhead.delete(chat); } },
+      cancelPrepare: (chat, press) => {
+        const a = this.#sideAhead.get(chat);
+        if (a && a.wanted.has(press) && [...a.wanted].every((p) => this.presses.refusal(p))) { a.stop.abort(); this.#sideAhead.delete(chat); }
+      },
       yours: async (chat, entry, from, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         await this.#side?.owe(chat, from);
@@ -2100,7 +2103,7 @@ export class MeshService {
   /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it, `until` when the start stops waiting. */
   readonly #sideComing = new Map<string, { entry: string; done: boolean; until: number; gone: Promise<void> }>();
   /** Fetches made before a hand-over, by chat. `ok`: everything came. */
-  readonly #sideAhead = new Map<string, { /** the press it was last asked for */ press: string | undefined; since: number; started: number; tries: number; doneAt?: number; ok: boolean; passing: boolean; gone: Promise<void>; stop: AbortController }>();
+  readonly #sideAhead = new Map<string, { /** the press it was last asked for */ press: string | undefined; /** every press that asked: a Cancel stops it only when none is left */ wanted: Set<string | undefined>; since: number; started: number; tries: number; doneAt?: number; ok: boolean; passing: boolean; gone: Promise<void>; stop: AbortController }>();
   private async waited(gone: Promise<void>, ms: number): Promise<void> {
     let t: { cancel(): void } | undefined;
     await Promise.race([gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, ms); })]);
@@ -2109,6 +2112,8 @@ export class MeshService {
   /** The files beside a chat, helpers' work first, taken from the device that still runs it. False: still coming, ask again. True: hand over (`ok` says whether they came; what did not is owed). */
   private async sideFilesAhead(chat: string, press?: string): Promise<boolean> {
     let ahead = this.#sideAhead.get(chat);
+    const wanted = ahead?.wanted ?? new Set<string | undefined>();
+    wanted.add(press);
     // WHY a later press does not join a fetch that has been out a while: a request the other device never answered (it restarted with it in hand) is only given up on after many seconds, and a new one is answered at once.
     // Two presses at the same moment share one: a restart would leave the first "still arriving".
     if (ahead && ahead.doneAt === undefined && ahead.press !== press && this.now() - ahead.started > (this.o.sideFirstAnswerMs ?? SIDE_FIRST_ANSWER_MS)) { ahead.stop.abort(); ahead = undefined; }
@@ -2120,7 +2125,7 @@ export class MeshService {
     if (!ahead || again) {
       const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
       if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
-      const next = { press, since: ahead?.since ?? this.now(), started: this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
+      const next = { press, wanted, since: ahead?.since ?? this.now(), started: this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
       next.gone = this.#side.prefetchSideFiles(chat, from, next.stop.signal)
         .then((r) => { next.ok = r.ok; next.passing = !r.ok && SIDE_PASSING.has(r.reason); }, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
       this.#sideAhead.set(chat, ahead = next);

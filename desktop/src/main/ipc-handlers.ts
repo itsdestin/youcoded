@@ -1013,7 +1013,7 @@ export function registerIpcHandlers(
   const admittedResumes = new Set<string>();
   const awaitingFirstResumeHook = new Set<string>();
   /** Did a resumed session come up? A chat that moved here and exits at once is given back (first-start.ts). */
-  const firstStarts = new FirstStarts();
+  const firstStarts = new FirstStarts(undefined, (event, f) => log('INFO', 'Start', event, f));
   /** Control-log writes that wait for a Claude Code session's first SessionStart report (see startSession). */
   const startAfter = new Map<string, () => Promise<void>>();
   /** Chats that started again and still need their own effort / Fast mode typed in (desktop id -> conversation id), done at the first SessionStart report. */
