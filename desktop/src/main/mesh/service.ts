@@ -299,8 +299,13 @@ const SIDE_FILES_ANSWER_MS = 30_000;
 const UNDO = 'u-';
 /** How long after start a waiting project says nothing while the relay has not yet said who is on. */
 const SETTLE_MS = 5_000;
-/** A device that sent a piece or an answer this recently is on, whatever a late presence answer says. */
+/** A device that sent us data this recently is on, whatever a late presence answer says. */
 const HEARD_MS = 5_000;
+/** A question keeps waiting for a device that sent us data this recently: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
+const SENDING_MS = 30_000;
+/** Keep-alives, questions and answers are small; a piece of a copy is at least 31 KiB (bulk-pace.ts). */
+const DATA_BYTES = 8 * 1024;
+const carriesData = (v: unknown): boolean => (typeof v === 'string' || v instanceof Uint8Array ? v.length >= DATA_BYTES : !!v && typeof v === 'object' && Object.values(v instanceof Map ? Object.fromEntries(v) : v).some(carriesData));
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
@@ -1824,7 +1829,7 @@ export class MeshService {
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
-      client: { reachable: (hex) => !!(this.#pathCarrier ?? this.#base)?.peersOn?.().includes(hex) },
+      client: { reachable: (hex) => this.isOn(hex) },
     });
     this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
@@ -1879,6 +1884,7 @@ export class MeshService {
       // WHY `now` is the service's clock, like the timers
       self: selfHex, link, needsUpdate: (chat) => this.#newer.has(chat), isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
       nameOf: (h) => this.deviceName(h),
+      sending: (h) => this.heardFrom(h, SENDING_MS),
       port: this.movePort(selfHex),
     });
     // WHY one open per chat, kept apart from the hand-over: it may wait minutes for a device that cannot be reached (open-watch.ts)
@@ -1913,7 +1919,7 @@ export class MeshService {
     this.#newChats?.stop();
     const file = path.join(this.dir, 'new-chats.json');
     this.#newChats = new NewChats({
-      self: toHex(this.id.deviceId), link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
+      self: toHex(this.id.deviceId), link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log, sending: (h) => this.heardFrom(h, SENDING_MS),
       store: {
         load: async () => { const got = await loadKept(file, (v) => (Array.isArray(v) ? v as NewChatRecord[] : undefined)); return got && got !== 'damaged' ? got.value : []; },
         save: (records) => saveKept(file, records),
@@ -2653,7 +2659,7 @@ export class MeshService {
   #onNow(): string[] | undefined {
     const relay = (this.#pathCarrier ?? this.#base)?.peersOn?.();
     if (!relay) return undefined;
-    const sending = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => this.#fetchClient?.sendingUs(h, HEARD_MS));
+    const sending = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => this.heardFrom(h, HEARD_MS));
     return [...new Set([...relay, ...(this.#direct?.peerIds() ?? []), ...sending])];
   }
   async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
@@ -4258,7 +4264,16 @@ export class MeshService {
     if (w.ask) this.sendWhere(peer, false);   // (answered BEFORE calling: the other side must be told before it can call at the same moment)
     direct.reach(peer, w);
   }
+  /** When each device last sent us a piece of something big (a copy's piece). Real time: it measures the link. */
+  readonly #heardAt = new Map<string, number>();
+  private heardFrom(device: string, within: number): boolean { const at = this.#heardAt.get(device); return (at !== undefined && Date.now() - at < within) || !!this.#fetchClient?.sendingUs(device, within); }
+  /** Is that device on, without asking: the relay's list, a same-wifi link, or data it is sending. The one rule `devicesOnline` answers by. */
+  isOn(device: string): boolean {
+    const c = this.#pathCarrier ?? this.#base;   // (with no connection of our own its list is old news)
+    return (!!c?.connected && !!this.#onNow()?.includes(device)) || !!this.#direct?.peerIds().includes(device) || this.heardFrom(device, HEARD_MS);
+  }
   private async onFrame(f: LinkFrame): Promise<void> {
+    if (carriesData(f.body) && this.roster.signKeyFor(f.header.from)) this.#heardAt.set(toHex(f.header.from), Date.now());
     if (f.header.kind === KIND_WHERE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); this.onWhere(f.header.from, f.body); return; }
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }

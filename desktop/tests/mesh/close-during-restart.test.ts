@@ -360,7 +360,7 @@ describe('a message held for a computer whose answers are late', () => {
     const view = await x.watch();
     x.dev.A.carrier.passFilter = () => 'drop';   // nothing from A reaches B for a while
     await W.elapse(20_000, 1_000);
-    expect(view.proxy.state).toBe('host-offline');
+    expect(view.proxy.state).toBe('connecting');   // (on, only unheard: loading, not offline)
     let answer: { state: string; reason?: string } | undefined;
     void onDevice('B', () => view.proxy.queueAction({ kind: 'identity' })).then((r) => { answer = r as never; });
     await W.elapse(2_000, 500);

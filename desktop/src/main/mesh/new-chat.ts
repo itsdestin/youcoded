@@ -84,6 +84,8 @@ export interface NewChatOptions {
   port: NewChatPort;
   log?: (event: string, fields?: Record<string, string | number | boolean>) => void;
   /** Test seam: how long one answer is waited for, and how many silent asks before giving up. */
+  /** Is `device` sending us something? Its answer then waits in line behind that (a slow link), so silence is not counted against it. */
+  sending?: (device: string) => boolean;
   waitMs?: number;
   tries?: number;
 }
@@ -135,7 +137,7 @@ export class NewChats {
       if (!this.#o.link.sendLive({ group: GROUP_NEW_CHAT, kind: KIND_ASK, body: { id, op, num, wish }, to: Buffer.from(to, 'hex') })) { this.#waiting.delete(`${to}|${id}`); if (!sent) return 'offline'; silent++; await this.delay(waitMs); continue; }
       sent = true;
       const a = await answer;
-      if (!a) { silent++; continue; }
+      if (!a) { if (!this.#o.sending?.(to)) silent++; continue; }
       if (a.reason !== WORKING) return a;
       silent = 0; await this.delay(WORKING_STEP_MS);
     }
