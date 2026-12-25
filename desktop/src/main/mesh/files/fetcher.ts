@@ -240,9 +240,13 @@ export class ProjectFetcher {
     // the one before may have ended while the facts were read
     this.startNextQueued();
   }
-  /** Add to the queue and show it: the window (also one opened later) draws what was last told about a job. */
+  /** Add to the queue. A press is shown at once; a copy an earlier run left says nothing until its turn (`fetchActive` lists it). */
   private wait(e: Waiting): void {
     this.#queue.push(e);
+    if (e.pressed) this.tell(e);
+  }
+  /** WHY also told: the window (also one opened later) draws what was last said about a job, and the job's chat is learnt from it. */
+  private tell(e: Waiting): void {
     this.#o.emit({ type: 'progress', job: e.job, phase: e.pressed ? 'preparing' : 'waiting', bytesDone: 0, bytesTotal: e.pressed ? 0 : e.bytes, ...(e.pressed ? { holderName: this.#o.port.nameOf(e.holder) } : {}) });
   }
   /**
@@ -437,6 +441,7 @@ export class ProjectFetcher {
   cancel(job: string): boolean {
     const j = this.#jobs.get(job); if (j) { j.ctl.abort(); return true; }
     const i = this.#queue.findIndex((q) => q.job === job); if (i < 0) return false;
+    if (!this.#queue[i].pressed) this.tell(this.#queue[i]);   // nothing was said about it yet
     const [e] = this.#queue.splice(i, 1);
     const p: Promise<void> = this.dropWaiting(e)
       .catch((cause) => reportFailure({ what: 'remove a waiting project copy that was stopped (finished at the next start)', cause, where: 'mesh.fetch' }))
