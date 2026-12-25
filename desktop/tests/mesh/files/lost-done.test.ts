@@ -46,3 +46,21 @@ describe('the "done" answer is lost with the link', () => {
     }, 120_000);
   }
 });
+
+describe('after the self-resend has given up', () => {
+  it('a round that sends again starts it again', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    expect(await w.quiesce()).not.toBeNull();
+    const a = w.devs.get('A')!; const inner = a.project as unknown as { out: Map<string, { unanswered?: number }>; o: { resendMs?: number } };
+    inner.o.resendMs = 5;
+    w.write('A', 'notes.txt', 'hello\n');
+    let sent = 0;
+    const lose = (): number => { sent += w.queue.filter((m) => m.kind === KIND.chunk).length; w.queue = w.queue.filter((m) => m.kind !== KIND.chunk); return sent; };
+    w.tick++; await a.project.pump();
+    await vi.waitFor(() => { lose(); expect([...inner.out.values()][0]?.unanswered).toBeGreaterThan(6); }, { timeout: 30_000, interval: 5 });
+    lose();
+    w.tick += 11; await a.project.pump();          // a round, long after: it sends again
+    const afterRound = lose();
+    await vi.waitFor(() => expect(lose()).toBeGreaterThan(afterRound), { timeout: 5_000, interval: 5 });
+  }, 120_000);
+});

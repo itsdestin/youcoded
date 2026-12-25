@@ -2009,7 +2009,8 @@ export class MeshProject {
         if (t.stopped) {
           if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
           await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
-        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
+        // (a round that sends again also starts the self-resend again, which gave up after RESENDS_UNANSWERED)
+        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
