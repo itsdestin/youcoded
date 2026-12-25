@@ -6,12 +6,11 @@ import type { ScreenEntry } from './types';
 const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['chat', ...tags] });
 
 export const FLOATING: readonly ScreenEntry[] = [
-  // The Resume browser's "all projects" and "tags" pick-any lists.
+  // The Resume browser's "all projects" pick-any list ("Tags" is in chat.ts).
   { ...chat('chat/resume#projects-filter', 'dialog', 'popover'), open: [{ do: 'click', target: { role: 'button', label: 'Projects' } }] },
-  { ...chat('chat/resume#tags-filter', 'dialog', 'popover'), open: [{ do: 'click', target: { role: 'button', label: 'Tags' } }] },
 
-  // Dropdown lists (Select / TypeableSelect): the marketplace "Show" filter and Settings -> General's Step guard.
-  { name: 'marketplace/skills#show-menu', tags: ['marketplace', 'view', 'popover'], open: [{ do: 'click', target: { role: 'button', label: 'Show' } }] },
+  // Dropdown lists (Select / TypeableSelect): the marketplace "Sort" list and Settings -> General's Step guard.
+  { name: 'marketplace/skills#sort-menu', tags: ['marketplace', 'view', 'popover'], open: [{ do: 'click', target: { role: 'button', label: 'Sort' } }] },
   { name: 'settings/assistant/general#step-guard-open', tags: ['settings', 'dialog', 'popover'], open: [{ do: 'click', target: { role: 'combobox', label: 'Step guard' } }] },
   // NOT listed: the project header's sync menu and phone cog menu. Escape there closes the menu AND the whole Project panel, so
   // `shoot --check`'s "Escape closes only the top layer" fails (an app behaviour, a user-visible change to fix first).

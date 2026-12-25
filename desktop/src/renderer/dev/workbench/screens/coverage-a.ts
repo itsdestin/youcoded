@@ -43,29 +43,18 @@ const PROJECTS_NONE: ScreenEntry = { name: 'projects#none', tags: ['view', 'proj
 // this computer" were not, nor were the three setup pages the buttons lead to (a local model, a running local app, an API key).
 const fr = (name: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ name, tags: ['first-run', 'view'], ...extra, params: { firstRun: 'AUTHENTICATE', ...extra.params } });
 const FIRST_RUN: readonly ScreenEntry[] = [
-  fr('first-run#signin-plan', { params: { signInPick: 'plan' } }),
   fr('first-run#signin-local', { params: { signInPick: 'local' } }),
-  fr('first-run#local-model-setup', { params: { signInPick: 'local' }, open: ['Use a local model'] }),
   fr('first-run#local-model-setup-tight', { params: { signInPick: 'local', localFit: 'tight' }, open: ['Use a local model'] }),
   fr('first-run#local-app-connect', { params: { signInPick: 'local', localApps: 'found' }, open: ['Use a local model', 'Use an app on this computer'] }),
   fr('first-run#api-key', { params: { signInPick: 'payg' }, open: ['Use an API key'] }),
   fr('first-run#claude-installing', { params: { claudeInstall: 'installing', authMode: 'oauth' } }),
 ];
 
-// WHY: Settings > Remote access had one state (the plain one with no setup preview). `remote=` gives the older panel with and
-// without a connected phone; `remotePreview=` is the newer guided setup, one picture per stage, its information page, the
-// Browser-encryption page (off and on) and the Add-device step.
-const REMOTE_STAGES = ['setup', 'not-installed', 'sign-in-required', 'checking', 'checked', 'checked-failed', 'checked-silent', 'conflict', 'error', 'disabled', 'encrypted'] as const;
-const rm = (name: string, params: Record<string, string>, open?: ScreenEntry['open']): ScreenEntry => ({ ...settings(`settings/remote#${name}`, 'dialog', 'remote'), params, ...(open ? { open } : {}),
-  ...(name === 'preview-encrypted' ? { sameAs: { name: 'settings/remote#devices', why: 'draws the ready page; the difference sits on the Browser encryption page' } } : {}) });
+// The Remote access page with and without a connected phone; its other states are in settings.ts.
+const rm = (name: string, params: Record<string, string>): ScreenEntry => ({ ...settings(`settings/remote#${name}`, 'dialog', 'remote'), params });
 const REMOTE: readonly ScreenEntry[] = [
   rm('setup-plain', { remote: 'setup' }),
   rm('connected-plain', { remote: 'connected' }),
-  ...REMOTE_STAGES.map((st) => rm(`preview-${st}`, { remotePreview: st })),
-  rm('preview-info', { remotePreview: 'ready' }, ['What is this?']),
-  rm('preview-add-device', { remotePreview: 'ready' }, ['Add device']),
-  rm('preview-encryption-off', { remotePreview: 'ready' }, [{ do: 'scroll', dir: 'down', times: 4 }, { do: 'click', target: { role: 'button', labelStarts: 'Browser encryption' } }]),
-  rm('preview-encryption-on', { remotePreview: 'encrypted' }, [{ do: 'scroll', dir: 'down', times: 4 }, { do: 'click', target: { role: 'button', labelStarts: 'Browser encryption' } }]),
 ];
 
 // WHY: the student persona (scenario site + student=1) fills Projects, Session files and Resume with a student's own work.
@@ -90,7 +79,7 @@ const ph = (e: ScreenEntry): ScreenEntry => ({ ...e, tags: [...e.tags, 'narrow']
 const PHONE_SETTINGS: readonly ScreenEntry[] = ['settings/account', 'settings/account/connections', 'settings/assistant/general', 'settings/assistant/cloud',
   'settings/assistant/local', 'settings/assistant/permissions', 'settings/assistant/specialists', 'settings/assistant/browser', 'settings/appearance', 'settings/appearance/about',
   'settings/buddy', 'settings/sound', 'settings/sync', 'settings/remote', 'settings/help', 'settings/shortcuts', 'settings/donate', 'settings/about', 'settings/development/contribute']
-  .map((n) => ph({ ...settings(`${n}#phone`, 'dialog'), mark: n }));
+  .map((n) => ph({ ...settings(`${n}#phone`, 'dialog'), mark: n, ...(n.startsWith('settings/assistant/') ? { escapeStepsBack: 'on a phone each settings page is its own step; Escape goes back one, as ‹ does' } : {}) }));
 // WHY: the same for the rest of the app's surfaces a phone user reaches.
 const PHONE_APP: readonly ScreenEntry[] = [
   ph({ name: 'projects#phone', tags: ['view', 'projects'], mark: 'projects' }),
@@ -106,7 +95,6 @@ const PHONE_APP: readonly ScreenEntry[] = [
   // 'Coming soon' row); two entries with one name broke the unique-names check.
   ...['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES'].map((st) => ph({ name: `first-run#${st.toLowerCase().replace(/_/g, '-')}-phone`, tags: ['first-run', 'view'], params: { firstRun: st } })),
   ph(fr('first-run#signin-plan-phone', { params: { signInPick: 'plan' } })),
-  ph(fr('first-run#local-model-setup-phone', { params: { signInPick: 'local' }, open: ['Use a local model'] })),
 ];
 
 // WHY: the lower half of long Settings pages was in no picture. Each is scrolled to its end (extra turns past the end change

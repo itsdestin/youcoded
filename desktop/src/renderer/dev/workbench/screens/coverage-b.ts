@@ -19,7 +19,7 @@ const CHAT_CARDS: readonly ScreenEntry[] = [
   { ...chat('chat/terminal#plan-menu', 'view'), session: 'wb-1', params: { seed: 'bubbles-plan-cc', planMenu: '1' } },
   // The /clear divider, then a /compact divider (collapsed here, summary opened in the next picture).
   { ...chat('chat#markers', 'view'), session: 'wb-1', params: { seed: 'bubbles-markers-cc' } },
-  { ...chat('chat#markers-summary', 'view'), session: 'wb-1', params: { seed: 'bubbles-markers-cc' }, open: [{ do: 'click', target: { role: 'button', labelStarts: 'Compacted' } }] },
+  { ...chat('chat#markers-summary', 'view'), session: 'wb-1', params: { seed: 'bubbles-markers-cc' }, open: [{ do: 'click', target: { role: 'button', labelStarts: 'Summarized' } }] },
   // A message with two attached files, and a send the computer may or may not have received, and one it never received.
   { ...chat('chat#attachments', 'view'), session: 'wb-2', params: { seed: 'bubbles-attachments' } },
   ph({ ...chat('chat#attachments-phone', 'view'), session: 'wb-2', params: { seed: 'bubbles-attachments' }, mark: 'chat' }),

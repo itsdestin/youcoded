@@ -217,7 +217,9 @@ export function seed(scenario: ScenarioId): MockState {
     catalog: seedCatalog(),
     tags: seedTags(),
     // `?skipUnlocked=1`: the Settings unlock is on, so the new-chat form offers Skip permissions.
-    defaults: { ...seedDefaults(), ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('skipUnlocked') === '1' ? { skipPermissions: true } : {}) },
+    defaults: { ...seedDefaults(), ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('skipUnlocked') === '1' ? { skipPermissions: true } : {}),
+      // `?startOn=claude`: Claude Code was picked for new chats; unset, they open on a model that can run.
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('startOn') === 'claude' ? { startModel: { runtime: 'claude' as const, alias: 'sonnet' } } : {}) },
     permissions: seedPermissions(),
     reopen: [],
   };

@@ -143,8 +143,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/permissions#never-ask-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 2 }, 'Look-only commands Used in Ask first and Auto edit. Checking things ne'] },
   // The (i) explainer swaps the page body out, so the dialog's own mark ('settings/assistant') is the one that stays. The second
   // scrolled to the end: "Commands that never ask" and the rest of the page's rewritten sections.
-  { ...settings('settings/assistant/permissions#explainer', 'dialog'), mark: 'settings/assistant', open: ['What is this?'] },
-  { ...settings('settings/assistant/permissions#explainer-never-ask', 'dialog'), mark: 'settings/assistant', open: ['What is this?', { do: 'scroll', dir: 'down', times: 2 }] },
+  { ...settings('settings/assistant/permissions#explainer', 'dialog'), mark: 'settings/assistant', escapeStepsBack: 'the explanation covers its page; Escape goes back to that page, as ‹ does', open: ['What is this?'] },
+  { ...settings('settings/assistant/permissions#explainer-never-ask', 'dialog'), mark: 'settings/assistant', escapeStepsBack: 'the explanation covers its page; Escape goes back to that page, as ‹ does', open: ['What is this?', { do: 'scroll', dir: 'down', times: 2 }] },
   // Full auto's automatic check switch, under the modes card.
   { ...settings('settings/assistant/permissions#auto-check', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   { ...settings('settings/assistant/permissions#auto-check-on', 'dialog', 'fold'), params: { autoCheck: '1' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
