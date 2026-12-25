@@ -6,7 +6,7 @@ describe('PHONE_SCRIPT, a double tap on a cell', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('puts the cursor after the text without pressing a key, which in an empty cell jumps to the last column', () => {
+  it('raises the keyboard and puts the cursor after the text, without pressing a key, which in an empty cell jumps to the last column', () => {
     const calls: Record<string, (v: unknown) => void> = {};
     const moveCursor = vi.fn();
     const api = {
@@ -22,6 +22,8 @@ describe('PHONE_SCRIPT, a double tap on a cell', () => {
     typing.focus();
     const pressed = vi.fn();
     document.addEventListener('keydown', pressed);
+    const focused = vi.fn();
+    typing.addEventListener('focus', focused);
 
     new Function(PHONE_SCRIPT)();
     vi.advanceTimersByTime(3000);
@@ -32,6 +34,7 @@ describe('PHONE_SCRIPT, a double tap on a cell', () => {
 
     expect(moveCursor).toHaveBeenCalledWith(-4);
     expect(pressed).not.toHaveBeenCalled();
+    expect(focused).toHaveBeenCalled(); // a phone raises its keyboard only for a fresh focus
   });
 });
 

@@ -11,9 +11,16 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
     var cell=!!a.wb, clip=function(){ return w.AscCommon.g_clipboardBase; };
     /* The editor's own version right-clicks after a long press; true also stops its tap when the finger lifts. */
     m.checkDesktopModeContextMenuEnd=function(){ return held; };
-    /* Slides put the keyboard away as a finger lifts, so after a hold it would rise and drop at once. */
+    /* The editor puts the keyboard away as a finger lifts. After a hold in a document or slide it would rise and drop at once;
+       in a sheet it would drop at every tap on the next cell, so there a keyboard already up stays up. */
     var typing=w.AscCommon.g_inputContext, away=typing.preventVirtualKeyboard;
-    if(away) typing.preventVirtualKeyboard=function(){ if(cell||!(held||picking)) return away.apply(this,arguments); };
+    if(away) typing.preventVirtualKeyboard=function(){ if(cell?!window.__ycKeyboard:!(held||picking)) return away.apply(this,arguments); };
+    /* After every autosave the editor takes the caret back, which raises the keyboard over the app's own panel or after the
+       person closed it. So it may take it only with the keyboard up, or just after a touch, a key or the app's own request. */
+    var area=typing.HtmlArea, used=0;
+    if(area&&/[?&]phone=1/.test(location.search)){ var take=area.focus;
+      ['touchstart','touchend','keydown'].forEach(function(k){ d.addEventListener(k,function(){ used=Date.now(); },{capture:true,passive:true}); });
+      area.focus=function(){ if(window.__ycKeyboard||Date.now()-Math.max(used,window.__ycFocusAsked||0)<1500) return take.apply(area,arguments); }; }
     function text(){ try{ return (a.asc_GetSelectedText&&a.asc_GetSelectedText())||''; }catch(e){ return ''; } }
     function hide(){ if(later){clearTimeout(later);later=null;} if(bar){bar.remove();bar=null;} }
     /* Text documents can say whether a point is on the picked words; elsewhere, picked words count as under the finger. */

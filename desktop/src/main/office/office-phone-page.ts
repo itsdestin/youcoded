@@ -30,7 +30,9 @@ export const PHONE_SCRIPT = `(function(){
     tell(); }
   /* Sheets: the formula line at a size a finger can use, cells large enough to read and tap. */
   function wireCell(a,on){ var w=window.__ycEditorWindow(), d=w.document, css=d.createElement('style');
-    css.textContent='#cell-editing-box{height:36px!important}#editor_sdk{top:36px!important;height:calc(100% - 36px)!important}#ce-cell-content{height:35px!important;font-size:16px!important;line-height:34px!important}#ce-cell-name{height:35px!important;font-size:14px!important}#cell-editing-box .btn,#ce-cell-name-btn{height:35px!important}#ce-cell-expand,#cell-editing-box .splitter{display:none!important}';
+    css.textContent='#cell-editing-box{height:36px!important}#editor_sdk{top:36px!important;height:calc(100% - 36px)!important}#ce-cell-content{height:35px!important;font-size:16px!important;line-height:34px!important}#ce-cell-name{height:35px!important;font-size:14px!important}#cell-editing-box .btn,#ce-cell-name-btn{height:35px!important}#ce-cell-expand,#cell-editing-box .splitter{display:none!important}'
+      /* The editor places its hidden typing box in screen pixels, far below the cell, and a phone scrolls the page to reveal it. */
+      +'#area_id_parent{left:0!important;top:40px!important}';
     d.head.appendChild(css); w.dispatchEvent(new w.Event('resize')); try{ a.asc_setZoom(1.35); }catch(x){}
     /* Focusing the hidden typing box scrolls the page by the few pixels the bigger formula line added. */
     d.addEventListener('scroll',function(e){ var t=e.target===d?d.scrollingElement:e.target; if(t&&t.scrollTop&&(t===d.scrollingElement||t===d.body||t.contains(d.getElementById('cell-editing-box')))) t.scrollTop=0; },true);
@@ -41,10 +43,12 @@ export const PHONE_SCRIPT = `(function(){
     on('asc_onSelectionChanged',look); on('asc_onSheetsChanged',function(){ sheets(); });
     on('asc_onActiveSheetChanged',function(){ sheets(); try{ a.asc_setZoom(1.35); }catch(x){} look(); });
     /* A double tap leaves the cursor before the value, so typing 7 into 60 would make 760. Moved directly (-4 is the end
-       of the text), never with an End key: in an empty cell the editor reads that as a jump to the last column. */
+       of the text), never with an End key: in an empty cell the editor reads that as a jump to the last column.
+       The editor focuses its typing box while it is read-only, which raises no keyboard, so it is focused again here. */
     var taps=[0,0]; d.addEventListener('touchend',function(){ taps=[taps[1],Date.now()]; },{passive:true,capture:true});
     a.asc_registerCallback('asc_onEditCell',function(st){ if(st!==w.Asc.c_oAscCellEditorState.editStart||Date.now()-taps[0]>800) return;
-      setTimeout(function(){ if(a.wb.isCellEditMode) try{ a.wb.cellEditor._moveCursor(-4); }catch(x){ console.warn('[yc-phone] cursor: '+x); } },60); });
+      setTimeout(function(){ if(!a.wb.isCellEditMode) return; try{ a.wb.cellEditor._moveCursor(-4); }catch(x){ console.warn('[yc-phone] cursor: '+x); }
+        var t=d.getElementById('area_id'); if(t&&!t.readOnly){ t.blur(); t.focus(); } },60); });
     try{ sheets(); look(); }catch(x){} }
   /* Slides: the whole slide in view whatever the pane's height, and a swipe across it turns the page. */
   function wireSlides(a,on){ var w=window.__ycEditorWindow(), t=0, s=null;
@@ -88,7 +92,7 @@ export const PHONE_SCRIPT = `(function(){
   function rgb(h){ return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]; }
   var HEX=/^#[0-9a-f]{6}$/i;
   window.addEventListener('message',function(e){ var d=e.data; if(e.source!==window.parent||!d||d.type!=='yc:phone-format') return; var a=wired, v=d.value; if(!a) return;
-    try { if(d.op==='press'){ press(a,v); return; } if(fmt.kind==='cell'){ cellOp(a,d.op,v); return; } switch(d.op){
+    try { if(d.op==='keyboard'){ window.__ycKeyboard=!!v; return; } if(d.op==='focus') window.__ycFocusAsked=Date.now(); if(d.op==='press'){ press(a,v); return; } if(fmt.kind==='cell'){ cellOp(a,d.op,v); return; } switch(d.op){
       case 'slide': turn(a,v|0); break;
       case 'slide-add': a.AddSlide(); break;
       case 'slide-copy': a.DublicateSlide(); break;

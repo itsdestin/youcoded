@@ -73,6 +73,10 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
   const keyboardUp = useKeyboardUp();
   const cell = format?.kind === 'cell';
   const slide = format?.kind === 'slide';
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  // The editor cannot tell the keyboard from this bar's own panel, and keeps only the keyboard up between cells.
+  useEffect(() => { sendRef.current('keyboard', keyboardUp); }, [keyboardUp, format?.kind]);
 
   // The keyboard coming back (the person tapped the page) takes the panel's place.
   useEffect(() => {
