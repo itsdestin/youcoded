@@ -164,7 +164,7 @@ export interface MeshState {
   needsRepair?: boolean;
   /** Why this device, still listed, must be paired again: 'away' = this device itself was disconnected for longer than the relay keeps things (90 days) and has heard nobody since. */
   pairAgain?: 'away';
-  /** "Enable cloud caching?": one value for all the person's devices. */
+  /** "Enable cloud caching": one value for all the person's devices. */
   cloudCaching?: boolean;
   /** "Save old chats in full": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
@@ -426,7 +426,7 @@ export interface MeshFetchFacts {
   approx: boolean;
 }
 /** A project another device keeps in step that is not on this one. `chatId` goes to the chat-copy calls; `bytes` is null until a device has said. */
-export interface MeshOtherProject { chatId: string; name: string; devices: Array<{ name: string; online: boolean }>; bytes: number | null; available: boolean; /** when a device that has it last used it (ms); null = not known */ usedAt?: number | null }
+export interface MeshOtherProject { chatId: string; name: string; devices: Array<{ name: string; online: boolean }>; bytes: number | null; available: boolean; /** when a device that has it last used it (ms); null = not known */ usedAt?: number | null; /** the numbers on that device's own row; absent from an older app */ files?: number; more?: true; chats?: number }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
 export type MeshFetchStartResult = { ok: true; job: string; /** only for `status` */ event?: MeshFetchEvent } | { ok: false; failure: MeshFetchFailure };
 /** WHY `chat` on every event and `waiting` with the other device's name (project-copy screens): a window that was closed and reopened, or an app that restarted and carried the copy on by itself, can only show the strip for the right chat if the event names it. */

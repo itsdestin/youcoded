@@ -14,6 +14,7 @@ import type { MeshOtherProject } from '../../../shared/mesh-devices-types';
 import { awayDevice } from '../../state/away-projects';
 import { useCopyVersion, getCopy } from '../../state/project-copy';
 import { BigEnd } from '../mesh/BigFile';
+import { formatFileSize } from '../../../shared/remote-file-limits';
 import { awayFile, awayWait, stopAway } from '../mesh/away-ring';
 
 interface ProjectSwitcherProps {
@@ -53,6 +54,18 @@ function holdPlaces(sorted: Item[], before: Array<{ key: string; name: string }>
     if (same) { kept[i] = same; left.delete(same); }
   });
   return [...kept.filter((x): x is Item => !!x), ...sorted.filter((x) => left.has(x))];
+}
+
+/** A row's numbers, the same words wherever the project is. */
+function Counts({ files, more, chats }: { files: number; more?: boolean; chats?: number }) {
+  return (
+    <span data-counts="" className="shrink-0 whitespace-nowrap">
+      <b className="font-semibold text-fg-2">{files.toLocaleString()}{more ? '+' : ''}</b> file{files === 1 ? '' : 's'}
+      {typeof chats === 'number' && (
+        <> · <b className="font-semibold text-fg-2">{chats}</b> chat{chats === 1 ? '' : 's'}</>
+      )}
+    </span>
+  );
 }
 
 // Shared glyphs — see ./icons.tsx.
@@ -219,7 +232,11 @@ export function ProjectSwitcher({
                       </span>
                     </span>
                     {/* Where a project here shows its counts. */}
-                    <span className="col-span-3 flex justify-end min-h-[1lh] text-2xs text-fg-muted whitespace-nowrap">{!coming && offline}</span>
+                    <span className="col-span-3 flex justify-end min-h-[1lh] text-2xs text-fg-muted whitespace-nowrap">
+                      {/* An older app sends no numbers: the size then, not a blank. */}
+                      {coming ? null : offline ?? (a.files !== undefined ? <Counts files={a.files} more={a.more} chats={a.chats} />
+                        : a.bytes !== null ? formatFileSize(a.bytes) : null)}
+                    </span>
                   </button>
                   {coming && (
                     // Over the second line's right end (a button cannot hold a button); only the ring takes clicks.
@@ -240,7 +257,6 @@ export function ProjectSwitcher({
             // A missing folder outranks sync state.
             const sync = p.missing ? null : syncPillFor(p.path, syncStatus ?? null);
             const files = p.fileCount ?? p.stats.artifactCount;
-            const filesLabel = p.fileCountTruncated ? `${files.toLocaleString()}+` : files.toLocaleString();
             const chats = p.conversationCount;
             return (
               // The highlight outline sits on the wrapper so the bin is inside the row's box.
@@ -281,12 +297,7 @@ export function ProjectSwitcher({
                       <span className="min-w-0 flex-1 block font-mono truncate">{p.path}</span>
                     </Tooltip>
                     {!p.missing && (
-                      <span data-counts="" className="shrink-0 whitespace-nowrap">
-                        <b className="font-semibold text-fg-2">{filesLabel}</b> file{files === 1 ? '' : 's'}
-                        {typeof chats === 'number' && (
-                          <> · <b className="font-semibold text-fg-2">{chats}</b> chat{chats === 1 ? '' : 's'}</>
-                        )}
-                      </span>
+                      <Counts files={files} more={p.fileCountTruncated} chats={chats} />
                     )}
                   </span>
                   {/* Description line, only when there is one. */}

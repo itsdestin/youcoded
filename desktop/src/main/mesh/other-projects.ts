@@ -51,7 +51,8 @@ export class OtherProjects {
     await Promise.all(members.filter((m) => online.has(m.id)).map(async (m) => {
       const answer = await this.p.list(m.id);
       // no answer (an older app, a link that dropped) keeps what was known
-      if (answer) kept[m.id] = answer.map((x) => ({ ...x, bytes: kept[m.id]?.find((k) => k.id === x.id)?.bytes }));
+      // the numbers and size last heard stay while an answer has none yet
+      if (answer) kept[m.id] = answer.map((x) => { const was = kept[m.id]?.find((k) => k.id === x.id); return { files: was?.files, more: was?.more, chats: was?.chats, ...x, bytes: was?.bytes }; });
     }));
     const sizes: Array<Promise<void>> = [];
     for (const m of members) if (online.has(m.id)) for (const x of kept[m.id] ?? []) {
@@ -71,6 +72,7 @@ export class OtherProjects {
       row.devices.push({ name: m.name, online: online.has(m.id) });
       row.available ||= online.has(m.id);
       row.bytes ??= x.bytes ?? null;
+      if (row.files === undefined && x.files !== undefined) Object.assign(row, { files: x.files, ...(x.more ? { more: true } : {}), ...(x.chats === undefined ? {} : { chats: x.chats }) });
       if (x.used) row.usedAt = Math.max(row.usedAt ?? 0, x.used);
       out.set(x.id, row);
     }

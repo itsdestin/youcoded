@@ -61,6 +61,8 @@ export interface HolderPort {
   allProjects(): HeldProject[];
   /** When the person last used this folder here (ms), if known. */
   usedAt?(folder: string): number | undefined;
+  /** The numbers on that folder's row here; undefined when not counted yet. */
+  counts?(folder: string): Promise<{ files: number; more?: true; chats: number } | undefined>;
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
   heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
@@ -156,15 +158,18 @@ export class FetchHolder {
     if (kind === KIND_FETCH_LIST) {
       const b = parseListBody(f.body);
       // WHY every paired device (they are all the person's own): a shared project is listed everywhere and can be turned on from any of them
-      const projects = this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder) }));
-      this.send(sender, KIND_FETCH_LISTED, listedBody({ id: b.id, projects }));
-      return;
+      return this.listFor(sender, b.id);
     }
     if (kind === KIND_FETCH_PROBE) { const b = parseProbeBody(f.body); return this.probe(sender, b); }
     if (kind === KIND_FETCH_BEGIN) { const b = parseBeginBody(f.body); return this.begin(sender, b); }
     if (kind === KIND_FETCH_GET) return this.get(sender, parseGetBody(f.body));
     if (kind === KIND_FETCH_END) { this.end(sender, parseEndBody(f.body).id); return; }
     // info / head / chunk are answers: a holder ignores them
+  }
+
+  private async listFor(sender: string, id: string): Promise<void> {
+    const projects = await Promise.all(this.#o.port.allProjects().map(async (h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder), ...(await this.#o.port.counts?.(h.folder)) })));
+    this.send(sender, KIND_FETCH_LISTED, listedBody({ id, projects }));
   }
 
   /** A repeated request (the asker did not get the answer) is answered from memory, never worked out twice. */
