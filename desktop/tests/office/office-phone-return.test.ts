@@ -109,6 +109,22 @@ describe('a phone whose session ended while its editor was open', () => {
     expect(await readdir(journals)).toEqual([]);
   });
 
+  it('a returned phone whose file then changes leaves another editor’s unsaved typing alone', async () => {
+    const from = await phoneEndsWithTyping();
+    const other = await sessions.open(file, 1);
+    await run(other.token, 'open_file', {});
+    await run(other.token, 'recovery_begin', { docType: 'word' });
+    await run(other.token, 'save_changes', { changes: ['theirs'], deleteIndex: null });
+    await sessions.close(other.token);
+    const { s } = await phoneReturns(from);
+    await writeFile(file, 'newer work');
+    await run(s.token, 'write_editor_bin', { data: b64('more words') });
+    expect(await run(s.token, 'save_file', {})).toMatch(/^copy:/);
+    await run(s.token, 'recovery_discard', {});
+    const logs = await Promise.all((await readdir(journals)).map((d) => readFile(path.join(journals, d, 'changes.log'), 'utf8')));
+    expect(logs.join()).toContain('theirs');
+  });
+
   it('offers, and never replays by itself, typing done after its version went into a copy', async () => {
     const s = await sessions.open(file, -1);
     await run(s.token, 'open_file', {});

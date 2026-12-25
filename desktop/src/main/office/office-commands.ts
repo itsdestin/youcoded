@@ -459,7 +459,7 @@ export function createOfficeCommands(deps: {
     const changedOutside = !!orig && !!s.knownStamp && (orig.size !== s.knownStamp.size || orig.mtimeMs !== s.knownStamp.mtimeMs);
     // A phone has no Versions to go back to, and may have been asleep when the file changed.
     if (changedOutside && isPhoneSession(s)) {
-      s.continues = { token: s.token, changed: true };
+      s.continues = { token: s.continues?.token ?? s.token, changed: true };
       return saveBeside(s);
     }
     let before: Buffer | null = null;
