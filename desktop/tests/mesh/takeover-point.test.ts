@@ -109,8 +109,8 @@ describe('the takeover point', () => {
   it('a message typed while a reply runs (recorded as a queued attachment) is not a prompt, so the open tool call before it is not carried', async () => {
     expect(await cutFor([u1, L.assistantTool('msg_9'), L.attQueuedPrompt('typed meanwhile')])).toBe(1);
   });
-  it('a prompt straight after an unanswered tool call is skipped: the cut falls back to the previous prompt', async () => {
-    expect(await cutFor([u1, L.assistantTool('msg_9'), u2])).toBe(1);
+  it('a prompt straight after an unanswered tool call is kept: the person\'s last words stay in the chat', async () => {
+    expect(await cutFor([u1, L.assistantTool('msg_9'), u2])).toBe(3);
   });
   it('a chat holding only tool results and no real prompt is refused', async () => {
     const n = new SimNet(2); const [A, B] = n.devs;

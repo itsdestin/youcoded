@@ -491,12 +491,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && !app[d].wasStuck && online(d) && !extra.has(d));
     const host = live().length ? await hostOf(live()[0]) : null;
     if (host && live().includes(host) && online(host) && app[host].open && bare().length) await W.until(() => bare().length === 0, 'the tabs show the chat again', 130_000, 2_000).catch(() => undefined);
-    if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
+    if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) {
+      traffic.push('', 'what each tab was after each step:', ...tabHistory, '', 'the app said:', ...W.logs.slice(-300));
+      breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
+    }
     // WHY a cut is forgiven only until everyone is back and agrees: from here on the promises are whole again (what went to a second version meanwhile stays one)
     if (cut && live().every(online) && !lagged.size && !dead.size && new Set(mains).size === 1) { rivals = false; cut = false; everCut = true; judgedFrom = written.length; for (const m of [...inMain]) if (!mains[0].includes(m)) inMain.delete(m); }
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d)));
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
   };
+  // (for a lost tab, which once failed and would not fail again: kept so the next time explains itself)
+  const tabHistory: string[] = [];
   const breaksNow = (kind: string, detail: string): void => { throw new Broken(kind, detail); };
 
   const show = async (): Promise<void> => {
@@ -787,6 +792,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
 
     for (const [i, s] of seq.steps.entries()) {
       trace?.(`${i + 1}. ${describeStep(s)}`);
+      tabHistory.push(`${i}: ${live().map((d) => `${d} tab=${app[d].tab} open=${app[d].open} wants=${app[d].wants} on=${online(d)}${app[d].wasStuck ? ' stuck' : ''}`).join(' | ')}`);
       told = null; exited = null;
       // (what an already-killed app throws on its way out is not a finding: it is about to be started again from its disk)
       await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); await revive();
