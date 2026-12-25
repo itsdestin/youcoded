@@ -37,6 +37,8 @@ export interface FlushResult {
 
 export interface SubagentIndexOptions {
   nowMs?: () => number;
+  /** Replay of a whole chat: how many unmatched Agent calls are kept. */
+  maxParents?: number;
 }
 
 export class SubagentIndex {
@@ -44,15 +46,17 @@ export class SubagentIndex {
   private bindings = new Map<string, string>();
   private pending = new Map<string, PendingEntry>();
   private nowMs: () => number;
+  private maxParents: number;
 
   constructor(opts: SubagentIndexOptions = {}) {
     this.nowMs = opts.nowMs ?? Date.now;
+    this.maxParents = opts.maxParents ?? MAX_UNMATCHED_PARENTS;
   }
 
   recordParentAgentToolUse(toolUseId: string, description: string, subagentType: string): void {
     this.unmatchedParents.push({ toolUseId, description, subagentType });
     // Matching is FIFO, so drop from the front.
-    if (this.unmatchedParents.length > MAX_UNMATCHED_PARENTS) this.unmatchedParents.shift();
+    if (this.unmatchedParents.length > this.maxParents) this.unmatchedParents.shift();
   }
 
   bindSubagent(agentId: string, meta: SubagentMeta): string | null {

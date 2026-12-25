@@ -1877,6 +1877,13 @@ export class NativeSessionHost extends EventEmitter {
     return mergeChildEvents(sessionId, parentEvents, children);
   }
 
+  /** The steps of helpers whose files arrived after the chat was opened; every helper when the list naming them arrived. */
+  async helperEventsAsync(sessionId: string, childIds: ReadonlySet<string> | null): Promise<TranscriptEvent[]> {
+    const records = this.historyPlan(sessionId)?.records.filter((r) => !childIds || childIds.has(r.childId)) ?? [];
+    const children = await Promise.all(records.map(async (record) => ({ record, events: await this.store.readEventsAsync(record.childId, record.workDir) })));
+    return children.flatMap(({ record, events }) => events.filter(isSubagentDisplayEvent).map((e) => ({ ...stampSubagent(e, record.parentToolCallId, record.childId), sessionId })));
+  }
+
   /** Null = not live. A ledger that cannot be read degrades to the parent's events alone. */
   private historyPlan(sessionId: string): { cwd: string; records: DelegationRecord[] } | null {
     const entry = this.live.get(sessionId);

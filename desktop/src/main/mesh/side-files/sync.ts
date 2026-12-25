@@ -18,7 +18,7 @@ import { splitChatId } from '../transcript-place';
 import { writeFileDurable } from '../fs-durable';
 import type { ChatRoot } from '../chat-feed';
 import { realClock, type Clock } from '../replicator/ctx';
-import { listSide, entries, isRewritable, validKey, exists, attachmentFolder, attachmentName, safeFolder, NOT_KEPT, keepsAttachmentsIn, isPrivateAttachment, isPrivateCopyName, isLastingFile, type SideList } from './list';
+import { listSide, entries, isRewritable, validKey, exists, attachmentFolder, attachmentName, safeFolder, NOT_KEPT, keepsAttachmentsIn, isPrivateAttachment, isPrivateCopyName, isLastingFile, isHelperWork, type SideList } from './list';
 import { MAX_UPLOAD_BYTES } from '../../../shared/upload-limits';
 import { packBundle, readListing, unpackEach, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
@@ -29,6 +29,8 @@ import { Lineage, versionOfFile } from './lineage';
 const RECENT_MS = 30 * 86_400_000;
 const FILE_MAX = 2 * 1024 * 1024 * 1024;
 const BATCH_BYTES = 256 * 1024 * 1024;
+/** A move's helper files come this much at a time, so that what has arrived is usable when the chat cannot wait for the rest. */
+const HELPER_BATCH_BYTES = 4 * 1024 * 1024;
 const SWEEP_MS = 5 * 60_000;
 const SOON_MS = 2_000;
 const STARTING_MS = 60_000;
@@ -53,6 +55,8 @@ export interface SideFilesOptions {
   keepsOld?(): Promise<boolean>; superHost(): string | null;
   /** Is this device's own program for the chat running? Nothing in the runtime's folders is written then. */
   running(chat: string): boolean;
+  /** Helpers' files were written into a chat's runtime folders: a screen already showing the chat has not seen them. */
+  landed?(chat: string, keys: string[]): void;
   /** The chats named that are in the Mesh and not deleted (all of them when none is named). */
   chats(only?: string[]): Promise<SideChat[]>;
   /** This device's own file of the chat, or null. */
@@ -414,16 +418,30 @@ export class SideFiles {
       });
     } catch (e) { this.#failed('side-place-failed', e); }
   }
+  /** Put what has arrived into the runtime's folders, for a chat that is this device's. */
+  async #placeArrived(c: SideChat, note: Note, p: Pull): Promise<void> {
+    if (c.host !== this.#o.self || this.#stop.signal.aborted) return;
+    await this.#withChat(c.chat, async () => {
+      await this.#place(note, !p.moving, () => this.#o.running(c.chat) || (!p.moving && (this.#starting.get(c.chat) ?? 0) > this.#now()), p.moving ? () => false : undefined, this.#helperGuard(c, p));
+      await this.#save(note);
+    }).catch((e) => this.#failed('side-place-failed', e));
+  }
+  /** For a chat that has moved, a running program does not hold back its helpers' work; a start about to run still does. */
+  #helperGuard(c: SideChat, p: Pull): (() => boolean) | undefined {
+    return p.moving || c.before?.length ? () => !p.moving && (this.#starting.get(c.chat) ?? 0) > this.#now() : undefined;
+  }
   /** How many files could not be put in place (the chat's program is running, no room, ...). */
-  async #place(note: Note, runsHere: boolean, blocked: () => boolean, blockedNew?: () => boolean): Promise<number> {
+  async #place(note: Note, runsHere: boolean, blocked: () => boolean, blockedNew?: () => boolean, helper?: () => boolean): Promise<number> {
     // attached files are never put at a runtime place: they are looked up (`attachment`)
     const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()].filter((k) => !k.startsWith('att/'));
     if (!keys.length) return 0;
     const where = await this.#where(note.chat); if (!where) return keys.length;
     this.#placedAs(note, where.id);
     const outside = where.runtime === 'claude-code' ? (): Promise<boolean> => claudeRunsOutside(path.dirname(where.root), [where.id, splitChatId(note.chat)!.id]) : undefined;
-    const guard: Guard = { blocked, blockedNew, elsewhere: outside, before: this.#o.beforeWrite };
+    const written: string[] = [];
+    const guard: Guard = { blocked, blockedNew, helper, placed: (k) => written.push(k), elsewhere: outside, before: this.#o.beforeWrite };
     const left = await place(this.#chat(note.chat), where, keys, note.recs, runsHere, guard);
+    if (written.length) this.#o.landed?.(note.chat, written);
     await this.#lineage.flush();
     return left;
   }
@@ -553,6 +571,8 @@ export class SideFiles {
     });
     // what is already on this computer is not sent again
     await this.#capture(c);
+    // WHY before anything is asked: what was fetched ahead of a move must not wait behind what was not
+    if (p.moving && p.asked) await this.#placeArrived(c, note, p);
     let result: SideResult = { ok: false, reason: 'offline', missing: note.missing };
     let answered = false;
     const ask = async (source: string): Promise<boolean> => {
@@ -572,7 +592,7 @@ export class SideFiles {
         try {
           // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
           // the move's own step is part of the start, so the "about to start" mark is not against it
-          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()), p.moving ? () => false : undefined);
+          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()), p.moving ? () => false : undefined, this.#helperGuard(c, p));
           if (left && result.ok) result = { ok: false, reason: 'incomplete', missing: { files: left, bytes: 0 } };
           // not all in place: the same devices are asked again, which fetches nothing already here and places the rest
           if (left) note.owes = [...new Set([from, ...(note.owes ?? [])])].filter((d) => d !== this.#o.self);
@@ -610,12 +630,16 @@ export class SideFiles {
       note.from = from; note.missing = lack(); await this.#save(note);
       if (p.level !== 'look') {
         const plan = needed.filter((i) => i.size <= FILE_MAX).map((i) => { const l = local.get(i.key); return { item: i, local: l, bytes: l && l.size <= i.size && !isRewritable(i.key) ? i.size - l.size : i.size }; });
+        // helpers' work first, what names the helpers before all, then the newest used
+        const rank = (k: string): number => (k === 'own/delegations.json' ? 0 : isHelperWork(k) ? 1 : 2);
+        plan.sort((a, b) => rank(a.item.key) - rank(b.item.key) || (rank(a.item.key) < 2 ? b.item.mtimeMs - a.item.mtimeMs : 0));
         const total = plan.reduce((n, x) => n + x.bytes, 0); let done = 0;
         p.onProgress?.(0, total);
         for (let at = 0; at < plan.length;) {
           if (p.signal.aborted) return fail('cancelled');
           const batch = [plan[at++]]; let size = batch[0].bytes;
-          while (at < plan.length && batch.length < MAX_SIDE_WANTS && size + plan[at].bytes <= BATCH_BYTES) { size += plan[at].bytes; batch.push(plan[at++]); }
+          const cap = p.moving && isHelperWork(batch[0].item.key) ? HELPER_BATCH_BYTES : BATCH_BYTES;
+          while (at < plan.length && batch.length < MAX_SIDE_WANTS && size + plan[at].bytes <= cap && isHelperWork(plan[at].item.key) === isHelperWork(batch[0].item.key)) { size += plan[at].bytes; batch.push(plan[at++]); }
           const want: SideWant[] = [];
           for (const x of batch) {
             const tail = x.local && !isRewritable(x.item.key) ? x.local : null;   // a rewritten file is always sent whole
@@ -640,6 +664,8 @@ export class SideFiles {
           });
           await fsp.rm(got.file, { force: true });
           if (aside) this.#o.log?.('side-set-aside', { files: aside });
+          // WHY as each batch lands, not at the end: the chat is running here by now, and the rest may be hours
+          if (batch.some((x) => isHelperWork(x.item.key))) await this.#placeArrived(c, note, p);
           done += size; p.onProgress?.(done, total);
         }
       }

@@ -1,10 +1,12 @@
 import { parsePeerDeliveryNotice } from '../shared/peer-delivery';
 import fs from 'fs';
 import path from 'path';
+import readline from 'readline';
 import os from 'os';
 import { EventEmitter } from 'events';
 import { StampableEvent } from '../shared/types';
 import type { CompactBoundary } from '../shared/transcript-event-types';
+import type { TranscriptEvent } from '../shared/types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
 import { WorkflowWatcher, workflowRunDirOf } from './workflow-watcher';
@@ -691,6 +693,26 @@ export class TranscriptWatcher extends EventEmitter {
   }
 
   /** What transcript-page.ts needs, or null. Returned as data: importing the reader here would be circular. */
+  /** The steps of helpers whose files arrived after the chat was opened, to be drawn into cards already on screen. */
+  async helperEvents(desktopSessionId: string, agentIds: ReadonlySet<string>): Promise<TranscriptEvent[]> {
+    const s = this.sessions.get(desktopSessionId);
+    if (!s) return [];
+    const index = new SubagentIndex({ maxParents: Infinity });
+    const lines = readline.createInterface({ input: fs.createReadStream(s.jsonlPath, 'utf8'), crlfDelay: Infinity });
+    try {
+      for await (const line of lines) {
+        if (!line.includes('"Agent"')) continue;
+        for (const ev of parseTranscriptLine(line.trim(), desktopSessionId, undefined, 'recorded')) {
+          if (ev.type === 'tool-use' && ev.data.toolName === 'Agent' && ev.data.toolUseId) {
+            index.recordParentAgentToolUse(ev.data.toolUseId, (ev.data.toolInput?.description as string) || '', (ev.data.toolInput?.subagent_type as string) || '');
+          }
+        }
+      }
+    } catch { return []; /* benign: no transcript yet, so no card is on screen */ }
+    const subagentsDir = path.join(path.dirname(s.jsonlPath), s.claudeSessionId, 'subagents');
+    return new SubagentWatcher({ sessionId: desktopSessionId, subagentsDir, index, emit: () => {} }).getHistory(index, agentIds);
+  }
+
   pageSourceFor(desktopSessionId: string): { jsonlPath: string; subagentsDir: string; startOffset: number; cwd: string } | null {
     const session = this.sessions.get(desktopSessionId);
     if (!session) return null;

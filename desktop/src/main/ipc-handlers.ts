@@ -1674,6 +1674,13 @@ export function registerIpcHandlers(
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     holdWaiting: async (id) => claudeQueues?.hold(id),
+    showHelpers: (id, kind, keys) => {
+      const of = (re: RegExp): Set<string> => new Set(keys.flatMap((k) => re.exec(k)?.[1] ?? []));
+      const events = kind === 'claude-code' ? transcriptWatcher.helperEvents(id, of(/(?:^|\/)subagents\/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$/))
+        : runtime?.nativeHost?.helperEventsAsync(id, keys.includes('own/delegations.json') ? null : of(/^helper\/([^/.]+)\.jsonl$/));
+      // Drawn only: the steps are old, so nothing that counts, names or records a reply is told.
+      void events?.then((list) => { for (const e of list) publish(e.sessionId, IPC.TRANSCRIPT_EVENT, e); }).catch((err) => log('WARN', 'ipc', 'arrived helper steps could not be shown', { error: String(err?.message ?? err) }));
+    },
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
     // WHY proof first (rebuild step 3): an ordinary close only ASKS the program to end. If it has not, this throws, the Mesh keeps refusing messages for the chat and tries again (forcing it).

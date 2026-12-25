@@ -2102,7 +2102,7 @@ export class MeshService {
     await Promise.race([gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, ms); })]);
     t?.cancel();
   }
-  /** The files beside a chat, taken from the device that still runs it. False: still coming, ask again. True: go on (`ok` says whether they came). */
+  /** The files beside a chat, helpers' work first, taken from the device that still runs it. False: still coming, ask again. True: hand over (`ok` says whether they came; what did not is owed). */
   private async sideFilesAhead(chat: string, press?: string): Promise<boolean> {
     let ahead = this.#sideAhead.get(chat);
     // WHY a later press does not join a fetch that has been out a while: a request the other device never answered (it restarted with it in hand) is only given up on after many seconds, and a new one is answered at once.
@@ -2126,6 +2126,7 @@ export class MeshService {
       await this.waited(ahead.gone, first ? this.o.sideFirstAnswerMs ?? SIDE_FIRST_ANSWER_MS : SIDE_FILES_ANSWER_MS);
       if (ahead.doneAt === undefined) return false;
     }
+    // WHY no test of the link here: the hand-over itself needs the device that runs the chat, so over a silent link it stays there
     return ahead.doneAt === undefined || !ahead.passing || ahead.tries >= SIDE_AHEAD_TRIES || this.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS;
   }
   /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits. After the limit it goes on; the fetch does too. */
@@ -2136,6 +2137,8 @@ export class MeshService {
       const ahead = this.#sideAhead.get(chat); this.#sideAhead.delete(chat);
       // WHY short when everything came (a last look for what is new) or the early fetch used its whole limit: the chat is here now and takes no message until it starts
       const waitedOut = !!ahead && ahead.doneAt === undefined;
+      // WHY stopped: it only fills our own copy and holds the turn; the fetch below is written down as owed and puts files in place, keeping what has arrived
+      if (waitedOut) ahead.stop.abort();
       const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok || waitedOut ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
       next.gone = this.fetchSideFiles(chat, began.from)
         .then((r) => {
@@ -3938,7 +3941,7 @@ export class MeshService {
       dir: path.join(this.dir, 'side'), roots, self: toHex(this.id.deviceId), link, clock: this.#clock, log: this.o.log,
       isMember: (h) => this.isMember(h), online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
-      phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false,
+      phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false, landed: (chat, keys) => moveHost()?.helpersLanded?.(chat, keys),
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
       folderFor: async (chat) => { const p = splitChatId(chat); const copy = p ? await this.ownCopy(chat) : null; return p && copy && this.#repStore ? this.#folderHere(p.runtime, (await this.#repStore.summary(copy.local)).cwd) : null; },
     });
