@@ -6,7 +6,7 @@ vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined
 import { liveStops, stopKey } from '../../src/main/mesh/control/settings';
 import os from 'node:os';
 import { readProjectRegistry } from '../../src/main/sync-spaces/project-registry';
-import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
+import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStatus, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
 
@@ -59,6 +59,56 @@ describe('a stopped project synced again', () => {
     const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) || (await asked(B)); }, 'asked "same project?"', 120_000, 500);
     expect([read(ra, 'app.py'), read(rb, 'app.py')]).toEqual(['changed on A\n', 'changed on B\n']);
+  }, 600_000);
+
+  it.each([
+    ['nothing changed', () => undefined, false],
+    ['one side edited and added', (ra: string) => { write(ra, 'app.py', 'changed on A\n'); write(ra, 'new.txt', 'new on A\n'); }, false],
+    ['one side removed a file', (ra: string) => { fs.rmSync(path.join(ra, 'first.txt')); }, true],
+  ])('switched on again with %s', async (_how, change, asks) => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    change(ra);
+    await A.svc.syncAgain(ra);
+    await shared(A, B, ra, rb);
+    const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    const pump = async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); };
+    let everAsked = false;
+    const seen = async () => { await pump(); everAsked ||= (await asked(A)) || (await asked(B)); };
+    if (asks) {
+      await W.until(async () => { await seen(); return everAsked; }, 'asked "same project?"', 120_000, 500);
+      expect([fs.existsSync(path.join(rb, 'first.txt')), fs.existsSync(path.join(ra, 'first.txt'))]).toEqual([true, false]);
+      return;
+    }
+    // what A changed reaches B first: B editing before that would be both sides changing, which is asked about
+    await W.until(async () => { await seen(); return read(rb, 'app.py') === read(ra, 'app.py'); }, 'B has what A changed', 120_000, 500);
+    // an edit made after the press arrives only once the two are one history again
+    write(rb, 'after.txt', 'from B\n');
+    await W.until(async () => { await seen(); return fs.existsSync(path.join(ra, 'after.txt')); }, 'joined', 120_000, 500);
+    expect(everAsked).toBe(false);
+    for (const f of ['app.py', 'first.txt', 'new.txt']) expect([f, fs.existsSync(path.join(rb, f)) && read(rb, f)]).toEqual([f, fs.existsSync(path.join(ra, f)) && read(ra, f)]);
+  }, 600_000);
+
+  it('one was off for the last changes, so the two differed at the Stop: asked within a minute, not after ten', async () => {
+    const { A, ra, rb, reboot } = await pair();
+    await W.stop('B');
+    write(ra, 'late.txt', 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
+    await A.svc.stopFolder(ra, true);
+    const B = await reboot('B');
+    await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);
+    await A.svc.syncAgain(ra);
+    await shared(A, B, ra, rb);
+    const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) && (await asked(B)); }, 'both ask', 90_000, 1000);
+  }, 600_000);
+
+  it('a press that fails to share leaves the project stopped', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    const share = vi.spyOn(A.svc, 'shareFolder').mockRejectedValueOnce(new Error('disk full'));
+    await expect(A.svc.syncAgain(ra)).rejects.toThrow('disk full');
+    share.mockRestore();
+    expect(await stopped(A)).toBe(true);
   }, 600_000);
 
   it('the button\'s own call (Enable sync in the window) on a folder outside YouCoded: it moves like a new one and both share it again', async () => {
@@ -150,6 +200,16 @@ describe('one of YouCoded\'s own projects (stopped by name)', () => {
       expect(await syncSpacesStopProject('projL')).toEqual({ ok: true });
       const [was] = await readProjectRegistry(personal);
       expect([was.state, stoppedById]).toEqual(['stopped', was.stops]);
+      // what the window is told, by the rule the press itself follows
+      expect([(await syncSpacesStatus({ sourcePath: folder, name: 'projL' })).staysPut, (await syncSpacesStatus({ sourcePath: folder, name: 'other' })).staysPut]).toEqual([true, false]);
+      // a press that ends in an error (the folder is in use; it shares nothing) leaves the name stopped
+      setDeviceSyncProjects({ turnOn: async () => undefined, reconcile: async () => undefined, stopped: async () => true, again: async () => { throw new Error('cannot share'); } });
+      await syncSpacesImportProject(folder, 'projL', []);
+      expect((await readProjectRegistry(personal))[0].state).toBe('stopped');
+      const outside = path.join(tmp('outside-'), 'projL'); fs.mkdirSync(outside);
+      expect(await syncSpacesImportProject(outside, 'projL', [outside])).toMatchObject({ ok: false });
+      expect((await readProjectRegistry(personal))[0].state).toBe('stopped');
+      setDeviceSyncProjects({ turnOn: async () => undefined, reconcile: async () => undefined, stopped: async () => true, again: async (f) => { again.push(f); return true; } });
       expect(await syncSpacesImportProject(folder, 'projL', [])).toMatchObject({ ok: true, path: folder });
       const [now] = await readProjectRegistry(personal);
       expect([now.state, now.onAgain, again]).toEqual(['active', was.stops, [folder]]);

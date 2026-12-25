@@ -135,7 +135,7 @@ import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
 import { OtherProjects } from './other-projects';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
-import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
+import { ProjectFetcher, type StopsSeen, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import { isNewerEntry } from './control/entries';
@@ -2098,6 +2098,9 @@ export class MeshService {
         if (a && a.wanted.has(press) && [...a.wanted].every((p) => this.presses.refusal(p))) { a.stop.abort(); this.#sideAhead.delete(chat); }
       },
       yours: async (chat, entry, from, wish) => {
+        // WHY timed step by step: how long an arrival takes, and where, can only be read on two real computers
+        let at = this.now(); const took: Record<string, number> = {};
+        const step = (name: string): void => { took[name] = this.now() - at; at = this.now(); };
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         await this.#side?.owe(chat, from);
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
@@ -2107,8 +2110,9 @@ export class MeshService {
         // WHY waited out: 'pending' is copies still being compared (this device writes some of those comparisons itself), not "someone else's"
         await this.onControlChanged(chat);
         for (const until = this.now() + HELD_WAIT_MS; (await hostNow(chat)) === 'pending' && this.now() < until;) await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
-        const at = await hostNow(chat);
-        if (at !== selfHex) return { ok: false, reason: at === 'pending' ? 'chat-checking' : 'stale' };
+        const holder = await hostNow(chat);
+        if (holder !== selfHex) return { ok: false, reason: holder === 'pending' ? 'chat-checking' : 'stale' };
+        step('newsMs');
         this.#takeOvers++;
         try {
           await this.#endStaleSession(chat);
@@ -2117,7 +2121,9 @@ export class MeshService {
           await this.onControlChanged(chat);
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
+          step('readyMs');
           const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
+          step('sideFilesMs');
           // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
           if (!inPlace && wish.start) return { ok: false, reason: 'chat-checking' };
           // WHY only for a press this device said yes to and that still lives: a hand-over nobody is waiting on must not start a program (the chat starts when opened). Said `ok`: it HAS moved, and a close after that only ends it
@@ -2125,8 +2131,10 @@ export class MeshService {
           if (!wish.start || !press?.ready || press.closed) return { ok: true };
           // (a later press on a third device may have taken it on while its files were looked at)
           if ((await hostNow(chat)) !== selfHex) return { ok: false, reason: 'stale' };
-          return await startUnlessClosed(chat, from, wish);
-        } finally { this.#takeOvers--; }
+          const r = await startUnlessClosed(chat, from, wish);
+          step('startMs');
+          return r;
+        } finally { this.#takeOvers--; this.o.log('move-arrive-steps', { chat: chat.slice(-8), ...took }); }
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
@@ -2753,7 +2761,9 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        switchOnAgain: async (project, folder) => { await this.switchOnAgain(project, projectNameOf(folder)); },
+        stopsSeen: (project, folder) => this.stopsSeen(project, projectNameOf(folder)),
+        switchOnAgain: async (project, folder, at) => { await this.switchOnAgain(project, projectNameOf(folder), at); },
+        stopAgain: (project, folder, byName) => this.stopAgain(project, byName ? projectNameOf(folder) : undefined),
         chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
@@ -2771,6 +2781,7 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
+        releaseGone: () => this.releaseGone(),
         // WHY claimed first: refused while the project's old folder still works; a moved or deleted one gives up the record
         joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
         markedFolder: (project) => this.markedFolder(project),
@@ -2780,8 +2791,8 @@ export class MeshService {
     });
     const client = this.#fetchClient;
     const onThisDevice = async (id: string): Promise<boolean> => {
-      if (this.#listedProjects().some((h) => h.id === id)) return true;
-      const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
+      // WHY the folder and not the registration: a project whose folder was deleted stays registered while the app runs, and must be offered again (only ever offered: a person's press fetches)
+      const at = this.#listedProjects().find((h) => h.id === id)?.folder ?? (await ids.folderOf(id)); return at !== null && (await projectFolderIsHere(at));
     };
     if (home) this.#otherProjects = new OtherProjects({
       file: path.join(this.dir, 'files', 'other-projects.json'),
@@ -2900,6 +2911,11 @@ export class MeshService {
       }
     }
   }
+  /** Before a person's copy: a project whose folder is gone lets go of its running registration, which would otherwise hold its own old place against the copy. It stays on record, and is taken up again if the folder returns. */
+  private async releaseGone(): Promise<void> {
+    await this.recheckAbsent();
+    for (const a of [...this.#absent.values()]) if (a.told === 'missing' && this.heldAt(a.folder)) await this.unshareFolder(a.folder);
+  }
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
   /** The shared project at this REAL folder (compared the way this disk compares names), or null. */
@@ -2991,6 +3007,7 @@ export class MeshService {
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
+      this.#absent.delete(projectId);   // wherever it is now, it is no longer missing
       if (stop) { await fs.promises.rm(this.stopRecord(projectId), { force: true }); if (stop.folder) setMeshStopped(stop.folder, false); }
     } catch (e) {
       // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
@@ -3252,19 +3269,30 @@ export class MeshService {
     await fs.promises.rm(this.stopRecord(id), { force: true });
     setMeshStopped(await realOrResolved(folder), false);
   }
-  /**
-   * A person's "sync it again" (only ever a press): lifts the stops THIS device has seen, under the project's shared id and, for one of YouCoded's own, its name. A stop it has not
-   * seen stays, and wins. Every device that had stopped takes the project up again at its next look (`reconcileNow`). False: it was not stopped.
-   */
-  async switchOnAgain(id: string, name?: string): Promise<boolean> {
+  /** The stops of a project this device has seen, under its shared id and, for one of YouCoded's own, its name; null when it is not stopped. */
+  async stopsSeen(id: string, name?: string): Promise<StopsSeen | null> {
     const byName = name === undefined ? [] : liveStops(await this.settingsOf(projectKey(name)));
     const seen = [...new Set([...liveStops(await this.settingsOf(stopKey(id))), ...byName])];
     const note = await this.readStop(id);
-    if (seen.length === 0 && !(note && !note.removed)) return false;
-    const lift = (seen.length ? seen : [randomBytes(8).toString('hex')]).join(' ');
+    return seen.length === 0 && !(note && !note.removed) ? null : { seen, byName: byName.length > 0 };
+  }
+  /**
+   * A person's "sync it again" (only ever a press): lifts the stops in `at`, those seen at the press. A stop not among them stays, and wins. Every device that had stopped takes the
+   * project up again at its next look (`reconcileNow`). False: it was not stopped.
+   */
+  async switchOnAgain(id: string, name?: string, at?: StopsSeen | null): Promise<boolean> {
+    at ??= await this.stopsSeen(id, name);
+    if (!at) return false;
+    const lift = (at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).join(' ');
     await this.setSetting(stopKey(id), 'onAgain', lift);
-    if (name !== undefined && byName.length) await this.setSetting(projectKey(name), 'onAgain', lift);
+    if (name !== undefined && at.byName) await this.setSetting(projectKey(name), 'onAgain', lift);
     return true;
+  }
+  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. */
+  private async stopAgain(id: string, name?: string): Promise<void> {
+    const token = randomBytes(8).toString('hex');
+    await this.setSetting(stopKey(id), 'stops', token);
+    if (name !== undefined) await this.setSetting(projectKey(name), 'stops', token);
   }
   /** The stopped project in this folder, or null. */
   async stoppedProjectAt(folder: string): Promise<string | null> {
@@ -3278,9 +3306,11 @@ export class MeshService {
   /** Enable sync pressed on the stopped project in this folder. False: it was not stopped. */
   async syncAgain(folder: string): Promise<boolean> {
     const id = await this.stoppedProjectAt(folder); if (id === null) return false;
-    await this.switchOnAgain(id, projectNameOf(folder));
+    const name = projectNameOf(folder); const at = await this.stopsSeen(id, name);
+    await this.switchOnAgain(id, name, at);
     // WHY the note goes last: a quit in between leaves it, and the next look takes the project up (`takeUpAgain`)
-    await this.shareFolder(folder, { chosen: true });
+    try { await this.shareFolder(folder, { chosen: true }); }
+    catch (cause) { if (at) await this.stopAgain(id, at.byName ? name : undefined); throw cause; }
     await this.dropStop(id, folder);
     return true;
   }

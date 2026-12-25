@@ -554,10 +554,17 @@ export function isSyncSpacesEnabled(): boolean {
 }
 
 // ---- IPC-facing functions (also used by remote-server cases) ----
-export async function syncSpacesStatus() {
+/** Enable sync on this folder under this name moves nothing: a stopped project already where a synced one lives. One rule for the window's words and for the act. */
+async function staysPut(sourcePath: string, name: string): Promise<boolean> {
+  return !!roots && path.resolve(sourcePath) === path.resolve(path.join(roots.projectsRoot, name)) && (await deviceSync?.stopped?.(sourcePath)) === true;
+}
+
+/** `asked`: the enable-sync window also asks whether its press would move the folder. */
+export async function syncSpacesStatus(asked?: { sourcePath: string; name: string }) {
   const registry = roots ? await readProjectRegistry(roots.personalRoot) : [];
   const byName = new Map(registry.map((e) => [e.name, e]));
   return {
+    ...(asked?.sourcePath ? { staysPut: await staysPut(asked.sourcePath, asked.name) } : {}),
     enabled: manager?.isEnabled() ?? false,
     spaces: roots?.spaces().map((s) => {
       const name = s.id.startsWith('project:') ? s.id.slice('project:'.length) : '';
@@ -888,14 +895,19 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   // Enable sync on a project that was stopped: the same button and window; it also lifts the stop, for all the devices that had it
   const stopped = (await deviceSync?.stopped?.(sourcePath)) === true;
-  const inPlace = stopped && path.resolve(sourcePath) === path.resolve(path.join(roots.projectsRoot, name));
+  const inPlace = await staysPut(sourcePath, name);
   const conflict = stopped && path.basename(sourcePath) === name ? null : await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
-  if (stopped && path.basename(sourcePath) === name) { await setProjectOnAgain(roots.personalRoot, name); await pushPersonal(); }
+  // WHY the name's stop is lifted only once the press has worked: one that ends in an error must leave the project stopped everywhere
+  const liftName = stopped && path.basename(sourcePath) === name;
+  const onAgain = async (folder: string): Promise<void> => {
+    try { await deviceSync?.again?.(folder); } catch (cause) { deviceSyncFailed(cause as Error); return; }
+    if (liftName && roots) { await setProjectOnAgain(roots.personalRoot, name); await pushPersonal(); }
+  };
   // already where a synced project lives: nothing to move
   if (inPlace) {
-    await deviceSync?.again?.(sourcePath)?.catch(deviceSyncFailed);
+    await onAgain(sourcePath);
     broadcast({ type: 'projects-changed', spaceId: 'projects' });
     return { ok: true as const, path: sourcePath, warnings: [] as string[] };
   }
@@ -907,7 +919,7 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
     youcodedRoot: roots.youcodedRoot,
   });
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && stopped) await deviceSync?.again?.(result.path)?.catch(deviceSyncFailed);
+  if (result.ok && stopped) await onAgain(result.path);
   if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
   else if (result.ok && engine && roots) {
     const space = roots.spaces().find(s => s.id === `project:${name}`);

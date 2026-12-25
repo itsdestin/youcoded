@@ -283,7 +283,7 @@ export function bridgeMethods(wire: BridgeWire) {
       },
     },
     syncSpaces: {
-      status: () => call('syncspaces:status'),
+      status: (asked?: { sourcePath: string; name: string }) => call('syncspaces:status', asked),
       enable: (enabled: boolean) => call('syncspaces:enable', { enabled }),
       // Omit spaceId for all. It resolves only when the sync has finished, which can take many minutes (each git step
       // alone may run 5), so a short wait would report a working sync as failed.

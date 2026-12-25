@@ -119,6 +119,13 @@ export class HistoryRepo {
   async mergeBases(a: string, b: string): Promise<string[]> {
     return (await this.git.run(['merge-base', '--all', a, b], { ok: true })).out.split('\n').filter(Boolean).sort();
   }
+  /** Joins two histories that share nothing when which files to end on is already known (`keep`'s): nothing is combined or guessed. */
+  async joinKeeping(keep: string, other: string): Promise<string> {
+    const k = await this.meta(keep); const at = Math.max(k.at, (await this.meta(other)).at);
+    const env = { ...MESH_AUTHOR, GIT_AUTHOR_DATE: `${at} +0000`, GIT_COMMITTER_DATE: `${at} +0000` };
+    const [p1, p2] = [keep, other].sort();
+    return (await this.git.out(['commit-tree', k.tree, '-p', p1, '-p', p2, '-m', 'mesh merge'], { env })).trim();
+  }
   /** Are all NON-MERGE commits reachable from `a` also reachable from `b`? */
   async covered(a: string, b: string): Promise<boolean> {
     return (await this.git.out(['rev-list', '--no-merges', '--max-count=1', a, `^${b}`])) === '';

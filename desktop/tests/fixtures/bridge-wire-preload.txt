@@ -1288,7 +1288,9 @@ syncSpaces.renameProject#2 | invoke syncspaces:rename-project {"name":{"sessionI
 syncSpaces.setProjectDescription#0 | invoke syncspaces:set-project-description {"name":"<undefined>","description":"<undefined>"} | = | = | =
 syncSpaces.setProjectDescription#1 | invoke syncspaces:set-project-description {"name":"s0","description":"s1"} | = | = | =
 syncSpaces.setProjectDescription#2 | invoke syncspaces:set-project-description {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
-syncSpaces.status | invoke syncspaces:status  | = | = | =
+syncSpaces.status#0 | invoke syncspaces:status  | = | = | =
+syncSpaces.status#1 | invoke syncspaces:status "s0" | = | = | =
+syncSpaces.status#2 | invoke syncspaces:status {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 syncSpaces.stopProject#0 | invoke syncspaces:stop-project {"name":"<undefined>"} | = | = | =
 syncSpaces.stopProject#1 | invoke syncspaces:stop-project {"name":"s0"} | = | = | =
 syncSpaces.stopProject#2 | invoke syncspaces:stop-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

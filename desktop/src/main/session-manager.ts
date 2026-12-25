@@ -925,7 +925,7 @@ export class SessionManager extends EventEmitter {
     if (!narrow && !session.widthLent) return;
     if (!session.visit) session.wantSize = own;
     session.widthLent = narrow;
-    try { session.worker.send({ type: 'resize', cols: narrow ? cols : own.cols, rows: own.rows }); } catch { /* worker gone: so is its terminal */ }
+    try { session.worker.send({ type: 'resize', cols: narrow ? cols : own.cols, rows: own.rows }); } catch { /* benign: worker gone, so is its terminal */ }
   }
 
   /** Follows the alternate screen from the program's own output; entering it fits a width still wanted. Leaving resizes nothing. */

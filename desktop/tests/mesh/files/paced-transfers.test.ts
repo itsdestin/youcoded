@@ -159,3 +159,14 @@ describe('paced large files and project updates', () => {
   it('a lost middle piece is asked for again and the copy stays paced', () => run('middle'), 660_000);
   it('a lost last piece is asked for again and the copy stays paced', () => run('last'), 660_000);
 });
+
+describe('a tiny copy', () => {
+  it('does not wait for room behind other copies', async () => {
+    const r = await rig({ clientOpts: { chunkBytes: undefined } }); r.world.write('A', 'a.txt', 'x');
+    const pace = new BulkPace(); pace.take(PIECE_SIZES[0]); r.pace = () => pace;   // another copy holds all the room
+    const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
+    expect(begun.head.total!).toBeLessThanOrEqual(4096);
+    const dest = path.join(tmp('tiny-'), 'part');
+    expect(await r.client.download(A_HEX, begun.id, begun.head, dest, () => undefined, AbortSignal.timeout(10_000))).toEqual({ ok: true });
+  }, 120_000);
+});

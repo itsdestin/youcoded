@@ -87,6 +87,84 @@ describe('copy a chat\'s project through two real services', () => {
     expect(A.svc.projectShared(folderA)).toBe(true);
   });
 
+  it.each(['cancelled at once', 'cancelled while it downloads', 'ended in an error'])('a stopped project\'s copy %s leaves it stopped for the others', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup({}, { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) });
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question');
+    if (!facts.ok) throw new Error('no facts');
+    const events: FetchEvent[] = []; let once = false;
+    B.svc.onFetchEvent((e) => {
+      events.push(e);
+      // the person's Cancel, as soon as the copy shows (after the press has been answered)
+      if (how === 'cancelled at once' && !once && e.type === 'progress') { once = true; setImmediate(() => B.svc.cancelFetch(e.job)); return; }
+      if (once || e.type !== 'progress' || e.phase !== 'downloading') return;
+      once = true;
+      if (how === 'cancelled while it downloads') B.svc.cancelFetch(e.job);
+      // something takes the folder's name while the files arrive
+      if (how === 'ended in an error') { fs.mkdirSync(facts.facts.destination, { recursive: true }); fs.writeFileSync(path.join(facts.facts.destination, 'mine.txt'), 'x'); }
+    });
+    const started = await settle(B.svc.fetchProject(CHAT), 'the press');
+    if (!started.ok) throw new Error('not started');
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'done')).toBeUndefined();
+    const stops = async (d: typeof A) => liveStops(await d.svc.settingsOf(`rec:project:id:${facts.facts.project}`)).length;
+    await live(async () => (await stops(A)) > 0 && (await stops(B)) > 0, 'both say stopped');
+    await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
+  });
+
+  it('a stopped project\'s copy cut by quitting is not a cancel: it stays switched on', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup({}, { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) });
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question');
+    if (!facts.ok) throw new Error('no facts');
+    let quit: Promise<unknown> | null = null;
+    B.svc.onFetchEvent((e) => { if (!quit && e.type === 'progress' && e.phase === 'downloading') quit = W.stop('B'); });
+    await settle(B.svc.fetchProject(CHAT), 'the press');
+    await W.until(() => quit !== null, 'B quits mid-copy', 120_000);
+    await quit;
+    const stops = async () => liveStops(await A.svc.settingsOf(`rec:project:id:${facts.facts.project}`)).length;
+    await live(async () => (await stops()) === 0, 'A hears it was switched on');
+    await W.until(() => false, 'nothing', 5_000, 500).catch(() => undefined);
+    expect(await stops()).toBe(0);
+  });
+
+  it.each(['stays gone', 'turns up while the files arrive'])('a copy deleted while the app runs is offered again, and the old folder %s', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup();
+    await A.svc.shareFolder(folderA);
+    const events: FetchEvent[] = []; let comeBack: (() => void) | null = null;
+    B.svc.onFetchEvent((e) => { events.push(e); if (e.type === 'progress' && e.phase === 'downloading') { comeBack?.(); comeBack = null; } });
+    const ends = (n: number) => W.until(() => events.filter((e) => e.type === 'done' || e.type === 'failed').length === n, 'the copy ends', 120_000);
+    const rows = await settle(B.svc.otherProjects(), 'the list');
+    await settle(B.svc.fetchProject(rows[0].chatId), 'the start'); await ends(1);
+    const old = await B.svc.localProjectFolder(folderA);
+    // (no look of the app's own yet: the press within the first minute)
+    const aside = path.join(tmp('aside-'), 'kept'); fs.renameSync(old, aside);
+    // offered, never fetched by itself
+    expect(await settle(B.svc.otherProjects(), 'the list after it went')).toMatchObject([{ chatId: rows[0].chatId, available: true }]);
+    await W.until(() => false, 'nothing', 120_000, 5_000).catch(() => undefined);
+    expect([fs.existsSync(old), events.length > 0 && events.filter((e) => e.type === 'done').length]).toEqual([false, 1]);
+    if (how !== 'stays gone') comeBack = () => fs.renameSync(aside, old);
+    W.clock.jump(5_000);
+    expect(await settle(B.svc.fetchProject(rows[0].chatId), 'on again')).toMatchObject({ ok: true });
+    await ends(2);
+    const end = events.filter((e) => e.type === 'done' || e.type === 'failed')[1];
+    // the folder that turned up is the project: no second copy lands on it
+    if (how === 'stays gone') expect(end.type).toBe('done');
+    else expect(end).toMatchObject({ type: 'failed' });
+    await B.svc.recheckAbsent();
+    const here = await B.svc.localProjectFolder(folderA);
+    expect([here, B.svc.projectShared(here)]).toEqual([old, true]);
+    expect(fs.readFileSync(path.join(folderA, 'a.txt'), 'utf8')).toBe('from A\n');
+    fs.writeFileSync(path.join(here, 'back.txt'), 'edit on B\n');
+    await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit in it reaches A');
+    expect(fs.readFileSync(path.join(folderA, 'a.txt'), 'utf8')).toBe('from A\n');
+  });
+
   it('removed, then moved by hand: Enable sync finds the folder by its mark and uses it, with no second copy', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
     const listed: string[] = [];

@@ -1207,7 +1207,9 @@ syncSpaces.renameProject#2 | syncspaces:rename-project {"name":{"sessionId":"s",
 syncSpaces.setProjectDescription#0 | syncspaces:set-project-description {} wait 30000 | = | = | reject unsupported
 syncSpaces.setProjectDescription#1 | syncspaces:set-project-description {"name":"s0","description":"s1"} wait 30000 | = | = | reject unsupported
 syncSpaces.setProjectDescription#2 | syncspaces:set-project-description {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} wait 30000 | = | = | reject unsupported
-syncSpaces.status | syncspaces:status "<undefined>" wait 30000 | = | = | reject unsupported
+syncSpaces.status#0 | syncspaces:status "<undefined>" wait 30000 | = | = | reject unsupported
+syncSpaces.status#1 | syncspaces:status "s0" wait 30000 | = | = | reject unsupported
+syncSpaces.status#2 | syncspaces:status {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 syncSpaces.stopProject#0 | syncspaces:stop-project {} wait 30000 | = | = | reject unsupported
 syncSpaces.stopProject#1 | syncspaces:stop-project {"name":"s0"} wait 30000 | = | = | reject unsupported
 syncSpaces.stopProject#2 | syncspaces:stop-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
