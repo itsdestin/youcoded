@@ -48,6 +48,8 @@ const TICKET_STATES: readonly ScreenEntry[] = [
 ];
 
 // The wizard's ✕ and Escape return to Backup & sync's main view; the popup stays open.
+// With changes waiting, ✕ and Escape ask Apply / Discard / Keep editing; the settings window stays open under it.
+const WAITING_ESCAPE = 'closing a settings window with changes waiting asks first';
 const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
@@ -107,17 +109,17 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
   { ...settings('settings/assistant/local#engine-status-failed', 'dialog', 'error-state'), params: { fail: 'engine.status' } },
   { ...settings('settings/assistant/local/engine-settings#check-failed', 'dialog', 'error-state'), params: { fail: 'engine.prereqs' }, open: ['Advanced Speed, memory, engine build', 'Set up'] },
-  { ...settings('settings/assistant/local/engine-settings#refused', 'dialog', 'error-state'), params: { fail: 'engine.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Guess ahead' } }, 'Apply'] },
-  { ...settings('settings/assistant/local/model-settings#refused', 'dialog', 'error-state'), params: { fail: 'models.setSettings' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }, 'Apply'] },
+  { ...settings('settings/assistant/local/engine-settings#refused', 'dialog', 'error-state'), params: { fail: 'engine.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Guess ahead' } }, 'Apply'] , escapeAsks: WAITING_ESCAPE },
+  { ...settings('settings/assistant/local/model-settings#refused', 'dialog', 'error-state'), params: { fail: 'models.setSettings' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }, 'Apply'] , escapeAsks: WAITING_ESCAPE },
   { ...settings('settings/assistant/local#download-failed', 'dialog', 'error-state'), params: { fail: 'models.download' }, open: ['Download'] },
   { ...settings('settings/assistant/local/gemma-terms', 'dialog') },
   settings('settings/assistant/local/model-settings', 'dialog'),
-  { ...settings('settings/assistant/local/model-settings#waiting', 'dialog'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }] },
+  { ...settings('settings/assistant/local/model-settings#waiting', 'dialog'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }] , escapeAsks: WAITING_ESCAPE },
   { ...settings('settings/assistant/local/model-settings#failed', 'dialog', 'error-state'), params: { localSettings: 'failed' } },
   { ...settings('settings/assistant/local/model-settings#speed', 'dialog'), params: { localSettings: 'speed' } },
-  { ...settings('settings/assistant/local/model-settings#phone', 'dialog', 'narrow'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }], viewport: { width: 390, height: 844 } },
+  { ...settings('settings/assistant/local/model-settings#phone', 'dialog', 'narrow'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }], viewport: { width: 390, height: 844 } , escapeAsks: WAITING_ESCAPE },
   settings('settings/assistant/local/engine-settings', 'dialog'),
-  { ...settings('settings/assistant/local/engine-settings#waiting', 'dialog'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Guess ahead' } }] },
+  { ...settings('settings/assistant/local/engine-settings#waiting', 'dialog'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Guess ahead' } }] , escapeAsks: WAITING_ESCAPE },
   settings('settings/assistant/cloud/claude-code/sign-out', 'dialog'),
   settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
   { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog') },
