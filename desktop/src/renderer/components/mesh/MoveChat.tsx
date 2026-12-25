@@ -28,7 +28,7 @@ import { useChatStore } from '../../state/chat-context';
 import { backgroundCommandList } from '../../state/background-commands';
 import { useSpecialistSummary } from '../../hooks/useSpecialists';
 import { clearNotSent } from '../../state/watch-not-sent';
-import type { WatchState } from '../../state/watch-state';
+import { getWatchState, type WatchState } from '../../state/watch-state';
 import { resumeModelArg } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
@@ -144,6 +144,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const lastAsk = useRef<Step>({ kind: 'ask', facts: null });
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // A chat that was watched when this popup opened and no longer is runs on THIS computer now (a chat closed or deleted takes its tab, and this popup, with it).
+  // WHY the store is asked, not the prop: a press or a waiting move made a moment before the redraw must see it too.
+  const wasWatched = useRef(!!watch && !!getWatchState(sessionId));
+  const arrived = useCallback(() => wasWatched.current && !getWatchState(sessionId), [sessionId]);
+  const here = wasWatched.current && !watch;
   const fromRow = watch ? devices.find((d) => d.id === watch.hostDevice) : devices.find((d) => d.isThis);
   const fromName = fromHere ? 'this device' : (fromRow?.name ?? 'the other device');
   // A chat the window names by the version it watches, or (a chat that runs here) by the app's own session id.
@@ -209,8 +214,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const continueHere = useCallback(async (binding?: ModelBinding, model?: string): Promise<'retry' | 'finished'> => {
     const b = bridge();
     if (!b) return 'finished';
-    // WHY shown: the watch view can have gone while the popup was open; a press must never do nothing at all
-    if (!watch) { setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
+    // the chat is already here: what was asked for has happened
+    if (!watch || arrived()) { onClose(); return 'finished'; }
     setStep({ kind: 'busy' });
     stopWaiting.current.stopped = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
@@ -221,6 +226,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     if (alive.current) setTooLate(true);
     if (ack === 'stopped') return 'finished';
     if (!ack.ok && ack.failure.reason === 'cancelled') { if (alive.current) setStep(lastAsk.current); return 'finished'; }
+    // WHY silent: whatever the answer says, the chat is here and running; an error over it would be false
+    if (!ack.ok && arrived()) return 'finished';
     if (!ack.ok) {
       if (isWait(ack.failure)) { if (alive.current) setStep(lastAsk.current); return 'retry'; }
       // WHY the offer instead of the dead end (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the popup is replaced by the offer, and Cancel leaves everything as it was
@@ -231,6 +238,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       return 'finished';
     }
     clearNotSent(sessionId);
+    // the engine started it here itself (nothing said yet, or without its files): nothing is left for this window to start
+    if (ack.started) { if (alive.current) onClose(); return 'finished'; }
     if (!ack.resume) { if (alive.current) setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
     const switched = await resumeHere(ack.sessionId, ack.resume, sessionId);
     // A resume that did not start has already raised the app's own "Couldn't resume" notice with Try again; the popup closes and the chat stays as the person's only view.
@@ -238,10 +247,12 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     if (switched) confirmStarted({ version: watch.version }, chatSession, () => resumeHere(chatSession, resume));
     if (alive.current) onClose();
     return 'finished';
-  }, [watch, sessionId, onClose]);
+  }, [watch, sessionId, onClose, arrived]);
 
   const moveAway = useCallback(async (model?: string): Promise<'retry' | 'finished'> => {
     if (!bridge()) return 'finished';
+    // a move asked of the computer the chat was watched on has nothing to ask once the chat is here
+    if (arrived()) return 'finished';
     setStep({ kind: 'busy' });
     stopWaiting.current.stopped = false;
     let wait = false;
@@ -249,7 +260,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     await followMove({ ...d, cancelled: newFollow(sessionId), onMoveFailed: (f) => { if (isWait(f)) wait = true; else d.onMoveFailed(f); } });
     if (wait && alive.current) setStep(lastAsk.current);
     return wait ? 'retry' : 'finished';
-  }, [deps]);
+  }, [deps, arrived]);
 
   // The one try both directions make; `model` is only for a move to another device whose model had to be picked.
   const attempt = useCallback((model?: string, binding?: ModelBinding): PendingAttempt => () => (toHere ? continueHere(binding, model) : moveAway(model)), [toHere, continueHere, moveAway]);
@@ -302,6 +313,13 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': true, native: false, antigravity: false });
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
   const main = toHere ? M.here : M.to(target.name);
+  // WHY the popup goes by itself: the chat is here, or already on the picked computer, so there is nothing left to ask. A move of its own under way is left to finish and say what happened.
+  const overtaken = here ? toHere || (step.kind !== 'busy' && step.kind !== 'arriving') : !!watch && watch.hostDevice === target.id && (step.kind === 'checking' || step.kind === 'ask');
+  useEffect(() => {
+    if (!overtaken) return;
+    cancelPending(sessionId);
+    onClose();
+  }, [overtaken]); // eslint-disable-line react-hooks/exhaustive-deps -- once; onClose is new on every render
   // Antigravity missing or signed out HERE: its notice and button replace this popup
   const agyHere = toHere && (asked === 'agy-signed-out' || asked === 'agy-missing') ? asked : null;
   useEffect(() => {
@@ -309,7 +327,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     reportContinueFailure({ reason: agyHere }, 'MoveChat.antigravity');
     onClose();
   }, [agyHere]); // eslint-disable-line react-hooks/exhaustive-deps -- once per answer; onClose is new on every render
-  if (agyHere) return null;
+  if (agyHere || overtaken) return null;
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}

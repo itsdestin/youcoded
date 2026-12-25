@@ -123,6 +123,8 @@ function useDelayed(on: boolean, ms: number): boolean {
 function useStartFailed(sessionId: string | null, version: string | undefined): void {
   useEffect(() => {
     const b = bridge();
+    // no longer watched: the chat runs here (or left), so what the record said about it goes
+    if (sessionId && !version) dropEngineStuck(sessionId);
     if (!b?.chats || !sessionId || !version) return undefined;
     let live = true;
     const ask = (): void => { void b.chats().then((facts) => {

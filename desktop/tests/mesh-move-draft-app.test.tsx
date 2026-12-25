@@ -5,7 +5,8 @@
 //   3. session:handed-over [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
 // The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
+import { applyWatchState } from '../src/renderer/state/watch-state';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
@@ -156,5 +157,30 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     await app.switchTo(app.sessionIds[0]); await app.type('DRAFT-C2'); await app.type('');
     await closeAndReopen({ resumeSessionId: 'conv-own' });
     expect(composer().value).toBe('');
+  });
+});
+
+// A watched chat starts running on this computer while "Close session" is asking about its tab: the tab is replaced by the chat's own, and a question about the old one has nothing left to close.
+describe('"Close session" open over a watched tab that the chat then arrives to replace (whole app)', () => {
+  let app: BusyApp;
+  beforeEach(async () => { vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); app = await mountBusyApp({ sessions: 2 }); localStorage.removeItem('youcoded-close-prompt-disabled'); });
+  afterEach(() => { vi.useRealTimers(); });
+  const asking = () => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.textContent?.includes('Close session'));
+
+  it('goes with the old tab', async () => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(y); await app.switchTo(x);
+    await act(async () => { applyWatchState({ sessionId: x, hostDevice: 'phone', version: 'ab12', state: 'live' }); });
+    const trigger = document.querySelector('[data-session-strip] path[d="M19 9l-7 7-7-7"]')!.closest('button')!;
+    await act(async () => { fireEvent.click(trigger); });
+    const row = document.querySelector(`[data-session-id="${y}"]`)!;
+    await act(async () => { fireEvent.click(row.querySelector<HTMLButtonElement>('button[aria-label^="Close"]')!); });
+    await app.wait(500);
+    expect(asking()).toBe(true);
+    await act(async () => { applyWatchState({ sessionId: y, hostDevice: 'phone', version: 'cd34', state: 'live' }); });
+    await act(async () => { fireBridge('sessionCreated', { id: 'here-1', name: 'Arrived', cwd: '/home/destin/busy-app', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1_753_800_000_000, provider: 'claude', model: 'claude-sonnet-4-6' }); });
+    await act(async () => { fireBridge('sessionDestroyed', y, 0, 'here-1'); });
+    await app.wait(500);
+    expect(asking()).toBe(false);
   });
 });
