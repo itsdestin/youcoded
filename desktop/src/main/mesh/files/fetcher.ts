@@ -247,7 +247,7 @@ export class ProjectFetcher {
   }
   /** WHY also told: the window (also one opened later) draws what was last said about a job, and the job's chat is learnt from it. */
   private tell(e: Waiting): void {
-    this.#o.emit({ type: 'progress', job: e.job, phase: e.pressed ? 'preparing' : 'waiting', bytesDone: 0, bytesTotal: e.pressed ? 0 : e.bytes, ...(e.pressed ? { holderName: this.#o.port.nameOf(e.holder) } : {}) });
+    this.#o.emit({ type: 'progress', job: e.job, phase: e.pressed ? 'preparing' : 'waiting', queued: true, bytesDone: 0, bytesTotal: e.pressed ? 0 : e.bytes, ...(e.pressed ? { holderName: this.#o.port.nameOf(e.holder) } : {}) });
   }
   /**
    * Run a job. WHY every end is guarded here: whatever happens inside (a journal write that rejects, a bug), the person gets exactly ONE `done` or `failed` and nothing escapes as an unhandled rejection.
