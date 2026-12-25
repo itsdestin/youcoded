@@ -74,11 +74,9 @@ export interface SpecialistSummary {
   stopped: number;
   /** Over, and nobody said how (Antigravity). */
   ended: number;
-  /** What this session calls its helpers: "subagents" for Claude Code, "specialists" for native. */
-  noun: 'specialist' | 'subagent';
 }
 
-const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, ended: 0, noun: 'specialist' };
+const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, ended: 0 };
 
 function asText(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -258,7 +256,6 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
       failed: helpers.filter(h => h.group === 'finished' && h.outcome === 'failed').length,
       stopped: helpers.filter(h => h.group === 'finished' && h.outcome === 'stopped').length,
       ended: helpers.filter(h => h.group === 'finished' && h.outcome === 'ended').length,
-      noun: helpers.some(h => h.kind === 'native') ? 'specialist' : 'subagent',
     };
     cache.current = { key, value };
     return value;
