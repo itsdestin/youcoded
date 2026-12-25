@@ -9,6 +9,7 @@
 import { noteEnded, shareDraft, isGone, keepDraftForChat } from './chat-draft';
 import { showChatNotice } from './chat-notice-store';
 import { CHAT_MOVED_AWAY } from '../utils/notice-words';
+import { openWhereItRuns } from '../components/mesh/resume-elsewhere';
 
 export interface HandOverFollow {
   /** A new tab was created; `previous` is the tab that was selected just before the window selected it, `replaces` the old tab the main process named as its predecessor (and `oldListed`: that tab is still in the window's list). Returns false when the window must NOT select it. */
@@ -67,6 +68,14 @@ export function createSwapGate(): { claim(oldId: string, newId: string): boolean
 }
 /** A tab created with `replacesTab` swaps at once when the old tab is still listed and its session has ended: then it cannot linger as a duplicate if `session:handed-over` never comes. */
 export function swapsOnCreate(replacesTab: string | undefined, oldListed: boolean): boolean { return !!replacesTab && oldListed && isGone(replacesTab); }
+
+/** The old tab's "Open chat". WHY it never ends in an error: the computer the chat went to may be off or removed, and the Resume list's own row is where "Continue here" is. */
+export async function openMovedChat(chat: string, d: { openChat?: (chat: string) => Promise<{ ok: boolean; sessionId?: string; reason?: string } | undefined>; show: (sessionId: string) => void; showList: () => void }): Promise<void> {
+  const r = await d.openChat?.(chat).catch(() => undefined /* benign: the list says why */);
+  if (r?.ok && r.sessionId) { d.show(r.sessionId); return; }
+  if (r?.reason === 'id-clash') return; // the automatic open got there first: the chat IS open, and that open swaps this tab out
+  await openWhereItRuns(chat, async () => r, d.showList);
+}
 
 export function raiseMovedAway(id: string, chat: string | undefined, open: (oldId: string, chat: string) => void): void {
   showChatNotice(id, { key: 'chat-moved-away', text: CHAT_MOVED_AWAY, tone: 'warn', leave: 'resolved',
