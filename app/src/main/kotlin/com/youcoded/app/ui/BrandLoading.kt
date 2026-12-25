@@ -1,31 +1,20 @@
 package com.youcoded.app.ui
 
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -34,17 +23,15 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.youcoded.app.R
-import kotlinx.coroutines.delay
 
 /**
- * Loading screens before the page exists, drawn like brand.css / BrandLockup.tsx with the app's braille
- * spinner. Fixed brand colours: no theme is known yet.
+ * What covers the page until its first drawing, like brand.css / BrandLockup.tsx. No words: it is up for under a second.
+ * Fixed brand colours: no theme is known yet.
  */
 
 private val Outfit = FontFamily(
@@ -52,20 +39,15 @@ private val Outfit = FontFamily(
     Font(R.font.outfit_semibold, FontWeight.SemiBold),
 )
 
-// brand.css: --canvas, the name's ink and gradient, the tagline, --fg-muted.
+// brand.css: --canvas, the name's ink and gradient, the tagline.
 private val Canvas = Color(0xFFF4ECF8)
 private val Ink = Color(0xFF21152C)
 private val GradientFrom = Color(0xFF9D5BD0)
 private val GradientTo = Color(0xFFD25AA0)
 private val Tagline = Color(0xFF8A7B96)
-private val Muted = Color(0xFF6B5D78)
-
-private val FRAMES = listOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-// The brand's own purples and pink in place of the theme colours the in-app spinner cycles.
-private val SPINNER_COLORS = listOf(Color(0xFF8B47B8), GradientTo, GradientFrom, Muted)
 
 @Composable
-fun BrandLoadingScreen(message: String) {
+fun BrandLoadingScreen() {
     Box(
         Modifier
             .fillMaxSize()
@@ -81,13 +63,6 @@ fun BrandLoadingScreen(message: String) {
     ) {
         Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Wordmark()
-            Spacer(Modifier.height(40.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BrailleSpinner()
-                Spacer(Modifier.width(10.dp))
-                Text(message, color = Muted, textAlign = TextAlign.Center,
-                    style = TextStyle(fontFamily = Outfit, fontWeight = FontWeight.Medium, fontSize = 16.sp))
-            }
         }
     }
 }
@@ -111,23 +86,4 @@ private fun Wordmark() {
             style = TextStyle(fontFamily = Outfit, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.005).em),
         )
     }
-}
-
-@Composable
-private fun BrailleSpinner() {
-    // Reduced motion: the phone's "Remove animations" sets the animator scale to 0; then one still frame.
-    val context = LocalContext.current
-    val still = remember {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f) == 0f
-    }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(still) {
-        if (still) return@LaunchedEffect
-        while (true) { delay(80); tick++ }
-    }
-    Text(
-        FRAMES[tick % FRAMES.size],
-        color = SPINNER_COLORS[(tick * 80 / 600) % SPINNER_COLORS.size],
-        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp),
-    )
 }

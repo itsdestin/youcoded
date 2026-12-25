@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-backend.sh <outDir>: the desktop's headless backend as <outDir>/backend.tgz, in the layout it
-# expects (dist/, hook-scripts, install-hooks.js, package.json, production dependencies). node-pty's
+# expects (dist/, hook-scripts, install-hooks.js, package.json, the few packages that cannot be bundled). node-pty's
 # native part is built by build-runtime.sh and copied in by RuntimeInstaller.kt.
 set -euo pipefail
 
@@ -13,27 +13,6 @@ DEPS="$OUT/deps"
 say() { echo "[build-backend] $*"; }
 
 [ -d "$DESKTOP/node_modules" ] || { echo "[build-backend] desktop/node_modules is missing: run the bundleWebUi task (or npm ci in desktop/) first" >&2; exit 1; }
-say "compiling the backend"
-# Into our own folder, never the desktop's dist/: the page bundle (bundleWebUi) is copied out of
-# dist/renderer, and tsc's output there would ride along into the app.
-TSC="$OUT/tsc"
-rm -rf "$TSC"
-(cd "$DESKTOP" && npx tsc -p . --outDir "$TSC" >/dev/null)
-cp "$DESKTOP/src/main/pty-worker.js" "$TSC/main/pty-worker.js"
-# tsc emits every renderer source; only what the backend require()s is kept.
-node "$DESKTOP/scripts/prune-renderer-tsc.mjs" "$TSC" >/dev/null
-
-rm -rf "$STAGE"; mkdir -p "$STAGE/dist/renderer/data" "$STAGE/scripts"
-cp "$DESKTOP/package.json" "$STAGE/"
-cp -r "$TSC/main" "$TSC/shared" "$STAGE/dist/"
-# The harness evaluator is developer tooling; nothing the phone runs imports it.
-rm -rf "$STAGE/dist/main/harness/eval"
-# A few renderer modules are shared with the backend.
-cp -r "$TSC/renderer/." "$STAGE/dist/renderer/"
-cp "$DESKTOP/src/renderer/data/skill-registry.json" "$STAGE/dist/renderer/data/"
-cp -r "$DESKTOP/hook-scripts" "$STAGE/"
-cp "$DESKTOP/scripts/install-hooks.js" "$STAGE/scripts/"
-
 # Production dependencies, installed fresh (never through the desktop's own node_modules) and only
 # re-installed when the lockfile changes.
 if ! cmp -s "$DESKTOP/package-lock.json" "$DEPS/package-lock.json" 2>/dev/null || [ ! -d "$DEPS/node_modules" ]; then
@@ -42,42 +21,40 @@ if ! cmp -s "$DESKTOP/package-lock.json" "$DEPS/package-lock.json" 2>/dev/null |
   cp "$DESKTOP/package.json" "$DESKTOP/package-lock.json" "$DEPS/"
   (cd "$DEPS" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
 fi
-cp -r "$DEPS/node_modules" "$STAGE/node_modules"
-# WHY: retain original notices independently before platform binaries are trimmed.
-python3 -I "$HERE/preserve-npm-legal.py" "$STAGE/node_modules" "$STAGE/legal"
+rm -rf "$STAGE"; mkdir -p "$STAGE/dist/main" "$STAGE/dist/renderer/data" "$STAGE/scripts" "$STAGE/node_modules"
 
-say "trimming"
-NM="$STAGE/node_modules"
-# Other platforms' native builds: the phone is linux arm64 musl.
-rm -rf "$NM/node-pty/prebuilds" "$NM/node-pty/build"
-if [ -d "$NM/koffi/build/koffi" ]; then
-  find "$NM/koffi/build/koffi" -mindepth 1 -maxdepth 1 ! -name musl_arm64 -exec rm -rf {} +
-fi
-rm -rf "$NM"/@napi-rs/*-x64* "$NM"/@napi-rs/*-darwin* "$NM"/@napi-rs/*-win32* "$NM"/@napi-rs/*-gnu 2>/dev/null || true
-rm -rf "$NM"/@vscode/ripgrep/bin 2>/dev/null || true
-# WHY: Markdown, documentation and vendored directories can carry LICENSE, NOTICE or
-# README-only copyright terms (e.g. jose/LICENSE.md and jszip/LICENSE.markdown).
-# Keep them in the shipped backend; only discard generated maps and type declarations.
-find "$NM" \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -type f -delete
+say "bundling"
+node "$HERE/bundle-backend.mjs" "$STAGE/dist" "$OUT/packages.json"
+cp "$DESKTOP/src/main/pty-worker.js" "$STAGE/dist/main/"
+cp "$DESKTOP/package.json" "$STAGE/"
+cp "$DESKTOP/src/renderer/data/skill-registry.json" "$STAGE/dist/renderer/data/"
+cp -r "$DESKTOP/hook-scripts" "$STAGE/"
+cp "$DESKTOP/scripts/install-hooks.js" "$STAGE/scripts/"
 
-python3 -I "$HERE/preserve-npm-legal.py" --mark-retained "$NM" "$STAGE/legal"
+# --- packages kept outside the bundle (bundle-backend.mjs EXTERNAL) ---
+# Only what the phone loads: each file here is one more to write on a first launch.
+keep() { # <package> <path>...
+  local pkg="$1" p; shift
+  for p in package.json "$@"; do
+    mkdir -p "$STAGE/node_modules/$pkg/$(dirname "$p")"
+    cp -r "$DEPS/node_modules/$pkg/$p" "$STAGE/node_modules/$pkg/$p"
+  done
+}
+keep node-pty lib
+keep koffi index.js build/koffi/musl_arm64
+keep pdfjs-dist legacy/build/pdf.mjs legacy/build/pdf.worker.mjs cmaps standard_fonts wasm iccs
+find "$STAGE/node_modules" \( -name '*.map' -o -name '*.d.ts' -o -name '*.test.js' \) -type f -delete
 
-# --- pack --- (test_backend_licenses.py runs the trim section above this line)
-# RuntimeInstaller reads ./.deps-stamp first and keeps its dependencies when it matches, so the order
-# must stay: stamp, everything else, then ./legal and ./node_modules.
-STAMP="$( (cd "$STAGE" && find node_modules legal -type f -print0 | LC_ALL=C sort -z \
-  | xargs -0 sha256sum; cd "$STAGE" && find node_modules legal -type l -printf '%p -> %l\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)"
-printf '%s\n' "$STAMP" > "$STAGE/.deps-stamp"
+# Every notice of every production package ships in the archive's legal/, including packages now inside the bundle.
+python3 -I "$HERE/preserve-npm-legal.py" "$DEPS/node_modules" "$STAGE/legal"
+python3 -I "$HERE/preserve-npm-legal.py" --mark-retained "$STAGE/node_modules" "$STAGE/legal" --packages "$OUT/packages.json"
+
+# --- pack ---
+# legal/ comes last: RuntimeInstaller stops there, because the notices only need to be in the app package.
 TAR="$OUT/backend.tar"
 rm -f "$TAR"
-tar cf "$TAR" -C "$STAGE" ./.deps-stamp
-OWN=()
-for e in "$STAGE"/* "$STAGE"/.[!.]*; do
-  n="$(basename "$e")"
-  case "$n" in node_modules|legal|.deps-stamp|'.[!.]*'|'*') ;; *) [ -e "$e" ] && OWN+=("./$n") ;; esac
-done
-tar rf "$TAR" -C "$STAGE" "${OWN[@]}"
-tar rf "$TAR" -C "$STAGE" ./legal ./node_modules
+tar cf "$TAR" --exclude=./legal -C "$STAGE" .
+tar rf "$TAR" -C "$STAGE" ./legal
 gzip -n -c "$TAR" > "$OUT/backend.tgz"
 rm -f "$TAR"
-say "done: $(du -h "$OUT/backend.tgz" | cut -f1) packed ($(du -sh "$STAGE" | cut -f1) unpacked)"
+say "done: $(du -h "$OUT/backend.tgz" | cut -f1) packed, $(cd "$STAGE" && find . -path ./legal -prune -o -type f -print | wc -l) files to unpack"

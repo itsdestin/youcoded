@@ -8,7 +8,7 @@ import { readAloud } from '../src/renderer/components/read-aloud/instance';
 import { FilepathToken } from '../src/renderer/components/FilepathToken';
 import { speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
 import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChip';
-import { ReplyCopyButton } from '../src/renderer/components/ReplyCopyButton';
+import { ReadReplyButton } from '../src/renderer/components/read-aloud/ReadReplyButton';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { fireEvent } from '@testing-library/react';
 
@@ -133,7 +133,7 @@ describe('without a mouse', () => {
 
   it('a reply has a Read aloud button a keyboard can reach', async () => {
     const start = vi.spyOn(readAloud(), 'start').mockResolvedValue(undefined);
-    render(<div data-read-key="turn:1" data-read-session="s1"><p>Hello there.</p><ReplyCopyButton segments={[]} readable /></div>);
+    render(<div data-read-key="turn:1" data-read-session="s1"><p>Hello there.</p><ReadReplyButton /></div>);
     fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
     expect(start).toHaveBeenCalledWith('turn:1', expect.stringContaining('Hello there.'), 's1');
     start.mockRestore();

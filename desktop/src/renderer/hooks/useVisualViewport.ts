@@ -19,11 +19,12 @@ export function useVisualViewport() {
     //   --vvp-offset — only while typing in the chat's message box (.bottom-float); the chat follows.
     const kb = newGlide();
     const chat = newGlide();
-    let nativeTo = 0;
+    const w = window as unknown as { __ycImeOffset?: (px: number, rest?: boolean) => void; __ycImeNow?: number };
+    // Already up when this mounts: the keyboard was opened over the saved copy of the last chat (index.html, the gate).
+    let nativeTo = w.__ycImeNow ?? 0;
     let native = false;
     let lastKb = -1;
     let lastChat = -1;
-    const w = window as unknown as { __ycImeOffset?: (px: number, rest?: boolean) => void };
     const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     // Remembered "announced → resting" height: some keyboards (Samsung) announce taller than they
     // settle. A wrong pair is corrected by the resting height and forgotten.
@@ -32,6 +33,7 @@ export function useVisualViewport() {
     w.__ycImeOffset = (px: number, rest?: boolean) => {
       nativeTo = rest ? restMemory.rest(px) : restMemory.announce(px);
       native = true;
+      w.__ycImeNow = nativeTo;
       schedule();
     };
     // What moves during a glide: keyboard-live-lift.ts.

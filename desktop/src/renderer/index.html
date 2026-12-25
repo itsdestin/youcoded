@@ -71,6 +71,63 @@
   <!-- Keep, right after #root: popups are appended to <body>, and without this each one turned #root from "last child"
        into "not last", an extra restyle of a few hundred of the app's elements (tests/popups-restyle-guard.test.ts). -->
   <div id="after-root" hidden></div>
+  <!-- The Android app only: the private copy of the chat last on screen, drawn before the app's code is read and lifted by
+       src/renderer/saved-chat/ once the live chat is there. Read in place (one local file), or the logo would show first.
+       Until that code runs this keeps what is typed, pressed and told about the keyboard. -->
+  <script>
+    (function () {
+      if (location.origin !== 'https://appassets.androidplatform.net') return;
+      try {
+        var last = JSON.parse(localStorage.getItem('youcoded-last-computer') || 'null');
+        var ask = new XMLHttpRequest();
+        ask.open('GET', '/last-chat/copy', false);
+        ask.send();
+        if (ask.status !== 200 || !ask.responseText) return;
+        var read = document.createElement('template');
+        read.innerHTML = ask.responseText;
+        var copy = read.content.firstElementChild;
+        if (!copy || copy.getAttribute('data-place') !== (last ? last.host + ':' + last.port : 'phone')) return;
+        [[document.documentElement, 'data-html'], [document.body, 'data-body']].forEach(function (pair) {
+          var look = JSON.parse(copy.getAttribute(pair[1]));
+          for (var name in look) {
+            if (name !== 'style') { pair[0].setAttribute(name, look[name]); continue; }
+            // On the copy too: the app sets its own look underneath as it starts, one value at a time.
+            var values = document.createElement('i');
+            values.setAttribute('style', look.style);
+            for (var i = 0; i < values.style.length; i++) {
+              var key = values.style[i], value = values.style.getPropertyValue(key);
+              if (key === '--vvp-offset' || key === '--kb-offset') continue;
+              pair[0].style.setProperty(key, value);
+              if (key.indexOf('--') === 0) copy.style.setProperty(key, value);
+            }
+          }
+        });
+        document.body.insertBefore(copy, document.getElementById('after-root'));
+        var state = window.__ycLastChat = {};
+        window.__ycImeOffset = function (px) { window.__ycImeNow = px; };
+        var scroller = copy.querySelector('.chat-scroll'), held = copy.querySelector('[data-saved-top]');
+        if (scroller) scroller.scrollTop = held ? scroller.scrollTop + held.getBoundingClientRect().top - scroller.getBoundingClientRect().top - Number(held.getAttribute('data-saved-top')) : scroller.scrollHeight;
+        var box = copy.querySelector('.input-bar-container textarea'), send = copy.querySelector('.input-bar-container [type="submit"]');
+        var ready = function () { if (send) send.disabled = !box || !box.value.trim() || !!state.held; };
+        state.refresh = ready; ready();
+        copy.addEventListener('input', function () {
+          state.typed = true; ready();
+          box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px';
+        });
+        copy.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (state.send) state.send(); else state.sendAsked = true;
+          ready();
+        });
+        // Everything else is a picture until the live chat takes over.
+        copy.addEventListener('click', function (e) {
+          if (e.target === box || (send && send.contains(e.target)) || e.target.closest('.last-chat-notice')) return;
+          e.preventDefault(); e.stopPropagation();
+        }, true);
+        requestAnimationFrame(function () { window.__ycBootReady = true; });
+      } catch (e) { console.warn('the last chat could not be drawn', e); }
+    })();
+  </script>
   <script type="module" src="./index.tsx"></script>
 </body>
 </html>

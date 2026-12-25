@@ -147,3 +147,8 @@
 @media (max-height: 760px) { .brand-stage { gap: 28px; padding-top: max(24px, 9vh); } }
 /* Phones: brand near the top so both sign-in buttons fit without scrolling. */
 @media (max-width: 640px) { .brand-stage { gap: 20px; padding: max(20px, 5vh) 16px 20px; } }
+
+/* The phone apps: choices within thumb reach. Fixed offsets, not a share of the leftover space: opening a choice must not
+   move the heading. Both shrink on short phones so an opened choice still fits. */
+.brand-stage--phone { box-sizing: border-box; padding-top: clamp(32px, 58px + (100vh - 640px) * 0.34, 17vh); }
+.brand-stage--phone .brand-stage-body::before { content: ''; flex: none; height: clamp(0px, (100vh - 640px) * 0.44, 14vh); }

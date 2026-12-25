@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
 import { deviceNoun, getCapabilities } from '../../platform';
+import { earlySetup, setEarlySetup } from './early-setup';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
@@ -146,8 +147,8 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   return (
     <div className="flex items-start gap-3">
       <div className="flex-1 min-w-0">
-        <h3 className={`brand-heading text-fg ${big ? 'text-xl max-sm:text-lg' : 'text-lg'}`}>{g.title}</h3>
-        <p className="text-sm text-fg-dim">{g.summary}</p>
+        <h3 className={`brand-heading text-fg ${big ? 'text-xl max-sm:text-base' : 'text-lg'}`}>{g.title}</h3>
+        <p className="text-sm max-sm:text-sm-tight text-fg-dim">{g.summary}</p>
       </div>
       <span className="brand-badge shrink-0">{g.badge}</span>
     </div>
@@ -155,7 +156,8 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
 }
 
 function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
-  const [open, setOpen] = useState<Group['id'] | null>(initial);
+  const [open, setOpenHere] = useState<Group['id'] | null>(initial);
+  const setOpen = (id: Group['id'] | null) => { setOpenHere(id); if (earlySetup().waiting) setEarlySetup({ open: id }); };
   // Wider column for three marks, on every row so text stays aligned. w-14 for two: w-12
   // squeezes the discs.
   const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-14';
@@ -220,5 +222,5 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
   // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
   // offline press, Cancel or failure lands on the three choices with the reason out of sight.
   const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
-  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} onBack={onBack} />;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? earlySetup().open} offline={offline} lastWay={lastWay} onBack={onBack} />;
 }

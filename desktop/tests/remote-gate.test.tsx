@@ -17,6 +17,7 @@ function fakeShim(opts: { savedKey: boolean }) {
     onConnectionStateChange: vi.fn((cb) => { stateCb = cb as any; }),
     connect: vi.fn(async () => 'token'),
     retryLocalBridge: vi.fn(),
+    retryLocalBridgeNow: vi.fn(),
     startSavedKeySignIn: vi.fn((l: Listener) => { listener = l; return opts.savedKey; }),
     retrySavedKeyNow: vi.fn(),
     stopSavedKeySignIn: vi.fn(),
@@ -245,6 +246,42 @@ describe('RemoteGate', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Use this phone only' }));
       await waitFor(() => expect(screen.getByText('THE APP')).toBeTruthy());
       expect(lastComputer()).toBeNull();
+      expect(f.shim.disconnectFromHost).toHaveBeenCalled(); // an attempt still hanging would keep the phone waiting
+    });
+
+    it('Tailscale off on the phone: says so at once, and connects by itself once it is on', async () => {
+      const { rememberLastComputer } = await import('../src/renderer/last-computer');
+      rememberLastComputer('100.64.1.2', 9900);
+      let on: boolean | null = false;
+      const openTailscale = vi.fn();
+      Object.assign((window as any).claude.android, { tailscaleStatus: async () => ({ on }), openTailscale });
+      const f = fakeShim({ savedKey: false });
+      // The first attempt hangs, as a real one does with Tailscale off.
+      (f.shim.connectToHost as any).mockImplementationOnce(() => new Promise<void>(() => {}));
+      await mountAndroid(f);
+      await waitFor(() => expect(screen.getByText('Tailscale is off on this phone')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'Open Tailscale' }));
+      expect(openTailscale).toHaveBeenCalledTimes(1);
+      on = true;
+      await waitFor(() => expect(screen.getByText('THE APP')).toBeTruthy(), { timeout: 3000 });
+      expect(f.shim.connectToHost).toHaveBeenCalledTimes(2);
+    });
+
+    it('a phone that cannot tell about Tailscale is never told it is off; a long attempt offers the way out', async () => {
+      const { rememberLastComputer } = await import('../src/renderer/last-computer');
+      rememberLastComputer('100.64.1.2', 9900);
+      Object.assign((window as any).claude.android, { tailscaleStatus: async () => ({ on: null }) });
+      const f = fakeShim({ savedKey: false });
+      (f.shim.connectToHost as any).mockImplementation(() => new Promise<void>(() => {}));
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await mountAndroid(f);
+        await waitFor(() => expect(screen.getByText('Connecting to Home PC…')).toBeTruthy());
+        await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+        expect(screen.getByText('Still trying to reach Home PC…')).toBeTruthy();
+        expect(screen.queryByText(/Tailscale is off/)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Use this phone only' })).toBeTruthy();
+      } finally { vi.useRealTimers(); }
     });
 
     it('with no computer remembered, opens the phone\'s own runtime as before', async () => {
