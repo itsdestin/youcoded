@@ -670,7 +670,7 @@ describe('the Mesh switch is off', () => {
     expect(meshChannels.find((c) => c.name === 'mesh:resume-second-version')?.remoteAllowed).toBe(false);
     expect(meshChannels.find((c) => c.name === 'mesh:unsent')?.remoteAllowed).toBe(false);
     expect(meshChannels.find((c) => c.name === 'mesh:delete-second-version')?.remoteAllowed).toBe(false);
-    expect(meshChannels.length).toBe(57);   // +1: cancel a move; (+1: the projects on other devices) // (+2: a new chat on another device: its choices, and start) // (+1: resume a second version) // +1: delete one // +2: the cloud caching and keep-old-chats switches; +3: a project's files that are not here (list, get, stop)
+    expect(meshChannels.length).toBe(58);   // +1: call off an open; +1: cancel a move; (+1: the projects on other devices) // (+2: a new chat on another device: its choices, and start) // (+1: resume a second version) // +1: delete one // +2: the cloud caching and keep-old-chats switches; +3: a project's files that are not here (list, get, stop)
     for (const n of ['mesh:rename-device', 'mesh:make-super-host', 'mesh:remove-super-host']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed, n).toBe(false);
     // (+1: back up now, the real push-only GitHub backup, once, right away)
     expect(meshChannels.find((c) => c.name === 'mesh:backup-now')?.remoteAllowed).toBe(false);

@@ -255,7 +255,7 @@ export function ProjectHero({
       ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: waitingSentence(sync.waitingFor), onStop } }
     // Same words as the project switcher's chip.
     : sync.stopped
-      ? { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
+      ? { short: 'Sync paused', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
     : !sync.spaceId
       ? { short: ONLY_HERE, tone: 'text-fg-2', box: { kind: 'not-synced', onTurnOn: syncMenu.choose(onTurnOnSync) } }
       // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.

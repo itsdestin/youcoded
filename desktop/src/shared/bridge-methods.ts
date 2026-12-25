@@ -43,6 +43,7 @@ export function bridgeMethods(wire: BridgeWire) {
       staleAnswer: (device: string, remove: boolean) => call('mesh:stale-answer', { device, remove }),
       ackNotices: (keys: string[]) => call('mesh:notices-ack', { keys }),
       openChat: (chatId: string, look?: boolean) => call('mesh:open-chat', look === true ? { chatId, look: true } : { chatId }),
+      cancelOpenChat: (chatId: string) => call('mesh:cancel-open-chat', { chatId }),
       continueHere: (req: Req<'mesh:continue-here'>) => call('mesh:continue-here', req, MOVE),
       unsent: (req: Req<'mesh:unsent'>) => call('mesh:unsent', req, MOVE),
       resumeSecondVersion: (chatId: string, version: string, pick?: { model?: string; binding?: { providerId: string; modelId: string } }) => call('mesh:resume-second-version', { chatId, version, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.binding ? { binding: pick.binding } : {}) }, MOVE),

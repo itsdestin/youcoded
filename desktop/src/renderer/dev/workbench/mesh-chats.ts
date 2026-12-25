@@ -4,6 +4,7 @@
 //   chats-flow   the same, with the engine's side played for the saved click paths (the arriving chat finishes two asks after its starting numbers were shown; Continue here makes a chat this device's)
 //   chats-versions   the same list, one chat with three other versions
 //   chats-project    the same rows, all in the youcoded project (so Projects lists them), led by a built-in-assistant chat whose computer is off
+//                    With it: a resume of the search card's chat is refused as "another computer has it"; `&never=1` makes every other computer read as on and never answer; `&moved=1` moves the second open chat away
 //   chats-solo   no second device: rows exactly as today (no facts at all)
 // Nothing here is loaded by the real app.
 import type { PastSession } from '../../../shared/types';
@@ -36,6 +37,13 @@ const VERSIONS = [
   { version: 'dd', deviceName: 'Living room Mac mini', updatedMs: FIXTURE_BASE - 200 * H },
 ];
 
+const param = (k: string): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).has(k);
+export const neverAnswers = (): boolean => param('never');
+export const movesAway = (): boolean => meshChatsVariant() === 'chats-project' && param('moved');
+// the search card's chat (fixtures/chatsearch.ts), which another computer has in this variant
+const ELSEWHERE = 'a3f2aaaa-1111-4111-8111-111111111111';
+export const elsewhereChatOf = (sessionId: string | undefined): string | null => (meshChatsVariant() === 'chats-project' && sessionId === ELSEWHERE ? `claude-code:${ELSEWHERE}` : null);
+
 /** The facts of the practice chats, as `mesh.chats()` answers them. `asks` counts how many times the arriving chat has been asked about (the flow variant moves it on). */
 let asks = 0;
 export function meshChatsPast(variant: string): PastSession[] {
@@ -55,12 +63,14 @@ export function meshChatsPast(variant: string): PastSession[] {
   ];
   if (variant !== 'chats-project') return rows;
   const off = row('wb-mc-6', 'plan the release notes', 'youcoded', 10 * 60_000, { chatId: 'native:wb-mc-6', runtime: 'native', device: 'phone', deviceName: 'Phone', deviceOnline: false }, { provider: 'native', lastUsedModel: undefined });
-  return [off, ...rows].map((r) => ({ ...r, projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded', mesh: r.mesh && { ...r.mesh, cwd: '/home/destin/youcoded-dev/youcoded' } }));
+  return [off, ...rows].map((r) => (neverAnswers() && r.mesh && !r.mesh.isThisDevice ? { ...r, mesh: { ...r.mesh, deviceOnline: true } } : r)).map((r) => ({ ...r, projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded', mesh: r.mesh && { ...r.mesh, cwd: '/home/destin/youcoded-dev/youcoded' } }));
 }
 /** Rows with the practice facts, as the engine would answer `mesh.chats()` after `asks` asks. */
 export function meshChatsFacts(variant: string): MeshChatFact[] {
   if (variant === 'chats-flow') { if (asks > 0 || (typeof document !== 'undefined' && (document.body?.textContent ?? '').includes('12.4 / 30.1 MB'))) asks += 1; } else asks += 1;
-  return meshChatsPast(variant).map((r) => r.mesh as MeshChatFact);
+  const facts = meshChatsPast(variant).map((r) => r.mesh as MeshChatFact);
+  if (variant === 'chats-project') facts.push(fact(ELSEWHERE, { title: 'Permission ask timeout', deviceName: 'Phone', device: 'phone', deviceOnline: false, transcriptHere: true }));
+  return neverAnswers() ? facts.map((f) => (f.isThisDevice ? f : { ...f, deviceOnline: true })) : facts;
 }
 /** "Continue here" in the workbench: the chat becomes this device's. */
 export function meshChatsContinue(variant: string, chatId: string, binding?: ModelBinding): MeshContinueResult {

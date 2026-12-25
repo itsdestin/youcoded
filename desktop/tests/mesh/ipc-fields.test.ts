@@ -53,6 +53,7 @@ const ROWS: Table = {
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
   'mesh:visit-record': visited, 'mesh:visit-try-again': visited, 'mesh:visit-started': visited, 'mesh:visit-send-back': visited,
   'mesh:open-chat': { full: { chatId: 'c', look: true }, other: { chatId: 'c2', look: false } },
+  'mesh:cancel-open-chat': { full: { chatId: 'c' }, other: { chatId: 'c2' } },
   'mesh:continue-here': {
     full: { press: 'p1', chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
     other: { press: 'p2', chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },

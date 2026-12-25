@@ -51,7 +51,7 @@ export interface SideFilesOptions {
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
   isMember(deviceHex: string): boolean; online(deviceHex: string): boolean; nameOf(deviceHex: string): string | null;
   phone: boolean;
-  /** the person's "Save old chats in full" choice */
+  /** the person's "Keep specialists’ work from old chats" choice */
   keepsOld?(): Promise<boolean>; superHost(): string | null;
   /** Is this device's own program for the chat running? Nothing in the runtime's folders is written then. */
   running(chat: string): boolean;
@@ -180,7 +180,7 @@ export class SideFiles {
   }
 
   // ---------------------------------------------------------------- the choice
-  /** "Save old chats in full" as this computer has it now (the service owns the choice). Never on a phone. */
+  /** "Keep specialists’ work from old chats" as this computer has it now (the service owns the choice). Never on a phone. */
   async keepsOldChats(): Promise<boolean> { return !this.#o.phone && (await this.#o.keepsOld?.()) === true; }
   /** The switch was turned: on starts fetching at once; off stops what is being fetched. Nothing already saved is deleted. */
   keepOldChanged(on: boolean): void {
@@ -366,17 +366,19 @@ export class SideFiles {
     const running = this.#arriving.get(key); if (running) return running;
     // WHY the background work gives way: a person is reading this chat now
     this.#background?.abort(); this.#waiting++;
+    // WHY given up for a move like any opened chat's fetch: an unanswered request holds the turn for many seconds; a tapped file is left to finish
+    const looks = tapped ? this.#stop.signal : AbortSignal.any([this.#looks.signal, this.#stop.signal]);
     const done = this.#inTurn(async () => {
       const [c] = await this.#o.chats([chat]); const id = splitChatId(chat); if (!c || !id) return;
       for (const from of new Set([c.host, this.#o.superHost(), ...(c.before ?? [])])) {
-        if (from && from !== this.#o.self && this.#o.online(from)) await this.#takeAttached(chat, id, from, tapped);
+        if (from && from !== this.#o.self && this.#o.online(from) && !looks.aborted) await this.#takeAttached(chat, id, from, looks, tapped);
       }
     }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(key); });
     this.#arriving.set(key, done);
     return done;
   }
-  async #takeAttached(chat: string, id: { runtime: RuntimeKind; id: string }, from: string, tapped?: string): Promise<void> {
-    const signal = this.#stop.signal; const here = this.#chat(chat);
+  async #takeAttached(chat: string, id: { runtime: RuntimeKind; id: string }, from: string, signal: AbortSignal, tapped?: string): Promise<void> {
+    const here = this.#chat(chat);
     // WHY the one file a person tapped only has to fit; a whole chat's files leave the usual room free
     const floor = tapped ? undefined : await this.#keepFree();
     const ask = (want?: SideWant[]) => fetchBundle({ client: this.#client, dir: path.join(this.#o.dir, 'in'), from, chat, want, signal, freeBytes: this.#o.freeBytes, floor: want ? floor : undefined });

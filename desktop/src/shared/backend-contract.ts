@@ -539,6 +539,7 @@ export const IPC = {
   MESH_VISIT_STARTED: 'mesh:visit-started',
   MESH_VISIT_SEND_BACK: 'mesh:visit-send-back',
   MESH_OPEN_CHAT: 'mesh:open-chat',
+  MESH_CANCEL_OPEN_CHAT: 'mesh:cancel-open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UNSENT: 'mesh:unsent',
   MESH_RESUME_SECOND_VERSION: 'mesh:resume-second-version',

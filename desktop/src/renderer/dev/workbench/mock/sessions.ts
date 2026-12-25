@@ -1,4 +1,5 @@
 import { formatAgyError } from '../../../../shared/agy-errors';
+import { elsewhereChatOf } from '../mesh-chats';
 import type { TranscriptEvent } from '../../../../shared/types';
 import { resolveFixture } from '../fixtures/chatsearch';
 import type { MockState, MockSessionMeta } from '../scenarios';
@@ -161,6 +162,9 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
       // The same refusals main sends.
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
+      // `?mesh=chats-project`: main's refusal for a chat another computer has.
+      const elsewhere = elsewhereChatOf(opts.resumeSessionId);
+      if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
       // No Date.now(): ids stay stable across reloads.
       const id = `wb-new-${store.getState().sessions.length + 1}`;
       // A resume is created as "Resuming..." and main renames it on the first hook. With no main, take the Resume
