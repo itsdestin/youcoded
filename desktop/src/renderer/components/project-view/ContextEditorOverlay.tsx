@@ -184,12 +184,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   // Header tools, hidden when the file failed to load.
   const tools = loadError ? null : (
     <>
-      {!editing ? (
-        <button type="button" className={TOOL_BTN_ACCENT} onClick={handleStartEdit} disabled={loading}>
-          <PencilIcon size={13} />
-          Edit
-        </button>
-      ) : confirming ? (
+      {!editing ? null : confirming ? (
         <>
           <button type="button" className={TOOL_BTN_ACCENT} onClick={() => void doSave()} disabled={saving}>
             <CheckIcon size={13} />
@@ -226,6 +221,12 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         <LinkIcon size={13} />
         {copied ? 'Copied' : 'Copy path'}
       </button>
+      {!editing && (
+        <button type="button" className={TOOL_BTN_ACCENT} onClick={handleStartEdit} disabled={loading}>
+          <PencilIcon size={13} />
+          Edit
+        </button>
+      )}
     </>
   );
 
