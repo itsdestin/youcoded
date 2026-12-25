@@ -7,9 +7,9 @@ import * as fs from 'fs';
 import { NativeHome } from '../native-home';
 import { EngineAcquisition, InstalledEngine, EngineInstallDeferred, EngineAssetError } from './engine-acquisition';
 import { OwnEngine } from './own-engine';
-import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
+import { EngineSupervisor, SLEEP_IDLE_SECONDS, STOPPED_WHILE_STARTING, requestModelId, wasForceKilled } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
-import { ENGINE_VERSION, pickAsset, defaultBackend, assetVersion, isOwnVersion } from './engine-pin';
+import { ENGINE_VERSION, OWN_ENGINE_VERSION, pickAsset, defaultBackend, assetVersion, isOwnVersion } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
@@ -118,8 +118,8 @@ function deviceNameOf(inst: InstalledEngine | null): string | null | undefined {
 // deleteModel: how long to wait for the engine to release a model (its process exits in ~150 ms,
 // measured), and how hard a remove retries a busy file.
 const RELEASE_WAIT_MS = 10_000;
-/** How long a fallback waits for a streaming reply before switching anyway. */
-const CRASH_SWAP_WAIT_MS = 10 * 60_000;
+/** After the standard engine could not be fetched to replace ours, how long until that is tried again. */
+const STANDARD_RETRY_MS = 5 * 60_000;
 /** How old a scan of the added folders may be before a plain reader (Settings opening, a send) asks for a new
  *  one. Long enough that one open of Settings is one scan; short enough that the next open is current. */
 const FOLDER_READ_MAX_AGE_MS = 3_000;
@@ -131,6 +131,10 @@ const AUTO_BOOT_TRIES = 2;
 
 /** The supervisor's own wording for an engine that never came up. */
 const START_FAILURE = /exited during startup|did not start within|could not be launched/;
+/** Too slow says as much about a busy computer as about the engine. */
+const SLOW_START = /did not start within/;
+/** Another program holds the port: no engine would start. */
+const PORT_TAKEN = /couldn't bind|address already in use/i;
 
 export class EngineManager extends EventEmitter {
   private acquisition: EngineAcquisition;
@@ -813,7 +817,10 @@ export class EngineManager extends EventEmitter {
       let bootedBackend: EngineBackend = backend;
       let installed = await this.installOwn(backend, onProgress, opts.beforeReveal);
       if (!installed) try {
+        const doubt = this.ownBootError;
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
+        // Only now is it ours that is at fault, not the computer.
+        if (doubt !== null) this.own.giveUp(OWN_ENGINE_VERSION, SLOW_START.test(doubt));
       } catch (bootErr) {
         // One CPU retry when Vulkan won't start (no/old driver, headless). Never on a background update:
         // that user has a working graphics engine, and CPU would silently become their saved choice.
@@ -844,6 +851,7 @@ export class EngineManager extends EventEmitter {
   private async installOwn(
     backend: EngineBackend, onProgress: (p: EngineInstallProgress) => void, beforeReveal?: () => boolean,
   ): Promise<InstalledEngine | null> {
+    this.ownBootError = null;
     const asset = this.own.asset(backend);
     if (!asset) return null;
     const had = this.currentInstall();
@@ -853,9 +861,12 @@ export class EngineManager extends EventEmitter {
       return await this.installAndVerify(asset, (p) => { if (p.kind !== 'error') onProgress(p); }, beforeReveal);
     } catch (e) {
       if (e instanceof EngineInstallDeferred) throw e;
-      if (this.lastBootFailed) this.own.block();
-      else if (e instanceof EngineAssetError) this.own.badDownload();
-      this.lastBootFailed = false;
+      if (this.lastBootFailed) {
+        this.lastBootFailed = false;
+        this.ownBootError = (e as Error).message;
+        return null;
+      }
+      if (e instanceof EngineAssetError) this.own.badDownload();
       const good = had !== null && (had.version === ENGINE_VERSION || isOwnVersion(had.version));
       if (good && this.own.asset(backend)) throw e;
       return null;
@@ -881,7 +892,9 @@ export class EngineManager extends EventEmitter {
       }
       await this.verifyBoot(installed);
       return installed;
-    } catch (bootErr) {
+    } catch (bootErr: any) {
+      // The app quit or the engine was restarted mid-boot: no verdict. A later start of ours has its own fallback.
+      if (isOwnVersion(installed.version) && bootErr?.message === STOPPED_WHILE_STARTING) return installed;
       this.lastBootFailed = true;
       if (!preexisting) {
         if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
@@ -910,7 +923,8 @@ export class EngineManager extends EventEmitter {
       if (this.supervisor && this.supervisor.status() !== 'stopped') return;
       // Cap: a build that downloads but will not start here would be fetched again at every launch.
       // The Update button still installs it on request.
-      const failures = await this.readAutoFailures(target);
+      // A computer where the standard engine will not start either is not helped by fetching ours.
+      const failures = await this.readAutoFailures(ENGINE_VERSION);
       if (failures >= AUTO_BOOT_TRIES) return;
       // Chats run on the old engine during the download; only the swap is closed, behind swapGate. Idleness
       // is decided at the last moment: a chat started meanwhile would be killed, so the swap is declined
@@ -1002,6 +1016,8 @@ export class EngineManager extends EventEmitter {
   private startsPending = 0;
   /** Set by installAndVerify when a new build downloaded but would not start. */
   private lastBootFailed = false;
+  /** Why ours would not boot in this install; held until the standard one proves the computer is fine. */
+  private ownBootError: string | null = null;
   private mtpHeaderCache: GgufHeaderCache | null = null;
   /** A model MTP stops from loading is loaded once more without it, and that is remembered (mtp-fallback.ts). */
   private mtpFallback = new MtpFallback({
@@ -1090,13 +1106,14 @@ export class EngineManager extends EventEmitter {
     });
     this.supervisorBinary = installed.binaryPath;
     this.supervisorVersion = installed.version;
+    if (isOwnVersion(installed.version)) this.own.memoryKill(); // count from here on
     // A brand-new supervisor has never been running, whatever the old one was.
     this.lastSupervisorState = null;
     // Fan out supervisor transitions so the EngineCard tracks crash/idle live.
     this.supervisor.on('status-changed', () => {
       void this.notePresetInForce();
       // The router itself crashed three times.
-      if (this.supervisor?.status() === 'error') void this.abandonOwn();
+      if (this.supervisor?.status() === 'error') void this.moveToStandard();
       this.emit('status-changed');
     });
     this.supervisor.on('model-exit', (e: { modelId: string; code: number }) => this.noteModelExit(e));
@@ -1135,8 +1152,10 @@ export class EngineManager extends EventEmitter {
   }
 
   private supervisorVersion: string | null = null;
-  /** Set while ours is being swapped out for the standard engine. */
-  private abandoning: Promise<void> | null = null;
+  /** Set while ours is being swapped out; resolves to the standard engine's address, null if ours stays. */
+  private abandoning: Promise<string | null> | null = null;
+  private waitingToLeave = false;
+  private standardFailedAt = -Infinity;
 
   /** Start the engine; if ours will not start, move to the standard one and start that. */
   private async startEngine(inst: InstalledEngine): Promise<string> {
@@ -1145,50 +1164,76 @@ export class EngineManager extends EventEmitter {
     try {
       return await this.supervisor!.ensureRunning();
     } catch (e: any) {
+      const why = String(e?.message ?? '');
       // Not during an install: its test boot has its own fallback.
-      if (this.installing || !isOwnVersion(this.supervisorVersion ?? '') || !START_FAILURE.test(e?.message ?? '')) throw e;
-      const failed = this.supervisorVersion;
-      await this.abandonOwn();
-      const next = this.currentInstall();
-      if (!next || next.version === failed) throw e;
-      await this.rebuildSupervisor(next);
-      return this.supervisor!.ensureRunning();
+      if (this.installing || !isOwnVersion(this.supervisorVersion ?? '') || !START_FAILURE.test(why)) throw e;
+      if (PORT_TAKEN.test(why) || this.own.memoryKill()) throw e;
+      const url = await this.moveToStandard(SLOW_START.test(why));
+      if (url === null) throw e;
+      return url;
     }
   }
 
-  /** A model process of ours dying again and again. Too little memory or a bad model file is not the engine. */
+  /** A model process of ours dying again and again. A model we unloaded, too little memory or a bad model
+   *  file is not the engine's fault. */
   private noteModelExit({ modelId, code }: { modelId: string; code: number }): void {
     if (code === 0 || !isOwnVersion(this.supervisorVersion ?? '')) return;
-    const reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
+    const output = this.supervisor?.loadFailureOutput() ?? '';
+    if (this.own.memoryKill() || wasForceKilled(output, modelId)) return;
+    const reason = engineLoadReason(output, modelId);
     const kind = reason ? classifyLoadFailure({ status: 500, routerMessage: 'failed to load', engineReason: reason }).kind : null;
     if (kind === 'memory' || kind === 'permanent') return;
-    if (this.own.noteCrash()) void this.abandonOwn();
+    if (this.own.noteCrash()) void this.moveToStandardWhenIdle();
   }
 
-  /** Give up on this version of ours and serve the standard engine: the spare on disk, else a download. */
-  private abandonOwn(): Promise<void> {
+  /** Nothing is held up meanwhile: ours still answers, and a streaming reply is never cut off. */
+  private async moveToStandardWhenIdle(): Promise<void> {
+    if (this.waitingToLeave) return;
+    this.waitingToLeave = true;
+    try {
+      while (this.supervisor?.busy()) await new Promise((r) => { setTimeout(r, 250).unref?.(); });
+    } finally { this.waitingToLeave = false; }
+    await this.moveToStandard();
+  }
+
+  /** Serve the standard engine instead of ours: the spare on disk, else a download. Ours is given up only
+   *  once the standard one RUNS here; otherwise the computer is the problem and ours stays. */
+  private moveToStandard(doubtful = false): Promise<string | null> {
     if (this.abandoning) return this.abandoning;
     const version = this.supervisorVersion;
-    if (this.installing || !version || !isOwnVersion(version)) return Promise.resolve();
+    if (this.installing || !version || !isOwnVersion(version)) return Promise.resolve(null);
     this.abandoning = (async () => {
-      // A reply still streaming from another model is not cut off.
-      const deadline = Date.now() + CRASH_SWAP_WAIT_MS;
-      while (this.supervisor?.busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
-      this.own.block(version);
-      if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* benign: already dead */ } }
-      this.supervisor = null;
-      this.supervisorBinary = null;
-      const spare = this.currentInstall();
-      if (spare && !isOwnVersion(spare.version) && spare.backend === 'vulkan') {
-        this.acquisition.discard({ ...spare, dir: this.acquisition.installDir(version, 'vulkan') });
-      } else {
-        // Starts wait for the download rather than run the engine that just failed.
-        let release: () => void = () => {};
-        this.swapGate = new Promise<void>((resolve) => { release = resolve; });
-        try { await this.install({ auto: true }); } catch { /* benign: install() already reported it; the next launch retries */ }
-        finally { this.swapGate = null; release(); }
+      this.own.setAside(version);
+      let url: string | null = null;
+      try {
+        const spare = this.currentInstall();
+        if (spare && !isOwnVersion(spare.version) && spare.backend === 'vulkan') {
+          await this.rebuildSupervisorNow(spare);
+          url = await this.supervisor!.ensureRunning();
+        } else if (Date.now() - this.standardFailedAt > STANDARD_RETRY_MS) {
+          // Starts wait for the download rather than run the engine that just failed.
+          let release: () => void = () => {};
+          this.swapGate = new Promise<void>((resolve) => { release = resolve; });
+          try {
+            await this.install({ auto: true });
+            const inst = this.currentInstall();
+            if (inst) await this.rebuildSupervisorNow(inst);
+            url = await this.supervisor!.ensureRunning();
+          } finally {
+            if (url === null) this.standardFailedAt = Date.now();
+            this.swapGate = null;
+            release();
+          }
+        }
+      } catch { /* benign: ours stays; the caller reports its own error, install() its own */ }
+      if (url === null) this.own.takeBack(version);
+      else {
+        this.own.giveUp(version, doubtful);
+        const inst = this.currentInstall();
+        if (inst && !doubtful) this.acquisition.discard({ ...inst, dir: this.acquisition.installDir(version, 'vulkan') });
       }
       this.emit('status-changed');
+      return url;
     })().finally(() => { this.abandoning = null; });
     return this.abandoning;
   }
@@ -1308,6 +1353,8 @@ export class EngineManager extends EventEmitter {
       // Bound lazily: the supervisor may not exist yet when the registry is
       // constructed; by the time the AI SDK fetches, ensureRunning built it.
       fetchImpl: () => async (input: any, init?: any) => {
+        // Mid-turn requests do not ask for a start first: during a swap they would reach a closed port.
+        if (this.abandoning) await this.abandoning;
         if (!this.supervisor) return (this.opts.fetchImpl ?? fetch)(input, init);
         const res = await this.supervisor.trackedFetch(input, init);
         // A failed LOAD answers a bare 500 the layers above would retry. Swap in the engine's reason and verdict

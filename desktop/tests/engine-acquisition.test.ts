@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import {
-  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName,
+  EngineAcquisition, EngineAssetError, EngineInstallDeferred, parseDeviceList, isGpuDeviceName,
 } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
@@ -156,6 +156,18 @@ describe('EngineAcquisition', () => {
     expect(events.map((e) => e.kind)).toContain('verify');
     expect(events[events.length - 1]).toEqual({ kind: 'done', version: ENGINE_VERSION, backend: 'cpu' });
     expect(fs.readdirSync(engineRoot).filter((f) => f.endsWith('.download'))).toEqual([]);
+  });
+
+  it.each([
+    ['a sign-in page instead of the file', () => new Response('<html>Sign in</html>'), false],
+    ['a proxy refusing', () => new Response('no', { status: 403 }), false],
+    ['a file that is not the pinned one', () => new Response('other bytes'), true],
+    ['a file gone from the server', () => new Response('no', { status: 404 }), true],
+  ])('%s: only the server\'s own fault is an asset error', async (_n, answer, assetFault) => {
+    const acq = new EngineAcquisition(engineRoot, (async () => answer()) as typeof fetch);
+    const err = await acq.install(asset, () => {}).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err instanceof EngineAssetError).toBe(assetFault);
   });
 
   it('a beforeReveal that declines leaves no install behind and keeps the downloaded archive', async () => {

@@ -89,10 +89,18 @@ export class EngineInstallDeferred extends Error {
   constructor() { super('Engine update postponed: the engine is in use.'); this.name = 'EngineInstallDeferred'; }
 }
 
-/** The file on the server is wrong or gone (checksum, HTTP 4xx, layout): retrying soon will not help.
+/** The file on the server is wrong or gone (checksum, HTTP 404/410, layout): retrying soon will not help.
  *  A network or disk failure is NOT this. */
 export class EngineAssetError extends Error {
   constructor(message: string) { super(message); this.name = 'EngineAssetError'; }
+}
+
+async function looksLikeWebPage(file: string): Promise<boolean> {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(64), 0, 64, 0);
+    return buffer.toString('latin1', 0, bytesRead).trimStart().startsWith('<');
+  } finally { await handle.close(); }
 }
 
 export class EngineAcquisition {
@@ -204,7 +212,7 @@ export class EngineAcquisition {
         && fs.existsSync(path.join(this.engineRoot, n, '.complete')))
       : [];
     const pin = `${ENGINE_VERSION}-${keep.backend}`;
-    const spare = spares.includes(pin) ? pin : spares.sort().at(-1);
+    const spare = spares.includes(pin) ? pin : spares.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
     for (const name of entries) {
       const dir = path.join(this.engineRoot, name);
       if (dir === keep.dir || name === spare) continue;
@@ -288,7 +296,10 @@ export class EngineAcquisition {
       onProgress({ kind: 'verify' });
       const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
+        const webPage = await looksLikeWebPage(archivePath);
         fs.rmSync(archivePath, { force: true });
+        // A sign-in page from public WiFi or a proxy says nothing about the file on the server.
+        if (webPage) throw new Error('Engine download failed: this network answered with a web page instead of the file.');
         throw new EngineAssetError('The downloaded engine failed its integrity check — please try installing again.');
       }
 
@@ -395,12 +406,12 @@ export class EngineAcquisition {
       return;
     }
 
-    let refused = false;  // a 4xx that waiting will not change
+    let refused = false;  // gone from the server; a 401/403/407 can be this network's proxy
     await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
       errors: {
         http: (status) => {
-          refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+          refused = status === 404 || status === 410;
           return `Engine download failed: the server responded with HTTP ${status}.`;
         },
         empty: () => 'Engine download failed: empty response.',

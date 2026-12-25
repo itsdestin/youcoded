@@ -24,6 +24,7 @@
   ],
   "user-rare": [
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.failures", "call": "fs.readFileSync", "count": 1, "reason": "once per run, then served from memory: the tiny record of our engine build failing"},
+    {"file": "engine/own-engine.ts", "fn": "OwnEngine.memoryKill", "call": "fs.readFileSync", "count": 1, "reason": "a kernel counter in /proc (memory, not a drive), read when our engine is first set up and when it or a model process of it dies"},
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.write", "call": "fs.mkdirSync", "count": 1, "reason": "only when our engine build fails; the choice it changes is read synchronously right after"},
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.write", "call": "fs.writeFileSync", "count": 1, "reason": "only when our engine build fails; a few bytes"},
     {"file": "atomic-write.ts", "fn": "existing", "call": "fs.statSync", "count": 1, "reason": "keeps the mode of the file a settings write replaces; same rare writes as atomicWriteSync"},

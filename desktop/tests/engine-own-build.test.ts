@@ -11,7 +11,8 @@ import {
   ENGINE_VERSION, OWN_ENGINE_ASSETS, OWN_ENGINE_REVIEWED_AGAINST, pickAsset, pickOwnAsset, assetUrl, assetVersion, ARG_ALIASES,
 } from '../src/main/engine/engine-pin';
 import { soleGfxTarget } from '../src/main/models/gpu-detector';
-import { modelExits } from '../src/main/engine/engine-supervisor';
+import * as net from 'net';
+import { modelExits, wasForceKilled } from '../src/main/engine/engine-supervisor';
 import { parseExtraFlags } from '../src/main/engine/model-presets';
 
 vi.mock('../src/main/engine/rocm-prereqs', () => ({ checkRocmPrereqs: () => ({ satisfied: false, missing: [] }) }));
@@ -74,6 +75,14 @@ describe('a model process that exits', () => {
   it('is read from the engine output, with its status', () => {
     const out = '0.1 I srv        operator(): instance name=Qwen 3 exited with status 1\nother\nsrv: instance name=b exited with status 0\n';
     expect(modelExits(out)).toEqual([{ modelId: 'Qwen 3', code: 1 }, { modelId: 'b', code: 0 }]);
+  });
+
+  it('is told apart from one the router killed itself, for that load only', () => {
+    const exit = 'srv: instance name=m exited with status 1\n';
+    expect(wasForceKilled(`W srv unload: model name=m is still loading, force-killing\n${exit}`, 'm')).toBe(true);
+    expect(wasForceKilled(`W srv op: force-killing child process for name=m after timeout\n${exit}`, 'm')).toBe(true);
+    expect(wasForceKilled(`W srv unload: model name=m is still loading, force-killing\n${exit}E boom\n${exit}`, 'm')).toBe(false);
+    expect(wasForceKilled(`W srv unload: model name=m2 is still loading, force-killing\n${exit}`, 'm')).toBe(false);
   });
 });
 
@@ -326,8 +335,9 @@ describe.skipIf(process.platform !== 'linux')('our own engine build on a Strix H
   });
 
   async function crashes(mgr: EngineManager, times: number) {
-    const inner = mgr as unknown as { noteModelExit(e: { modelId: string; code: number }): void; abandoning: Promise<void> | null };
+    const inner = mgr as unknown as { noteModelExit(e: { modelId: string; code: number }): void; abandoning: Promise<unknown> | null };
     for (let i = 0; i < times; i++) inner.noteModelExit({ modelId: 'm', code: 1 });
+    await new Promise((r) => setImmediate(r));
     await inner.abandoning;
   }
 
@@ -354,5 +364,137 @@ describe.skipIf(process.platform !== 'linux')('our own engine build on a Strix H
     await crashes(mgr, 5);
     inner.noteModelExit({ modelId: 'm', code: 0 });
     expect(mgr.status().installedVersion).toBe(OWN);
+  });
+
+  it('closing a chat while its model loads is not a crash', async () => {
+    plant(OWN);
+    plant(ENGINE_VERSION);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    inner.fakeOutput = 'W srv unload: model name=m is still loading, force-killing\nI srv op(): instance name=m exited with status 1\n';
+    await crashes(mgr, 5);
+    expect(mgr.status().installedVersion).toBe(OWN);
+  });
+
+  it('a process the system killed for memory is not a crash', async () => {
+    plant(OWN);
+    plant(ENGINE_VERSION);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    vi.spyOn(inner.own, 'memoryKill').mockReturnValue(true);
+    await crashes(mgr, 5);
+    expect(mgr.status().installedVersion).toBe(OWN);
+  });
+
+  it('crashes while another reply streams: that reply finishes, new messages are not held up', async () => {
+    plant(OWN);
+    plant(ENGINE_VERSION);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    let streaming = true;
+    inner.supervisor.busy = () => streaming;
+    await crashes(mgr, 3);
+    await expect(mgr.registryHook().ensureRunning()).resolves.toBe(`url-of-${OWN}`);
+    streaming = false;
+    await vi.waitFor(() => expect(mgr.status().installedVersion).toBe(ENGINE_VERSION));
+  });
+
+  it('the next step of a reply waits for a swap instead of reaching a closed port', async () => {
+    plant(OWN);
+    const mgr = manager();
+    const inner = fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    let finish: () => void = () => {};
+    inner.abandoning = new Promise<void>((r) => { finish = r; });
+    const asked: string[] = [];
+    inner.supervisor.trackedFetch = async () => { asked.push('ours'); return new Response('{}'); };
+    const step = mgr.registryHook().fetchImpl()('http://x');
+    inner.supervisor = { ...inner.supervisor, trackedFetch: async () => { asked.push('standard'); return new Response('{}'); } };
+    expect(asked).toEqual([]);
+    finish();
+    await step;
+    expect(asked).toEqual(['standard']);
+  });
+
+  it('nothing starting here is the computer, not ours: ours stays, now and at the next launch', async () => {
+    plant(OWN);
+    plant(ENGINE_VERSION);
+    const failing = new Set([OWN, ENGINE_VERSION]);
+    const mgr = manager();
+    fakeSupervisors(mgr, failing);
+    await expect(mgr.registryHook().ensureRunning()).rejects.toThrow('exited during startup');
+    expect(versions(mgr)).toEqual([OWN, OWN]);
+    failing.clear();
+    await expect(mgr.registryHook().ensureRunning()).resolves.toBe(`url-of-${OWN}`);
+    expect(versions(manager())).toEqual([OWN, OWN]);
+  });
+
+  it('a crash with no spare while offline keeps ours in use', async () => {
+    plant(OWN);
+    downloadFails[ENGINE_VERSION] = new TypeError('fetch failed');
+    const mgr = manager();
+    fakeSupervisors(mgr, new Set());
+    await mgr.registryHook().ensureRunning();
+    await crashes(mgr, 3);
+    expect(versions(mgr)).toEqual([OWN, OWN]);
+    await expect(mgr.registryHook().ensureRunning()).resolves.toBe(`url-of-${OWN}`);
+  });
+
+  it('a first install where neither starts does not rule ours out', async () => {
+    bootFails.add(OWN);
+    bootFails.add(ENGINE_VERSION);
+    const asset = pickAsset('linux', 'x64', 'cpu')!;
+    downloadFails[assetVersion(asset)] = new TypeError('fetch failed');
+    await expect(manager().install()).rejects.toThrow();
+    bootFails.clear();
+    downloadFails = {};
+    const mgr = manager();
+    await mgr.install();
+    expect(versions(mgr)).toEqual([OWN, OWN]);
+  });
+
+  describe('with the real process handling', () => {
+    /** Engines as small scripts: ours runs `own`, the standard one serves /health on the port it is given. */
+    async function real(own: string) {
+      const serve = `#!${process.execPath}\nrequire('http').createServer((q,r)=>r.end('{"status":"ok","data":[]}')).listen(+process.argv[process.argv.indexOf('--port')+1],'127.0.0.1')\n`;
+      for (const [v, body] of [[OWN, own], [ENGINE_VERSION, serve]] as const) {
+        const bin = path.join(plant(v), 'llama-server');
+        fs.writeFileSync(bin, body);
+        fs.chmodSync(bin, 0o755);
+      }
+      const port = await new Promise<number>((r) => {
+        const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); });
+      });
+      const mgr = new EngineManager(home, userData, port, { hardware: () => STRIX, supervisorOpts: { readyPollMs: 20 } });
+      return { mgr, sup: () => (mgr as unknown as { supervisor: { stop(): Promise<void>; status(): string } | null }).supervisor };
+    }
+    const HANGS = '#!/bin/sh\nexec sleep 20\n';
+
+    it('quitting or restarting while ours is starting does not rule it out', async () => {
+      const { mgr, sup } = await real(HANGS);
+      const start = mgr.registryHook().ensureRunning().then(() => 'up', (e: Error) => e.message);
+      await vi.waitFor(() => expect((sup() as unknown as { child: unknown })?.child).toBeTruthy());
+      await sup()!.stop();
+      expect(await start).toContain('was stopped while it was starting');
+      expect(has(OWN)).toBe(true);
+      expect(fs.existsSync(path.join(engineRoot, 'own-engine-failures.json'))).toBe(false);
+    });
+
+    it('a taken port does not rule it out', async () => {
+      const { mgr } = await real('#!/bin/sh\necho "E srv start: couldn\'t bind HTTP server socket" >&2\nexit 1\n');
+      await expect(mgr.registryHook().ensureRunning()).rejects.toThrow("couldn't bind");
+      expect(has(OWN)).toBe(true);
+    });
+
+    it('ours broken for real: the standard one answers in the same request', async () => {
+      const { mgr, sup } = await real('#!/bin/sh\necho "error while loading shared libraries" >&2\nexit 127\n');
+      await expect(mgr.registryHook().ensureRunning()).resolves.toContain('/v1');
+      expect(versions(mgr)).toEqual([ENGINE_VERSION, ENGINE_VERSION]);
+      expect(has(OWN)).toBe(false);
+      await sup()!.stop();
+    });
   });
 });

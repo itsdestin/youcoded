@@ -138,12 +138,18 @@ public fork https://github.com/itsdestin/llama.cpp (branch `strix-halo-vulkan`, 
   kfd, two different AMD chips, an NVIDIA card) gets the standard engine.
 - **Updates** reach an existing install by the ordinary launch update; the card's "newer engine"
   notice compares against the version this computer should be on.
-- **Falling back** (`own-engine.ts`, `engine-manager.ts`): ours is given up on when it will not start
-  (at install or later, or lists no graphics chip), or its model processes die 3 times in 5 minutes
-  (too little memory and unreadable model files do not count), or the router itself strikes out. The
-  app then serves the standard engine: the spare kept beside ours, else a download. A wrong checksum
-  or HTTP 4xx is tried twice. Network failures never count. The record
+- **Falling back** (`own-engine.ts`, `engine-manager.ts`): the app moves to the standard engine (the
+  spare kept beside ours, else a download) when ours will not start (at install or later, or lists no
+  graphics chip), its model processes die 3 times in 5 minutes, or the router itself strikes out.
+  **Ours is given up on only once the standard one has started here**; if neither does, the computer
+  is the problem and ours stays. Not counted: a start we stopped ourselves (quit, restart), a taken
+  port, a kernel out-of-memory kill, a model the router force-killed (closing a chat mid-load reads as
+  "status 1" too), too little memory, an unreadable model file. A start that only timed out, a wrong
+  checksum and HTTP 404/410 get two tries. Network failures and proxy pages never count. The record
   (`<userData>/engine/own-engine-failures.json`) names one version, so a new build is tried again.
+- **During a move** a streaming reply finishes first and new messages keep using ours; a turn's next
+  request waits for the swap (`fetchImpl`). A spare older than the current standard pin serves until
+  the next launch updates it, so the card can show "newer engine available" in between.
 - **On disk** ours is `yc-strix-halo-N-vulkan/`, with one standard Vulkan install kept as the spare.
 - **Bumping the standard pin does not move these users.** A test fails until
   `OWN_ENGINE_REVIEWED_AGAINST` is updated: rebuild ours on the newer llama.cpp, or accept that it
