@@ -60,6 +60,8 @@ export interface FetchFacts {
 
 export interface FetcherPort {
   /** The project folder the chat names (null: it names none), or 'no-such-chat'. */
+  /** A person's press on a project that was stopped: lifts the stops this device has seen. */
+  switchOnAgain?(project: string, sourceFolder: string): Promise<void>;
   chatFolder(chat: string): Promise<string | null | 'no-such-chat'>;
   /** Devices that are on (hex, not this one; the chat's host first), how many paired devices are off, and a name for one. */
   holders(chat: string): Promise<{ online: string[]; offlineCount: number; /** the device the chat runs (or last ran) on, when known */ host?: string | null }>;
@@ -228,6 +230,7 @@ export class ProjectFetcher {
     if (!f.facts.enough && !f.facts.approx) return fail('not-enough-space', { needBytes: f.facts.needBytes, freeBytes: f.facts.freeBytes });
     // WHY a start with no answer is refused: only a person's answer may combine two folders, or make a second one
     if (f.facts.existing && !answer) return fail('destination-exists');
+    if (answer !== 'beside') await this.#o.port.switchOnAgain?.(f.facts.project, f.facts.sourceFolder);
     const job = randomBytes(8).toString('hex');
     await this.enqueue(job, chat, f.facts, answer === 'beside' ? undefined : answer);
     return { ok: true, job };

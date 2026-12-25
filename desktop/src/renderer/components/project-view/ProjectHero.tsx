@@ -44,7 +44,7 @@ interface HeroSync {
   errorMessage: string | null;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
-  // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
+  // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
   stopped: boolean;
 }
 
@@ -194,7 +194,7 @@ export function ProjectHero({
     onRenamed();
   };
 
-  // Stop syncing asks first: it detaches every device, keeps local copies, no resume.
+  // Stop syncing asks first: it detaches every device and keeps local copies.
   const [confirmingStop, setConfirmingStop] = useState(false);
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
@@ -248,8 +248,7 @@ export function ProjectHero({
           },
         }
     : sync.spaceId && sync.stopped
-      // Permanent: no Resume.
-      ? { short: 'Sync stopped', tone: 'text-fg-dim', box: { kind: 'stopped' } }
+      ? { short: 'Sync stopped', tone: 'text-fg-dim', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
     : sync.spaceId
       // The global switch lives in Settings.
       ? { short: 'Sync off', tone: 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } }
@@ -523,7 +522,7 @@ export function ProjectHero({
       {confirmingStop && (
         // No onEnter: a destructive action takes a click.
         <Dialog open destructive size="prompt" layer={3} title="Stop syncing" screen="projects/stop-sync" onClose={() => setConfirmingStop(false)}>
-          <p className="text-xs text-fg-2 leading-relaxed">The folder stays on all your devices but stops syncing. You can’t undo this here.</p>
+          <p className="text-xs text-fg-2 leading-relaxed">The folder stays on all your devices but stops syncing.</p>
           <div className="flex flex-col gap-2">
             <Button variant="danger" size="md" className="w-full" onClick={() => void commitStop()}>Stop syncing “{shownName}”</Button>
             <Button variant="secondary" size="md" className="w-full" onClick={() => setConfirmingStop(false)}>Cancel</Button>

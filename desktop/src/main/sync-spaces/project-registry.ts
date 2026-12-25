@@ -2,12 +2,14 @@
 // Per-project registry for cross-device discovery, rename and stop: one JSON file per project
 // under Personal/ProjectSync (never under `.youcoded/`, which does not sync).
 //
-// Merge: state is monotonic (`stopped` dominates, so a stale device can't un-stop; no Resume);
+// Merge: every Stop adds a token to `stops`, "sync it again" adds the tokens it saw to `onAgain`; both only grow, and `state` is 'stopped' while a stop
+// is not lifted (so a stale device can't un-stop);
 // displayName is last-writer-wins by updatedAt; description by its OWN clock.
 // FOLD-ON-READ IS LOAD-BEARING: remote-wins can leave the loser canonical, resurrecting a
 // stopped project. In memory only; copy files stay.
 import { cleanedSetting } from '../mesh/control/settings';
 import fs from 'fs';
+import { randomBytes } from 'crypto';
 import path from 'path';
 import { mapLimit } from '../map-limit';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
@@ -26,7 +28,9 @@ export interface ProjectRegistryEntry {
   name: string;        // folder name under ~/YouCoded/Projects/ — the immutable sync identity
   repoName: string;    // repoNameForSpace(name) — deterministic, identical on every device
   displayName: string; // synced, user-visible label; defaults to name
-  state: ProjectState; // 'stopped' is a tombstone
+  state: ProjectState; // derived from the two lists below
+  stops?: string[];
+  onAgain?: string[];
   updatedAt: number;   // ms epoch — last-writer-wins for displayName
   // Its OWN clock: with a shared one, a description write would silently revert a rename.
   description: string | null;
@@ -48,12 +52,17 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
   if (!Number.isInteger(raw.schemaVersion) || raw.schemaVersion < PROJECT_REGISTRY_SCHEMA) return null;
   if (typeof raw.name !== 'string' || !isSafeName(raw.name)) return null;
   if (typeof raw.repoName !== 'string' || !raw.repoName) return null;
+  const onAgain = tokenList(raw.onAgain);
+  const written = tokenList(raw.stops);
+  const stops = stopsOf(raw.state, written, onAgain);
   return {
     ...raw,
+    ...(stops.length ? { stops } : {}),
+    ...(onAgain.length ? { onAgain } : {}),
     name: raw.name,
     repoName: raw.repoName,
     displayName: typeof raw.displayName === 'string' && raw.displayName ? raw.displayName : raw.name,
-    state: raw.state === 'stopped' ? 'stopped' : 'active',
+    state: stateOf(stops, onAgain),
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
     // Not schema-gated: bumping the schema would make builds reject each other's records.
     description: typeof raw.description === 'string' && raw.description.trim()
@@ -65,12 +74,20 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
   };
 }
 
+function tokenList(v: unknown): string[] { return Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && /^[0-9a-f]{1,32}$/.test(t)) : []; }
+const forgets = (had: ProjectRegistryEntry | null, next: ProjectRegistryEntry | null): boolean =>
+  !!had && (['stops', 'onAgain'] as const).some((k) => (had[k] ?? []).some((t) => !(next?.[k] ?? []).includes(t)));
+/** A record stopped by an older build has no token: it is token '0'. */
+const stopsOf = (state: unknown, stops: string[], onAgain: string[]): string[] => (state === 'stopped' && !stops.some((t) => !onAgain.includes(t)) ? both(stops, ['0']) : stops);
+const stateOf = (stops: string[], onAgain: string[]): ProjectState => (stops.some((t) => !onAgain.includes(t)) ? 'stopped' : 'active');
+const both = (a: string[] | undefined, b: string[] | undefined): string[] => [...new Set([...(a ?? []), ...(b ?? [])])].sort();
+
 // PURE, commutative + associative, so any copy order converges. TRAP: `laterOf` breaks an
 // equal-clock tie on JSON.stringify of what it is given, so give each dimension a wrapper with
 // ONLY its own value. A whole entry makes the result depend on readdir order. Pinned by
 // sync-spaces-project-registry.test.ts → "converges on the same record for every fold order".
 export function mergeProjectEntries(a: ProjectRegistryEntry, b: ProjectRegistryEntry): ProjectRegistryEntry {
-  const state: ProjectState = a.state === 'stopped' || b.state === 'stopped' ? 'stopped' : 'active';
+  const onAgain = both(a.onAgain, b.onAgain); const stops = both(stopsOf(a.state, a.stops ?? [], a.onAgain ?? []), stopsOf(b.state, b.stops ?? [], b.onAgain ?? []));
   const newer = laterOf(a, b, a.updatedAt, b.updatedAt); // displayName LWW, content-tiebroken
   // {v, at}: see the trap above.
   const descPick = laterOf(
@@ -83,7 +100,9 @@ export function mergeProjectEntries(a: ProjectRegistryEntry, b: ProjectRegistryE
     name: newer.name,
     repoName: newer.repoName,
     displayName: newer.displayName,
-    state,
+    state: stateOf(stops, onAgain),
+    ...(stops.length ? { stops } : {}),
+    ...(onAgain.length ? { onAgain } : {}),
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
     description: descPick.v,
     descriptionUpdatedAt: Math.max(a.descriptionUpdatedAt, b.descriptionUpdatedAt),
@@ -135,10 +154,10 @@ export async function readProjectRegistry(personalRoot: string): Promise<Project
 
 // A second copy of each record beside it (`<name>.json.good`, which no reader of `.json` files sees), so a damaged record can be put back.
 const goodCopy = (file: string): string => `${file}.good`;
-/** WHY a stopped copy is never replaced by an active one: a stop only ever turns on. */
+/** WHY a copy is never replaced by one that knows less: a stop, or its lifting, would be lost. */
 async function keepGood(file: string, json: string): Promise<void> {
   const had = await fs.promises.readFile(goodCopy(file), 'utf8').catch(() => null /* benign: no copy yet */);
-  if (had === json || (had !== null && parseEntry(had)?.state === 'stopped' && parseEntry(json)?.state !== 'stopped')) return;
+  if (had === json || (had !== null && forgets(parseEntry(had), parseEntry(json)))) return;
   await atomicWrite(goodCopy(file), json).catch(() => { /* benign: made at the next reading */ });
 }
 
@@ -246,19 +265,37 @@ export function setProjectDisplayName(
   }).then(() => emitLocalRecordChange({ kind: 'project', name, fields: { displayName } }));   // WHY announced (record-changes.ts): the Mesh keeps a project's name in step on every device
 }
 
-/** Stop: set state=stopped + bump updatedAt, PRESERVE displayName + description. */
-export function setProjectStopped(
+/** Stop: a new token, PRESERVE displayName + description. Returns the stops that now stand (the Mesh records them under the project's shared id too). */
+export async function setProjectStopped(
   personalRoot: string, name: string, repoName: string,
-): Promise<void> {
-  return mutateCanonical(personalRoot, name, (cur) => {
-    if (cur && cur.state === 'stopped') return null; // already a tombstone — skip
+): Promise<string[]> {
+  let standing: string[] = []; let made = false;
+  await mutateCanonical(personalRoot, name, (cur) => {
+    const live = (cur?.stops ?? []).filter((t) => !cur?.onAgain?.includes(t));
+    if (live.length) { standing = live; return null; } // already stopped — skip
+    const token = randomBytes(8).toString('hex'); standing = [token]; made = true;
     return {
       ...(cur ?? { description: null, descriptionUpdatedAt: 0 }),
       schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName,
       displayName: cur?.displayName ?? name,
+      stops: both(cur?.stops, standing),
       state: 'stopped', updatedAt: Date.now(),
     };
-  }).then(() => emitLocalRecordChange({ kind: 'project', name, fields: { stopped: true } }));
+  });
+  if (made) emitLocalRecordChange({ kind: 'project', name, fields: { stops: standing.join(' ') } });
+  return standing;
+}
+
+/** A person's "sync it again": lifts the stops this device knows of, and no others. */
+export async function setProjectOnAgain(personalRoot: string, name: string): Promise<string[]> {
+  let lifted: string[] = [];
+  await mutateCanonical(personalRoot, name, (cur) => {
+    if (!cur || cur.state !== 'stopped') return null;
+    lifted = (cur.stops ?? []).filter((t) => !cur.onAgain?.includes(t));
+    return { ...cur, onAgain: both(cur.onAgain, lifted), state: 'active', updatedAt: Date.now() };
+  });
+  if (lifted.length) emitLocalRecordChange({ kind: 'project', name, fields: { onAgain: lifted.join(' ') } });
+  return lifted;
 }
 
 /** Bumps ONLY descriptionUpdatedAt. Empty becomes null. */
@@ -321,17 +358,19 @@ export async function readRemovedProjects(personalRoot: string): Promise<Set<str
 
 /**
  * Write what the Mesh says a project is into its record here, WITHOUT announcing it. Only the given fields change, each only when it differs; displayName and description are stamped now on their own clocks (so a stale copy the old sync left
- * behind loses), `stopped` can only ever turn on (it dominates), and `removed` adds the marker. A project this device has no record for yet gets one (cross-device discovery), named as the folder. Returns whether anything was written.
+ * behind loses), stops and their lifting are only ever added, and `removed` adds the marker. A project this device has no record for yet gets one (cross-device discovery), named as the folder. Returns whether anything was written.
  */
-export async function applyRemoteProject(personalRoot: string, name: string, repoName: string, fields: { displayName?: string; description?: string; stopped?: boolean; removed?: boolean }, now: number): Promise<boolean> {
+export async function applyRemoteProject(personalRoot: string, name: string, repoName: string, fields: { displayName?: string; description?: string; stops?: string; onAgain?: string; stopped?: boolean; removed?: boolean }, now: number): Promise<boolean> {
   let changed = false;
-  if (fields.displayName !== undefined || fields.description !== undefined || fields.stopped === true) {
+  const stops = [...tokenList(fields.stops?.split(' ')), ...(fields.stopped === true ? ['0'] : [])]; const onAgain = tokenList(fields.onAgain?.split(' '));
+  if (fields.displayName !== undefined || fields.description !== undefined || stops.length || onAgain.length) {
     await mutateCanonical(personalRoot, name, (cur) => {
       const next: ProjectRegistryEntry = { ...(cur ?? { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName, displayName: name, state: 'active' as ProjectState, updatedAt: now, description: null, descriptionUpdatedAt: 0 }) };
       if (!cur) changed = true;
       if (typeof fields.displayName === 'string' && fields.displayName && fields.displayName !== next.displayName && fields.displayName !== cleanedSetting('displayName', next.displayName)) { next.displayName = fields.displayName; next.updatedAt = now; changed = true; }
       if (typeof fields.description === 'string') { const d = fields.description.trim().slice(0, PROJECT_DESCRIPTION_MAX) || null; if (d !== next.description) { next.description = d; next.descriptionUpdatedAt = now; changed = true; } }
-      if (fields.stopped === true && next.state !== 'stopped') { next.state = 'stopped'; next.updatedAt = Math.max(next.updatedAt, now); changed = true; }
+      const s = both(next.stops, stops); const o = both(next.onAgain, onAgain);
+      if (s.length !== (next.stops?.length ?? 0) || o.length !== (next.onAgain?.length ?? 0)) { next.stops = s; next.onAgain = o; next.state = stateOf(s, o); next.updatedAt = Math.max(next.updatedAt, now); changed = true; }
       return changed ? next : null;
     });
   }
@@ -339,15 +378,16 @@ export async function applyRemoteProject(personalRoot: string, name: string, rep
   return changed;
 }
 
+type ImportField = { field: 'displayName' | 'description' | 'stops' | 'onAgain' | 'removed'; value: string | boolean; at: number };
 /** Every project record this device holds plus the removed ones, as the Mesh's fields with the time each was set (for the one-time import into the Mesh): nothing is written. */
-export async function readProjectsForImport(personalRoot: string): Promise<Array<{ name: string; fields: Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }> }>> {
-  const out = new Map<string, Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }>>();
+export async function readProjectsForImport(personalRoot: string): Promise<Array<{ name: string; fields: ImportField[] }>> {
+  const out = new Map<string, ImportField[]>();
   for (const e of await readProjectRegistry(personalRoot)) {
-    const f: Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }> = [];
+    const f: ImportField[] = [];
     // WHY a name equal to the folder is not imported: that is the default every device already shows, and writing it would make a later real rename lose to nothing
     if (e.displayName !== e.name) f.push({ field: 'displayName', value: e.displayName, at: e.updatedAt });
     if (e.description) f.push({ field: 'description', value: e.description, at: e.descriptionUpdatedAt });
-    if (e.state === 'stopped') f.push({ field: 'stopped', value: true, at: e.updatedAt });
+    for (const field of ['stops', 'onAgain'] as const) if (e[field]?.length) f.push({ field, value: e[field]!.join(' '), at: e.updatedAt });
     out.set(e.name, f);
   }
   for (const n of await readRemovedProjects(personalRoot)) (out.get(n) ?? out.set(n, []).get(n)!).push({ field: 'removed', value: true, at: 0 });

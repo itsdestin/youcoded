@@ -110,7 +110,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       // a stop by shared id has no project file: device sync reads it from the log at its next look
       if (name.startsWith(STOP_BY_ID)) { d.refreshed?.('projects'); return; }
       const s = await mesh.settingsOf(key);
-      if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
+      if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stops: asText(s.stops), onAgain: asText(s.onAgain), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
     } else if (scope === 'chat') { await applyChat(key); }
   }
   // A time from a file can be anything (a wrong clock, a hand-made value): held to what the log accepts; one that is not a date counts as no time.
@@ -250,11 +250,12 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     // WHY clamped (the control log's clock rule, control/clock.ts): `at` here comes from a FILE's date, which can be anything (a restored backup, a wrong clock, a hand-made value in the far future). Kept exactly it would be
     // written as the entry's time and lift every later time past what the log's wire format can hold. clampAt holds it to a day past this device's clock; a time that is not a number counts as no time.
     const f = { ...f0, at: Number.isFinite(f0.at) ? clampAt(f0.at, Date.now()) : 0 };
-    if (!(f.field in have)) { await mesh.setSetting(key, f.field, f.value, f.at, true); return; }
+    // token sets only ever grow: the setting keeps what is new
+    if (f.field === 'stops' || f.field === 'onAgain' || !(f.field in have)) { await mesh.setSetting(key, f.field, f.value, f.at, true); return; }
     if (have[f.field] === f.value) return;
     if (sticky ? have[f.field] !== true && f.value === true : f.at > (times[f.field] ?? 0)) await mesh.setSetting(key, f.field, f.value, f.at, true);
   }
-  const STICKY = new Set(['stopped', 'removed', 'deleted']);
+  const STICKY = new Set(['removed', 'deleted']);
   async function importLocal(): Promise<void> {
     const root = tagsRoot();
     if (root) for (const t of await readTagsForImport(root)) {

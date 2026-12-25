@@ -16,7 +16,7 @@ import { getGithubClient, GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { makeRepoVisibilityChecker } from './repo-visibility';
 import type { LeaseResult, SyncHubEvent } from '../sync-hub-socket';
 import { mapLimit } from '../map-limit';
-import { readProjectRegistry, projectRecordsReadable, repairProjectRecords, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
+import { readProjectRegistry, projectRecordsReadable, repairProjectRecords, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectOnAgain, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
@@ -666,7 +666,7 @@ export async function syncSpacesRemoveProject(name: string) {
   // and detached, even if the marker fails: worst case equals "Stop syncing", and Remove
   // again finishes.
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be removed. Nothing was changed." };
-  await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+  await stopUnderId(name, await setProjectStopped(roots.personalRoot, name, repoNameFor(name)));
   let marked = true;
   try {
     await markProjectRemoved(roots.personalRoot, name);
@@ -683,6 +683,12 @@ export async function syncSpacesRemoveProject(name: string) {
   return { ok: true as const };
 }
 
+/** WHY under the shared id too: a stop by name alone is escaped by renaming the folder. */
+async function stopUnderId(name: string, tokens: string[]): Promise<void> {
+  const folder = roots?.listProjects().find((p) => p.name === name)?.path;
+  if (folder) await deviceSync?.stop?.(folder, true, tokens)?.catch(deviceSyncFailed);
+}
+
 /** Stop syncing: tombstone the registry record, push it, detach the live space, KEEP the
  *  folder. Peers detach theirs through discovery. */
 export async function syncSpacesStopProject(name: string) {
@@ -696,7 +702,7 @@ export async function syncSpacesStopProject(name: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be stopped. Nothing was changed." };
   try {
-    await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+    await stopUnderId(name, await setProjectStopped(roots.personalRoot, name, repoNameFor(name)));
   } catch (err: any) {
     logFn(`sync-spaces: could not stop "${name}": ${String(err?.message ?? err)}`);
     return { ok: false as const, error: "Couldn't stop syncing this project. Try again." };
@@ -778,7 +784,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -880,17 +886,28 @@ export async function syncSpacesCreateProject(name: string) {
  *  caller so this module needs no SessionManager. */
 export async function syncSpacesImportProject(sourcePath: string, name: string, liveCwds: string[]) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
-  const conflict = await projectNameConflict(name);
+  // Enable sync on a project that was stopped: the same button and window; it also lifts the stop, for all the devices that had it
+  const stopped = (await deviceSync?.stopped?.(sourcePath)) === true;
+  const inPlace = stopped && path.resolve(sourcePath) === path.resolve(path.join(roots.projectsRoot, name));
+  const conflict = stopped && path.basename(sourcePath) === name ? null : await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
+  if (stopped && path.basename(sourcePath) === name) { await setProjectOnAgain(roots.personalRoot, name); await pushPersonal(); }
+  // already where a synced project lives: nothing to move
+  if (inPlace) {
+    await deviceSync?.again?.(sourcePath)?.catch(deviceSyncFailed);
+    broadcast({ type: 'projects-changed', spaceId: 'projects' });
+    return { ok: true as const, path: sourcePath, warnings: [] as string[] };
+  }
   // WHY refused before the folder is moved: a folder the project-files sharing already syncs (or one inside or above it) must not become a space of this older sync as well, and moving it would also pull it out from under that sharing
-  if (await meshOwns(sourcePath) || await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
+  if ((!stopped && await meshOwns(sourcePath)) || await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
   const result = await importProjectFolder({
     sourcePath, name, liveCwds,
     projectsRoot: roots.projectsRoot,
     youcodedRoot: roots.youcodedRoot,
   });
   if (result.ok) registerProject(name, result.path);
+  if (result.ok && stopped) await deviceSync?.again?.(result.path)?.catch(deviceSyncFailed);
   if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
   else if (result.ok && engine && roots) {
     const space = roots.spaces().find(s => s.id === `project:${name}`);

@@ -4,6 +4,7 @@
 // Even seeds keep the project outside YouCoded Projects (kept by the saved list; Stop goes by the shared id). MESH_PSIM_MIXED=1: the other computers write fields C has never heard of.
 // Add MESH_PSIM_KILL=1 to run each seed in a process of its own, kill it at a random moment (SIGKILL), start all three again from the disk and check.
 // A failure prints its seed, what broke and the steps. MESH_PSIM_SEED=123 replays one. random-moves-sim.ts is the same idea for moving chats.
+import { liveStops } from '../../src/main/mesh/control/settings';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -109,7 +110,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     if (at && fs.existsSync(at)) ensureProjectEntry(personal(n), { name: path.basename(at), repoName: 'r' });
     const broken = await repairProjectRecords(personal(n), () => 'r', async (name) =>
       // (in the app a stop by name is also written to the Mesh, by a bridge these computers do not run)
-      (!!s[n].stopped && path.basename(s[n].stopped!) === name) || (await (s[n].dev?.svc as unknown as { settingsOf(k: string): Promise<{ stopped?: unknown }> } | undefined)?.settingsOf(projectKey(name)))?.stopped === true);
+      (!!s[n].stopped && path.basename(s[n].stopped!) === name) || liveStops(await s[n].dev?.svc.settingsOf(projectKey(name)) ?? {}).length > 0);
     const unsure = !(await projectRecordsReadable(personal(n)));
     const off = !!at && (await readProjectRegistry(personal(n))).some((e) => e.state === 'stopped' && e.name === path.basename(at));
     return { on: at && !off ? [at] : [], off: at && off ? [at] : [], all: at ? [at] : [], unsure, damaged: at && broken.includes(path.basename(at)) ? [at] : [] };
@@ -327,8 +328,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         if (st.n % 2 && fs.existsSync(`${target}.good`)) fs.writeFileSync(`${target}.good`, 'not json{');
         await restart(n); break;
       }
-      // switched on again: the one way it sticks in the app is under another folder name, after which the person says it is the same project
-      case 'again': if (inProjects(n) && x.stopped && x.folder && !x.away && !stoppedAll && !x.movedIn) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = null; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
+      // a stopped folder renamed by hand stays stopped (only a person's Enable sync switches a project on: project-sync-again.test.ts)
+      case 'again': if (inProjects(n) && x.stopped && x.folder && !x.away && !stoppedAll && !x.movedIn) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = to; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       // the person renames the project folder; the app's own project list follows, as Projects does
       case 'move-folder': if (!outside && x.folder && !x.away && !x.stopped) { const to = `${x.folder} v2`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; save(); fs.renameSync(x.was, to); if (st.n % 2) await restart(n); else await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       case 'chat': if (has(n)) await startChat(n); break;
