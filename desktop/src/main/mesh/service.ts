@@ -2031,6 +2031,7 @@ export class MeshService {
       cancelPrepare: (chat, press) => { const a = this.#sideAhead.get(chat); if (a && a.press === press) { a.stop.abort(); this.#sideAhead.delete(chat); } },
       yours: async (chat, entry, from, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
+        await this.#side?.owe(chat, from);
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
           if (this.now() >= until) return { ok: false, reason: 'chat-checking' };
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
@@ -2059,6 +2060,8 @@ export class MeshService {
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
+        const ran = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
+        if (ran) await this.#side?.owe(chat, ran);
         try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(wish.press ? { press: wish.press } : {}) }); } catch (e) {
           const off = this.presses.refusal(wish.press); if (off) return { ok: false, reason: off };
           if (!(e instanceof Error && e.message.startsWith('already-host'))) return { ok: false, reason: refusalOf(e) };

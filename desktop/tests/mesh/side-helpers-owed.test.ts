@@ -29,7 +29,8 @@ function world(kind: { chat: string; make: (h: Home) => void }) {
   };
   const A = device(A_HEX); kind.make(A.home);
   const takenBy = (hex: string): void => { const c = chats[0]; chats[0] = { ...c, host: hex, before: [...(c.before ?? []), c.host!], stamp: `${c.stamp}+` }; running.add(hex); };
-  return { l, device, A, takenBy, landed };
+  const old = (): void => { chats[0] = { ...chats[0], lastUsedMs: Date.now() - 40 * 86_400_000 }; };
+  return { l, device, A, takenBy, landed, old };
 }
 
 const KINDS = [
@@ -54,6 +55,17 @@ describe.each(KINDS)("$name: helpers' work owed after a move", (k) => {
     expect(text(at(B.home, k.second))).toBe(text(at(w.A.home, k.second)));
     // a screen already showing the chat is told which helpers have arrived
     expect(w.landed).toContain(k.chat === CC_CHAT ? 'side/subagents/agent-a1.jsonl' : 'helper/child-1.jsonl');
+  }, 60_000);
+
+  it('is written down with the hand-over itself: quitting before any fetch loses nothing, however long the chat had been idle', async () => {
+    const w = world(k); let B = w.device(B_HEX);
+    w.takenBy(B_HEX);
+    await B.side.owe(k.chat, A_HEX);
+    await B.side.stop();
+    B = w.device(B_HEX);
+    w.old();
+    await B.side.sweep();
+    expect(text(at(B.home, k.first))).toBe(text(at(w.A.home, k.first)));
   }, 60_000);
 
   it('completes a half-present copy from earlier, and never replaces one the running chat has written to', async () => {

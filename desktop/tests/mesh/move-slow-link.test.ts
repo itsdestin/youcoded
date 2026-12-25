@@ -70,11 +70,27 @@ describe('a move over a link that leaves questions unanswered', () => {
     expect(await runsOn()).toBe(A.svc.status().deviceId);
   }, 180_000);
 
+  it('a link that goes silent at the four-minute mark ends the move, and the chat stays where it was', async () => {
+    const { A, B, move, runsOn } = await world();
+    const gate = new Promise<void>(() => undefined);
+    vi.spyOn(SideFiles.prototype, 'prefetchSideFiles').mockImplementation(() => gate as never);
+    const began = W.clock.now();
+    // nothing gets through from here on, while both ends still look connected
+    W.clock.setTimeout(() => {
+      for (const d of [A, B]) { d.carrier.passFilter = () => 'drop'; (d.carrier as unknown as { hub: { holdFilter: () => 'drop' } }).hub.holdFilter = () => 'drop'; }
+    }, 240_000);
+    let r = await move();
+    for (let i = 0; i < 200 && !r.ok && r.reason === 'chat-arriving'; i++) { await W.elapse(2_000, 500); r = await move(); }
+    expect(W.clock.now() - began, 'it was still asking at the mark').toBeGreaterThanOrEqual(240_000);
+    expect(r).toMatchObject({ ok: false, reason: 'no-answer' });
+    expect(await runsOn()).toBe(A.svc.status().deviceId);
+  }, 300_000);
+
   it('files still out after four minutes: the chat starts soon after the hand-over, and they arrive later', async () => {
     const { there, to, move, runsOn } = await world();
     let release!: () => void; const gate = new Promise<void>((done) => { release = done; });
-    // both fetches are real ones that the link does not deliver until the gate opens
-    for (const name of ['prefetchSideFiles', 'fetchSideFiles'] as const) {
+    // both of the move's fetches, and the background one that pays what is owed, are real ones held until the gate opens
+    for (const name of ['prefetchSideFiles', 'fetchSideFiles', 'sweep'] as const) {
       const real = SideFiles.prototype[name] as (this: SideFiles, ...a: unknown[]) => Promise<never>;
       vi.spyOn(SideFiles.prototype, name).mockImplementation(function (this: SideFiles, ...a: unknown[]) { return gate.then(() => real.call(this, ...a)); });
     }

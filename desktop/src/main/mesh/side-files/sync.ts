@@ -455,6 +455,14 @@ export class SideFiles {
     note.owes = [...new Set([...(note.owes ?? []), ...owed])];
     return true;
   }
+  /** A chat has been handed to this device by `from`: written down before anything is fetched, so that quitting at once loses nothing. */
+  async owe(chat: string, from: string): Promise<void> {
+    if (from === this.#o.self) return;
+    await this.#withChat(chat, async () => {
+      const n = await this.#note(chat) ?? this.#fresh(chat);
+      n.owes = [...new Set([from, ...(n.owes ?? [])])]; await this.#save(n);
+    }).catch((e) => this.#failed('side-owe-failed', e));
+  }
   /** A fetch a person is waiting on. Never rejects. */
   #asked(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; moving?: boolean; ahead?: boolean }): Promise<SideResult> {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
