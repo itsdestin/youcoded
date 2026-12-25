@@ -40,12 +40,18 @@ def preserve(node_modules, output):
                                                            'components': components, 'preserved_files': files}, indent=2) + '\n')
 
 
-def mark_retained(node_modules, output):
+def mark_retained(node_modules, output, packages=None):
     path = Path(output) / 'npm-components.json'
     inventory = json.loads(path.read_text())
+    bundled = set(json.loads(Path(packages).read_text())['bundled']) if packages else set()
+    # A package shipped inside the bundle but absent here has no notice in the app: refuse to pack it.
+    missing = bundled - {component['path'] for component in inventory['components']}
+    if missing:
+        raise SystemExit(f'bundled packages missing from the production inventory: {", ".join(sorted(missing))}')
     for component in inventory['components']:
         manifest = Path(node_modules) / component['path'] / 'package.json'
         component['retained_after_platform_trim'] = manifest.is_file()
+        component['bundled_into_backend'] = component['path'] in bundled
     inventory['scope'] = 'Backend production tree, with actual post-trim retention recorded; not renderer coverage'
     path.write_text(json.dumps(inventory, indent=2) + '\n')
 
@@ -55,8 +61,9 @@ if __name__ == '__main__':
     parser.add_argument('node_modules')
     parser.add_argument('output')
     parser.add_argument('--mark-retained', action='store_true')
+    parser.add_argument('--packages', help='package list written by bundle-backend.mjs')
     args = parser.parse_args()
     if args.mark_retained:
-        mark_retained(args.node_modules, args.output)
+        mark_retained(args.node_modules, args.output, args.packages)
     else:
         preserve(args.node_modules, args.output)
