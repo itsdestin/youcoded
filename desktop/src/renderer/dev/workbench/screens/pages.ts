@@ -179,7 +179,7 @@ const managed = (name: string, words: string, params: Record<string, string> = {
   inbox(name, { inboxManager: '1', seed: `bubbles-manager-${words}-cc`, ...params }, phone);
 const INBOX: readonly ScreenEntry[] = [
   inbox('main'),
-  ...['thin', 'saved', 'stopped', 'elsewhere', 'plan', 'clear'].map((s) => inbox(s, { inboxState: s })),
+  ...['thin', 'saved', 'stopped', 'causes', 'elsewhere', 'plan', 'clear'].map((s) => inbox(s, { inboxState: s })),
   inbox('delete', { inboxState: 'photos' }),
   { ...inbox('delete-always', { inboxState: 'photos' }), open: ['Always allow'] },
   inbox('edit', { inboxState: 'budget' }),

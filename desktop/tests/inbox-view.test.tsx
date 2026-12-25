@@ -16,7 +16,7 @@ let push: (s: InboxSnapshot) => void;
 let respond: ReturnType<typeof vi.fn>;
 let list: ReturnType<typeof vi.fn>;
 let snooze: ReturnType<typeof vi.fn>;
-let opened: ReturnType<typeof vi.fn>;
+let opened: ReturnType<typeof vi.fn<(id: string) => void>>;
 
 const snap = (): InboxSnapshot => ({ items, closed, dot: items.length > 0 });
 const item = (id: string, o: Partial<InboxItem> = {}): InboxItem => ({
@@ -38,7 +38,7 @@ beforeEach(() => {
   respond = vi.fn().mockResolvedValue(true);
   list = vi.fn(async () => snap());
   snooze = vi.fn().mockResolvedValue(true);
-  opened = vi.fn();
+  opened = vi.fn<(id: string) => void>();
   (window as any).claude = {
     session: { respondToPermission: respond },
     remote: { broadcastAction: vi.fn() },
@@ -214,13 +214,24 @@ describe('the Inbox page', () => {
 });
 
 describe('stopped chats', () => {
-  it('shows every one open, with its reason and a way into the chat, and leaves the other card open', async () => {
-    items = [item('a', { kind: 'stopped', title: '', stop: { reason: 'offline' } as never }), item('b', { kind: 'stopped', title: '', stop: { reason: 'stuck' } as never }), question('q1', 'Which colour?')];
+  it('presses the card\'s one button through the computer, and offers Cancel on one that carries on', async () => {
+    const press_ = vi.fn().mockResolvedValue(true);
+    (window as any).claude.inbox.stoppedAction = press_;
+    items = [item('a', { kind: 'stopped', title: '', stop: { reason: 'limit', action: 'cancel', carry: { at: Date.now() + 3_600_000 } } as never })];
+    await show();
+    expect(screen.getByText(/^Carries on at/)).toBeTruthy();
+    await press('Cancel');
+    expect(press_).toHaveBeenCalledWith('a', 'cancel');
+  });
+
+  it('shows every one open, with its reason and its button, and leaves the other card open', async () => {
+    items = [item('a', { kind: 'stopped', title: '', stop: { reason: 'offline', action: 'retry' } as never }), item('b', { kind: 'stopped', title: '', stop: { reason: 'stuck', action: 'stop' } as never }), question('q1', 'Which colour?')];
     await show();
     expect(screen.getByText('The connection dropped')).toBeTruthy();
     expect(screen.getByText('This chat may be stuck')).toBeTruthy();
     expect(screen.getByText('Quiet for 12m')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Open the chat' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop it' })).toBeTruthy();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
   });
 });

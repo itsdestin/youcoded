@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Button, ErrorState, LoadingState, Pill } from '../ui';
 import type { PillTone } from '../ui/Pill';
-import type { InboxItem } from '../../../shared/inbox-types';
+import type { InboxItem, InboxStopAction } from '../../../shared/inbox-types';
 import type { ToolCallState } from '../../../shared/types';
 import { AskFrame } from '../ask-card/AskCard';
 import { KindIcon, type Glyph } from '../ask-card/glyphs';
@@ -15,8 +15,8 @@ import { answerFromInbox } from '../../state/inbox-answer';
 import type { ChatAction } from '../../state/chat-types';
 import { asString } from '../../utils/tool-input';
 import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine } from './InboxParts';
-import { inboxExtras } from './inbox-extras';
 import { ageWords, backAtWords, doingWords } from './inbox-words';
+import { carriesWords, stopButton, stopTitle, stopWords } from './stop-words';
 
 /** An item as a card shows it. */
 export interface Shown { item: InboxItem; project: string }
@@ -30,14 +30,9 @@ function askTool(item: InboxItem): ToolCallState | null {
   return { ...rest, toolName, input, toolUseId: item.ask.requestId, status: 'awaiting-approval' } as ToolCallState;
 }
 
-const reasons: Record<string, string> = {
-  offline: 'The connection dropped', limit: 'Your plan reached its limit', 'cut-off': 'It was cut off while working',
-  crashed: 'This chat closed unexpectedly', stuck: 'This chat may be stuck', error: 'The last reply failed',
-};
-
 /** A card's title: a permission's is the heading the chat's card carries. */
 function titleOf(item: InboxItem): string {
-  if (item.kind === 'stopped') return inboxExtras().stopWords?.(item)?.title ?? reasons[item.stop?.reason ?? ''] ?? 'This chat stopped';
+  if (item.kind === 'stopped') return item.stop ? stopTitle(item.stop) : 'This chat stopped';
   const tool = item.kind === 'permission' && !item.saved ? askTool(item) : null;
   if (!tool) return item.title;
   return dangerOf({ ...tool, command: asString(tool.input.command) || undefined })?.title ?? toolWords(tool, item.cwd).title;
@@ -53,7 +48,7 @@ function look(item: InboxItem): { icon: Glyph; tone: PillTone; status: string } 
     }
     case 'plan': return { icon: 'list', tone: 'danger', status: `Plan · ${age}` };
     case 'finished': return { icon: 'finished', tone: 'ok', status: `Finished · ${age}` };
-    case 'stopped': return { icon: 'stopped', tone: 'warning', status: item.stop?.reason === 'stuck' || inboxExtras().stopWords?.(item)?.status === 'quiet' ? `Quiet for ${age}` : `Stopped ${age} ago` };
+    case 'stopped': return { icon: 'stopped', tone: 'warning', status: item.stop?.reason === 'stuck' ? `Quiet for ${age}` : `Stopped ${age} ago` };
     default: return item.mayNeedYou ? { icon: 'question', tone: 'warning', status: `May need you · ${age}` } : { icon: 'question', tone: 'danger', status: `Waiting · ${age}` };
   }
 }
@@ -168,14 +163,30 @@ export function GoneCard({ item, how, onDismiss }: { item: InboxItem; how: 'alre
 }
 
 function StoppedCard({ item, project, reveal, tools, onOpenChat }: Shown & { reveal?: boolean; tools: ReactNode; onOpenChat: () => void }) {
-  const drawn = inboxExtras().stopWords?.(item);
+  const stop = item.stop;
+  const [failed, setFailed] = useState(false);
+  const press = (action: InboxStopAction) => {
+    if (action === 'open') { onOpenChat(); return; }
+    setFailed(false);
+    window.claude.inbox!.stoppedAction(item.id, action).then((ok) => setFailed(!ok), () => setFailed(true));
+  };
   return (
     <Card reveal={reveal}>
       <AskFrame icon="stopped" title={titleOf(item)} aside={tools}>
-        <WayOn words={drawn?.detail ?? ''} where={<WhereLine project={project} more={item.name} />}>
-          {drawn?.resumes ? <Pill tone="info">Carries on at {drawn.resumes}</Pill> : <Button onClick={drawn?.action ? undefined : onOpenChat}>{drawn?.action ?? 'Open the chat'}</Button>}
+        <WayOn words={stop ? stopWords(stop) : ''} where={<WhereLine project={project} more={item.name} />}>
+          {stop?.carry ? (
+            <>
+              <Pill tone="info">{carriesWords(stop)}</Pill>
+              <Button variant="secondary" onClick={() => press('cancel')}>Cancel</Button>
+            </>
+          ) : <Button onClick={() => press(stop?.action ?? 'open')}>{stop ? stopButton(stop) : 'Open the chat'}</Button>}
         </WayOn>
       </AskFrame>
+      {failed && (
+        <div className="pt-2">
+          <ErrorState message="That did not go through. The chat is as it was." onRetry={() => press(stop!.carry ? 'cancel' : stop!.action)} moreActions={[{ label: 'Open the chat', onClick: onOpenChat }]} />
+        </div>
+      )}
     </Card>
   );
 }

@@ -1,9 +1,9 @@
 // DRAWN, NOT BUILT: made-up chats behind the Inbox pictures, as the list main would send. Practice app only.
-import type { InboxBackground, InboxItem, InboxSnapshot } from '../../../../shared/inbox-types';
+import type { InboxBackground, InboxItem, InboxSnapshot, InboxStop } from '../../../../shared/inbox-types';
 
 const param = (name: string) => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
 /** `?inboxState=`: which moment is drawn. */
-export type InboxState = 'main' | 'thin' | 'saved' | 'photos' | 'budget' | 'stopped' | 'elsewhere' | 'plan' | 'away' | 'clear';
+export type InboxState = 'main' | 'thin' | 'saved' | 'photos' | 'budget' | 'stopped' | 'causes' | 'elsewhere' | 'plan' | 'away' | 'clear';
 export const inboxState = (): InboxState => (param('inboxState') as InboxState | null) ?? 'main';
 /** `?inboxTab=`: the manager's notes (`notes`, `notes-more`), or the manager where a phone starts on the list. */
 export const inboxTab = () => param('inboxTab');
@@ -86,14 +86,24 @@ const WORKING = () => [
 const banner = () => question({ id: 'banner', chat: 'Club banner', project: 'Garden planner', ago: 3 * HOUR, title: 'Which photo goes on the club banner?' },
   [{ label: 'The shed', description: '' }], { snoozedUntil: new Date().setHours(23, 30, 0, 0) });
 
-/** The drawn stopped cards, words and all: nothing produces a stop yet. */
-export const STOP_WORDS: Record<string, { title: string; detail: string; status?: 'quiet'; action?: string; resumes?: string }> = {
-  drop: { title: 'The connection dropped', detail: 'It tried twice to carry on by itself. The part of November it had added up is saved.', action: 'Try again' },
-  limit: { title: 'Your Claude plan reached its limit', detail: 'It carries on by itself when your plan resets. There is nothing to do.', resumes: '10:00 AM' },
-  closed: { title: 'YouCoded closed while it was working', detail: 'It was halfway through the watering calendar. The finished half is saved.', action: 'Continue' },
-  stuck: { status: 'quiet', title: 'This chat may be stuck', detail: 'It had brought in 26 of 40 recipes when it went quiet. Those stay if you stop it.', action: 'Stop it' },
+/** A stopped card per cause, in the shape the computer sends. */
+const stopped = (id: string, job: string, project: string, chat: string, ago: number, stop: Partial<InboxStop> & Pick<InboxStop, 'reason' | 'action'>) => {
+  const base = item({ id, job, project, chat, ago }, { kind: 'stopped' });
+  return { ...base, stop: { id, sessionId: base.sessionId ?? id, conversationId: base.conversationId, name: chat, cwd: base.cwd, provider: base.provider, at: base.waitingSince, ...stop } };
 };
-const stopped = (id: string, job: string, project: string, chat: string, ago: number) => item({ id, job, project, chat, ago }, { kind: 'stopped' });
+const resetAt = () => new Date().setHours(22, 0, 0, 0);
+const STOPPED = () => [
+  stopped('drop', 'Keep the household budget up to date', 'Budget', 'Monthly report', 50 * MIN, { reason: 'offline', action: 'retry', waits: 'tried-twice' }),
+  stopped('limit', 'Find photos faster', 'Photo sorter', 'Faster photo search', 40 * MIN, { reason: 'limit', action: 'cancel', resetsAt: resetAt(), carry: { at: resetAt(), by: 'claude' } }),
+  stopped('closed', 'Remind members to water their plants', 'Garden planner', 'Plant reminders', 9 * HOUR, { reason: 'cut-off', action: 'continue', appClosed: true }),
+  stopped('stuck', 'Bring in recipes from the old site', 'Cookbook', 'Recipe import', 45 * MIN, { reason: 'stuck', action: 'stop' }),
+];
+const STOPPED_MORE = () => [
+  stopped('back', 'Keep the household budget up to date', 'Budget', 'Monthly report', 3 * MIN, { reason: 'offline', action: 'cancel', carry: {} }),
+  stopped('failed', 'Find photos faster', 'Photo sorter', 'Faster photo search', 12 * MIN, { reason: 'error', action: 'retry', provider: 'native', detail: 'The provider is overloaded. Try again in a moment.' }),
+  stopped('crash', 'Remind members to water their plants', 'Garden planner', 'Plant reminders', 20 * MIN, { reason: 'crashed', action: 'open' }),
+  stopped('menu', 'Bring in recipes from the old site', 'Cookbook', 'Recipe import', 25 * MIN, { reason: 'limit', action: 'open', waits: 'asking', resetsAt: resetAt() + 3 * DAY }),
+];
 
 export function drawnItems(state: InboxState = inboxState()): InboxItem[] {
   switch (state) {
@@ -101,12 +111,8 @@ export function drawnItems(state: InboxState = inboxState()): InboxItem[] {
       working('signup', 'Sign-up page', 'Garden planner', 'Edit', 2 * MIN), working('email', 'Welcome email', 'Garden planner', 'Edit', 2 * MIN),
       ...WORKING(), banner(),
     ];
-    case 'stopped': return [
-      stopped('drop', 'Keep the household budget up to date', 'Budget', 'Monthly report', 50 * MIN),
-      stopped('limit', 'Find photos faster', 'Photo sorter', 'Faster photo search', 40 * MIN),
-      stopped('closed', 'Remind members to water their plants', 'Garden planner', 'Plant reminders', 9 * HOUR),
-      stopped('stuck', 'Bring in recipes from the old site', 'Cookbook', 'Recipe import', 45 * MIN),
-    ];
+    case 'stopped': return STOPPED();
+    case 'causes': return STOPPED_MORE();
     case 'away': return [phone(35 * DAY), welcome(35 * DAY), photos(35 * DAY), issue(28 * DAY)];
     case 'saved': return [phone(3 * DAY, { saved: true, sessionId: null }), welcome(3 * DAY, { saved: true, sessionId: null })];
     // With no background there is no job, so these group by project and show their chat alone.
