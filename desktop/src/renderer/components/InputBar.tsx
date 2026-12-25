@@ -619,7 +619,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
   }, [sessionId]);
 
-  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words and files (never a newer draft).
+  // A message this window had put back in the box turned out to have arrived (state/unconfirmed-sends.ts messageArrived): it IS delivered, so the box is emptied, but only if it still holds exactly those words and files (never a newer draft).
   useEffect(() => {
     const listener = (e: Event) => {
       const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[] }>).detail;

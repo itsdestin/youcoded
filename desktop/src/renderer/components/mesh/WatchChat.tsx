@@ -140,6 +140,8 @@ function useWatchedFact(chatId: string | undefined, version: string | undefined)
 /** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
 function useStartFailed(sessionId: string | null, version: string | undefined, fact: MeshChatFact | null | undefined): void {
   useEffect(() => {
+    // no longer watched: the chat runs here (or left), so what the record said about it goes
+    if (sessionId && !version) dropEngineStuck(sessionId);
     if (!sessionId || !version || fact === undefined) return;
     const s = fact?.startFailed?.version === version ? fact.startFailed : undefined;
     if (!fact || !s) { dropEngineStuck(sessionId); return; }

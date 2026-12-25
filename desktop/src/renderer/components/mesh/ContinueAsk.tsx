@@ -1,6 +1,7 @@
 // "Continue this chat here?" for a chat that is OPEN in this window but may take no message (another device has it, or
 // the device it ran on was removed): the Resume list hides open chats, so the question is asked over the chat itself.
 import { useEffect, useRef, useState } from 'react';
+import { useWatchState } from '../../state/watch-state';
 import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatBits';
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
@@ -24,6 +25,26 @@ export default function ContinueAsk() {
   useEffect(() => { setModelChooser((answer, claude) => { setBinding(null); setModel(null); setChoose(answer ? { answer, claude: !!claude } : null); }); return () => setModelChooser(null); }, []);
   // the press being waited on; Cancel stops it
   const press = useRef(stopFlag());
+  // the press whose question went away because the chat arrived by another route
+  const overtaken = useRef<object | null>(null);
+  // WHY by the tab: the question is about a tab that takes no message. Once that tab stops being a watched one, or a session starts or ends under it, the question has been answered elsewhere.
+  const tab = asked?.sessionId ?? offer?.sessionId;
+  const watched = !!useWatchState(tab);
+  const wasWatched = useRef<string | null>(null);
+  const dismiss = useRef<() => void>(() => undefined);
+  dismiss.current = () => { overtaken.current = press.current; choose?.answer(null); setAsked(null); setOffer(null); };
+  useEffect(() => {
+    if (watched) wasWatched.current = tab ?? null;
+    else if (tab && wasWatched.current === tab) { wasWatched.current = null; dismiss.current(); }
+  }, [watched, tab]);
+  useEffect(() => {
+    if (!tab) return undefined;
+    const gone = (id: unknown): void => { if (id === tab) dismiss.current(); };
+    const born = (info: { id?: string }): void => { if (info?.id === tab) dismiss.current(); };
+    const a = window.claude.on.sessionDestroyed?.(gone);
+    const b = window.claude.on.sessionCreated?.(born);
+    return () => { if (a) window.claude.off('session:destroyed', a as never); if (b) window.claude.off('session:created', b as never); };
+  }, [tab]);
   useEffect(() => window.claude.on.sessionLive?.((e) => {
     if (e.kind === 'mesh-update-needed') { markUpdateNeeded(e.sessionId); return; }
     if (e.kind !== 'mesh-needs-continue') return;
@@ -63,6 +84,8 @@ export default function ContinueAsk() {
       waiting: () => { if (!mine.stopped) setAsked((a) => a && { ...a, prompt: { ...a.prompt, busy: true, waiting: true, failure: undefined } }); },
     });
     if (r === 'stopped') return;
+    // the chat is here: a refusal answered after it arrived is not shown
+    if (overtaken.current === mine && !r?.ok) return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setAsked(null); return; }
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
