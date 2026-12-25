@@ -584,6 +584,15 @@ mesh.unsent#2 | mesh:unsent {"sessionId":"s","id":"i","toEnd":true,"raw":true,"i
 mesh.uploadAttachment#0 | mesh:upload-attachment "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.uploadAttachment#1 | mesh:upload-attachment "s0" wait 30000 | = | = | reject unsupported
 mesh.uploadAttachment#2 | mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.visitRecord#0 | mesh:visit-record {} wait 30000 | = | = | reject unsupported
+mesh.visitRecord#1 | mesh:visit-record {"chatId":"s0"} wait 30000 | = | = | reject unsupported
+mesh.visitRecord#2 | mesh:visit-record {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.visitSendBack#0 | mesh:visit-send-back {} wait 120000 | = | = | reject unsupported
+mesh.visitSendBack#1 | mesh:visit-send-back {"chatId":"s0"} wait 120000 | = | = | reject unsupported
+mesh.visitSendBack#2 | mesh:visit-send-back {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported
+mesh.visitTryAgain#0 | mesh:visit-try-again {} wait 120000 | = | = | reject unsupported
+mesh.visitTryAgain#1 | mesh:visit-try-again {"chatId":"s0"} wait 120000 | = | = | reject unsupported
+mesh.visitTryAgain#2 | mesh:visit-try-again {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported
 mesh.watchCall#0 | mesh:watch-call {} wait 30000 | = | = | reject unsupported
 mesh.watchCall#1 | mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} wait 30000 | = | = | reject unsupported
 mesh.watchCall#2 | mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} wait 30000 | = | = | reject unsupported

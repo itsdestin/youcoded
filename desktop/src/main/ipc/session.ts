@@ -525,6 +525,7 @@ const sessionEntries: MainChannelDef[] = [
         const key = view.key;
         rt.fills.begin(key, sessionId, { reset: true });
         const answer = watched.open(sessionId, view.id);
+        if (ctx.door !== 'desktop' && ctx.audienceId !== undefined) watched.visitOpened(sessionId, ctx.audienceId);
         if (ctx.afterReply) ctx.afterReply(() => rt.fills.release(key, sessionId));
         else rt.fills.release(key, sessionId);
         return answer;
@@ -590,6 +591,7 @@ const sessionEntries: MainChannelDef[] = [
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       if (ctx.door !== 'desktop' && ctx.audienceId !== undefined && sessionId) {
         ops().windowRegistry?.unsubscribe(sessionId, ctx.audienceId);
+        remoteChats()?.visitClosed(sessionId, ctx.audienceId);
         ctx.remote?.terminal.closed(sessionId);
         // An open still in flight must not deliver its held pushes to a screen that has just said it no longer wants them.
         ctx.runtime?.fills.cancel(`s${ctx.audienceId}`, sessionId);

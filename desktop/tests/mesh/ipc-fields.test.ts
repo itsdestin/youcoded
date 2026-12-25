@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { meshChannels } from '../../src/main/ipc/mesh';
+import { meshChannels, meshVisitChannels } from '../../src/main/ipc/mesh';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { newChatWish } from '../../src/main/mesh/watch/policy';
@@ -36,6 +36,7 @@ const wish: Required<MeshNewChatWish> = { kind: 'claude-code', project: '/p', mo
 const second = { full: { chatId: 'c', version: 'v' }, other: { chatId: 'c2', version: 'v2' } };
 const file = { full: { folder: '/f', path: 'a' }, other: { folder: '/g', path: 'b' } };
 const on = { full: { on: true }, other: { on: false } };
+const visited = { full: { chatId: 'c' }, other: { chatId: 'c2' } };
 const device = { full: { device: 'd' }, other: { device: 'd2' } };
 
 const ROWS: Table = {
@@ -50,6 +51,7 @@ const ROWS: Table = {
   'mesh:remove': { full: { devices: ['d'] }, other: { devices: ['d2'] } },
   'mesh:stale-answer': { full: { device: 'd', remove: true }, other: { device: 'd2', remove: false } },
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
+  'mesh:visit-record': visited, 'mesh:visit-try-again': visited, 'mesh:visit-send-back': visited,
   'mesh:open-chat': { full: { chatId: 'c', look: true }, other: { chatId: 'c2', look: false } },
   'mesh:continue-here': {
     full: { press: 'p1', chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
@@ -89,13 +91,13 @@ const ROWS: Table = {
   'mesh:restore-from-backup': { full: { provider: 'github' }, other: { provider: 'drive' } },
 };
 
-const handler = (name: string) => meshChannels.find((c) => c.name === name)!.handler as (req: unknown, ctx: unknown) => unknown;
+const handler = (name: string) => [...meshChannels, ...meshVisitChannels].find((c) => c.name === name)!.handler as (req: unknown, ctx: unknown) => unknown;
 /** What the engine layer saw for one request, and what was answered. */
 async function seen(name: string, req: unknown): Promise<string> {
   reached.length = 0;
-  setActiveMeshUi(spy() as never);
+  setActiveMeshUi(spy({ chatFacts: (id: unknown) => { reached.push(['chatFacts', id]); return []; } }) as never);
   bindRemoteChats(spy({ owns: (id: string) => { reached.push(['owns', id]); return true; } }) as never);
-  const answer = await handler(name)(req, { sender: { id: 1 }, desktop: undefined });
+  const answer = await handler(name)(req, { sender: { id: 1 }, desktop: undefined, audienceId: -1 /* a visiting browser's calls answer no one else */ });
   return JSON.stringify([reached, answer], (_k, v: unknown) => (v === undefined ? '(absent)' : v));
 }
 afterEach(() => { setActiveMeshUi(null); bindRemoteChats(null); });
@@ -103,7 +105,7 @@ afterAll(() => { for (const f of [fileA, fileB]) fs.rmSync(path.dirname(f), { re
 
 describe('every field of a Mesh request reaches the engine layer', () => {
   it('every Mesh channel has a row here', () => {
-    expect(meshChannels.map((c) => c.name).filter((n) => !(n in ROWS))).toEqual([]);
+    expect([...meshChannels, ...meshVisitChannels].map((c) => c.name).filter((n) => !(n in ROWS))).toEqual([]);
   });
   const fields = Object.entries(ROWS).flatMap(([name, row]) => (row ? Object.keys(row.full).map((field) => [name, field] as const) : []));
   it.each(fields)('%s passes on "%s"', async (name, field) => {

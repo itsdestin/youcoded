@@ -47,20 +47,26 @@ describe('a watched tab of a chat that did not start here', () => {
   });
 });
 
-// The same bar in a browser on Remote access: it may not open a chat on the other computer, so after "Send back" it asks for no such thing and shows no error.
+// The same bar in a browser on Remote access: it uses its own narrow calls, never the general ones, and asks no other computer to open anything.
 describe('the bar for a visiting browser', () => {
-  it('"Send back" moves the chat and says nothing about opening it', async () => {
-    const openChat = vi.fn(async () => { throw new Error('remote-unsupported'); });
-    const moveChat = vi.fn(async () => ({ ok: true, chatId: fact.chatId }));
-    (window as any).claude = { mesh: { chats: async () => [fact], state: async () => ({ on: false }), onNoticesChanged: () => () => {}, moveChat, openChat }, session: { destroy: vi.fn() }, on: {} };
+  it('reads, tries again and sends back through its own calls', async () => {
+    const general = vi.fn(async () => { throw new Error('remote-unsupported'); });
+    const visitRecord = vi.fn(async () => fact);
+    const visitTryAgain = vi.fn(async () => ({ ok: false, failure: { reason: 'cancelled' } }));
+    const visitSendBack = vi.fn(async () => ({ ok: true, chatId: fact.chatId }));
+    (window as any).claude = { mesh: { chats: general, continueHere: general, moveChat: general, openChat: general, state: async () => ({ on: false }), onNoticesChanged: () => () => {}, visitRecord, visitTryAgain, visitSendBack }, session: { destroy: vi.fn() }, on: {} };
     setConnectionMode('remote');
     try {
       applyWatchState({ sessionId: 's3', hostDevice: 'lap', version, chatId: fact.chatId, state: 'not-hosted' });
       render(<WatchStrip sessionId="s3" />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Send back to Laptop' }));
-      await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ chatId: fact.chatId, to: 'lap' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(visitTryAgain).toHaveBeenCalledWith(fact.chatId));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send back to Laptop' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Send back to Laptop' }));
+      await waitFor(() => expect(visitSendBack).toHaveBeenCalledWith(fact.chatId));
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-      expect(openChat).not.toHaveBeenCalled();
+      expect(visitRecord).toHaveBeenCalledWith(fact.chatId);
+      expect(general).not.toHaveBeenCalled();
     } finally { setConnectionMode('local'); }
   });
 });

@@ -533,6 +533,10 @@ export const IPC = {
   MESH_NOTICES_ACK: 'mesh:notices-ack',
   // The Resume list's chats from every paired device: where each runs, open one, "Continue here".
   MESH_CHATS: 'mesh:chats',
+  // a visiting browser's own narrow calls: the bar over a chat that did not start here (ipc/mesh.ts)
+  MESH_VISIT_RECORD: 'mesh:visit-record',
+  MESH_VISIT_TRY_AGAIN: 'mesh:visit-try-again',
+  MESH_VISIT_SEND_BACK: 'mesh:visit-send-back',
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UNSENT: 'mesh:unsent',
