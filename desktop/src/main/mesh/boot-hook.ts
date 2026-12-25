@@ -224,12 +224,14 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
     // WHY before the Mesh starts: the chats an older app made here are recorded while no file from another device can be among them (agy/store.ts)
     await new AgyStore(path.dirname(new NativeHome().root)).recordOlderChats();
-    const { listSharedFolder, listPickerFolders } = await import('../folders-service');
+    const { listSharedFolder, listPickerFolders, folderUsedAt } = await import('../folders-service');
+    const { pathKey, readFolders } = await import('../saved-folders');
     const projectsNowChanged = (await import('../sync-spaces/service')).notifyProjectsChanged;
     const svc = new MeshService({
       // a folder that starts syncing is on this device's project list at the same moment, and the screens are told
       listProject: async (folder) => { const undo = await listSharedFolder(folder); if (undo) projectsNowChanged(); return undo && (() => { undo(); projectsNowChanged(); }); },
       listedFolders: () => listPickerFolders().map((f) => f.path),
+      folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),

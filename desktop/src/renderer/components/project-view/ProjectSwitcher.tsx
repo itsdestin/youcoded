@@ -14,8 +14,7 @@ import type { MeshOtherProject } from '../../../shared/mesh-devices-types';
 import { awayDevices } from '../../state/away-projects';
 import { useCopyVersion, getCopy } from '../../state/project-copy';
 import { BigEnd } from '../mesh/BigFile';
-import { awayFile, stopAway } from '../mesh/away-ring';
-import { copyWords } from '../mesh/mesh-words';
+import { awayFile, awayWait, stopAway } from '../mesh/away-ring';
 
 interface ProjectSwitcherProps {
   projects: CentralIndexProject[];
@@ -27,21 +26,33 @@ interface ProjectSwitcherProps {
   onDeleteProject?: (project: CentralIndexProject) => void;
   // null → syncSpaces unavailable (Android, older remote host): no sync pills.
   syncStatus?: SyncStatusData | null;
-  /** Projects only on the person's other devices, listed among these. */
-  away?: MeshOtherProject[];
+  /** Projects only on the person's other devices, listed among these. `null` = not answered yet. */
+  away?: MeshOtherProject[] | null;
   onOpenAway?: (project: MeshOtherProject) => void;
 }
 
 type Item = { local: CentralIndexProject; away?: undefined } | { away: MeshOtherProject; local?: undefined };
 
-/** The first project here, then one from elsewhere, then one here, and so on. */
-function mixed(local: CentralIndexProject[], away: MeshOtherProject[]): Item[] {
-  const out: Item[] = [];
-  for (let i = 0; i < Math.max(local.length, away.length); i++) {
-    if (local[i]) out.push({ local: local[i] });
-    if (away[i]) out.push({ away: away[i] });
-  }
-  return out;
+const keyOf = (x: Item): string => (x.local ? x.local.path : x.away.chatId);
+const nameOf = (x: Item): string => (x.local ?? x.away).name;
+
+/** All together, most recently used first; unknown goes last, in the order they came. */
+function byLastUse(local: CentralIndexProject[], away: MeshOtherProject[]): Item[] {
+  const all: Item[] = [...local.map((p) => ({ local: p })), ...away.map((p) => ({ away: p }))];
+  return all.sort((a, b) => ((b.local ?? b.away).usedAt ?? 0) - ((a.local ?? a.away).usedAt ?? 0));
+}
+
+/** Rows keep their places while the list is open; a copy that finishes (away row becomes a project here) keeps its slot. */
+function holdPlaces(sorted: Item[], before: Array<{ key: string; name: string }>): Item[] {
+  const left = new Set(sorted);
+  const kept = before.map((was) => sorted.find((x) => keyOf(x) === was.key) ?? null);
+  kept.forEach((x) => x && left.delete(x));
+  before.forEach((was, i) => {
+    if (kept[i]) return;
+    const same = sorted.find((x) => left.has(x) && nameOf(x) === was.name);
+    if (same) { kept[i] = same; left.delete(same); }
+  });
+  return [...kept.filter((x): x is Item => !!x), ...sorted.filter((x) => left.has(x))];
 }
 
 // Shared glyphs — see ./icons.tsx.
@@ -59,7 +70,7 @@ export function ProjectSwitcher({
   onAddProject,
   onDeleteProject,
   syncStatus,
-  away = [],
+  away,
   onOpenAway,
 }: ProjectSwitcherProps) {
   useCopyVersion(); // a copy's ring moves in its row
@@ -78,14 +89,18 @@ export function ProjectSwitcher({
     inputRef.current?.focus();
   }, []);
 
+  const places = useRef<Array<{ key: string; name: string }>>([]);
+  const ordered = useMemo(() => {
+    const sorted = holdPlaces(byLastUse(projects, away ?? []), places.current);
+    // nothing is held until the other devices have answered, or their rows would all arrive at the end
+    if (away !== null) places.current = sorted.map((x) => ({ key: keyOf(x), name: nameOf(x) }));
+    return sorted;
+  }, [projects, away]);
   // Matches name or path, case-insensitive.
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return mixed(
-      q ? projects.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q)) : projects,
-      q ? away.filter((p) => p.name.toLowerCase().includes(q)) : away,
-    );
-  }, [query, projects, away]);
+    return q ? ordered.filter((x) => nameOf(x).toLowerCase().includes(q) || !!x.local?.path.toLowerCase().includes(q)) : ordered;
+  }, [query, ordered]);
 
     // The highlight rests on the project you are in, or the first match while searching.
   // arrow keys move it; leaving the list puts it back.
@@ -183,7 +198,7 @@ export function ProjectSwitcher({
               const copy = getCopy(a.chatId);
               const coming = copy && copy.phase !== 'failed' && copy.phase !== 'stopped' && copy.phase !== 'done' ? copy : null;
               const offline = !a.available ? 'Offline' : null;
-              const line = coming ? (coming.phase === 'waiting' && coming.holderName ? copyWords.waiting(coming.holderName) : null) : offline;
+              const line = coming ? awayWait(coming) : offline;
               return (
                 <div key={a.chatId} className={rowClass} {...rest}>
                   <button

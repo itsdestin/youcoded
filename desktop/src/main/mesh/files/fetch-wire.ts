@@ -51,19 +51,19 @@ const whyOf = (v: unknown): CannotShareWhy => { const s = asText(v, 'why', 32); 
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
 
 // ---- ask: "which projects do you share?" ------------------------------------------------------------------------------------------
-export interface ListedProject { id: string; name: string; /** where it is on the holder */ folder: string }
+export interface ListedProject { id: string; name: string; /** where it is on the holder */ folder: string; /** when the holder last used it (ms) */ used?: number }
 const MAX_LISTED = 200;
 export const listBody = (b: { id: string }): CborValue => ({ id: b.id });
 export function parseListBody(body: unknown): { id: string } {
   return guard(() => { const m = asMap(body, 'list'); return { id: text(m.id, 'id', ID, 64) }; }) as { id: string };
 }
-export const listedBody = (b: { id: string; projects: ListedProject[] }): CborValue => ({ id: b.id, projects: b.projects.slice(0, MAX_LISTED).map((p) => ({ i: p.id, n: p.name, f: p.folder })) });
+export const listedBody = (b: { id: string; projects: ListedProject[] }): CborValue => ({ id: b.id, projects: b.projects.slice(0, MAX_LISTED).map((p) => ({ i: p.id, n: p.name, f: p.folder, ...(p.used ? { u: p.used } : {}) })) });
 export function parseListedBody(body: unknown): { id: string; projects: ListedProject[] } {
   return guard(() => {
     const m = asMap(body, 'listed'); 
     const projects = asArray(m.projects, 'projects', MAX_LISTED).map((e) => {
       const p = asMap(e, 'project'); 
-      return { id: text(p.i, 'id', PROJECT, 64), name: asText(p.n, 'name', 255), folder: asText(p.f, 'folder', 4096) };
+      return { id: text(p.i, 'id', PROJECT, 64), name: asText(p.n, 'name', 255), folder: asText(p.f, 'folder', 4096), ...(Number.isSafeInteger(p.u) && (p.u as number) > 0 ? { used: p.u as number } : {}) };
     });
     return { id: text(m.id, 'id', ID, 64), projects };
   }) as { id: string; projects: ListedProject[] };

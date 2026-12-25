@@ -111,4 +111,30 @@ describe('projects that are only on other devices', () => {
     expect(screen.queryByText(/needed/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Enable sync and download' })).toBeDisabled();
   });
+
+  it('are sorted with the ones here by last use, unknown last, and no row moves while the list is open', async () => {
+    const local = [{ ...here, id: 'o', path: '/old', name: 'Old', usedAt: 100 }, { ...here, id: 'n', path: '/new', name: 'New', usedAt: 300 }];
+    const { mesh } = setup({ local, away: [{ ...PHOTOS, usedAt: null }, { ...TAX, usedAt: 200 }] });
+    render(<Harness />);
+    await vi.waitFor(() => expect(mesh.otherProjects).toHaveBeenCalled());
+    fireEvent.click((await screen.findAllByText('Old'))[0]);
+    const list = await screen.findByRole('dialog', { name: 'Switch project' });
+    const rows = () => Array.from(list.querySelectorAll('[data-project-row]')).map((r) => r.getAttribute('aria-label')!.split(',')[0]);
+    await vi.waitFor(() => expect(rows()).toEqual(['New', 'Tax return', 'Old', 'Photo book']));
+    // the other device's copy was used since: the row stays where it was
+    mesh.otherProjects.mockResolvedValue([{ ...PHOTOS, usedAt: 999 }, { ...TAX, usedAt: 200 }]);
+    await act(async () => { emit({ type: 'progress', job: 'j1', chat: 'project:tax', phase: 'downloading', bytesDone: 1, bytesTotal: 2, holderName: 'Laptop' }); });
+    expect(rows()).toEqual(['New', 'Tax return', 'Old', 'Photo book']);
+  });
+
+  it('a copy waiting its turn says Waiting, in the list and on the page', async () => {
+    setup();
+    render(<Harness />);
+    await screen.findByText(PAGE_WORDS);
+    await act(async () => { emit({ type: 'progress', job: 'j2', chat: 'project:tax', phase: 'preparing', bytesDone: 0, bytesTotal: 0, holderName: 'Laptop', queued: true }); });
+    expect(screen.getByText('Waiting')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tax return, switch project' }));
+    const list = await screen.findByRole('dialog', { name: 'Switch project' });
+    expect(within(list).getByText('Waiting')).toBeInTheDocument();
+  });
 });

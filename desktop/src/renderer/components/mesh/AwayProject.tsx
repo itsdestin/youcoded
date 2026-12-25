@@ -11,7 +11,7 @@ import { CopyConfirmCard } from './TalkOnlyOffer';
 import { copyFacts, earlyRefusal, startCopy } from './project-copy-actions';
 import { copyFailure } from './project-copy-failure';
 import { copyWords as CW, sameProjectWords } from './mesh-words';
-import { awayFile, stopAway } from './away-ring';
+import { awayFile, awayWait, stopAway } from './away-ring';
 
 /** How soon the other device is asked again while it is off. */
 const AGAIN_MS = 4_000;
@@ -75,7 +75,7 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
   const coming = copy && copy.phase !== 'failed' && copy.phase !== 'stopped' ? copy : null;
   const f = copy?.phase === 'failed' && copy.failure ? copyFailure(copy.failure, copy.holderName) : null;
   const offName = project.devices[0]?.name;
-  const enable = <Button size="lg" onClick={onTurnOn} disabled={!project.available} className="max-sm:w-full">Enable sync</Button>;
+  const enable = <Button size="lg" onClick={onTurnOn} disabled={!project.available}>Enable sync</Button>;
   return (
     <div className="w-full max-w-[1100px] mx-auto px-2 sm:px-4 pt-4 flex-1 flex flex-col gap-3 sm:gap-4 min-h-0">
       <div className="layer-surface p-3 sm:p-5 flex flex-col gap-3 sm:gap-4" data-guide-anchor="project-hero">
@@ -89,16 +89,19 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
             <Pill tone="neutral" dot>Only on {awayDevices(project)}</Pill>
           </div>
         </div>
+      </div>
+      {/* The card only names the project; what to do about it sits in the page below. */}
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 py-8 px-4 text-center">
         {coming ? (
-          <div className="py-2 flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-1">
             <BigViewer file={awayFile(coming)} onStop={() => stopAway(coming)} />
-            {coming.phase === 'waiting' && coming.holderName && <span className="text-xs text-fg-muted">{CW.waiting(coming.holderName)}</span>}
+            {awayWait(coming) && <span className="text-xs text-fg-muted">{awayWait(coming)}</span>}
           </div>
         ) : (
           <>
-            {f && (f.message ? <ErrorState message={f.message} onRetry={onTurnOn} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onTurnOn} />)}
-            <p className="text-sm text-fg-2">This project is not synced to this device. Enable sync, or create a new project.</p>
-            <div className="flex flex-col sm:flex-row sm:justify-end gap-3">
+            {f && <div className="w-full max-w-md text-left">{f.message ? <ErrorState message={f.message} onRetry={onTurnOn} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onTurnOn} />}</div>}
+            <p className="text-sm text-fg-muted max-w-sm">This project is not synced to this device. Enable sync, or create a new project.</p>
+            <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="secondary" size="lg" onClick={onAdd}>Create a new project</Button>
               {!project.available && offName ? <Tooltip text={CW.offHint(offName)} anchorToParent>{enable}</Tooltip> : enable}
             </div>

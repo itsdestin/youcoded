@@ -100,6 +100,16 @@ export function noteFolderUsed(folderPath: unknown, file?: string): void {
   } catch { /* an unwritable list must never stop a session from starting */ }
 }
 
+/** When each listed folder was last used, keyed by pathKey: a session started in it, else when it was added here. No entry = unknown. */
+export function folderUsedAt(saved: SavedFolder[], file?: string): Map<string, number> {
+  const out = new Map<string, number>(Object.entries(folderUsage(file)));
+  for (const f of saved) {
+    const at = Math.max(out.get(keyOf(f.path)) ?? 0, f.lastUsedAt ?? f.addedAt ?? 0);
+    if (at) out.set(keyOf(f.path), at);
+  }
+  return out;
+}
+
 export function addFolder(folderPath: string, nickname: string | undefined, file?: string): SavedFolder {
   const folders = readFoldersForUpdate(file);
   const normalized = path.resolve(folderPath);

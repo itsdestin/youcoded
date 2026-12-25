@@ -285,7 +285,9 @@ export function ProjectView(props: ProjectViewProps) {
   const awayOn = projectViewOpen && paired === true;
   const away = useAwayProjects(awayOn, switcherOpen || noneHere, awayTick);
   const [awayPick, setAwayPick] = useState<string | null>(null);
-  const shownAway = away?.find((p) => p.chatId === awayPick) ?? away?.[0] ?? null;
+  // the most recently used one; held once shown, so a later answer never swaps the page under the person
+  const shownAway = away?.find((p) => p.chatId === awayPick) ?? [...(away ?? [])].sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0] ?? null;
+  useEffect(() => { if (noneHere && shownAway && awayPick !== shownAway.chatId) setAwayPick(shownAway.chatId); }, [noneHere, shownAway, awayPick]);
   const [awayWindow, setAwayWindow] = useState<string | null>(null);
   const copies = useCopyVersion();
   useEffect(() => { if (awayOn) ensureCopyFeed(); }, [awayOn]);
@@ -947,7 +949,7 @@ export function ProjectView(props: ProjectViewProps) {
           onAddProject={handleAddProject}
           onDeleteProject={(p) => setDeletingProject(p)}
           syncStatus={syncStatus}
-          away={away ?? []}
+          away={away}
           onOpenAway={(a) => { setSwitcherOpen(false); setAwayPick(a.chatId); setAwayWindow(a.chatId); }}
         />
       )}
