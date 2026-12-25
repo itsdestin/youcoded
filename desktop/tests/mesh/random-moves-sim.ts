@@ -41,6 +41,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
+import { createResumeAdmission } from '../../src/main/conversations/resume-admission';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { bindMeshHost, bindMeshWatcher, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
@@ -149,7 +150,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { wasStuck?: boolean; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { wasStuck?: boolean; /** the conversation its program was started from */ resumed?: string; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -223,7 +224,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
   const event = (type: string, data: object): TranscriptEvent => ({ type, sessionId: SESSION, uuid: randomUUID(), timestamp: W.clock.now(), data }) as unknown as TranscriptEvent;
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
-  const resume = async (d: string, from: string): Promise<void> => {
+  // WHY the app's REAL once-only gate: a hand-over starts the program itself and the window then resumes the same conversation. The app answers with the running session; a second program would write a file the Mesh does not follow.
+  const gates: Record<string, ReturnType<typeof createResumeAdmission<true>>> = {};
+  const gate = (d: string): ReturnType<typeof createResumeAdmission<true>> => (gates[d] ??= createResumeAdmission<true>({
+    acquire: async () => ({ ok: true }), release: async () => undefined,
+    // (as the app: the conversation the running program now writes, or the one it resumed. A copy left open from pairing is replaced)
+    getLive: (id) => (app[d].open && !extra.has(d) && (app[d].resumed === id || path.basename(app[d].file ?? '', '.jsonl') === id) ? true : undefined),
+  }));
+  const resume = async (d: string, from: string): Promise<void> => { await gate(d).open(path.basename(from, '.jsonl'), async () => { await launch(d, from); return true as const; }); };
+  const launch = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
     // (nor one that would not end and that the chat was since taken past by a computer that could not reach it: nothing can stop it)
     if (!online(d)) for (const x of live()) if (x !== d && app[x].wasStuck) passed.add(x);
@@ -233,7 +242,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
     const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
     if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
-    Object.assign(app[d], { file: fresh, open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
+    Object.assign(app[d], { file: fresh, resumed: path.basename(from, '.jsonl'), open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
     // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
@@ -563,7 +572,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         drive(holder, `move to ${to}`, () => dev[holder].svc.moveChatTo(idOf(to), CHAT, false, undefined, { press: newPress() })),
         drive(d2, `Continue here on ${d2}`, async () => {
           const res = await new MeshDevicesUi(dev[d2].svc).continueHere({ chatId: CHAT });
-          if (res.ok && !res.started && !app[d2].open) { const f = await record(d2, res.sessionId); if (f) await resume(d2, f); }
+          if (res.ok && !res.started) { const f = await record(d2, res.sessionId); if (f) await resume(d2, f); }
           return res;
         }),
       ]);
@@ -630,8 +639,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         for (const x of live().filter((y) => online(y))) for (const m of marksOf(await mainOf(x))) if (written.find((w) => w.id === m)?.on === x) had.add(m);
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT, press: newPress() });
-          // the window then resumes the chat where the answer says (a copy left open from pairing is replaced)
-          if (res.ok && !res.started && (!app[d].open || extra.has(d) || held(d))) { const f = await record(d, res.sessionId); if (f) await resume(d, f); }
+          // the window then resumes the chat where the answer says, whether or not the hand-over has started it already
+          if (res.ok && !res.started) { const f = await record(d, res.sessionId); if (f) await resume(d, f); }
           return res;
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
