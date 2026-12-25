@@ -2134,8 +2134,9 @@ export class MeshService {
     // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
     if (began && coming?.entry !== began.entry) {
       const ahead = this.#sideAhead.get(chat); this.#sideAhead.delete(chat);
-      // WHY short only when everything came: then this is a last look for what is new since
-      const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
+      // WHY short when everything came (a last look for what is new) or the early fetch used its whole limit: the chat is here now and takes no message until it starts
+      const waitedOut = !!ahead && ahead.doneAt === undefined;
+      const next = { entry: began.entry, done: false, until: this.now() + (ahead?.ok || waitedOut ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS), gone: Promise.resolve() };
       next.gone = this.fetchSideFiles(chat, began.from)
         .then((r) => {
           if (r.ok) return;

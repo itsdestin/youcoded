@@ -38,6 +38,8 @@ const WORKING_LIMIT_MS = 180_000;
 const SETTLE_LIMIT_MS = 90_000;
 const END_AGAIN_MS = 3_000;
 const WORKING_STEP_MS = 1_000;
+/** How long the device a chat is going to may leave "are the files in?" unanswered before the move ends as no answer. */
+const FILES_SILENCE_MS = 60_000;
 const NONE = '-';
 
 /** What travels with a move, the same at every step. */
@@ -195,6 +197,8 @@ export class ChatMover {
   readonly #numbers = new Map<string, { chat: string; at: number }>();
   /** Chats being given away from here: sends and starts are refused -> the name to say. */
   readonly #leaving = new Map<string, string>();
+  /** Asker side: press -> since when its "are the files in?" has gone unanswered. */
+  readonly #unansweredSince = new Map<string, number>();
   /** Asker side: request id -> who waits for its answer. */
   readonly #waiting = new Map<string, (a: AnswerBody) => void>();
   constructor(o: MoverOptions) { this.#o = o; }
@@ -249,7 +253,7 @@ export class ChatMover {
     return this.outcome(await this.call(target, { id: this.newId(), chat, role: 'ready', check: true, wish: { model: null, prov: null, talk: false, start: false, copy } }, { tries: 1, waitMs: 20_000 }));
   }
   /** Before a hand-over: let `target` fetch the chat's files. `arriving`: ask again. `cancelled`: it was closed there. Anything else (ready, refused, an older build, silence) is for the move itself to find out. */
-  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean; press?: string; act?: number } = {}): Promise<'chat-arriving' | 'cancelled' | 'error' | null> {
+  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean; press?: string; act?: number } = {}): Promise<'chat-arriving' | 'cancelled' | 'error' | 'no-answer' | null> {
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { return null; /* benign: the move reads it again and says so */ }
     if (!owner || owner === 'pending' || owner === target) return null;
@@ -258,8 +262,18 @@ export class ChatMover {
     if (owner !== this.#o.self) void this.call(owner, { id: this.newId(), chat, role: 'press', check: false, wish: { ...(o.press ? { press: o.press } : {}), model: null, prov: null, talk: false, start: false } }, { tries: 2 });
     const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), ...(o.act ? { act: o.act } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: true };
     if (target === this.#o.self) return said(await this.#o.port.prepare?.(chat, wish));
+    const asked = this.now();
     const a = await this.call(target, { id: this.newId(), chat, role: 'prepare', check: false, wish }, { tries: 2 });
-    return a && a !== 'offline' && !a.ok ? said(a.reason) : null;
+    const press = o.press ?? chat;
+    // WHY silence is not a yes: over a slow link the question waits behind the very files it is about, and handing over then leaves the person unable to type anywhere
+    if (a === null) {
+      const since = this.#unansweredSince.get(press) ?? asked;
+      if (this.now() - since >= FILES_SILENCE_MS) { this.#unansweredSince.delete(press); return 'no-answer'; }
+      bounded(this.#unansweredSince, press, since);
+      return 'chat-arriving';
+    }
+    this.#unansweredSince.delete(press);
+    return a !== 'offline' && !a.ok ? said(a.reason) : null;
   }
   /** The person cancelled a move to `target`: tell the device that would give the chat and the one fetching for it. Not waited for. */
   async cancel(target: string, chat: string, press?: string): Promise<void> {
