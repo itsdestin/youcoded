@@ -466,9 +466,9 @@ export class MeshDevicesUi {
   /** The person closed a tab: no new tab is wanted for a moved chat whose old tab that was. */
   tabClosed(sessionId: string): void { this.#svc.tabClosed?.(sessionId); }
   /** Show the chat a watched VERSION belongs to again, on the device that runs it now (a chat that moved while a window watched it). */
-  async reopenVersion(version: string, windowId: number): Promise<MeshOpenChatResult> {
+  async reopenVersion(version: string, windowId: number, replaces?: string): Promise<MeshOpenChatResult> {
     const chat = this.#svc.chatOfVersion(version);
-    return chat ? this.openChat(chat, windowId, undefined, undefined, true) : { ok: false, reason: 'no-such-chat' };
+    return chat ? this.openChat(chat, windowId, replaces, undefined, true) : { ok: false, reason: 'no-such-chat' };
   }
   /**
    * The app's own resume (the Resume list, and the window's "Continue here") asks how a chat should START on this device (see MeshService.windowStartPlan): talk-only while its project is not here, the "files are back" note once when it is.
