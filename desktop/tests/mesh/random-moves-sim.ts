@@ -617,7 +617,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const tool = { type: 'tool_use', id: `tool${num}`, name: 'Bash', input: {} };
         return append(writer, [prompt(writer, p), ...answer(writer, `looking${num}`, 'tool_use', [tool])]);
       }
-      case 'queue': if (writer) app[writer].waiting = true; return;
+      // (a program that would not end has a tab that takes no message)
+      case 'queue': if (writer && !app[writer].wasStuck) app[writer].waiting = true; return;
       case 'die': {
         if (!writer || held(writer) || extra.has(writer) || app[writer].wasStuck || app[writer].closing) return;
         unborn(writer, app[writer].from); const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
