@@ -4091,7 +4091,7 @@ describe('HarnessSession answers a tool call whose pre-execution checks throw', 
     // A throwing guard must still answer the call, or every later request fails
     // with "Tool result is missing".
     const brittle = fakeTool('Read', { permissionSubject: () => { throw new Error('Range out of order in character class'); } });
-    const session = new HarnessSession(makeOpts({ tools: [brittle], decide: async () => ALLOW }),
+    const session = new HarnessSession(makeOpts({ tools: [brittle], decide: async () => ALLOW, triggers: { match: () => [], prepare: async () => {} } }),
       async () => scriptModel([{ toolCalls: [{ name: 'Read', input: { file_path: '/tmp/x' } }] }, { text: 'carrying on' }]) as any);
     const events = collect(session);
     await session.send('go');
