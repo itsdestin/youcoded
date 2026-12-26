@@ -721,16 +721,16 @@ export class Link {
         // a lying relay could have invented; the next connection reads it again and replay protection keeps it from being applied twice.
         if (t.held && f.seq - (this.#cursors.get(group) ?? 0) <= MAX_POSITION_JUMP) committed = Math.max(committed, f.seq);
       }
-      // (cleared before the acknowledgement below, which may wait long for its turn: what was stuck is saved now)
-      if (!blocked && !failed) this.#stuck.delete(group);
       // (`had` behind: an acknowledgement was lost with a connection; it is sent again now)
       const tell = committed !== (this.#cursors.get(group) ?? 0) || (res.had !== undefined && res.had < committed);
       if (tell || this.#dirty) {
         this.#cursors.set(group, committed);
-        await this.persist(); // durable BEFORE the acknowledgement below (a frame still being applied is not in what is saved)
-        if (this.#stopped) return;                                                             // (a stopped link saved nothing: nothing is acknowledged)
-        if (tell) { const w = this.roomForMessage(); if (w) await w; } if (tell) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
+        await this.persist().catch((e) => { this.retryLater(group); throw e; }); // durable BEFORE the acknowledgement below (a frame still being applied is not in what is saved)
       }
+      // (cleared only once saved, and before the acknowledgement, which may wait long for its turn)
+      if (!blocked && !failed) this.#stuck.delete(group);
+      if (this.#stopped) return;                                                               // (a stopped link saved nothing: nothing is acknowledged)
+      if (tell) { const w = this.roomForMessage(); if (w) await w; } if (tell) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
       if (blocked || failed) this.retryLater(group);
       if (blocked) return;
       if (!res.more || res.frames.length === 0) { if (!res.more) { this.#atEnd.add(group); this.#readNow.add(group); } return; }

@@ -796,3 +796,21 @@ describe('link: nothing is read past that this device does not have', () => {
     await vi.waitFor(() => { expect(devs.B.got).toEqual(['kept']); expect(devs.B.link.stuck).toBe(false); }, { timeout: 30_000 });
   }, 60_000);
 });
+
+describe('link: a save of its own state that fails', () => {
+  it('is tried again by itself, and the message is acknowledged once it is saved, with nothing new arriving', async () => {
+    const { devs } = await world(['A', 'B']);
+    const acks: number[] = [];
+    const real = devs.B.carrier.received.bind(devs.B.carrier);
+    devs.B.carrier.received = async (g: string, n: number) => { acks.push(n); return real(g, n); };
+    await send(devs.A, 'one'); await vi.waitFor(() => expect(acks).toEqual([1]), { timeout: 20_000 });
+    const file = path.join(devs.B.dir, 'link-state.bin');
+    fs.rmSync(file); fs.mkdirSync(file);
+    await send(devs.A, 'two');
+    await vi.waitFor(() => expect(devs.B.link.stuck).toBe(true), { timeout: 20_000 });
+    expect(acks).toEqual([1]);
+    fs.rmdirSync(file);
+    await vi.waitFor(() => { expect(acks).toEqual([1, 2]); expect(devs.B.link.stuck).toBe(false); }, { timeout: 30_000 });
+    expect(devs.B.got).toEqual(['one', 'two']);
+  }, 60_000);
+});
