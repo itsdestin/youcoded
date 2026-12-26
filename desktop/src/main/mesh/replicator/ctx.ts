@@ -15,6 +15,9 @@ import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
   /** Is this device reached directly (home network)? What goes to it then costs nothing of the relay's allowance, so it is not paced. */
   directTo?(deviceHex: string): boolean;
+  /** Who the connection says is on, and when that changes. Absent: nothing is known about it. */
+  peersOn?(): string[] | undefined;
+  onPresence?(cb: () => void): void;
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
   follow(group: string): void;

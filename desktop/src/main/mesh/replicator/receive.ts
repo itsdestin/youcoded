@@ -69,6 +69,7 @@ function addPart(ctx: RepCtx, peer: PeerInfo, b: LinesBody): Buffer | null {
   const chunk = b.lines[0];
   if (!ctx.reassemblyBytes.take(chunk.length)) { drop(key); ctx.bump('part-over-budget'); return null; }
   r.bytes += chunk.length; r.chunks.push(chunk); r.at = now;
+  peer.claimSince.delete(b.version.toString('hex'));   // (parts arriving are the claim being delivered: its time starts over)
   r.timer?.cancel(); r.timer = ctx.clock.setTimeout(() => { if (ctx.reasm.get(key) === r) { drop(key); ctx.bump('part-idle-dropped'); } }, REASSEMBLY_IDLE_MS);
   if (r.bytes > r.total) { drop(key); throw new FrameReject('part-bytes-exceed-total'); }
   if (r.chunks.length < r.of) return null;

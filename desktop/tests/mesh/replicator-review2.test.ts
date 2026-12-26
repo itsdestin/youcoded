@@ -262,6 +262,15 @@ describe('claims of a peer that cannot be backed', () => {
     expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
     expect(await st(world, 'A', V)).toMatch(/peer-claim-discounted/);
   });
+  it('the ten minutes run only while that device is there: one that comes back with the same claim holds the writer again', async () => {
+    const { world, V, say } = await liar(); say(50); await world.settle();
+    await expect(world.append('A', V, lineSet(1, 'n', 3))).rejects.toThrow(/writer-behind-peer-holds-more|writer-diverged/);
+    const b = world.devs.B.carrier; const there = async (on: boolean) => { b.setOnline(on); b.announcePresence(); await world.settle(); };
+    await there(false);
+    await world.elapse(15 * 60_000, 60_000);
+    await there(true); say(50); await world.settle();
+    await expect(world.append('A', V, lineSet(1, 'n', 3))).rejects.toThrow(/writer-behind-peer-holds-more|writer-diverged/);
+  });
   it('a list with more unknown chats than can be asked about at once has the rest asked for at a later list (none is marked as asked when its ask was held back)', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 6_000_000 }); const world = w;
     world.devs.B.rep.stop();
