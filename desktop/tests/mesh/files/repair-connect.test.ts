@@ -11,10 +11,11 @@ const emptyObject = (w: FilesWorld, rev: string): void => {
   const sha = w.git('B', ['rev-parse', rev]); const p = path.join(hist(w, 'B'), 'objects', sha.slice(0, 2), sha.slice(2));
   fs.chmodSync(p, 0o600); fs.writeFileSync(p, '');   // what a power cut leaves: the name with no content
 };
+const NOTHING_LEFT = 'every saved object gone';
 const DAMAGE: Record<string, (w: FilesWorld) => void> = {
   'an empty branch file': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'refs', 'heads', 'main'), ''),
   'an empty HEAD': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'HEAD'), ''),
-  'every saved object gone': (w) => { fs.rmSync(path.join(hist(w, 'B'), 'objects'), { recursive: true, force: true }); fs.mkdirSync(path.join(hist(w, 'B'), 'objects')); },
+  [NOTHING_LEFT]: (w) => { fs.rmSync(path.join(hist(w, 'B'), 'objects'), { recursive: true, force: true }); fs.mkdirSync(path.join(hist(w, 'B'), 'objects')); },
   'a garbled index': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'index'), 'garbage'),
   'an empty commit': (w) => emptyObject(w, 'HEAD'),
   'an empty file list': (w) => emptyObject(w, 'HEAD^{tree}'),
@@ -22,15 +23,26 @@ const DAMAGE: Record<string, (w: FilesWorld) => void> = {
 
 async function seeded(): Promise<FilesWorld> {
   const w = new FilesWorld(['A', 'B']); await w.all();
-  w.write('A', 'from-a.txt', 'a\n'); expect(await w.quiesce()).not.toBeNull();
+  w.write('A', 'from-a.txt', 'a\n'); w.write('A', 'gone.txt', 'to be deleted\n'); expect(await w.quiesce()).not.toBeNull();
+  fs.rmSync(path.join(w.devs.get('A')!.root, 'gone.txt')); expect(await w.quiesce()).not.toBeNull();
   w.write('B', 'from-b.txt', 'b\n'); expect(await w.quiesce()).not.toBeNull();   // B's own save: its newest objects are loose files
   return w;
 }
-/** Every file a person had is still there with its text, and the two devices agree again. */
-async function healed(w: FilesWorld): Promise<void> {
+/** A change to a file that exists and a new one, both made after the damage and before anything saved them. */
+const editB = (w: FilesWorld): void => { w.write('B', 'from-a.txt', 'a, changed on B\n'); w.write('B', 'unsaved.txt', 'not yet saved\n'); };
+/** The folders hold exactly what the person had: the change and the new file arrived, the deleted file stayed deleted, nothing is kept twice. */
+async function healed(w: FilesWorld, damage: string): Promise<void> {
   expect(await w.quiesce({ cap: 200 })).not.toBeNull();
   for (const n of ['A', 'B']) {
-    expect(w.read(n, 'from-a.txt')).toBe('a\n'); expect(w.read(n, 'from-b.txt')).toBe('b\n'); expect(w.read(n, 'unsaved.txt')).toBe('not yet saved\n'); expect(w.read(n, 'later.txt')).toBe('x\n');
+    if (damage !== NOTHING_LEFT) {
+      expect(w.files(n)).toEqual(['from-a.txt', 'from-b.txt', 'later.txt', 'unsaved.txt']);
+      expect(w.read(n, 'from-a.txt')).toBe('a, changed on B\n');
+    } else {
+      // no older place to go back to: the history is replaced and joined again, and a changed file is kept in both its versions
+      expect(w.files(n)).not.toContain('gone.txt');
+      expect(w.files(n).map((f) => w.read(n, f))).toEqual(expect.arrayContaining(['a, changed on B\n', 'a\n', 'not yet saved\n', 'x\n']));
+    }
+    expect(w.read(n, 'from-b.txt')).toBe('b\n');
   }
   expect(w.events('A').filter((e) => e.type === 'diverged')).toEqual([]); expect(w.events('B').filter((e) => e.type === 'diverged')).toEqual([]);
 }
@@ -39,15 +51,15 @@ describe('a damaged history is repaired by the next round', () => {
   for (const [name, damage] of Object.entries(DAMAGE)) {
     it(`${name}: while running`, async () => {
       const w = await seeded(); damage(w);
-      w.write('B', 'unsaved.txt', 'not yet saved\n');
+      editB(w);
       await w.devs.get('B')!.project.pump();
-      w.write('A', 'later.txt', 'x\n'); await healed(w);
+      w.write('A', 'later.txt', 'x\n'); await healed(w, name);
     }, 120_000);
     it(`${name}: found when the app starts`, async () => {
       const w = await seeded(); damage(w);
-      w.write('B', 'unsaved.txt', 'not yet saved\n');
+      editB(w);
       await w.device('B');
-      w.write('A', 'later.txt', 'x\n'); await healed(w);
+      w.write('A', 'later.txt', 'x\n'); await healed(w, name);
     }, 120_000);
   }
 

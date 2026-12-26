@@ -192,6 +192,8 @@ const TOOK_KEPT = 32;
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
 const REJOIN_FLAG_MS = 10 * 60_000;
+/** How far back in the branch's log a repair looks (each try reads the whole history). */
+const LOG_PLACES_TRIED = 10;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
 const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 /** How long files still being written may keep inbound merges waiting (review of the third live run, S3): after this the merge goes ahead and those files stay out of the commit. */
@@ -2275,8 +2277,8 @@ export class MeshProject {
   }
 
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
-  private async historyReadable(): Promise<'readable' | 'broken' | 'unknown'> {
-    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
+  private async historyReadable(at = 'refs/heads/main'): Promise<'readable' | 'broken' | 'unknown'> {
+    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true })).out.trim();
     if (!SHA.test(h)) return 'broken';
     // WHY a time limit, and "unknown" when it runs out (review): this runs inside the project's queue and reads every object of a possibly big history. A check that did not finish proves nothing either way: it neither says "readable, so safe to wait" nor "broken, so replace it"; the caller waits and says so.
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
@@ -2317,6 +2319,23 @@ export class MeshProject {
     if ((await this.historyReadable()) === 'broken') return true;
     return (await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true })).code === 128;
   }
+  /** What a power cut leaves (an empty HEAD or branch file, an empty newest object): the branch goes back to the newest place in git's own log of it that can still be read. The folder is untouched, so
+   *  whatever was newer than that place is simply saved again. WHY this matters: replacing the history instead brings deleted files back and keeps changed ones twice. */
+  private async rewindToLogged(): Promise<void> {
+    const headFile = path.join(this.histDir, 'HEAD');
+    if (!(await fs.promises.readFile(headFile, 'utf8').catch(() => '' /* benign: as good as empty */)).startsWith('ref: ')) await writeFileDurable(headFile, Buffer.from('ref: refs/heads/main\n'), 0o600, true);
+    if ((await this.historyReadable()) !== 'broken') return;
+    // (git does not flush this log to the disk, so its last lines can be missing: an older place is as safe, only more is saved again)
+    const log = await fs.promises.readFile(path.join(this.histDir, 'logs', 'refs', 'heads', 'main'), 'utf8').catch(() => '' /* benign: no log: nothing to go back to */);
+    const ids = [...new Set(log.split('\n').map((l) => l.split(' ')[1]).filter((id) => SHA.test(id ?? '')).reverse())];
+    for (const id of ids.slice(0, LOG_PLACES_TRIED)) {
+      if ((await this.historyReadable(id)) !== 'readable') continue;
+      await fs.promises.rm(path.join(this.histDir, 'refs', 'heads', 'main'), { force: true });
+      await this.sgit.run(['update-ref', 'refs/heads/main', id]);
+      this.log(`the history goes back to ${id.slice(0, 8)}, the newest place in it that can be read`);
+      return;
+    }
+  }
   /** The small repair, tried first: empty object files and a garbled index are rebuilt from the folder; the history itself is kept. False: not enough, the history has to be replaced. */
   private mend(): Promise<boolean> {
     return this.serial(async () => {
@@ -2325,6 +2344,7 @@ export class MeshProject {
       // WHY the index goes: it names objects that may just have been removed, and without it the next round reads every file again and stores what is missing
       await fs.promises.rm(path.join(this.histDir, 'index'), { force: true });
       this.resetCaches();
+      await this.rewindToLogged();
       const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
       // WHY only 'broken' goes on to replacing the history: a check that ran out of time proves nothing
       if (head.code !== 0 || (await this.historyReadable()) === 'broken') return false;
