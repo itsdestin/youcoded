@@ -18,7 +18,7 @@
 //    full ids or the pairing code (pinned by relay-client.test.ts and the folder-wide no-secret-logging test).
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
-import { answerRelayChallenge } from './crypto/relay-auth';
+import { answerRelayChallenge, relayCreateHeader } from './crypto/relay-auth';
 import type { DeviceIdentity } from './crypto/identity';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
@@ -53,7 +53,7 @@ export interface RelayClientOptions {
   url: string;
   setId: Buffer;
   identity: DeviceIdentity;
-  /** First device of a new set only: also present the public key so the relay can create the room. */
+  /** First device of a new set only: the connection carries its proof, and the sign-in its public key, so the relay can create the room. */
   createSet?: boolean;
   log?: (event: string, fields?: LogFields) => void;
   baseDelayMs?: number;
@@ -80,7 +80,7 @@ export interface HoldArgs { group: string; session: string; n: number; frame: Ui
 export type HoldResult = { op: 'stored'; seq: number; fill: string } | { op: 'duplicate' } | { op: 'over-limit'; why: string } | { op: 'refused'; reason: string };
 /** `writer`: the device the RELAY says wrote the frame (stamped from the writer's authenticated connection), or null (old relay / old row). Never taken from the frame itself. */
 export interface FetchedFrame { seq: number; bytes: Buffer; writer?: string | null }
-export interface FetchResult { frames: FetchedFrame[]; more: boolean; last?: number; gap?: { through: number }; empty?: boolean }
+export interface FetchResult { frames: FetchedFrame[]; more: boolean; last?: number; gap?: { through: number }; empty?: boolean; had?: number }
 
 interface Pending { resolve: (m: { header: Record<string, unknown>; payload: Uint8Array }) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; frames?: FetchedFrame[]; bytes?: number }
 
@@ -175,7 +175,10 @@ export class RelayClient extends EventEmitter {
   private connect(): void {
     this.setState('connecting');
     const v = this.#o.protocolVersion ?? MESH_PROTOCOL_VERSION;
-    const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/relay/${this.#room}?v=${v}`, { maxPayload: MAX_MESSAGE_BYTES });
+    const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/relay/${this.#room}?v=${v}`, {
+      maxPayload: MAX_MESSAGE_BYTES,
+      headers: this.#o.createSet ? { 'Mesh-Create': relayCreateHeader(this.#o.identity, this.#host, this.#room) } : {},
+    });
     this.#ws = ws;
     this.#lastRx = Date.now();
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
@@ -224,7 +227,8 @@ export class RelayClient extends EventEmitter {
     }
     // a plain refusal (the sign-in was turned down: not a member here, a room that was erased or retired): said by name, and tried again by the ordinary back-off, which is slow
     if (code === CLOSE_AUTH_FAILED) { this.log('group-refuses'); this.emit('group-refuses'); }
-    if (code === CLOSE_SET_ERASED) { this.setState('erased'); this.emit('erased'); return; }
+    // ('group-refuses' too: the person's next Join or Add a device then drops the dead set's keys, like any group that turns this device away)
+    if (code === CLOSE_SET_ERASED) { this.setState('erased'); this.emit('group-refuses'); this.emit('erased'); return; }
     if (this.#state === 'stopped') return;
     this.scheduleReconnect();
   }
@@ -352,7 +356,7 @@ export class RelayClient extends EventEmitter {
     const r = await this.request({ op: 'fetch-after', g: group, seq, ...(max ? { max } : {}) }, undefined, true);
     const h = r.header;
     if (h.op === 'gap') return { frames: [], more: false, gap: { through: h.through as number } };
-    if (h.op === 'frames-end') return { frames: r.frames ?? [], more: h.more === true, last: h.last as number | undefined, empty: h.empty === true };
+    if (h.op === 'frames-end') return { frames: r.frames ?? [], more: h.more === true, last: h.last as number | undefined, empty: h.empty === true, had: h.had as number | undefined };
     throw new Error(`fetch refused: ${String(h.reason ?? h.op)}`);
   }
   /** Tell the relay this device has handled everything in `group` up to `through` (lets it drop held frames). */

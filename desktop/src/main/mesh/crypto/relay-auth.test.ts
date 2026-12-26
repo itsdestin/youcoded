@@ -1,6 +1,7 @@
 // Relay challenge-response: valid, and every way it must fail.
 import { describe, expect, it } from 'vitest';
-import { answerRelayChallenge, CHALLENGE_LIFETIME_MS, RelayAuthVerifier } from './relay-auth';
+import { answerRelayChallenge } from './relay-auth';
+import { CHALLENGE_LIFETIME_MS, RelayAuthVerifier } from '../../../../tests/mesh/relay-auth-verifier';
 import { generateIdentity, identityFromSecrets, setIdFor } from './identity';
 import { MeshCryptoError } from './errors';
 import { sha256 } from './bytes';

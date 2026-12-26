@@ -22,10 +22,8 @@ export const MAX_FRAME_BYTES = 1 << 20;
 export const MAX_HEADER_BYTES = 8 * 1024;
 /** Anything bigger than this is refused before it is parsed (4 length bytes + header + frame). */
 export const MAX_MESSAGE_BYTES = 4 + MAX_HEADER_BYTES + MAX_FRAME_BYTES;
-/** Per-set storage ceiling. WHY 900 MiB and not 1 GiB: T7 found the free plan's per-object
- *  storage limit is stated as 1 GB in one place and 10 GB in another, and 1 GiB of payload took
- *  1.0045 GiB on disk; 900 MiB is safe under either reading and under both plans. */
-export const SET_CAP_BYTES = 900 * 1024 * 1024;
+/** Per-set storage ceiling: 1 GB per paired set (owner's decision). Needs the paid plan's per-object storage. */
+export const SET_CAP_BYTES = 1024 * 1024 * 1024;
 /** Allowance until a second device has joined the set (T7 abuse protection 1). WHY: a stranger
  *  with no account can create a set; until a second device pairs, nobody but the creator can
  *  benefit from stored data, so the smaller allowance costs real users nothing. */
@@ -34,8 +32,6 @@ export const PRE_PAIR_CAP_BYTES = 100 * 1024 * 1024;
 export const NEARLY_FULL_FRACTION = 0.9;
 /** A reply to fetch-after carries at most this many frame bytes (less when the request's `max` asks for less; the first frame always goes) before it says `more`. */
 export const FETCH_PAGE_BYTES = 4 * 1024 * 1024;
-export const REGISTER_MAX_BYTES = 16 * 1024;
-export const MAX_REGISTERS = 4096;
 export const MAX_GROUPS = 5000;
 export const MAX_DEVICES = 16; // THE set-size number (the app's roster calls it MAX_SET_DEVICES in crypto/limits.ts; a drift test holds them equal): change it here only
 
@@ -45,12 +41,12 @@ export const MAX_DEVICES = 16; // THE set-size number (the app's roster calls it
 export const CONTROL_GROUPS: readonly string[] = ["roster"];
 export function isControlGroup(g: string): boolean { return CONTROL_GROUPS.includes(g); }
 /** Non-line, non-control groups ("other control"): a member's junk. Numbers (why): 32 MiB per group is far above any honest control frame (a removal
- *  bundle is about 100 bytes per device); 64 MiB and 4096 frames per writer keep one device from owning more than 1/14 of the 900 MiB ceiling, and 16
- *  devices at that quota (1 GiB) cannot exceed the cap below because of the shared reserve. */
+ *  bundle is about 100 bytes per device); 64 MiB and 4096 frames per writer keep one device from owning more than 1/16 of the 1 GiB ceiling, and 16
+ *  devices at that quota (1 GiB) cannot take the whole cap because of the shared reserve. */
 export const OTHER_GROUP_MAX_BYTES = 32 * 1024 * 1024;
 export const OTHER_WRITER_MAX_BYTES = 64 * 1024 * 1024;
 export const OTHER_WRITER_MAX_FRAMES = 4096;
-/** The roster group, per writer: 4 MiB x 16 devices = 64 MiB, which fits inside the reserve below at every ceiling this relay uses (10 MiB before pairing, with one device). */
+/** The roster group, per writer: 4 MiB x 16 devices = 64 MiB, which fits inside the reserve below at every ceiling this relay uses (a set of one in public mode holds 1 MiB in all). */
 export const ROSTER_WRITER_MAX_BYTES = 4 * 1024 * 1024;
 export const ROSTER_WRITER_MAX_FRAMES = 2048;
 /** Share of the set ceiling that "other control" junk may never occupy, so a removal bundle can always be stored. Chat lines are exempt: they are
@@ -98,6 +94,9 @@ export const RATE_MAX_MESSAGES = 300;
 export const RATE_MAX_HOLDS = 100;
 
 // ---- Close codes. 4005 follows shared/fill-protocol.ts (old app refused, "update your app"). ----
+/** A signed-in socket with no ping and no message for this long is not "on". The app pings every 20 s, so this is three missed pings and slack.
+ *  WHY not shorter: a 1 MiB message holds its own pings back while it uploads; the app itself gives up after 60 s of hearing nothing. */
+export const SILENT_SOCKET_MS = 70_000;
 export const CLOSE_NOT_AUTHED = 4001;       // sent something before proving who it is
 export const CLOSE_AUTH_FAILED = 4002;      // bad signature, not on the roster, stale challenge
 export const CLOSE_DEVICE_REMOVED = 4003;   // this device was removed from the set
@@ -172,9 +171,6 @@ export function isHex(v: unknown, len: number): v is string {
 export function isGroupName(v: unknown): v is string {
   return typeof v === "string" && /^[A-Za-z0-9:_.-]{1,100}$/.test(v);
 }
-export function isRegisterKey(v: unknown): v is string {
-  return typeof v === "string" && /^[A-Za-z0-9:_.-]{1,128}$/.test(v);
-}
 export function isCount(v: unknown, max = Number.MAX_SAFE_INTEGER): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= max;
 }
@@ -195,13 +191,8 @@ export type MeshClientMessage =
   | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; id?: string }       // + payload = sealed frame
   | { op: "fetch-after"; g: string; seq: number; max?: number; id?: string }
   | { op: "received"; g: string; through: number; id?: string }
-  | { op: "drop-group"; g: string; id?: string }
-  | { op: "reg-get"; key: string; id?: string }
-  | { op: "reg-list"; sinceRev?: number; id?: string }
-  | { op: "reg-set"; key: string; expectToken: number; id?: string }                                       // + payload = value
   | { op: "presence"; id?: string }
   | { op: "pass"; g: string; to: string; id?: string }                                                     // + payload
-  | { op: "beat"; n: number }
   // A roster change signed by a current member (review finding 8). A `rename` names the signer as its own target and carries no name or key. `entry` is the id of the app's roster entry this
   // statement is about; the statement itself names only public ids and keys, never a device name.
   | { op: "roster-put"; kind: "add" | "remove" | "rename"; signer: string; target: string; targetKey?: string; entry: string; seen: string[]; at: number; sig: string; id?: string }
@@ -210,7 +201,6 @@ export type MeshClientMessage =
   | { op: "meet-join"; role: "host" | "guest"; ticket?: string; id?: string }
   | { op: "meet-relay"; n: number; id?: string }                                                           // + payload
   | { op: "meet-close"; id?: string }
-  | { op: "usage"; id?: string }
   // The per-set relay on/off switch (design 2.5, 5.6). `on:false` stops the relay from HOLDING new frames for this set; live pass-through,
   // presence and delivery of what is already held carry on. Any current member may flip it; every connected device is told.
   | { op: "holding"; on: boolean; id?: string };
@@ -222,20 +212,15 @@ export type MeshServerMessage =
   | { op: "version-refused"; min: number; max: number }
   | { op: "stored"; id?: string; g: string; seq: number; fill: MeshFill }
   | { op: "duplicate"; id?: string; g: string; n: number }
-  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "register" | "rate" | "writer"; fill?: MeshFill }
+  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer"; fill?: MeshFill }
   | { op: "refused"; id?: string; reason: string }
   | { op: "frame"; id?: string; g: string; seq: number; w?: string | null }                               // + payload; w = the writer, stamped by the relay from its authenticated connection
-  | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean }
+  | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean; had?: number }   // had: how far the relay has heard this device received
   | { op: "gap"; id?: string; g: string; through: number }
   | { op: "released"; g: string; throughSeq: number }
-  | { op: "reg-result"; id?: string; regs: Array<{ key: string; token: number; len: number }> }            // + payload = value
-  | { op: "reg-list-result"; id?: string; rev: number; more: boolean; regs: Array<{ key: string; token: number; len: number }> }
-  | { op: "reg-ok"; id?: string; token: number }
-  | { op: "conflict"; id?: string; token: number; len: number }                                            // + payload = current value
   | { op: "presence-result"; id?: string; devices: string[] }
   | { op: "presence-change"; device: string; state: "on" | "off" }
   | { op: "pass"; from: string; g: string }                                                                // + payload
-  | { op: "beat"; from: string; n: number }
   | { op: "roster-changed"; change: "added" | "removed"; dev: string }
   // Doorbell: a frame was stored for this set. Numbered (the stored seq) so a device can tell a stale bell from a new one; no body, no size.
   | { op: "doorbell"; g: string; seq: number }
@@ -245,7 +230,6 @@ export type MeshServerMessage =
   | { op: "meet-relay"; from: "host" | "guest"; gen: number; n: number }                                   // + payload
   | { op: "meet-ended"; why: string }
   | { op: "ok"; id?: string }
-  | { op: "usage-result"; id?: string; usage: MeshUsage }
   | { op: "holding-changed"; on: boolean; by: string }
   | { op: "error"; id?: string; reason: string };
 

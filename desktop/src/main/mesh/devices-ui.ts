@@ -211,7 +211,9 @@ export class MeshDevicesUi {
       devices: inSet ? (who === 'known' ? rows : rows.map(({ unreachableMs: _unknown, ...r }): MeshDeviceRow => r)) : [],
       ...(inSet && who !== 'known' ? { whoIsOn: who } : {}),
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
-      ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
+      // ('erased': the server has let the whole set go, which only happens after 90 days with no device)
+      ...(inSet && (st.relay === 'erased' || (svc.disconnectedTooLong() && this.offerGateOpen())) ? { pairAgain: 'away' as const } : {}),
+      ...(inSet && st.rejections.counts['device-list-set-aside'] ? { listBroken: true as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
       // WHY absent on a phone: the switch is for computers only
       ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull(), ...this.oldSize() } : {}),
@@ -897,6 +899,8 @@ export class MeshDevicesUi {
   async addOpen(): Promise<MeshAck> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('not-in-set');
+    // the server let this set go after 90 days: its keys open nothing now, so adding a device starts a new one
+    if (svc.status().relay === 'erased') { await svc.forgetRemovedSet(); await svc.createSet(); }
     // WHY first: a set of one has no relay connection; "Add a device" opens it and waits for ready (or the bounded wait ends)
     await svc.openRelay().catch((cause) => reportFailure({ what: 'open the relay for adding a device (the not-ready answer follows)', cause, where: 'mesh.devices-ui' }));
     if (svc.status().relay !== 'ready') return fail('relay-not-ready');
@@ -931,6 +935,8 @@ export class MeshDevicesUi {
     try {
       this.#joinStarted = true;
       this.#joinNetwork = undefined;
+      // (a set the server let go: dropped before the ask, or the join waits out a relay that will never answer for it)
+      if (this.#svc.status().relay === 'erased') await this.#svc.forgetRemovedSet();
       await this.#svc.joinWithCode(code);
       return { ok: true };
     } catch (e) {

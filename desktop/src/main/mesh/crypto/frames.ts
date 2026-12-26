@@ -289,12 +289,16 @@ export interface OpenedFrame {
 
 const STATE_VERSION = 2;
 
+const heldKey = (h: FrameHeader): string => `${toHex(h.from)}/${toHex(h.session)}/${h.counter}`;
+
 export class FrameReceiver {
   // Insertion order = recency of activity (oldest first), which is also the order persisted.
   readonly #sessions = new Map<string, SeenSet>();
   readonly #maxRanges: number;
   readonly #maxSessions: number;
   #saves = 0;
+  /** Frames opened with `hold` and not yet accepted: refused as copies meanwhile, and absent from what is saved. */
+  readonly #held = new Set<string>();
   constructor(
     private readonly o: {
       setId: Bytes;
@@ -325,6 +329,7 @@ export class FrameReceiver {
   }
 
   private check(h: FrameHeader): void {
+    if (this.#held.has(heldKey(h))) throw new MeshCryptoError('in-flight');
     const s = this.#sessions.get(toHex(h.from) + '/' + toHex(h.session));
     if (!s) return;
     if (h.counter <= s.closedUpTo) throw new MeshCryptoError('out-of-window');
@@ -353,8 +358,9 @@ export class FrameReceiver {
     }
   }
 
-  /** Authenticate and decrypt one frame. Throws MeshCryptoError for every rejection; records the counter only AFTER everything verified. */
-  open(wire: Uint8Array): OpenedFrame {
+  /** Authenticate and decrypt one frame. Throws MeshCryptoError for every rejection; records the counter only AFTER everything verified.
+   *  With `hold` the caller records it itself: accept() once the frame is applied or kept, release() if it was not. */
+  open(wire: Uint8Array, hold = false): OpenedFrame {
     return guard(() => {
       if (wire.length > MAX_FRAME_BYTES) throw new MeshCryptoError('too-large');
       const outer = asMap(decode(wire), 'frame');
@@ -393,10 +399,13 @@ export class FrameReceiver {
         }
       }
       const body = decode(plainBody);
-      this.record(h); // only now, so junk can never poison the replay table
+      if (hold) this.#held.add(heldKey(h)); else this.record(h); // only now, so junk can never poison the replay table
       return { header: h, body, signKey: Buffer.from(signKey) };
     });
   }
+
+  accept(h: FrameHeader): void { this.#held.delete(heldKey(h)); this.record(h); }
+  release(h: FrameHeader): void { this.#held.delete(heldKey(h)); }
 
   /** Receiver state as bytes, for the (later) storage layer. Counters and ids only, no secrets. See the contract above. */
   exportState(): Buffer {

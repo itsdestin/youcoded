@@ -41,8 +41,8 @@
 // (counted by reason with only the sender's 8-character id prefix, never content: `rejections()`); or WAITING. A waiting frame is
 // one that cannot be judged yet (unknown signer or generation, or a handler that says "not yet": FrameWait). Waiting frames are
 // kept, bounded PER SENDER (one sender can only ever push out its own, N4) and expiring, in link-state.bin, and the read position moves past them, so a frame that never becomes
-// judgeable costs one slot for a day and blocks nothing. A handler that throws something else (a disk error) is retried a few
-// times and then the frame is rejected.
+// judgeable costs one slot for a day and blocks nothing. A handler that fails blocks only its own group and is retried, the frame neither recorded nor
+// acknowledged; only when the store refuses what the frame says is it set aside in a file, once.
 //
 // THE READ POSITION IS NOT THE RELAY'S TO SET (review finding 7). The relay supplies sequence numbers and the `gap` marker, and a
 // hostile one can lie. The COMMITTED position (saved, acknowledged to the relay) only moves past a frame this device actually
@@ -59,11 +59,14 @@
 //
 // LOGGING: event names, group names, close codes, counts. Never frame bytes, keys or bodies.
 import path from 'path';
+import { createHash } from 'crypto';
+import { StoreError } from './store/errors';
+import { GROUP_ROSTER } from './wire';
 import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { FrameReceiver, FrameSender, peekHeader, type OpenedFrame } from './crypto/frames';
 import type { DeviceIdentity } from './crypto/identity';
-import { readFileIfExists, writeFileDurable } from './fs-durable';
+import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
 import { FETCH_PAGE_BYTES, MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
 import { SendBudget } from './send-budget';
@@ -78,7 +81,7 @@ export interface Carrier {
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
   hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'>;
-  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number } }>;
+  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number }>;
   /** "I have handled everything in `group` through `seq`." Best effort. */
   received(group: string, seq: number): Promise<void>;
   /** Live doorbell to the other devices: "there is something new in `group`". Never stored. */
@@ -151,7 +154,6 @@ const MAX_WAITING_BYTES_PER_SENDER = 1024 * 1024;
 const WAIT_EXPIRY_MS = 24 * 3_600_000;
 /** How long a message that cannot be opened yet may keep a group from counting as read to the end. Its key normally arrives within seconds. */
 export const CAUGHT_UP_GRACE_MS = 5 * 60_000;
-const MAX_HANDLER_TRIES = 3;
 const RECENT_REJECTIONS = 50;
 
 export interface LinkOptions {
@@ -209,7 +211,7 @@ const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
 // WHY 'out-of-window' is NOT here (standards review F-4): it is how a GENUINE frame looks once the replay memory had to close its oldest gaps, so it must be
 // counted and named like any refusal, never ignored as a repeat.
-const QUIET = new Set(['replay', 'not-addressed-to-me']);
+const QUIET = new Set(['replay', 'in-flight', 'not-addressed-to-me']);
 const STATE_VERSION = 1;
 
 
@@ -234,7 +236,8 @@ export class Link {
   readonly #again = new Set<string>();
   /** Frames that opened fine but whose handler failed. WHY kept: open() records the counter at once, so reopening the same
    *  wire bytes would be refused as a replay and the frame would be lost; the retry uses this copy instead. */
-  readonly #failedOpen = new Map<string, { opened: OpenedFrame; tries: number }>();
+  /** Groups whose next frame could not be applied: the pause before the retry doubles, and one retry at a time is armed. */
+  readonly #stuck = new Map<string, { tries: number; armed: boolean }>();
   #outbox: Outgoing[] = [];
   /** Keys (destination|group) the relay refused outright, with the time they may be tried again and how many times they were refused. */
   readonly #blocked = new Map<string, { until: number; tries: number; quotaTries?: number }>();
@@ -305,8 +308,8 @@ export class Link {
     this.#again.delete(group);
     const before = this.#waiting.length;
     this.#waiting = this.#waiting.filter((w) => w.group !== group);
-    for (const k of [...this.#failedOpen.keys()]) if (k.startsWith(`${group}:`)) this.#failedOpen.delete(k);
-    if (had || before !== this.#waiting.length) { this.#dirty = true; if (this.#failedOpen.size === 0 && !this.#stopped) await this.persist(); }
+    this.#stuck.delete(group);
+    if (had || before !== this.#waiting.length) { this.#dirty = true; if (!this.#stopped) await this.persist(); }
   }
   /** Is `group` followed (read after its cursor)? */
   isFollowing(group: string): boolean { return this.#cursors.has(group); }
@@ -383,27 +386,24 @@ export class Link {
     // WHY false (security review F11, a loss path): taking a frame for a group this device does not follow and saying "stored" lost it, because the path chooser then leaves
     // the relay out. Refused, the sender keeps it, the relay also stores it, and a later follow() reads it from there.
     if (!this.#cursors.has(group)) return false;
-    const out = this.tryOpen(group, 0, wire);
+    const out = this.tryOpen(group, 0, wire, true);
     // AUDIT (review F1): `true` means "this exact frame and its replay record are on disk, or it was already there", and nothing else. Every way out, in order:
     //   rejected (bad signature, wrong set, a sealed group that differs from the group offered, a removed signer ...) -> false: it was NOT kept, and a sender must never forget a frame this device threw away
     //   quiet because it is addressed to another device (not-addressed-to-me)                                          -> false: not ours to keep
     //   quiet because it is a replay                                                                                   -> true after the save below: it is already here
     //   cannot be judged yet                                                                                            -> parked (kept in link-state.bin by the save below) -> true
     //   opened and handed to the handler: applied -> true; parked by the handler (FrameWait) -> true; refused by the handler -> false (the replay record is saved, so an offer of the same bytes again is a replay
-    //   and is answered true: a frame a member made that this device refuses for good is not held up forever); a handler that failed with a disk error -> parked for retry (kept in link-state.bin by the save below) -> true
+    //   and is answered true: a frame a member made that this device refuses for good is not held up forever); a handler that failed with a disk error -> false and not recorded: the sender keeps it, so the relay stores it too
     //   my own frame sealed by me and offered back -> true after the save (nothing to apply; its replay record is saved)
     if (out === 'rejected') return false;
     if (out === 'quiet' && this.#quietWhy !== 'replay') return false;
     let refused = false;
     if (out === 'waiting') this.park({ kind: 'wire', group, seq: 0, since: this.now(), wire, writer: writerHex });
-    else if (out !== 'quiet' && !out.opened.header.from.equals(this.#o.identity.deviceId)) {
-      const o = out.opened;
+    else if (out !== 'quiet') {
       const note: { refused?: boolean } = {};
-      await this.deliverLinkFrame({ group, seq: 0, header: { kind: o.header.kind, from: o.header.from, counter: o.header.counter }, body: o.body as CborValue }, this.now(), undefined, undefined, note);
+      if ((await this.apply(group, 0, out.opened, note)) === 'failed') return false;
       refused = note.refused === true;
     }
-    // WHY a repeat also saves: it may be the second offer of a frame whose first offer could not save (a failed handler elsewhere held the save back).
-    if (this.#failedOpen.size > 0) return false; // (saving now could record a half-handled frame as seen; the sender offers again)
     await this.persist();
     return !refused;
   }
@@ -430,7 +430,7 @@ export class Link {
     if (this.#liveSave || this.#stopped) return;
     this.#liveSave = setTimeout(() => {
       this.#liveSave = null;
-      if (this.#failedOpen.size === 0 && !this.#stopped) this.persist().catch((cause) => reportFailure({ what: 'save the link state after live frames (the next durable batch saves it)', cause, where: 'mesh.link' }));
+      if (!this.#stopped) this.persist().catch((cause) => reportFailure({ what: 'save the link state after live frames (the next durable batch saves it)', cause, where: 'mesh.link' }));
     }, 1000);
     this.#liveSave.unref?.();
   }
@@ -581,10 +581,10 @@ export class Link {
   }
   /** Call after the roster or a set secret changed: waiting frames are judged again. */
   retryPending(): void {
-    if (this.#waiting.length === 0) return;
+    if (this.#waiting.length === 0 && this.#stuck.size === 0) return;
     // WHY only the groups with something to judge: every chat adopted calls this, and reading every followed group each time sent thousands of empty fetches during a first copy
     const stuck = new Set<string>(this.#waiting.map((w) => w.group));
-    for (const k of this.#failedOpen.keys()) stuck.add(k.slice(0, k.lastIndexOf(':')));
+    for (const g of this.#stuck.keys()) stuck.add(g);
     for (const g of stuck) if (this.#cursors.has(g)) void this.sync(g);
   }
   /** Read a newly followed group for what was left there before. One at a time, and while the connection is busy at most one a second.
@@ -652,7 +652,7 @@ export class Link {
   async caughtUp(group: string): Promise<boolean> {
     await this.sync(group);
     if (!this.#atEnd.has(group)) return false;
-    if (!this.#waiting.some((w) => w.group === group) && ![...this.#failedOpen.keys()].some((k) => k.startsWith(`${group}:`))) { this.#heldSince.delete(group); return true; }
+    if (!this.#waiting.some((w) => w.group === group) && !this.#stuck.has(group)) { this.#heldSince.delete(group); return true; }
     // WHY timed from when the group was FIRST held back, not per message: one device could otherwise keep others from following for ever by sending a fresh unreadable message now and then. Reading past one is safe: what is missed is passed on by the next device to follow, or ends in "pair again".
     const since = this.#heldSince.get(group) ?? this.now();
     this.#heldSince.set(group, since);
@@ -750,22 +750,24 @@ export class Link {
         // a lying relay could have invented; the next connection reads it again and replay protection keeps it from being applied twice.
         if ((verdict === 'verified' || verdict === 'waited') && f.seq - (this.#cursors.get(group) ?? 0) <= MAX_POSITION_JUMP) committed = Math.max(committed, f.seq);
       }
-      const advanced = committed !== (this.#cursors.get(group) ?? 0);
-      if (advanced || this.#dirty) {
+      // (`had` behind: an acknowledgement was lost with a connection; it is sent again now)
+      const tell = committed !== (this.#cursors.get(group) ?? 0) || (res.had !== undefined && res.had < committed);
+      if (tell || this.#dirty) {
         this.#cursors.set(group, committed);
-        // While a frame is waiting on its handler, the receiver's table already counts it as seen: saving now could make a
-        // crash lose it. Skip the save AND the acknowledgement; the next clean batch writes both.
-        if (this.#failedOpen.size === 0) {
-          await this.persist(); // durable BEFORE the acknowledgement below
-          if (advanced) { const w = this.roomForMessage(); if (w) await w; } if (advanced) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
-        }
+        await this.persist(); // durable BEFORE the acknowledgement below (a frame still being applied is not in what is saved)
+        if (tell) { const w = this.roomForMessage(); if (w) await w; } if (tell) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
       }
-      if (blocked) {
-        this.later(() => { void this.sync(group); }, 2000);                  // (the injected timer, for the same reason as the flush retry above)
-        return;
-      }
+      if (blocked) { this.retryLater(group); return; }
+      this.#stuck.delete(group);
       if (!res.more || res.frames.length === 0) { if (!res.more) { this.#atEnd.add(group); this.#readNow.add(group); } return; }
     }
+  }
+  private retryLater(group: string): void {
+    const s = this.#stuck.get(group) ?? { tries: 0, armed: false };
+    this.#stuck.set(group, s);
+    if (s.armed) return;
+    s.armed = true;
+    this.later(() => { s.armed = false; void this.sync(group); }, Math.min(60_000, 2000 * 2 ** s.tries++));   // (the injected timer, for the same reason as the flush retry above)
   }
   #dirty = false;
   /** The relay answered with a position no honest relay could: forget the soft position and say so. */
@@ -828,19 +830,20 @@ export class Link {
       const idx = this.#waiting.indexOf(w);
       if (idx < 0) continue;
       const fromPrefix = w.kind === 'wire' ? this.prefixOf(w.wire) : w.from.toString('hex').slice(0, 8);
-      if (this.now() - w.since > WAIT_EXPIRY_MS) { this.removeWaiting(w); this.reject(w.group, w.seq, fromPrefix, 'wait-expired'); continue; }
+      const old = this.now() - w.since > WAIT_EXPIRY_MS;   // only a frame that still cannot be judged expires: never one a disk failure held back
+      let verdict: 'verified' | 'waited' | 'failed';
       if (w.kind === 'wire') {
-        const out = this.tryOpen(w.group, w.seq, w.wire);
-        if (out === 'waiting') continue;
-        this.removeWaiting(w);
-        if (out === 'rejected' || out === 'quiet') continue; // tryOpen counted a rejection; quiet is a repeat
-        await this.deliverLinkFrame({ group: w.group, seq: w.seq, header: { kind: out.opened.header.kind, from: out.opened.header.from, counter: out.opened.header.counter }, body: out.opened.body as CborValue }, w.since);
+        const out = this.tryOpen(w.group, w.seq, w.wire, true);
+        if (out === 'waiting') { if (old) { this.removeWaiting(w); this.reject(w.group, w.seq, fromPrefix, 'wait-expired'); } continue; }
+        if (out === 'quiet' && this.#quietWhy === 'in-flight') continue;
+        if (out === 'rejected' || out === 'quiet') { this.removeWaiting(w); continue; } // tryOpen counted a rejection; quiet is a repeat
+        verdict = await this.apply(w.group, w.seq, out.opened, undefined, w);
       } else {
-        this.removeWaiting(w);
-        await this.deliverLinkFrame({ group: w.group, seq: w.seq, header: { kind: w.fkind, from: w.from, counter: w.counter }, body: w.body }, w.since);
+        verdict = await this.deliverLinkFrame({ group: w.group, seq: w.seq, header: { kind: w.fkind, from: w.from, counter: w.counter }, body: w.body }, w.since, undefined, w);
       }
+      if (verdict === 'verified') this.removeWaiting(w);   // ('waited' has replaced it; 'failed' leaves it for the next read)
     }
-    if (this.#dirty && this.#failedOpen.size === 0) await this.persist();
+    if (this.#dirty) await this.persist();
   }
   private removeWaiting(w: Waiting): void {
     this.#waiting = this.#waiting.filter((x) => x !== w);
@@ -850,9 +853,9 @@ export class Link {
     try { return peekHeader(wire).from.toString('hex').slice(0, 8); } catch { return 'unknown'; }
   }
   /** Open a frame. 'waiting' when it cannot be judged yet, 'rejected' (already counted) when it is refused, 'quiet' for traffic that is simply not for us / a repeat. */
-  /** Why the last tryOpen answered 'quiet' ('replay' or 'not-addressed-to-me'); read right after the call, in the same turn. */
+  /** Why the last tryOpen answered 'quiet' ('replay', 'in-flight' or 'not-addressed-to-me'); read right after the call, in the same turn. */
   #quietWhy = '';
-  private tryOpen(group: string, seq: number, wire: Buffer): 'waiting' | 'rejected' | 'quiet' | { opened: OpenedFrame } {
+  private tryOpen(group: string, seq: number, wire: Buffer, hold = false): 'waiting' | 'rejected' | 'quiet' | { opened: OpenedFrame } {
     // WHY the sealed group is compared with the group the frame was FETCHED from, before opening (white-hat review S2): the relay names the group in clear
     // and a hostile one could serve a frame sealed for chat-1 in chat-2's mailbox. Checking first (not after open, as the live path used to) also means a
     // moved copy cannot use up the frame's replay record and so cost the genuine copy its delivery. The header is unauthenticated here, but a flipped
@@ -864,7 +867,7 @@ export class Link {
       return 'rejected';
     }
     try {
-      return { opened: this.#receiver.open(wire) };
+      return { opened: this.#receiver.open(wire, hold) };
     } catch (e) {
       const code = e instanceof MeshCryptoError ? e.code : 'error';
       if (QUIET.has(code)) { this.#quietWhy = code; return 'quiet'; }
@@ -881,67 +884,65 @@ export class Link {
     }
   }
   private async handle(group: string, seq: number, wire: Buffer, writer: string | null): Promise<'verified' | 'waited' | 'soft' | 'blocked'> {
-    const key = `${group}:${seq}`;
-    const prior = this.#failedOpen.get(key);
-    let opened: OpenedFrame;
-    if (prior) opened = prior.opened;
-    else {
-      const out = this.tryOpen(group, seq, wire);
-      if (out === 'waiting') {
-        this.park({ kind: 'wire', group, seq, since: this.now(), wire, writer });
-        return 'waited';
-      }
-      // WHY a frame addressed to ANOTHER device counts as seen (and so is acknowledged): it needs nothing from this device, and the relay frees a held frame only once EVERY device has
-      // acknowledged it. A sender never got its own device-to-device frames back as "verified" (they are not addressed to it), so a tail of them was never acknowledged by the sender,
-      // and the relay kept them for 90 days (third live run: 32 file chunks filled the group's 32 MiB share and nothing could be stored again). A repeat or a refused frame still does not move the position.
-      if (out === 'quiet' && this.#quietWhy === 'not-addressed-to-me') return 'verified';
-      if (out === 'rejected' || out === 'quiet') return 'soft';
-      opened = out.opened;
-    }
-    return this.deliver(group, seq, opened);
-  }
-  private async deliver(group: string, seq: number, opened: OpenedFrame): Promise<'verified' | 'waited' | 'soft' | 'blocked'> {
-    // My own frame coming back: it verified (so it is genuine), and there is nothing to apply.
-    if (opened.header.from.equals(this.#o.identity.deviceId)) return 'verified';
-    const f: LinkFrame = { group, seq, header: { kind: opened.header.kind, from: opened.header.from, counter: opened.header.counter }, body: opened.body as CborValue };
-    return this.deliverLinkFrame(f, this.now(), `${group}:${seq}`, opened);
-  }
-  /** `opened` is given for a frame fresh off the wire (so a transient handler failure can retry it in place); a frame replayed from the
-   *  waiting list has no such handle and goes back to the waiting list instead. */
-  private async deliverLinkFrame(f: LinkFrame, since: number, key?: string, opened?: OpenedFrame, note?: { refused?: boolean }): Promise<'verified' | 'waited' | 'soft' | 'blocked'> {
-    const fromPrefix = f.header.from.toString('hex').slice(0, 8);
-    const rewait = (): 'waited' => {
-      this.park({ kind: 'opened', group: f.group, seq: f.seq, since, fkind: f.header.kind, from: f.header.from, counter: f.header.counter, body: f.body });
+    const out = this.tryOpen(group, seq, wire, true);
+    if (out === 'waiting') {
+      this.park({ kind: 'wire', group, seq, since: this.now(), wire, writer });
       return 'waited';
-    };
+    }
+    // WHY a frame addressed to ANOTHER device counts as seen (and so is acknowledged): it needs nothing from this device, and the relay frees a held frame only once EVERY device has
+    // acknowledged it. A sender never got its own device-to-device frames back as "verified" (they are not addressed to it), so a tail of them was never acknowledged by the sender,
+    // and the relay kept them for 90 days (third live run: 32 file chunks filled the group's 32 MiB share and nothing could be stored again). A refused frame still does not move the position.
+    // A repeat is a copy this device already took over another path (wifi, super-host): it counts, or the relay never learns it arrived.
+    if (out === 'quiet' && this.#quietWhy !== 'in-flight') return 'verified';
+    if (out === 'quiet') return 'blocked';   // the other copy is being applied right now and may yet fail
+    if (out === 'rejected') return 'soft';
+    const verdict = await this.apply(group, seq, out.opened);
+    return verdict === 'failed' ? 'blocked' : verdict;
+  }
+  /** Apply a frame opened with `hold`. It is recorded as seen only once it was applied, kept or refused for good, so no save can claim more than that. */
+  private async apply(group: string, seq: number, opened: OpenedFrame, note?: { refused?: boolean }, replacing?: Waiting): Promise<'verified' | 'waited' | 'failed'> {
+    let verdict: 'verified' | 'waited' | 'failed' = 'failed';
+    try {
+      // My own frame coming back is genuine, and there is nothing to apply.
+      verdict = opened.header.from.equals(this.#o.identity.deviceId) ? 'verified'
+        : await this.deliverLinkFrame({ group, seq, header: { kind: opened.header.kind, from: opened.header.from, counter: opened.header.counter }, body: opened.body as CborValue }, replacing?.since ?? this.now(), note, replacing);
+    } finally {
+      if (verdict === 'failed') this.#receiver.release(opened.header); else this.#receiver.accept(opened.header);
+    }
+    return verdict;
+  }
+  /** 'failed' = neither applied nor kept (a disk error, say): the frame must not be recorded as seen or acknowledged, so its holder offers it again. */
+  private async deliverLinkFrame(f: LinkFrame, since: number, note?: { refused?: boolean }, replacing?: Waiting): Promise<'verified' | 'waited' | 'failed'> {
     try {
       await this.#o.onFrame(f);
     } catch (e) {
       if (e instanceof FrameWait) {
-        if (key) this.#failedOpen.delete(key);
-        return rewait();
+        if (replacing) this.removeWaiting(replacing);
+        if (this.now() - since > WAIT_EXPIRY_MS) { this.reject(f.group, f.seq, f.header.from.toString('hex').slice(0, 8), 'wait-expired'); return 'verified'; }
+        this.park({ kind: 'opened', group: f.group, seq: f.seq, since, fkind: f.header.kind, from: f.header.from, counter: f.header.counter, body: f.body });
+        return 'waited';
       }
       if (e instanceof FrameReject || e instanceof MeshCryptoError) {
-        if (key) this.#failedOpen.delete(key);
-        this.reject(f.group, f.seq, fromPrefix, e instanceof FrameReject ? e.why : `bad-${(e as MeshCryptoError).code}`);
+        this.reject(f.group, f.seq, f.header.from.toString('hex').slice(0, 8), e instanceof FrameReject ? e.why : `bad-${(e as MeshCryptoError).code}`);
         if (note) note.refused = true;
         return 'verified'; // authenticated, just refused
       }
-      // Anything else (a disk error): retry a few times, then give the frame up instead of freezing the group.
-      if (!opened || !key) return rewait();
-      const tries = (this.#failedOpen.get(key)?.tries ?? 0) + 1;
-      if (tries >= MAX_HANDLER_TRIES) {
-        this.#failedOpen.delete(key);
-        this.reject(f.group, f.seq, fromPrefix, 'handler-failed');
-        if (note) note.refused = true;
-        return 'verified';
-      }
       // WHY the code: a 03:06 full-suite failure logged only "handler-failed" and the cause (a store refusal? a closed store?) could not be recovered afterwards. The short machine code names it without carrying any frame content.
       this.log('handler-failed', { group: f.group, reason: failureCode(e) });
-      this.#failedOpen.set(key, { opened, tries });
-      return 'blocked';
+      return !this.#stopped && isBadContent(e) ? this.setAside(f) : 'failed';
     }
-    if (key) this.#failedOpen.delete(key);
+    return 'verified';
+  }
+
+  /** The frame itself is what the handler cannot take, so trying again cannot help: it is kept in a file of its own, counted, and passed. */
+  private async setAside(f: LinkFrame): Promise<'verified' | 'failed'> {
+    const kept = encode({ g: f.group, k: f.header.kind, f: f.header.from, c: f.header.counter, b: encode(f.body) });
+    try {
+      await ensureDir(path.join(this.#o.meshDir, 'set-aside'));
+      await writeFileDurable(path.join(this.#o.meshDir, 'set-aside', createHash('sha256').update(kept).digest('hex').slice(0, 32)), kept);
+    } catch { return 'failed'; }
+    // (the device list has its own name: the Devices screen says something is wrong when it is there)
+    this.reject(f.group, f.seq, f.header.from.toString('hex').slice(0, 8), f.group === GROUP_ROSTER ? 'device-list-set-aside' : 'set-aside');
     return 'verified';
   }
 
@@ -1063,6 +1064,9 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
 };
 
 /** A short, content-free name for why a step failed: a store refusal's code (e.g. 'store-locked', 'closed', 'disk-full'), else a system error's code, else the error's class. */
+/** The one kind of failure that trying again cannot help: the store refusing what a frame says. Anything else (disk, locked keyring, not running) is retried. */
+const isBadContent = (e: unknown): boolean => e instanceof StoreError && (e.code === 'bad-argument' || e.code === 'bad-line');
+
 export function failureCode(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === 'string' ? c : e instanceof Error ? e.name : 'error';

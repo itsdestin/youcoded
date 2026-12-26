@@ -8,6 +8,7 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import { Link } from '../../src/main/mesh/link';
+import { StoreError } from '../../src/main/mesh/store/errors';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
 import { tmp } from './helpers';
@@ -36,7 +37,7 @@ async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<st
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
-      onFrame: (f) => { if (failHandler.on) throw new Error('boom'); got.push(parseNoteBody(f.body)); },
+      onFrame: (f) => { if (failHandler.on) throw new Error('the keyring is locked'); if (parseNoteBody(f.body) === 'garbled') throw new StoreError('bad-argument', 'not what this kind carries'); got.push(parseNoteBody(f.body)); },
       onEvent: (e) => events.push(e),
     });
     await link.start(['g']);
@@ -378,18 +379,93 @@ describe('link: a frame can never freeze a group', () => {
     await vi.waitFor(() => { expect(got).toEqual(['next', 'early']); expect(lb2.waitingCount).toBe(0); });
   });
 
-  it('a handler that keeps failing with a plain error is given up on after a few tries instead of freezing the group', async () => {
+  const acks = (d: Dev): string[] => {
+    const out: string[] = [];
+    const real = d.carrier.received.bind(d.carrier);
+    d.carrier.received = async (g: string, through: number) => { out.push(`${g}:${through}`); return real(g, through); };
+    return out;
+  };
+  it('a frame the handler cannot save is never acknowledged, however often it is tried, and other groups carry on', async () => {
     const { devs } = await world(['A', 'B']);
+    devs.B.link.follow('h');
+    const acked = acks(devs.B);
     devs.B.failHandler.on = true;
     await send(devs.A, 'doomed');
     await settle();
-    for (let i = 0; i < 4; i++) await devs.B.link.syncAll();
+    for (let i = 0; i < 6; i++) await devs.B.link.syncAll();
     devs.B.failHandler.on = false;
-    await send(devs.A, 'fine');
-    await settle();
+    const real = devs.B.carrier.fetchAfter.bind(devs.B.carrier);
+    devs.B.carrier.fetchAfter = async (g, after, max) => (g === 'g' ? { frames: [], more: false } : real(g, after, max));   // 'g' stays stuck
+    await devs.A.link.sendDurable({ group: 'h', kind: 'note', body: noteBody('other chat') });
+    await devs.B.link.sync('h'); await settle();
+    expect(devs.B.got).toEqual(['other chat']);
+    expect(acked).toEqual(['h:1']);
+    devs.B.carrier.fetchAfter = real;
     await devs.B.link.syncAll();
-    expect(devs.B.got).toEqual(['fine']);
-    expect(devs.B.link.rejections().counts['handler-failed']).toBe(1);
+    expect(devs.B.got).toEqual(['other chat', 'doomed']);
+    expect(acked).toEqual(['h:1', 'g:1']);
+  });
+
+  it('a frame whose handler failed is not recorded as seen by any save, so a restart reads it again', async () => {
+    const { devs, remake } = await world(['A', 'B']);
+    devs.B.failHandler.on = true;
+    await send(devs.A, 'survives');
+    await settle();
+    await devs.B.link.persist();
+    await devs.B.link.stop();
+    const again = await remake('B');
+    await again.link.syncAll();
+    expect(again.got).toEqual(['survives']);
+  });
+
+  it('a frame taken from another path and then read from the relay is acknowledged there, so the relay can delete it', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    const acked = acks(devs.B);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'over wifi');
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(true);
+    devs.B.carrier.setOnline(true);
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.got).toEqual(['over wifi']);
+    expect(acked).toEqual(['g:1']);
+  });
+
+  it('an offered frame the handler cannot save is answered "offer it again"', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'not yet');
+    devs.B.failHandler.on = true;
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(false);
+    devs.B.failHandler.on = false;
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(true);
+    expect(devs.B.got).toEqual(['not yet']);
+  });
+
+  it('a frame the handler cannot take for what it says is set aside once, in a file, counted and passed: its group goes on', async () => {
+    const { devs } = await world(['A', 'B']);
+    const acked = acks(devs.B);
+    await send(devs.A, 'garbled');
+    await send(devs.A, 'next');
+    await settle();
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.got).toEqual(['next']);
+    expect(devs.B.link.rejections().counts['set-aside']).toBe(1);
+    expect(fs.readdirSync(path.join(devs.B.dir, 'set-aside'))).toHaveLength(1);
+    expect(acked.at(-1)).toBe('g:2');
+  });
+
+  it('an acknowledgement that was lost is sent again at the next read, because the relay says how far it heard', async () => {
+    const { devs } = await world(['A', 'B']);
+    const real = devs.B.carrier.received.bind(devs.B.carrier);
+    let lose = true; const acked: number[] = [];
+    devs.B.carrier.received = async (g, through) => { if (lose) throw new Error('connection closed'); acked.push(through); return real(g, through); };
+    const fetchAfter = devs.B.carrier.fetchAfter.bind(devs.B.carrier);
+    devs.B.carrier.fetchAfter = async (g, after, max) => ({ ...(await fetchAfter(g, after, max)), had: acked.at(-1) ?? 0 });
+    await send(devs.A, 'once');
+    await settle();
+    lose = false;
+    await devs.B.link.syncAll(); await devs.B.link.syncAll();
+    expect(acked).toEqual([1]);
   });
 
   it('a frame from a REMOVED device is rejected as signer-removed (not parked, not blocking)', async () => {
