@@ -478,8 +478,6 @@ export class Replicator {
     await this.scanOrphans().catch((e: unknown) => this.#fail({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
     for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
     this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
-    // WHY: the time a claim has to be delivered runs only while that device is there to deliver it, so it starts over when the device has been away
-    this.#o.link.onPresence?.(() => { for (const p of this.#ctx.peers.values()) if (!this.#there(p)) p.claimSince.clear(); });
     this.hello();
     this.armScrub();
     this.askHeads();
@@ -1019,7 +1017,7 @@ export class Replicator {
         const verdict = compareHeads(mine, { lines: ph.lines, hash: ph.hash, state: ph.state }, at);
         if (ph.state === 'ok' && ph.lines >= head.lines && !holder) holder = p;
         if (verdict.do !== 'in-sync') allSync = false;
-        if ((verdict.do === 'pull' || verdict.do === 'diverged') && ph.state === 'ok') { if (!p.claimSince.has(wk) && this.#there(p)) p.claimSince.set(wk, now); } // the unbacked-claim clock starts when the claim is HEARD
+        if ((verdict.do === 'pull' || verdict.do === 'diverged') && ph.state === 'ok') { if (!p.claimSince.has(wk)) p.claimSince.set(wk, now); } // the unbacked-claim clock starts when the claim is HEARD
         if (verdict.do === 'in-sync' && ph.state === 'ok' && !ph.echo) inSyncPeers++; // an echoed digest is not evidence (review 2, finding 1)
         if (verdict.do === 'ignore-theirs') unsureHolders++; // a peer that is repairing may hold more than it can vouch for: it proves nothing either way
         if (verdict.do === 'pull' && head.lines < (this.erased(wire) ?? Infinity)) pulls.push(p);
@@ -1114,8 +1112,6 @@ export class Replicator {
    *  within REACH_MS) has sent its heads COMPLETELY (every page); or when the set has no other device; or, when nobody is reachable, after WRITER_ALONE_MS. One device's answer says nothing about another reachable
    *  one, and an equal summary digest is never an answer. It is PURE (a status read never changes it); `tryLatch` latches it for the life of the process (it never expires), and the backstop for what no gate can
    *  see is the lossless self-fork (selffork.ts). */
-  /** Does the connection say this device is on (yes when it says nothing about anyone)? */
-  #there(p: PeerInfo): boolean { return this.#o.link.peersOn?.()?.includes(p.hex) !== false; }
   private gateOpen(): boolean {
     const devs = this.#o.devices();
     if (devs.length === 0) return true;
@@ -1249,7 +1245,7 @@ export class Replicator {
       if (!against) continue;
       // a claim holds appends only while it could still be backed: the clock starts at the first such claim and is reset ONLY by a batch from that device, never by the device changing its claim (finding 6)
       let since = p.claimSince.get(wk);
-      if (since === undefined) { since = now; if (opts.heal && this.#there(p)) p.claimSince.set(wk, now); }
+      if (since === undefined) { since = now; if (opts.heal) p.claimSince.set(wk, now); }
       if (now - since > CLAIM_UNBACKED_MS) { if (opts.heal) this.#ctx.bump('claim-discounted'); run.discounted = hex8(p.id); continue; }
       return { reason: h.lines > head.lines ? 'behind-peer-holds-more' : 'diverged-from-peer', device: hex8(p.id) };
     }

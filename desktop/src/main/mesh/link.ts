@@ -341,8 +341,6 @@ export class Link {
   readonly #paces = new Map<string, BulkPace>();
   /** Is this device on a live same-wifi link right now? (the copy lane asks it to widen its window) */
   directTo(deviceHex: string): boolean { return this.#o.carrier.directPeer?.(deviceHex) === true; }
-  peersOn(): string[] | undefined { return this.#o.carrier.peersOn?.(); }
-  onPresence(cb: () => void): void { this.#o.carrier.onPresence?.(cb); }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
   /** Yielding frames with a `keep` key that found no room: the newest per key is sent when there is room. */
