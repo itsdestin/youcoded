@@ -731,6 +731,7 @@ function AppInner() {
         dispatch({ type: 'SESSION_INIT', sessionId: info.id });
         const known = registry.has(info.id);
         registry.dispatch({ type: 'add', rename: true, arriving: [arrival] });
+        takePlaceOf(info);
         // Only a genuinely new chat takes focus, and on a remote client not before its place is decided: the restore
         // sends every chat as session:created ahead of the hydrate.
         if (!known && shown) selectCreatedSession(info.id, recoveryBatchRef.current, info.replacesTab);
@@ -1250,13 +1251,27 @@ function AppInner() {
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
+  // "Continue here": the new tab takes the watched tab's place at once, showing its history. The watched tab is only unlisted until the program is up, so it can come back.
+  const replacingRef = useRef<{ chat: string; old: string; to?: string } | null>(null);
+  const [replaced, setReplaced] = useState<{ old: string; to: string } | null>(null);
+  const takePlaceOf = useCallback((info: any) => {
+    const r = replacingRef.current;
+    if (!r || info.resumeSessionId !== r.chat || info.id === r.old || info.id === r.to) return;
+    r.to = info.id;
+    dispatch({ type: 'SESSION_STATE_MOVE', from: r.old, to: info.id, keep: true });
+    const ids = registry.get().sessions.map((s: any) => s.id);
+    const from = ids.indexOf(info.id), to = ids.indexOf(r.old);
+    if (from >= 0 && to >= 0) registry.dispatch({ type: 'reorder', from, to });
+    setReplaced({ old: r.old, to: info.id });
+  }, [dispatch]);
   const adoptCreatedSession = useCallback((info: any, recovering = false, takeScreen = true) => {
     placeDecidedRef.current = true;
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
     // Same rule as the announcement handler: only Claude Code chats wait for a first hook event.
     registry.dispatch({ type: 'add', arriving: [arriving(info, { started: !!info.provider && info.provider !== 'claude' })] });
+    takePlaceOf(info);
     if (takeScreen) selectCreatedSession(info.id, recovering);
-  }, [dispatch, selectCreatedSession]);
+  }, [dispatch, selectCreatedSession, takePlaceOf]);
 
   // A continued past chat's timeline moves to the new chat as it stands, and is replaced by a page in one render, so nothing
   // flashes empty. Called from the create reply only: an announcement does not prove the chat opened.
@@ -1839,6 +1854,8 @@ function AppInner() {
         const ack = await window.claude.mesh?.continueHere?.({ chatId: chat, startedSession: d.claudeSessionId! }).catch(() => undefined /* benign: not known = treated as up */);
         return !!ack && !ack.ok && !!ack.failure.here;
       };
+      replacingRef.current = replaces === 'view' && d.replaceSessionId ? { chat: d.claudeSessionId!, old: d.replaceSessionId } : null;
+      const settled = () => { replacingRef.current = null; setReplaced(null); };
       void start().then(async (first) => {
         let started = first;
         // WHY the tab is kept when the resume answered with it: the conversation already runs there, and closing it would close the only view of the chat
@@ -1854,8 +1871,9 @@ function AppInner() {
         if (same) carriedWords = null;
         // WHY noted: if the program exits at once, the new tab goes and the carried words would go with it (mesh/confirm-started.ts puts them back)
         if (started && carriedWords) noteCarried(d.claudeSessionId!, carriedWords);
+        settled();
         d.onResult?.(started && !exited);
-      }, () => { unkeep(); d.onResult?.(false); });
+      }, () => { settled(); unkeep(); d.onResult?.(false); });
     };
     window.addEventListener('youcoded:resume-here', onResumeHere);
     return () => window.removeEventListener('youcoded:resume-here', onResumeHere);
@@ -1983,7 +2001,10 @@ function AppInner() {
   useEffect(() => { setModelPickerOpenRaw(false); }, [sessionId]);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
   const timedSessions = useMessageTimes(stripSessions, sessionSummaries);
-  const headerSessions = useMemo(() => (pastTab ? [...timedSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : timedSessions), [timedSessions, pastTab]);
+  const headerSessions = useMemo(() => {
+    const listed = replaced ? timedSessions.filter((s) => s.id !== replaced.old) : timedSessions;
+    return pastTab ? [...listed, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : listed;
+  }, [timedSessions, pastTab, replaced]);
   // The rows of chats open in other windows show their idle time too.
   const timedDirectory = useDirectoryTimes(windowDirectory, sessionSummaries);
   const canBypass = currentSession?.skipPermissions ?? false;
@@ -2455,7 +2476,7 @@ function AppInner() {
               {/* Initializing cover — chat view only (terminal view stays usable during
                  init), and never over a waiting prompt card. */}
               {!sessionInitialized && sessionId && !quietStarts.has(sessionId) && currentViewMode !== 'terminal' && !movedGate && !pendingPromptActive && (
-                <InitializingCover sessionId={sessionId} onOpenTerminal={() => { setBackToChatHint(true); handleToggleView('terminal'); }}>
+                <InitializingCover sessionId={sessionId} over={replaced?.to === sessionId} onOpenTerminal={() => { setBackToChatHint(true); handleToggleView('terminal'); }}>
                   {/* select-none: a status line, not content (ast-grep chrome-root-select-none-app). */}
                   <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
                 </InitializingCover>

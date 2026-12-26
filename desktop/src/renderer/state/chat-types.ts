@@ -395,7 +395,7 @@ export type ChatAction =
   | { type: 'SESSION_REMOVE'; sessionId: string }
   /** A past chat on the phone became a running chat: its timeline moves to the new id, so the
    *  screen does not empty and refill. */
-  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string; /** the old tab keeps what it shows */ keep?: boolean }
   | {
       type: 'USER_PROMPT';
       sessionId: string;

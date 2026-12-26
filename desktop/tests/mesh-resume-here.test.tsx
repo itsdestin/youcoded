@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { mountAgyApp } from './helpers/mount-agy-app';
+import { applyWatchState } from '../src/renderer/state/watch-state';
 
 vi.mock('@xterm/xterm', () => ({ Terminal: class { loadAddon() {} open() {} write() {} writeln() {} onData() { return { dispose() {} }; } onResize() { return { dispose() {} }; } onScroll() { return { dispose() {} }; } attachCustomKeyEventHandler() {} dispose() {} focus() {} blur() {} refresh() {} scrollToBottom() {} clear() {} reset() {} registerLinkProvider() { return { dispose() {} }; } options = {}; rows = 24; cols = 80; buffer = { active: { length: 0, viewportY: 0, baseY: 0, getLine: () => undefined } }; unicode = { activeVersion: '' }; parser = { registerOscHandler: () => ({ dispose() {} }) }; } }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} proposeDimensions() { return undefined; } dispose() {} activate() {} } }));
@@ -33,5 +34,24 @@ describe('youcoded:resume-here', () => {
     await act(async () => { ok = await resumeHere(two, tab); });
     await waitFor(() => { expect(tabs()).not.toContain(tab); expect(tabs()).toHaveLength(1); });
     await waitFor(() => expect(boxes()).toContain('half typed'));
+  });
+
+  it('a watched tab is replaced at once, history on screen, and comes back if the program did not start', async () => {
+    await mountAgyApp({ sessions: [] });
+    const [one, two] = (window as any).__workbenchStore.getState().past.map((p: any) => p.sessionId);
+    await act(async () => { await resumeHere(one, 'none'); });
+    const [tab] = tabs();
+    act(() => { applyWatchState({ sessionId: tab, hostDevice: 'phone', version: 'v', chatId: `claude-code:${two}`, state: 'gone' }); });
+    let answer!: (r: unknown) => void;
+    const judged = new Promise((r) => { answer = r; });
+    (window as any).claude.mesh = { ...(window as any).claude.mesh, continueHere: vi.fn(() => judged) };
+    let done!: Promise<boolean>;
+    await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
+    const inStrip = () => [...document.querySelectorAll('[data-session-id]')].map((e) => e.getAttribute('data-session-id'));
+    const made = tabs().find((t) => t !== tab)!;
+    expect(made).toBeTruthy();
+    expect(inStrip()).not.toContain(tab);
+    await act(async () => { answer({ ok: false, failure: { reason: 'cannot-start', here: true } }); await done; });
+    await waitFor(() => expect(inStrip()).toContain(tab));
   });
 });

@@ -14,8 +14,10 @@ export const INIT_SLOW_WARNING_ANDROID_MS = 15000;
  * Cover over a Claude Code session's chat until it starts. A startup dialog the app can't turn
  * into buttons is announced at once, in Claude Code's words, pointing to terminal view.
  */
-export function InitializingCover({ sessionId, onOpenTerminal, children }: {
+export function InitializingCover({ sessionId, onOpenTerminal, children, over }: {
   sessionId: string;
+  /** The chat's history is already on screen: the line sits under it instead of covering it. */
+  over?: boolean;
   onOpenTerminal: () => void;
   /** The "Initializing session..." line, kept in App.tsx where an ast-grep rule pins it. */
   children: React.ReactNode;
@@ -35,7 +37,7 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
 
   return (
     // z-10: below the glass chrome (z-20).
-    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas">
+    <div className={over ? 'absolute inset-x-0 bottom-24 z-10 mx-auto w-fit flex flex-col items-center bg-panel border border-edge-dim rounded-lg px-4 py-2' : 'absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas'}>
       {unreadable ? (
         <div className="text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2" data-testid="startup-dialog-unreadable">
           <p className="text-sm text-fg-dim font-medium select-none">Claude Code is asking something</p>
