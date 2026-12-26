@@ -82,6 +82,8 @@ export interface MeshStatus {
   rejections: { counts: Record<string, number>; recent: Array<{ group: string; seq: number; from: string; reason: string }> };
   /** Frames waiting to be judged (their signer, secret or roster entry has not arrived). */
   waitingFrames: number;
+  /** A received message keeps failing to save (link.ts). */
+  stuck: boolean;
   /** Devices whose removal is recorded here but not yet accepted by the relay ("removal pending"). */
   removalsPending: string[];
   /** Own roster changes the relay has not accepted yet, and refusals it gave, by reason. */
@@ -1530,6 +1532,7 @@ export class MeshDevices {
       pendingDevices: this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((d) => !this.mesh.roster.confirmedIds().has(d)),
       parkedEntries: this.#core?.parked.size ?? 0,
       inbox: this.inbox.length,
+      stuck: this.mesh.link?.stuck === true,
       parkedRoster: this.mesh.link?.waitingCount ?? 0,
       rejections: this.mesh.link?.rejections() ?? { counts: {}, recent: [] },
       waitingFrames: this.mesh.link?.waitingCount ?? 0,
