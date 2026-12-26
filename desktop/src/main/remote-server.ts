@@ -566,6 +566,7 @@ export class RemoteServer {
       getWallRegistry().closeOwner(clientOwnerKey(client.id));
       client.ws.close(1001, 'Server shutting down');
       this.leaveAudience(client);
+      client.browserScreen?.gone();
     }
     this.clients.clear();
     this.wallServer?.stop(); this.wallServer = null;

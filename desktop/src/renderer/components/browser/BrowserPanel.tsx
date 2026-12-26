@@ -29,6 +29,9 @@ import { TYPING_SEED, typingSteps } from './soft-typing';
 /** A phone or tablet using the computer's browser. Never the computer's own touchscreen. */
 const onPhone = () => isRemoteMode() && prefersTouchInput();
 
+/** The page ends above a keyboard that covers it. The chat's own keyboard (--vvp-offset) lifts the message box instead. */
+const CLEAR_OF_KEYBOARD = { paddingBottom: 'calc(0.5rem + max(0px, var(--kb-offset, 0px) - var(--vvp-offset, 0px) - var(--bottom-chrome-height, 0px)))' };
+
 const dismissedDownloads = new Set<number>();
 
 /** The person's newest download: under way, saved (with where it is) or failed. */
@@ -228,6 +231,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
   // `field` takes the typing: input methods (Chinese, Japanese, Korean) only compose into a text field.
   const phone = onPhone();
   const focusPage = () => field.current?.focus({ preventScroll: true });
+  /** After a menu over the page: a finger's press must not raise the on-screen keyboard. */
+  const backToPage = () => { if (phone) box.current?.focus({ preventScroll: true }); else focusPage(); };
   const [hasFrame, setHasFrame] = useState(false);
   /** The page size the current picture shows (CSS px) — clicks map onto it. */
   const frame = useRef({ w: 1280, h: 800 });
@@ -266,8 +271,9 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     if (!el || typeof ResizeObserver === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let size = { w: 0, h: 0 };
-    const report = () => { if (!size.w) return; if (phone) bridge().viewSize(sessionId, size.w, size.h, true); else bridge().viewSize(sessionId, size.w, size.h); };
+    const report = () => { if (!size.w || (phone && document.hidden)) return; if (phone) bridge().viewSize(sessionId, size.w, size.h, true); else bridge().viewSize(sessionId, size.w, size.h); };
     window.addEventListener(REMOTE_RECONNECTED_EVENT, report);
+    if (phone) document.addEventListener('visibilitychange', report);
     const ro = new ResizeObserver((entries) => {
       const r = entries[entries.length - 1]?.contentRect;
       if (!r || r.width <= 0 || r.height <= 0) return;
@@ -276,7 +282,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
       timer = setTimeout(() => { timer = null; report(); }, 200);
     });
     ro.observe(el);
-    return () => { ro.disconnect(); window.removeEventListener(REMOTE_RECONNECTED_EVENT, report); if (timer) clearTimeout(timer); };
+    return () => { ro.disconnect(); window.removeEventListener(REMOTE_RECONNECTED_EVENT, report); document.removeEventListener('visibilitychange', report); if (timer) clearTimeout(timer); };
   }, [sessionId, phone]);
 
   const zoomOut = zoom ? zoomStepOut(zoom.percent) : null;
@@ -526,6 +532,9 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
         ref={field}
         aria-label="Typing into the page"
         autoComplete="off"
+        // It may be a password: the keyboard must send exactly what is pressed.
+        autoCapitalize="off"
+        autoCorrect="off"
         spellCheck={false}
         className="absolute left-0 top-0 w-px h-px opacity-0 resize-none pointer-events-none"
         onFocus={phone ? restart : undefined}
@@ -588,13 +597,13 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
           and the box would send the menu's arrow keys on to the page. */}
       {openPicker && (
         <PagePickerMenu key={openPicker.id} sessionId={sessionId} picker={openPicker} at={screenPoint(openPicker)}
-          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); focusPage(); }} />
+          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); backToPage(); }} />
       )}
       {menu && (
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          onClose={() => { setMenu(null); focusPage(); }}
+          onClose={() => { setMenu(null); backToPage(); }}
           entries={[
             ...(onAsk ? [{ type: 'item' as const, id: 'ask', label: 'Ask about this', icon: 'ask' as const, primary: true, run: onAsk }] : []),
             { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void copyText(menu.text).then((ok) => { if (!ok) announceFailed('copy'); }); } },
@@ -836,7 +845,7 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
     showingPicture = true;
     body = (
       // An outlined, rounded window inset from the edges reads as the page, apart from the panel's controls.
-      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
+      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2" style={onPhone() ? CLEAR_OF_KEYBOARD : undefined}>
         {myChrome && <p className="text-2xs text-fg-muted px-1 pb-1.5">Working in your Chrome. You can watch it there too.</p>}
         {/* A new tab is a white page: say what to do instead (the picture is
             still drawn underneath it, so the stream stays warm). */}

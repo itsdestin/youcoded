@@ -25,6 +25,8 @@ const phonesAsking = new Map<string, Map<number, Sender>>();
 const streaming = new Set<string>();
 /** Windows that already have our one 'destroyed' listener (so re-watching does not pile them up). */
 const destroyHooked = new Set<number>();
+/** The newest picture of each watched conversation: a still page sends no other to a screen that joins. */
+const lastFrame = new Map<string, BrowserFrame>();
 let wired = false;
 /** Hears each conversation's open Browser card (or null). ipc-handlers.ts turns it into a session fact
  *  (session-live.ts browserAsk) so a phone can draw the card. */
@@ -43,7 +45,7 @@ function wire(): void {
   const client = getBrowserClient();
   client.on('state', (state: BrowserSessionState) => {
     try { askListener?.(state.sessionId, state.prompt ?? null); } catch { /* the windows' push below must still go out */ }
-    if (state.run !== 'running') { streaming.delete(state.sessionId); unacked.delete(state.sessionId); }
+    if (state.run !== 'running') { streaming.delete(state.sessionId); unacked.delete(state.sessionId); lastFrame.delete(state.sessionId); }
     else if (watchers.has(state.sessionId)) startStream(state.sessionId);
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.BROWSER_STATE_CHANGED, state);
     for (const s of phonesAsking.get(state.sessionId)?.values() ?? []) s.send?.(IPC.BROWSER_STATE_CHANGED, state);
@@ -52,6 +54,7 @@ function wire(): void {
     const ws = watchers.get(frame.sessionId);
     if (!ws) return;
     unacked.add(frame.sessionId);
+    lastFrame.set(frame.sessionId, frame);
     for (const w of ws.values()) {
       if (w.drawing) w.next = frame;
       else { w.drawing = true; if (!w.sender.isDestroyed?.()) w.sender.send?.(IPC.BROWSER_FRAME, frame); }
@@ -78,7 +81,11 @@ function unwatchSender(sessionId: string, senderId: number): void {
     watchers.delete(sessionId);
     streaming.delete(sessionId);
     unacked.delete(sessionId);
+    lastFrame.delete(sessionId);
     getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
+  } else if (![...ws.values()].some((w) => w.drawing) && unacked.delete(sessionId)) {
+    // The screen that left was the one drawing the newest picture: nobody else would ask for another.
+    getBrowserClient().commandIfAlive({ cmd: 'ack', sessionId });
   }
 }
 
@@ -191,7 +198,9 @@ export const browserChannels: MainChannelDef[] = [
       if (!ws) { ws = new Map(); watchers.set(sessionId, ws); }
       // Asking again while already watching means its picture isn't arriving: stop the stream so it starts afresh.
       if (ws.has(sender.id) && streaming.delete(sessionId)) getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
-      ws.set(sender.id, { sender, drawing: false, next: null });
+      const shown = ws.has(sender.id) ? undefined : lastFrame.get(sessionId);
+      ws.set(sender.id, { sender, drawing: !!shown, next: null });
+      if (shown) sender.send?.(IPC.BROWSER_FRAME, shown);
       hookGone(sender);
       layOutFor(sessionId, sender.id);
       // Only start a picture for a browser that's already running — watching

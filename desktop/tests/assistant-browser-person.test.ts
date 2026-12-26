@@ -344,6 +344,17 @@ describe('the panel\'s live picture', () => {
   });
 });
 
+describe('the page takes the panel\'s size', () => {
+  it('asks again when refused while the page was changing', async () => {
+    const { service, page } = setup();
+    const asked = vi.fn().mockRejectedValueOnce(new Error('Not attached to an active page')).mockResolvedValue(undefined);
+    (page as any).setViewportSize = asked;
+    service.setViewSize('s', 390, 700, true);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(asked).toHaveBeenLastCalledWith({ width: 390, height: 700 });
+  });
+});
+
 describe('a browser download started while the assistant waits on "no browser"', () => {
   it('answers the waiting offer, so the card goes and the assistant hears it', async () => {
     const { service } = setup();

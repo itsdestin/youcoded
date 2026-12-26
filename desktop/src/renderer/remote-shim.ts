@@ -521,7 +521,7 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   'office:comments-answer': 'user-action', // main stops waiting for an answer long before a reconnect
   'office:comments-changed': 'read',
   // Only true for the page on screen now: a replayed tap would press something else.
-  'browser:frame-ack': 'user-action', 'browser:input': 'user-action', 'browser:view-size': 'user-action',
+  'browser:open': 'user-action', 'browser:frame-ack': 'user-action', 'browser:input': 'user-action', 'browser:view-size': 'user-action',
 };
 
 /** While set, messages are collected for the next socket's opening request (shared/first-frames.ts). */

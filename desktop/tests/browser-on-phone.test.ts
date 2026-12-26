@@ -45,6 +45,25 @@ describe('one page, two screens', () => {
     expect(sent('ack')).toHaveLength(3);
   });
 
+  it('a screen that joins a still page gets the picture, and the stream outlives the one that was drawing', async () => {
+    const pc = screen(false), phone = screen(true);
+    await phone.call('watch', { sessionId: 'j' });
+    picture('j', '1');
+    await phone.call('frame-ack', { sessionId: 'j' });
+    await pc.call('watch', { sessionId: 'j' });
+    expect(pc.pictures()).toEqual(['1']);
+    await pc.call('frame-ack', { sessionId: 'j' });
+    await pc.call('unwatch', { sessionId: 'j' });
+    await pc.call('watch', { sessionId: 'j' });
+    await pc.call('frame-ack', { sessionId: 'j' });
+    client.commandIfAlive.mockClear();
+    picture('j', '2');
+    pc.gone();
+    expect(sent('ack')).toHaveLength(0); // the phone is still drawing it
+    phone.gone();
+    expect(sent('unwatch')).toHaveLength(1);
+  });
+
   it('the page takes the shape of the screen in use, and goes back when the phone leaves', async () => {
     const pc = screen(false), phone = screen(true);
     await pc.call('watch', { sessionId: 'b' });
@@ -113,4 +132,11 @@ describe('typing with an on-screen keyboard', () => {
     ['Enter', S + 'hi', S + 'hi\n', [{ type: 'key', key: 'Enter' }]],
     ['one emoji swapped for another', S + '😀', S + '😁', [back, text('😁')]],
   ])('%s', (_n, before, after, steps) => { expect(typingSteps(before, after)).toEqual(steps); });
+});
+
+it('Backspace takes an emoji whole, and an accent apart from its letter', () => {
+  const back = (n: number) => Array.from({ length: n }, () => ({ type: 'key', key: 'Backspace' }));
+  expect(typingSteps(`${S}a\u{1F44D}\u{1F3FD}`, `${S}a`)).toEqual(back(1));
+  expect(typingSteps(`${S}a\u{1F44D}\u{1F3FD}`, `${S}a\u{1F44D}`)).toEqual([...back(1), { type: 'text', text: '\u{1F44D}' }]);
+  expect(typingSteps(`${S}e\u0301`, S)).toEqual(back(2));
 });
