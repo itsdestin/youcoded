@@ -806,6 +806,7 @@ function AppInner() {
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       // WHY (two-computer runs 11 and 12): a chat taken to another device ends its tab, then names the new one. The typed text follows, the new tab comes to the front only if the old one was on screen,
       // and a person on a different chat is put back on it (state/hand-over-follow.ts; driven with the real message box in tests/mesh-move-draft-flow.test.tsx). Watch-tab replacement by a local session is the same call.
+      if (replacedBy && isWatchedChat(id) && !isWatchedChat(replacedBy)) inputBarRef.current?.filesAreHere(id);
       followHandOver(id, replacedBy);
       // WHY: words still in a closing tab's box are the chat's, not the tab's, whether it runs here or on another device and whoever closed it
       if (!replacedBy) keepDraftForChat(movedChat || registry.get().sessions.find((s) => s.id === id)?.chatId, id);
@@ -1822,7 +1823,7 @@ function AppInner() {
 
   // A view that became the chat running here, under the same tab id: what the tab shows came from the view, so it is filled again from this computer
   useEffect(() => window.claude.session.onWatchState?.((e: { sessionId: string; state: string }) => {
-    if (e.state === 'closed' && registry.has(e.sessionId)) void firstPages.refill(e.sessionId, { fresh: true });
+    if (e.state === 'closed' && registry.has(e.sessionId)) { inputBarRef.current?.filesAreHere(e.sessionId); void firstPages.refill(e.sessionId, { fresh: true }); }
   }), [firstPages, registry]);
 
   // Mesh "Continue here" from a watched chat's strip (WatchChat.tsx). WHY its own event and not youcoded:resume-session: the strip must be told whether the local chat
