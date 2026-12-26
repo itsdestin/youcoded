@@ -501,6 +501,12 @@ export class MeshDevicesUi {
    * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
+  /** The gate itself: the question below, once this computer has taken in what the relay holds about who runs chats. */
+  async startGate(kind: MeshChatKind, conversationId: string): Promise<string | null> {
+    if (!this.#svc.inSet()) return null;
+    await this.#svc.catchUpBeforeStart?.(this.chatKeyFor(kind, conversationId));
+    return this.chatElsewhere(kind, conversationId);
+  }
   /** The start gate for every resume a window or phone asks for: the Mesh's id of the chat when another device has it, else null. */
   async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
@@ -569,6 +575,7 @@ export class MeshDevicesUi {
     if (!chatId) return fail('chat-not-found');
     if (svc.chatNeedsUpdate?.(chatId)) return fail('update-needed');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
+    await svc.catchUpBeforeStart?.(chatId);   // WHY first: "already this computer's" may be old news just after a start
     // a model picked here answers the questions below; it is saved only once the chat is here to run (`keep`), so every try carries it
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
     const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });

@@ -100,7 +100,7 @@ describe('chats copy between two real services', () => {
       await A.svc.chatFeedPoke();
       await W.elapse(3_600_000, 600_000);
       if (hour === 8) { await W.stop('A'); appendTo(file, exchange(n++)); A = await W.boot('A'); }   // A restarts, and the chat grew while it was down
-      if (hour === 16) { await W.stop('B'); B = await W.boot('B'); B.carrier.setOnline(false); }       // B restarts while still away
+      if (hour === 16) { await W.stop('B'); B = await W.boot('B', {}, false); B.carrier.setOnline(false); }       // B restarts while still away
     }
     expect((await copyOnB(B))!.lines).toBe(5); // nothing reached B while it was away (it has what it had)
     await A.svc.chatFeedPoke();

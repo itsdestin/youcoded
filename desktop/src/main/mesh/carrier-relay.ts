@@ -43,6 +43,8 @@ export function relayCarrier(client: RelayClient): Carrier {
     setHolding: (v) => client.setHolding(v),
     holding: () => client.holding,
     get connected() { return client.state === 'ready'; },
+    // ('idle': the service is about to start it)
+    connecting: () => client.state === 'idle' || client.state === 'connecting' || client.state === 'authenticating',
     async hold(group, session, n, frame, line) {
       const r = await client.hold({ group, session, n, frame, ...(line ? { line: true } : {}) });
       if (r.op === 'stored') return 'stored';

@@ -316,6 +316,9 @@ const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 const SIDE_CATCH_UP_MS = 10_000;
 /** The first answer of a fetch ahead of a move: sooner, because the screen's Cancel works only once it says the chat is still arriving. */
 const SIDE_FIRST_ANSWER_MS = 5_000;
+// Before an existing chat's program starts: how long to wait for the relay to answer at all, and then to read what it holds.
+const START_ANSWER_MS = 3_000;
+const START_CATCH_UP_MS = 15_000;
 const SIDE_AHEAD_TRIES = 3;
 /** A press that asks again within this of its last "still arriving" is the same press (continue-wait.ts asks every 2 s). */
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
@@ -2519,11 +2522,20 @@ export class MeshService {
   private startChatHereUnchecked(chat: string): Promise<boolean> {
     return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
   }
+  /** WHY: a computer just started still believes what it knew when it stopped, and a program started on that belief can be the chat's second.
+   *  Waits only for news the relay already holds about who runs chats; a set of one, an unknown chat and a computer with no relay never wait. */
+  async catchUpBeforeStart(chat: string): Promise<void> {
+    if (!this.inSet() || this.isSetOfOne() || this.removedHere() || !this.#link || !this.#ctl) return;
+    if (!(await this.chats(chat)).some((r) => r.chatId === chat)) return;
+    const r = await this.#link.catchUp([GROUP_ROSTER, this.#ctl.group], START_ANSWER_MS, START_CATCH_UP_MS);
+    if (r === 'capped' || r === 'no-answer') this.o.log('start-catch-up-gave-up', { chat: chat.slice(-8), why: r });
+  }
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
       why: (c, reason) => { this.#noStart.set(c, reason); this.o.log('start-refused', { chat: c.slice(-8), why: reason.slice(0, 160) }); },
       factsOf: async (c) => {
+        await this.catchUpBeforeStart(c);
         const row = (await this.chats(c)).find((r) => r.chatId === c); if (!row) return null;
         const fresh = row.empty ? this.#fresh.get(c) : undefined;
         return { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
@@ -2889,6 +2901,11 @@ export class MeshService {
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
       { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
+      // WHY a stop already known is carried out here, with its record: refused by registerProject instead, a switch-on arriving a moment later found no record to take up
+      // (in turn with every other look at the stops: two at once would both set the history aside)
+      const stop = this.#reconciling.then(async () => (await this.stoppedById(id)) && (await this.stopHere(folder), true));
+      this.#reconciling = stop.then(() => undefined, () => undefined /* benign: the caller gets the failure from `stop` */);
+      if (await stop) continue;
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => { this.#unsynced.set(id, folder); this.#tellAttention(); reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }); });
     }
