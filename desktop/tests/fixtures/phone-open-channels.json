@@ -23,6 +23,7 @@
  "total": 385,
  "_added_git": "2026-12-22: the nine git: channels (card #112, everyday extras) — Destin approved remote access doing what the desktop does; a private file is refused.",
  "_added_everyday_extras": "2026-12-22: friends and presence, integrations, bug reports, and reopening closed chats (card #112, everyday extras) — Destin approved remote access doing what the desktop does.",
+ "_added_browser": "2026-12-25: 13 browser: channels (card #112: watch, tap, scroll and type in the assistant's Browser from a phone or remote browser) — Destin asked for remote access to do what the desktop does; the window, sign-ins, site permissions and settings stay on the computer.",
  "open": [
   "account:signed-in",
   "account:user",

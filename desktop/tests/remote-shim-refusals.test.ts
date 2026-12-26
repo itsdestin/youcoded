@@ -723,6 +723,14 @@ describe('remote-shim — voice gate', () => {
         }
       });
 
+      it('a browser button pressed with the connection down says so at once and is not replayed', async () => {
+        const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+        const before = ws.sent.length;
+        ws.readyState = 3;
+        await expect((window as any).claude.browser.open('s', { nav: 'back' })).rejects.toThrow(/connection is unavailable/);
+        expect(ws.sent.length).toBe(before);
+      });
+
       it('hears the phone\'s words, never ones sent by the computer', async () => {
         const seen: unknown[] = [];
         const off = voice.onEvent((e: unknown) => seen.push(e));

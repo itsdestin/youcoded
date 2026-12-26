@@ -1077,7 +1077,6 @@ export class BrowserService extends EventEmitter {
     }).catch(() => undefined);
   }
 
-  /** A phone's keyboard comes up for a press on a box to type in, and goes for a press elsewhere. */
   /** The on-screen keyboard made the page shorter: the box being typed in must not be what went out of sight. */
   private async showTypingBox(page: Page): Promise<void> {
     await new Promise((r) => { setTimeout(r, 150); });
@@ -1085,6 +1084,7 @@ export class BrowserService extends EventEmitter {
     await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(() => { document.activeElement?.scrollIntoView({ block: 'nearest' }); }))).catch(() => undefined);
   }
 
+  /** A phone's keyboard comes up for a press on a box to type in, and goes for a press elsewhere. */
   private async noteTyping(sessionId: string, page: Page): Promise<void> {
     const e = this.entry(sessionId);
     const typing = await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(isTypingBoxFocused))).catch(() => false); // benign: a page that cannot say leaves the keyboard down; its button raises it

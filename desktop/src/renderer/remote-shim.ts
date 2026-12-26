@@ -718,7 +718,7 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number; sendWi
       }, opts.sendWithinMs);
     }
     // User actions are never queued: reject now and clear the timeout.
-    if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data')) {
+    if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data' || type === 'browser:open')) {
       clearTimeout(timeout);
       pending.delete(id);
       reject(new Error('The connection is unavailable. Try again when connected.'));
