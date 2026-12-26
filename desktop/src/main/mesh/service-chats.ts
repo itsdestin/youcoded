@@ -1336,7 +1336,8 @@ export class MeshChats {
       const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
       const folder = own ? await this.#folderHere(parts.runtime, (await store.summary(own.local)).cwd) : null;
       const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
-      if (!own || !dest) return;
+      // WHY only an unused chat passes: any other has a history, and a program started without its file would start without it
+      if (!own || !dest) { if ((await this.mesh.chats(chat)).some((r) => r.chatId === chat && r.empty)) return; throw new Error('the chat’s file is not here and there is nowhere to put it back from or to'); }
       const { local, lines: total } = own;
       // WHY written beside and swapped in here, in one tick: a file that appeared meanwhile (the program started, or another copy arrived) is never written over
       const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);

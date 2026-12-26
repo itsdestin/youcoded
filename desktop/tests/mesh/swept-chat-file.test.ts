@@ -1,4 +1,6 @@
 import { ChatStore } from '../../src/main/mesh/store';
+import { ChatFeed } from '../../src/main/mesh/chat-feed';
+import { ChatFiles } from '../../src/main/mesh/chat-files';
 // The runtime's own clean-up deletes old chat files. A chat in the Mesh is still held in the Mesh's store: is its file put back where the app resumes it when the chat is moved,
 // continued here or opened on the device that runs it? And the deletion itself must never travel. Real services, two devices, virtual clock.
 import fs from 'node:fs';
@@ -97,5 +99,19 @@ describe('a chat whose file the runtime\'s clean-up deleted', () => {
     await expect(A.svc.restoreBeforeStart(CHAT)).rejects.toThrow('mesh-start-check-failed');
     expect(await A.svc.startChatHere(CHAT)).toBe(false);
     expect(found(A)).toEqual([]);
+  }, 240_000);
+  it('a chat with history and no folder here to put its file in is refused, not started without it', async () => {
+    const { A, B } = await two();
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await W.until(() => found(B).length === 1, 'B has the file', 30_000);
+    fs.rmSync(found(B)[0]);
+    // (the file was cleaned up and the project folder is gone, and nothing remembers where the file was)
+    vi.spyOn(ChatFiles.prototype, 'fileFor').mockReturnValue(null);
+    vi.spyOn(ChatFeed.prototype, 'pathOf').mockReturnValue(null);
+    vi.spyOn(B.svc, 'localProjectFolder').mockResolvedValue(null);
+    app(B);
+    await expect(B.svc.restoreBeforeStart(CHAT)).rejects.toThrow('mesh-start-check-failed');
+    expect(await B.svc.startChatHere(CHAT)).toBe(false);
   }, 240_000);
 });
