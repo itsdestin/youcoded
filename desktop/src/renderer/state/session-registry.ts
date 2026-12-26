@@ -37,17 +37,15 @@ export interface SessionRegistryState {
   permissionModes: ReadonlyMap<string, PermissionMode | 'unknown'>;
   nativeModes: ReadonlyMap<string, NativePermissionMode | 'unknown'>;
   models: ReadonlyMap<string, ModelAlias | 'unknown'>;
-  /** Chats past "Initializing session...". */
+  /** Chats whose assistant is up. Others are still starting: their first message waits (past-chat-reader.ts). */
   started: ReadonlySet<string>;
-  /** Restarted over a past chat's history: no initializing cover over it. */
-  quiet: ReadonlySet<string>;
   moved: ReadonlyMap<string, MovedInfo>;
   ended: ReadonlyMap<string, EndedInfo>;
 }
 
 export const emptyRegistry: SessionRegistryState = {
   sessions: [], views: new Map(), permissionModes: new Map(), nativeModes: new Map(), models: new Map(),
-  started: new Set(), quiet: new Set(), moved: new Map(), ended: new Map(),
+  started: new Set(), moved: new Map(), ended: new Map(),
 };
 
 /** One chat arriving. Its values only fill gaps: whatever is already held for the id wins. */
@@ -78,7 +76,6 @@ export type SessionRegistryAction =
   /** A switch of a Claude Code chat's model: the chip and the chat itself, which the chat list labels its row from. */
   | { type: 'switchedModel'; id: string; model: ModelAlias }
   | { type: 'started'; ids: readonly string[] }
-  | { type: 'quiet'; id: string }
   | { type: 'moved'; id: string; info: MovedInfo }
   /** Crashed or failed to start: the tab stays, to say so. */
   | { type: 'ended'; id: string; info: EndedInfo }
@@ -127,7 +124,6 @@ function drop(state: SessionRegistryState, id: string, keepModel = false): Parti
     nativeModes: without(state.nativeModes, id),
     models: keepModel ? state.models : without(state.models, id),
     started: exclude(state.started, id),
-    quiet: exclude(state.quiet, id),
   };
 }
 
@@ -185,7 +181,6 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'model': return changed(state, { models: action.model === undefined ? without(state.models, action.id) : put(state.models, action.id, action.model) });
     case 'switchedModel': return changed(sessionRegistryReducer(state, { type: 'patch', id: action.id, patch: { model: action.model } }), { models: put(state.models, action.id, action.model) });
     case 'started': return changed(state, { started: include(state.started, action.ids) });
-    case 'quiet': return changed(state, { quiet: include(state.quiet, [action.id]) });
     case 'moved': return { ...state, moved: new Map(state.moved).set(action.id, action.info) };
     // Marked on the row too: the header's menu and drag read it there.
     case 'ended': return { ...state, sessions: state.sessions.map((s) => (s.id === action.id ? { ...s, ended: true } : s)), ended: new Map(state.ended).set(action.id, action.info) };

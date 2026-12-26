@@ -11,7 +11,7 @@ export const PROMPT_DEBOUNCE_MS = 350;
 const SETUP_PROMPT_TITLES = new Set([
   'Trust This Folder?',
   'Choose a Theme',
-  // First-run "Security notes": without its "Continue" card a fresh install sits on "Initializing session…".
+  // First-run "Security notes": without its "Continue" card a fresh install never finishes starting.
   'Security notes',
   'Select Login Method',
   'Skip Permissions Warning',

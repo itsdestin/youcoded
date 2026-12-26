@@ -5,7 +5,6 @@
 // Photo-only build only (index.tsx; guarded by tests/shoot-build-guard.test.ts). Never ships.
 import { useEffect, useState } from 'react';
 import MovedGate from '../../components/MovedGate';
-import { InitializingCover } from '../../components/InitializingCover';
 import PendingHandoffView from '../../components/PendingHandoffView';
 import CompactingCard from '../../components/CompactingCard';
 import CopyPicker from '../../components/CopyPicker';
@@ -62,10 +61,6 @@ function Piece({ which }: { which: string }) {
     case 'crash-root': return <RootErrorBoundary><Boom /></RootErrorBoundary>;
     case 'crash-panel': return <Column><ErrorBoundary name="Files"><Boom /></ErrorBoundary></Column>;
     case 'moved': return <MovedGate device="Home PC" onExit={noop} onResume={noop} />;
-    case 'initializing':
-      return <InitializingCover sessionId="sandbox" onOpenTerminal={noop}>
-        <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
-      </InitializingCover>;
     case 'handoff-waiting': case 'handoff-incomplete':
       return <PendingHandoffView visible drawerOpen={false} expanded={false} gamePane={null} onRetry={noop} onContinue={noop}
         tab={{ tabId: 'h1', conversationId: 'wb-conv-1', provider: 'claude', projectSlug: 'practice', name: 'Plan my week', cwd: '/home/practice',

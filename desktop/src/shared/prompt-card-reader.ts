@@ -8,6 +8,8 @@ import { cardTitleFor, cardDescriptionFor, PROMPT_DEBOUNCE_MS, GENERIC_CARD_DEBO
 import { readInputFocus } from './cc-input-focus';
 import type { PromptCardButton } from './session-live-types';
 
+const MAX_RECHECKS = 5;
+
 interface CardToShow {
   promptId: string;
   title: string;
@@ -45,6 +47,8 @@ export class PromptCardReader {
   private pendingShow: unknown | null = null;
   private dismissTimer: unknown | null = null;
   private reissueTimer: unknown | null = null;
+  private recheckTimer: unknown | null = null;
+  private rechecks = 0;
   /** The GENERIC card on show, withdrawn if a hook ask arrives after it. */
   private genericShownId: string | null = null;
 
@@ -92,6 +96,7 @@ export class PromptCardReader {
           this.deps.dismiss(id);
         }
         this.clear('reissueTimer');
+        this.rechecks = 0;
         this.lastMenuId = menu.id;
         // Permission prompts and numbered lists are skipped (hooks handle permissions).
         const card = cardTitleFor(menu, starting, screen);
@@ -122,7 +127,7 @@ export class PromptCardReader {
     }
   }
 
-  private clear(which: 'pendingShow' | 'dismissTimer' | 'reissueTimer'): void {
+  private clear(which: 'pendingShow' | 'dismissTimer' | 'reissueTimer' | 'recheckTimer'): void {
     const h = this[which];
     if (h !== null) { this.deps.clearTimer(h); this[which] = null; }
   }
@@ -139,9 +144,9 @@ export class PromptCardReader {
       // The menu must STILL be on screen: a card for a vanished menu is stranded on an idle terminal.
       const nowScreen = this.deps.readScreen();
       const nowMenu = nowScreen ? parseInkSelect(nowScreen) : null;
-      if (!nowMenu || nowMenu.id !== menu.id) return;
+      if (!nowMenu || nowMenu.id !== menu.id) { this.recheckSoon(); return; }
       // Re-check what made it generic: no permission card claimed it, and the dialog still holds the keyboard.
-      if (generic && (need.permissionCard || readInputFocus(nowScreen ?? '').kind !== 'popup')) return;
+      if (generic && (need.permissionCard || readInputFocus(nowScreen ?? '').kind !== 'popup')) { this.recheckSoon(); return; }
       const buttons = menuToButtons(menu);
       const verified = buttons.some((b) => b.pick);
       this.shownMenuId = menu.id;
@@ -161,6 +166,16 @@ export class PromptCardReader {
         ...(verified ? { defaultIndex: nowMenu.selectedIndex } : {}),
       });
     }, generic ? GENERIC_CARD_DEBOUNCE_MS : PROMPT_DEBOUNCE_MS);
+  }
+
+  /**
+   * The card was due while the menu was half redrawn. A question that then stands still draws nothing more, so no output
+   * would ever bring it back: look again, a few times per menu.
+   */
+  private recheckSoon(): void {
+    if (this.recheckTimer !== null || this.rechecks >= MAX_RECHECKS) return;
+    this.rechecks++;
+    this.recheckTimer = this.deps.setTimer(() => { this.recheckTimer = null; this.scan(); }, DISMISS_DEBOUNCE_MS);
   }
 
   /**
@@ -186,7 +201,7 @@ export class PromptCardReader {
 
   /** Stop everything this reader has scheduled and forget its state (the terminal is gone). */
   dispose(): void {
-    this.clear('pendingShow'); this.clear('dismissTimer'); this.clear('reissueTimer');
-    this.lastMenuId = null; this.shownMenuId = null; this.shownPromptId = null; this.shownHasPick = false; this.genericShownId = null;
+    this.clear('pendingShow'); this.clear('dismissTimer'); this.clear('reissueTimer'); this.clear('recheckTimer');
+    this.lastMenuId = null; this.rechecks = 0; this.shownMenuId = null; this.shownPromptId = null; this.shownHasPick = false; this.genericShownId = null;
   }
 }

@@ -530,7 +530,7 @@ function parseUnnumbered(lines: string[], selectorIdx: number): ParsedMenu | nul
   if (options.length < 2 || selectedIndex < 0) return null;
   if (options.some((o) => o.length > 200)) return null;
   if (options.some((o) => CHECKBOX_ROW.test(o))) return null;
-  // A footerless menu is still read, so a new first-run screen does not hang on "Initializing session…". Two extra proofs:
+  // A footerless menu is still read, so a new first-run screen does not leave the chat starting forever. Two extra proofs:
   // it sits at the bottom (at most 6 non-empty rows under it), and no option reads like a long sentence.
   const dialog = hasFooterBelow(lines, last);
   if (!dialog) {

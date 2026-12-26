@@ -146,6 +146,8 @@ interface Props {
   /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
    *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
   onSendInstead?: (message: HeldMessage) => boolean | string;
+  /** The chat is open but its assistant is still starting: a held first message waits for this to clear. */
+  starting?: boolean;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -186,7 +188,7 @@ function isImagePath(p: string): boolean {
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: originalFileName(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, toastClearance, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, toastClearance, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, starting, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -876,8 +878,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const sendMessage = useCallback(
     (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
       noteThemeBuild(message); // first: a continued past chat returns below
-      // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
-      // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
+      // A past chat on the phone, or a chat still starting: nothing listens yet, so no gate or slash command applies.
+      // The bubble goes up now, with a send id the real send reuses (submit-outgoing `sendId`).
       if (onSendInstead) {
         const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path), provider);
         if (!outgoing) return true;
@@ -1058,7 +1060,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   );
 
   useEffect(() => {
-    if (!firstPending || disabled || sendBlocked) return;
+    if (!firstPending || disabled || starting || sendBlocked) return;
     const held = takeFirstMessage(sessionId);
     if (!held) return;
     // Sent directly, not put in the box first: its bubble is already on screen and the box is the person's own.
@@ -1067,8 +1069,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const ok = sendMessage(held.words, chipsFor(held.paths), false);
     const noSend = heldSendIdRef.current !== undefined; // a real send takes the id over
     heldSendIdRef.current = undefined;
-    // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
-    if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+    // A command is carried out, not sent, and draws its own result; the bubble drawn while it waited goes.
+    if (ok && noSend) dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
     if (ok === 'keep-files') setAttachments((cur) => chipsFor([...new Set([...held.paths, ...cur.map((a) => a.path)])]));
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
@@ -1078,7 +1080,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       setText(back.text);
       setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, sendBlocked, sessionId, provider, setText, setAttachments, sendMessage, dispatch]);
+  }, [firstPending, disabled, starting, sendBlocked, sessionId, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {

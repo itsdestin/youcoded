@@ -8,7 +8,7 @@ import type { SessionCreateArgs } from '../../shared/session-create-args';
 import { startedHere } from './screen-place';
 
 /** A form's start returns this on Cancel, so it comes back as filled in. */
-export type StartAnswer = 'declined' | undefined;
+export type StartAnswer = 'declined' | { opened: string } | undefined;
 
 /** Cancel was pressed: nothing started, no error. */
 export class AgyNoticeDeclined extends Error {

@@ -100,6 +100,13 @@ export const skillWhichOne = (skill: string): string => `Two skills are called /
 /** The chat refused the message: nothing was sent. */
 export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** Refused for a stated reason: held back, the words stay. The keys ARE those reasons. */
+/** A Claude Code chat whose assistant is not up yet. */
+export const STILL_STARTING = 'This chat is still starting. Try again in a moment.';
+export const STARTUP_QUESTION = (heading: string): string =>
+  `Claude Code is asking something${heading ? `: “${heading}”` : ''}. YouCoded can’t show these options here.`;
+export const STARTUP_SLOW = 'Something may be wrong. The terminal may show what it is waiting on.';
+export const STARTUP_OFFLINE = 'No internet connection.';
+
 export const SEND_HELD_BACK = {
   compacting: 'The conversation is being summarized. Wait for it to finish, then send your message.',
   'queue-full': 'Send queue is full (10 messages waiting). Wait for the current turn to finish.',

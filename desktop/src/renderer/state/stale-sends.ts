@@ -15,12 +15,12 @@ const SCAN_TAIL = 60;
 
 type UserEntry = Extract<TimelineEntry, { kind: 'user' }>;
 
-/** Message ids due for a rule. */
-export function dueStaleSends(timeline: readonly TimelineEntry[], now: number): string[] {
+/** Message ids due for a rule. `held`: a send still waiting for its chat to start, which nobody has been given yet. */
+export function dueStaleSends(timeline: readonly TimelineEntry[], now: number, held?: string): string[] {
   const out: string[] = [];
   for (let i = timeline.length - 1; i >= 0 && i >= timeline.length - SCAN_TAIL; i--) {
     const e = timeline[i];
-    if (e.kind !== 'user' || e.pending !== true) continue;
+    if (e.kind !== 'user' || e.pending !== true || (held && e.sendId === held)) continue;
     const age = now - e.message.timestamp;
     if ((e.boundUuid && age >= SETTLE_BOUND_MS) || (!e.sendStale && age >= GIVE_UP_MS)) out.push(e.message.id);
   }

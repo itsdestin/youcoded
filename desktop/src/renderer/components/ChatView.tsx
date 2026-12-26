@@ -10,7 +10,10 @@ import { useModelProviderType } from '../hooks/use-provider-type';
 import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
 import { NotSavedNotice } from './NotSavedNotice';
 import { unfinishedToShow } from '../state/unfinished-reply';
-import { isPastTabId } from '../state/past-chat-reader';
+import { isPastTabId, useFirstMessagePending } from '../state/past-chat-reader';
+import { useUnreadableStartupDialog } from '../state/startup-dialog-store';
+import { hasPendingInteraction } from '../state/pty-input-gate';
+import { useStaysTrue } from '../hooks/useStaysTrue';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -85,6 +88,8 @@ import { HistoryTopMarker } from './HistoryTopMarker';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
 import { ErrorState } from './ui';
+
+const REPEATED_ROW_AFTER_MS = 4000;
 
 
 interface Props {
@@ -178,6 +183,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
   // "Start a conversation", which would claim a conversation with history is empty.
   const waitingForFill = !!filling && state.timeline.length === 0;
+  // Sent while the assistant is still starting: it reads as being worked on, unless a startup question is what it waits for.
+  const messageHeld = useFirstMessagePending(sessionId);
+  const startupQuestion = useUnreadableStartupDialog(sessionId);
+  // The computer lists a message for a moment before Claude Code's box can take it. Its bubble is on screen already, so
+  // the row would only flash; it shows when the wait lasts (the row holds Cancel and Edit).
+  const rowRepeats = (q: { sendId?: string; notice?: string; status?: string; editing?: boolean }) => !!q.sendId && !q.notice && !q.editing && q.status !== 'uncertain'
+    && state.timeline.some((e) => e.kind === 'user' && e.pending === true && e.sendId === q.sendId);
+  const repeatLasts = useStaysTrue(state.queuedMessages.some(rowRepeats), REPEATED_ROW_AFTER_MS);
+  const queuedRows = repeatLasts ? state.queuedMessages : state.queuedMessages.filter((q) => !rowRepeats(q));
+  const startingOnMessage = messageHeld && !startupQuestion && !hasPendingInteraction(state);
   const { showTimestamps, reducedEffects } = useTheme();
 
   // Motion on a SESSION SWITCH only.
@@ -1034,7 +1049,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 gated on the thinking area. */}
             {state.sessionContext?.notSaved && <NotSavedNotice error={state.sessionContext.notSaved} />}
             {(() => {
-              const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
+              const thinkingArea = (state.isThinking || startingOnMessage) && !hasAwaitingApproval && !hasRunningTools;
               // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
               // while a preparing tool card is 'running' and thinkingArea is false.
               const terminalAttention =
@@ -1141,7 +1156,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               (published on chatRootRef, see the WHY there). */}
           <QueuedMessagesStrip
             ref={queuedStripRef}
-            queuedMessages={state.queuedMessages}
+            queuedMessages={queuedRows}
             // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
             // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
             onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}

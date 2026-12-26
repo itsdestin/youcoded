@@ -1,4 +1,5 @@
 import { clearRecoveryDraft, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from '../state/draft-recovery';
+import { peekFirstMessage } from '../state/past-chat-reader';
 import { expandDraftTokens, makeDraftToken, splitComposeRefs } from './context-menu/compose-ref';
 
 /** Turns sent-form reference markers back into composer chips (draft tokens). */
@@ -78,6 +79,9 @@ export function offerMovingDraft(read: (sessionId: string) => Draft, add?: NonNu
 function movingDraft(sessionId: string): Draft {
   const saved = box ? box(sessionId) : readComposerDraft(`composer:${sessionId}`);
   // Sent form: chip tokens mean nothing to another window.
-  return { text: expandDraftTokens(saved?.text ?? ''), attachments: saved?.attachments ?? [] };
+  const draft = { text: expandDraftTokens(saved?.text ?? ''), attachments: saved?.attachments ?? [] };
+  // A message waiting for the chat to start is still unsent, so it goes too (App takes it down once the chat has left).
+  const waiting = peekFirstMessage(sessionId);
+  return waiting ? joinDrafts({ text: waiting.words, attachments: waiting.paths }, draft) : draft;
 }
 if (typeof window !== 'undefined') (window as { __youcodedMovingDraft?: typeof movingDraft }).__youcodedMovingDraft = movingDraft;

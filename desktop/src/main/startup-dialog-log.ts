@@ -1,5 +1,5 @@
 // Logs Claude Code's pre-session dialogs (folder trust, bypass warning, anything new) to desktop.log, so a
-// session stuck on "Initializing session…" can be diagnosed from a bug report. Local only. Reads the raw PTY
+// session that never finishes starting can be diagnosed from a bug report. Local only. Reads the raw PTY
 // stream (best-effort text) and stops at the first hook event: hooks run only after every dialog is answered.
 
 /** Claude Code's dialog footer (same phrases as the renderer's parser). */

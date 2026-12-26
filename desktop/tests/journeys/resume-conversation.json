@@ -68,11 +68,6 @@
     },
     {
       "do": "expect",
-      "text": "Initializing session",
-      "not": true
-    },
-    {
-      "do": "expect",
       "control": {
         "role": "button",
         "label": "sync health primary system"

@@ -3,7 +3,7 @@ import { isClaudeCode } from '../../shared/session-capabilities';
 import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { canRetrySubmit, screenInputBlock } from '../state/pty-input-gate';
-import { isPastTabId } from '../state/past-chat-reader';
+import { isPastTabId, peekFirstMessage } from '../state/past-chat-reader';
 import type { TimelineEntry } from '../state/chat-types';
 
 // An optimistic bubble still pending after this, in an observably idle session, gets one
@@ -67,6 +67,12 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
     );
     if (!stillPending || (stillPending.kind === 'user' && !typedIntoTerminal(stillPending))) {
       tracked.delete(messageId);
+      return;
+    }
+
+    // Not typed yet: it waits for the chat to start (past-chat-reader.ts), and an Enter now would answer a startup question.
+    if (stillPending.kind === 'user' && stillPending.sendId && peekFirstMessage(info.sessionId)?.sendId === stillPending.sendId) {
+      info.timer = setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS);
       return;
     }
 

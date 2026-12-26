@@ -13,7 +13,6 @@ import { Dialog } from '../src/renderer/components/ui/Dialog';
 import { markKeyboardStartOrClose, useFocusComposerAfterSwitch } from '../src/renderer/hooks/use-focus-composer-after-switch';
 import { ReadAloudHost } from '../src/renderer/components/read-aloud/ReadAloudHost';
 import { readAloud } from '../src/renderer/components/read-aloud/instance';
-import { InitializingCover, INIT_SLOW_WARNING_MS } from '../src/renderer/components/InitializingCover';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
 beforeAll(() => {
@@ -215,14 +214,5 @@ describe('what is named and said', () => {
   it("names a popup's X once when the title already says Close", () => {
     render(<EscCloseProvider><Dialog open onClose={() => {}} title="Close session" noScreen="test">x</Dialog></EscCloseProvider>);
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
-  });
-
-  it('announces the stuck start-up warning', () => {
-    vi.useFakeTimers();
-    const { container } = render(<InitializingCover sessionId="s1" onOpenTerminal={() => {}}><p>Initializing session...</p></InitializingCover>);
-    const region = container.querySelector('[aria-live="polite"]');
-    expect(region).not.toBeNull();
-    act(() => { vi.advanceTimersByTime(INIT_SLOW_WARNING_MS); });
-    expect(region).toHaveTextContent('Something may be wrong');
   });
 });

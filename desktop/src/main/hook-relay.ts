@@ -17,7 +17,7 @@ const DEFAULT_PIPE_NAME = process.platform === 'win32'
 /**
  * This instance's hook socket, shared by main.ts and headless-boot.ts.
  * Linux uses $XDG_RUNTIME_DIR: temp cleaners can delete a socket in /tmp while the app runs,
- * and new sessions then hang on "Initializing session…".
+ * and new sessions then never count as started.
  */
 export function hookPipeName(
   pid: number = process.pid,

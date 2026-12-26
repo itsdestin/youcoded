@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The folder-trust question is an ordinary prompt card: it must still block sending until
-// answered (pty-input-gate), and the "Initializing session…" cover steps aside for it.
+// answered (pty-input-gate), and the startup notice stays away while it is up.
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
@@ -30,7 +30,7 @@ describe('trust card blocks sending until answered', () => {
 });
 
 describe('usePendingPromptActive', () => {
-  it('is true while the trust card (or any card) is unanswered, so the Initializing cover steps aside', () => {
+  it('is true while the trust card (or any card) is unanswered, so the startup notice stays away', () => {
     mocks.state.timeline = [promptEntry('Trust This Folder?')];
     expect(renderHook(() => usePendingPromptActive('s1')).result.current).toBe(true);
   });

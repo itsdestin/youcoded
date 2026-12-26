@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Records the dialogs Claude Code shows before a session starts, which ink-select-parser.ts turns
-// into buttons, and answers each the way the app does. A reshaped dialog leaves new sessions on
-// "Initializing session...". Free: no message is sent.
+// into buttons, and answers each the way the app does. A reshaped dialog keeps new chats from
+// ever finishing their start. Free: no message is sent.
 //   node test-conpty/capture-startup-dialogs.mjs [--only a,b] [--claude <bin>] [--no-auth] [--out <dir>] [--print]
 // check-startup-drift.mjs runs this and names what changed.
 // Output: <out>/cc-<version>-<scenario>-<cols>x<rows>.json

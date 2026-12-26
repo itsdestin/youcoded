@@ -804,7 +804,7 @@ describe('App: a terminal chat (a plain shell, no assistant)', () => {
 });
 
 describe('App: a window that opens onto chats already running', () => {
-  it('keeps the box closed on a chat still at its own start-up questions, and open on the others; the list counts once', async () => {
+  it('types nothing into a chat still at its own start-up questions, though its box is open; the list counts once', async () => {
     await mount();
     const [a, , c] = app.sessionIds;
     (window as any).__workbenchStore.setState((s: any) => ({ ...s, sessions: s.sessions.map((x: any) => (x.id === c ? { ...x, awaitingStart: true } : x)) }));
@@ -813,10 +813,16 @@ describe('App: a window that opens onto chats already running', () => {
     // The start-up timing tool reads these two marks.
     expect(['yc:app-mounted', 'yc:sessions-listed'].map((m) => marked.mock.calls.filter((c) => c[0] === m).length)).toEqual([1, 1]);
     marked.mockRestore();
+    const starting = () => document.querySelector('[data-chat-starting]') !== null;
     await go(a);
-    expect(composer().disabled).toBe(false);
+    expect([composer().disabled, starting()]).toEqual([false, false]);
     await go(c);
-    expect(composer().disabled).toBe(true);
+    expect([composer().disabled, starting()]).toEqual([false, true]);
+    asked.length = 0;
+    fireEvent.change(composer(), { target: { value: 'sent too early' } });
+    await key({ key: 'Enter' }, composer());
+    expect(asked.filter((x) => x[0] === 'session.sendInput')).toEqual([]);
+    expect(composer().value).toBe(''); // it was taken, and waits
   });
 });
 

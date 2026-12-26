@@ -353,7 +353,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     fireEvent.click(await screen.findByRole('button', { name: /^New session$/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^(Create|Start) session$/ }));
     await waitFor(() => expect(create).toHaveBeenCalledOnce());
-    expect(screen.getByText('Starting your session…')).toBeInTheDocument();
+    await screen.findByText('Starting your session…', {}, { timeout: APPEAR_MS });
     act(() => { setConnectionMode('remote'); });
     await act(async () => { reply({ id: 'old-new-chat', name: 'Old chat', cwd: '/tmp/old', provider: 'claude', model: 'sonnet' }); });
     await waitFor(() => expect(screen.queryByText('Starting your session…')).not.toBeInTheDocument());

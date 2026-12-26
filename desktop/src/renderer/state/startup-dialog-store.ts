@@ -1,5 +1,5 @@
 // Per session: is Claude Code showing a startup dialog YouCoded cannot turn into buttons?
-// usePromptDetector sets it; the "Initializing session…" screen reads it.
+// usePromptDetector sets it; useStartupNotice reads it.
 
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useChatStore } from './chat-context';
@@ -45,20 +45,9 @@ export function useUnreadableStartupDialog(sessionId: string | null): Unreadable
   return useSyncExternalStore(subscribe, get);
 }
 
-/**
- * Are the message box (and touch key row) off? Chat view: until started, or a message lands in
- * a startup dialog. Touch terminal view: that box IS the terminal's keyboard, so it must work
- * before the session starts. Desktop terminal types into xterm and is never gated.
- */
-export function composerDisabled(s: { moved: boolean; started: boolean; terminalTouch: boolean }): boolean {
-  return s.moved || (!s.started && !s.terminalTouch);
-}
-
-/** What the switched-off box says instead of its usual hint. */
-export function composerDisabledReason(s: { ended?: boolean; moved: boolean; started: boolean; promptWaiting: boolean }): string {
-  if (s.ended) return 'This chat has ended';
-  if (s.moved) return 'This chat moved to another device';
-  return !s.started && !s.promptWaiting ? 'Starting…' : 'Waiting for approval...';
+/** What a switched-off message box says instead of its usual hint. */
+export function composerDisabledReason(s: { ended: boolean }): string {
+  return s.ended ? 'This chat has ended' : 'This chat moved to another device';
 }
 
 /** Listed sessions that have STARTED: a window connecting during startup dialogs must keep
@@ -79,8 +68,7 @@ export function startedFromSummaries(summaries: Record<string, { started?: boole
   return Object.keys(summaries).filter((id) => summaries[id]?.started === true && !known.has(id));
 }
 
-/** Any unanswered prompt card (not the "See previous messages" row): App hides the
- *  initializing cover, which would sit over it. */
+/** Any unanswered prompt card (not the "See previous messages" row). */
 export function usePendingPromptActive(sessionId: string | null): boolean {
   // Cached selector: keyed on the timeline array's identity, so streamed words never re-render
   // the shell.
