@@ -471,7 +471,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     const trusted = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).projects?.[OWN]?.hasTrustDialogAccepted; } catch { return undefined; } };
     it.each([['resumed', { cwd: THEIRS }], ['moved here', { cwd: OWN, meshStart: true }]])('%s: starts in this device\'s No folder, and Claude Code is not asked to trust it', async (_how, from) => {
       fs.mkdirSync(OWN, { recursive: true }); fs.rmSync(path.join(os.homedir(), '.claude.json'), { force: true });
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => (d === THEIRS ? OWN : d), chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => (d === THEIRS ? OWN : d), chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting: async () => true } as never);
       const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'none-1', name: 'x', skipPermissions: false, ...from });
       const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
       expect(o).toMatchObject({ cwd: OWN, resumeSessionId: 'none-1' }); expect(o).not.toHaveProperty('talkOnly');
