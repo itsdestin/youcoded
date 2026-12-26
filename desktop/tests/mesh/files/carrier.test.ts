@@ -349,17 +349,17 @@ describe('inbound files are checked before anything is written (G-1 to G-14)', (
 });
 
 describe('hostile folders', () => {
-  it('a carrier repository that arrived with the project, with a setting that runs a program, is refused', async () => {
+  it('a history that arrived with the project, with a setting that runs a program, is refused', async () => {
     const w = new FilesWorld(['A', 'B']); const a = await w.device('A');
-    const cfg = path.join(a.root, '.youcoded', 'mesh-remote.git', 'config');
+    const cfg = path.join(a.root, '.youcoded', 'sync.git', 'config');
     fs.appendFileSync(cfg, '[core]\n\tfsmonitor = /bin/true\n');
     await expect(a.project.pump()).rejects.toThrow(/hidden sync data|did not create/);
   }, 120_000);
-  it('hooks planted in the carrier repository and in sync.git do not run', async () => {
+  it('hooks planted in the history do not run', async () => {
     const w = new FilesWorld(['A', 'B']); const a = await w.device('A'); await w.device('B');
     const marker = path.join(path.dirname(a.root), 'RAN');
     const hook = `#!/bin/sh\necho "$0" >> "${marker}"\n`;
-    for (const repo of ['mesh-remote.git', 'sync.git']) for (const h of ['reference-transaction', 'pre-receive', 'update', 'post-receive', 'post-update', 'pre-commit', 'post-commit', 'post-checkout', 'post-merge', 'pre-auto-gc', 'post-index-change']) {
+    for (const repo of ['sync.git']) for (const h of ['reference-transaction', 'pre-receive', 'update', 'post-receive', 'post-update', 'pre-commit', 'post-commit', 'post-checkout', 'post-merge', 'pre-auto-gc', 'post-index-change']) {
       const f = path.join(a.root, '.youcoded', repo, 'hooks', h); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, hook, { mode: 0o755 });
     }
     w.write('A', 'f.txt', 'x\n');

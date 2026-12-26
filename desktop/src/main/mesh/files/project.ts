@@ -2,9 +2,9 @@
 // snapshot, send its history to the other devices, import theirs, check it, merge it, write it to the folder.
 //
 // HOW the pieces fit (design 5.7 "Carrier"):
-//   <project>/.youcoded/sync.git          the hidden history GitTransport already keeps (staging, secrets guard, size cap, repair stay its job)
-//   <project>/.youcoded/mesh-remote.git   the carrier repository: what other devices sent, unpacked here FIRST and checked before it is
-//                                         brought into sync.git. Also holds our own head so bundles can name it as a prerequisite.
+//   <project>/.youcoded/sync.git          the hidden history GitTransport already keeps (staging, secrets guard, size cap, repair stay its job).
+//                                         What another device sent is fetched into it under refs/mesh/<sender>/<tip>, which nothing but the
+//                                         checks below reads; a refused tip loses its ref.
 //   <project>/.youcoded/mesh-files/       state.json (decisions), journal.json (an apply in progress), in/ (chunks being received),
 //                                         parked/ (bundles waiting for earlier history), tmp/
 // Outgoing history leaves as incremental git bundles in durable frames, then the tip is told (live): "upload the bundle, then change the tip".
@@ -32,7 +32,7 @@ import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trus
 import { reportFailure } from '../../report-failure';
 import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, syncDir, writeFileDurable } from '../fs-durable';
-import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
+import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
@@ -47,7 +47,7 @@ import { formatMbWhole } from '../../../shared/format-bytes';
 import { HereRecord } from './here';
 import { treeWhenStopped } from './stopped-history';
 import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
-import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
+import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
@@ -128,8 +128,6 @@ export interface ProjectOptions {
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
-  /** Test knob: the quarantine is left alone below this many bytes of its own (default 256 KiB). */
-  tidyMinBytes?: number;
   /** Test knobs: the least time between progress answers (default 250 ms) and how long an unanswered piece waits for a late one (default 250 ms). */
   ackMinMs?: number; ackLateMs?: number; /** how long an unanswered update waits before it is sent again (default 20 s) */ resendMs?: number;
   now?: () => number;
@@ -194,8 +192,6 @@ const TOOK_KEPT = 32;
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
 const REJOIN_FLAG_MS = 10 * 60_000;
-/** A repair that could not copy the borrowed history first is put off while the history still reads: tries are counted at most this far apart, and reported again at the fifth. */
-const REPAIR_POSTPONE_MAX = 5; const REPAIR_POSTPONE_SPACING_MS = 10 * 60_000;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
 const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 /** How long files still being written may keep inbound merges waiting (review of the third live run, S3): after this the merge goes ahead and those files stay out of the commit. */
@@ -205,7 +201,7 @@ const BRAKE_MAX_MS = 10 * 60_000;
 /** Things that end by themselves: a screen hears of one only once it has lasted this long (the first word of the reason code). Anything not listed is shown at once. */
 const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
   'large-deletion': 15 * 60_000, 'file-kept-changing': 15 * 60_000, 'transfer-stopped': 30 * 60_000,
-  'history-rebuilt': 30 * 60_000, 'repair-postponed': 60 * 60_000, 'update-never-arrived': 60 * 60_000,
+  'history-rebuilt': 30 * 60_000, 'update-never-arrived': 60 * 60_000,
 };
 /** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
 const STOPPED_RETRY_MS = 5 * 60_000;
@@ -229,10 +225,8 @@ export class MeshProject {
   readonly inner: GitTransport;
   private readonly root: string;
   private readonly histDir: string;
-  private readonly mrDir: string;
   private readonly meshDir: string;
   private readonly sgit: CarrierGit; // sync.git
-  private readonly mgit: CarrierGit; // mesh-remote.git
   private readonly hist: HistoryRepo;
   private readonly inbox: Inbox;
   private state: State = emptyState();
@@ -259,10 +253,8 @@ export class MeshProject {
   constructor(readonly o: ProjectOptions) {
     this.root = o.space.root;
     this.histDir = path.join(this.root, '.youcoded', 'sync.git');
-    this.mrDir = path.join(this.root, '.youcoded', 'mesh-remote.git');
     this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
     this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root });
-    this.mgit = new CarrierGit({ gitDir: this.mrDir, cwd: this.root });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
@@ -289,19 +281,19 @@ export class MeshProject {
     // WHY the saved version answers for what is gone: the removal of a presentation must travel like any other
     const keynotes = await keynotesOnDisk(this.root, rels, async (k) => {
       const saved = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', 'HEAD', '--', k], { ok: true })).out);
-      return (await this.keynoteBlobs(saved, this.sgit)).size > 0 || saved.some((e) => KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0]));
+      return (await this.keynoteBlobs(saved)).size > 0 || saved.some((e) => KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0]));
     });
     return rels.filter((rel) => neverSyncRule(rel, keynotes) !== null || this.keepOut?.(rel) === true);
   }
   private readonly keynoteSeen = new Map<string, boolean>();
-  private async keynoteBlobs(entries: readonly TreeEntry[], git: CarrierGit): Promise<Set<string>> {
+  private async keynoteBlobs(entries: readonly TreeEntry[]): Promise<Set<string>> {
     const found = new Set<string>();
     for (const e of entries) {
       if (e.type !== 'blob' || !/\.key$/i.test(e.path)) continue;
       let is = this.keynoteSeen.get(e.oid);
       if (is === undefined) {
         // (over the cap it is refused whatever it is)
-        is = (e.size ?? 0) <= (this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES) && isKeynoteBytes((await git.bytes(['cat-file', 'blob', e.oid])).out);
+        is = (e.size ?? 0) <= (this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES) && isKeynoteBytes((await this.sgit.bytes(['cat-file', 'blob', e.oid])).out);
         this.keynoteSeen.set(e.oid, is);
       }
       if (is) found.add(e.oid);
@@ -370,20 +362,6 @@ export class MeshProject {
       await this.inner.init(this.o.space);
       if (this.o.projectId === PERSONAL_FILES_ID) await this.startPersonalHistory();
       else if (this.o.seedRoot) await this.seedSharedRoot();
-      const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
-      if (bad) throw untrustedRepoError(bad);
-      if (!(await this.lstatOrNull(path.join(this.mrDir, 'HEAD')))) {
-        await fs.promises.mkdir(this.mrDir, { recursive: true });
-        await this.mgit.run(['init', '--bare', '--initial-branch=main', this.mrDir]);
-        await this.mgit.run(['config', 'core.symlinks', 'false']);
-      }
-      // WHY here: the quarantine reads the history's objects instead of keeping its own copy of them (store-share.ts says why that is safe). A folder that
-      // cannot do it keeps working exactly as before, only larger; an older project is shrunk by the next tidy pass.
-      if (!(await linkQuarantine(this.mrDir, this.histDir))) this.log('the quarantine could not be linked to the history; it keeps its own copy');
-      // WHY (review of the disk-use change): after a re-setup the history is a NEW one, but the quarantine may still point at objects only the OLD one held (it borrowed them, and dropped its own copies). A reference with no object makes the next fetch fail
-      // for good, so references whose objects are gone are forgotten here (peers send again what is needed). Only references are removed; no object is touched.
-      try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`${n} carrier reference(s) lost their objects and were dropped`); }
-      catch (e) { this.log(`could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
       await ensureDir(this.meshDir);
       await this.loadState();
       this.tellArriving();
@@ -1157,15 +1135,14 @@ export class MeshProject {
 
   // ---- what is hidden or kept out of the folder -----------------------------------------------------------------------------------
 
-  private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
-    const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
-    const entries = parseLsTree(out);
-    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries, git) });
+  private async scanOf(commit: string): Promise<Scan> {
+    const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', commit])).out);
+    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     await this.loadState();   // WHY: which of two same names is set aside is remembered there
     let s = this.ownScan.get(commit);
-    if (!s) { s = await this.scanOf(commit, this.sgit); this.ownScan.set(commit, s); }
+    if (!s) { s = await this.scanOf(commit); this.ownScan.set(commit, s); }
     return s;
   }
   private async entriesOf(commit: string | null): Promise<Map<string, string>> {
@@ -1308,7 +1285,7 @@ export class MeshProject {
     for (const p of was) had.delete(p);
     const next = await list(to);
     const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
-    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next, this.sgit), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
+    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
     this.state.asideWas = was; this.state.aside = aside;
     if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
@@ -1494,9 +1471,7 @@ export class MeshProject {
       // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries
       if (this.o.online && !this.o.online(u.sender)) continue;
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
-      const held = (await this.hist.has(u.tip))
-        || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
-        || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
+      const held = (await this.hist.has(u.tip)) || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
       if (u.asked >= WANT_TRIES && !u.told) {
         // WHY loud (review of the live content change): when the quick asks have not helped this device must say so, not drop the matter silently
@@ -1518,7 +1493,6 @@ export class MeshProject {
       try { await this.rootStill(); } catch (e) { if (e instanceof ProjectRootGone) return false; throw e; }
       await this.loadState();
       if (!HEX32.test(sender)) return false;
-      await this.checkMr();
       let done: Assembled | null = null;
       // WHY said again, and kept across a restart: the link that carries the last piece often drops the "done". The sender asks by sending pieces again, and "I hold nothing"
       // reads as a refusal (onHave): the whole project again, and after three the sync stops.
@@ -1622,30 +1596,33 @@ export class MeshProject {
     });
   }
 
-  /** Bring one assembled bundle into the carrier repository. Missing earlier history parks it; anything else wrong refuses it. */
+  /** Bring one assembled bundle into the history, under a ref only the checks read. Missing earlier history parks it; anything else wrong refuses it. */
   /** Peers whose last thin update was refused or parked: the next cut for them is a full one. */
   private readonly forceFull = new Set<string>();
   private async importBundle(sender: string, file: string, claimedTip: string): Promise<boolean> {
     const keep = (): Promise<void> => fs.promises.rm(file, { force: true });
     const reject = async (why: string): Promise<false> => { this.stats.rejected++; await keep(); this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why }); return false; };
+    await this.checkStore();
     let heads: string;
-    try { heads = (await this.mgit.run(['bundle', 'list-heads', file])).out; } catch (e) { return reject(`not a readable bundle (${(e as Error).message.slice(0, 80)})`); }
+    try { heads = (await this.sgit.run(['bundle', 'list-heads', file])).out; } catch (e) { return reject(`not a readable bundle (${(e as Error).message.slice(0, 80)})`); }
     const lines = heads.split('\n').filter(Boolean);
     // WHY exactly this one name: refs outside refs/mesh/* are refused (design 5.7); the name comes from the VERIFIED sender, not the bundle
     if (lines.length !== 1 || lines[0].split(' ')[1] !== `refs/tips/${sender}`) return reject('the bundle carries a reference this app does not accept');
     if (lines[0].split(' ')[0] !== claimedTip) return reject('the bundle does not hold the head it says it does');
-    const v = await this.mgit.run(['bundle', 'verify', file], { ok: true });
+    const v = await this.sgit.run(['bundle', 'verify', file], { ok: true });
     if (v.code !== 0) {
       if (/prerequisite/i.test(v.err)) { await this.park(sender, file); return false; }
       return reject('the bundle failed git\'s own check');
     }
     // WHY one reference per tip (refs/mesh/<sender>/<tip>) and never a moving one per sender: durable frames can arrive late or twice, and an OLD bundle
     // landing after a newer one must not move anything backwards (found by the four-device schedule 4001)
-    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${claimedTip}`], { ok: true });
+    const f = await this.sgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${claimedTip}`], { ok: true });
     if (f.code !== 0) return reject(`git refused the bundle's objects (${f.err.trim().split('\n').pop()?.slice(0, 120) ?? ''})`);
     await keep();
     this.stats.imports++;
     await this.retryParked();
+    // WHY here: a history received as one pack lands next to loose copies of the same files; they go before the working files are written (the disk's peak is lower)
+    await this.tidyStore(true);
     return true;
   }
 
@@ -1671,15 +1648,15 @@ export class MeshProject {
       try { names = await fs.promises.readdir(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
       for (const n of names) {
         const sender = n.split('-')[0]; const file = path.join(dir, n);
-        const v = await this.mgit.run(['bundle', 'verify', file], { ok: true });
+        const v = await this.sgit.run(['bundle', 'verify', file], { ok: true });
         if (v.code !== 0) continue;
-        const tip = (await this.mgit.run(['bundle', 'list-heads', file], { ok: true })).out.split(' ')[0];
+        const tip = (await this.sgit.run(['bundle', 'list-heads', file], { ok: true })).out.split(' ')[0];
         if (SHA.test(tip) && (await this.importBundleQuiet(sender, file, tip))) progress = true;
       }
     }
   }
   private async importBundleQuiet(sender: string, file: string, tip: string): Promise<boolean> {
-    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${tip}`], { ok: true });
+    const f = await this.sgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${tip}`], { ok: true });
     await fs.promises.rm(file, { force: true });
     if (f.code !== 0) { this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: 'git refused a parked bundle' }); return false; }
     this.stats.imports++; return true;
@@ -1688,35 +1665,30 @@ export class MeshProject {
   // ---- integrating -----------------------------------------------------------------------------------------------------------
 
   private async candidates(head: string | null): Promise<string[]> {
-    await this.checkMr();
-    const refs = (await this.mgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
+    await this.checkStore();
+    const refs = (await this.sgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
     const cands: string[] = [];
     for (const line of refs) {
       const [ref, tip] = line.split(' ');
       const [sender, named] = ref.slice('refs/mesh/'.length).split('/');
       if (!HEX32.test(sender) || !SHA.test(tip) || named !== tip) continue;
       // a tip that is already inside our history needs no more attention, and its reference is removed so the list stays short
-      if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) {
-        await this.mgit.run(['update-ref', '-d', ref]); await this.sgit.run(['update-ref', '-d', `refs/remotes/mesh/${sender}/${tip}`], { ok: true });
-        continue;
-      }
+      const drop = (): Promise<unknown> => this.sgit.run(['update-ref', '-d', ref]);
+      // (and one whose commit is gone, after a damaged file was removed: the device is asked for it again)
+      if (!(await this.hist.has(tip)) || (head && (await this.hist.isAnc(tip, head)))) { await drop(); continue; }
       // WHY only THAT tip: when the person answers "same project" on the other device, its next tip has ours inside it and must be taken, or this device would stay diverged for good
-      if (this.state.diverged[sender] === tip || this.state.refused[tip]) continue;
-      // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
+      if (this.state.refused[tip]) { await drop(); continue; }
+      if (this.state.diverged[sender] === tip) continue;
+      // 3. the whole tree, before anything of it is merged or written
       let scan = this.scanCache.get(tip);
-      if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
+      if (!scan) { scan = await this.scanOf(tip); this.scanCache.set(tip, scan); }
       if (scan.issues.length) {
         this.state.refused[tip] = `${scan.issues[0].code}: ${scan.issues[0].detail}`;
         await this.saveState();
         this.emit({ type: 'refused', project: this.o.projectId, sender: sender.slice(0, 8), tip, issues: scan.issues.slice(0, 20) });
+        await drop();
         continue;
       }
-      if (!(await this.hist.has(tip))) {
-        await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}/${tip}:refs/remotes/mesh/${sender}/${tip}`]);
-        // WHY right now: the verified update is in the history, so the quarantine's duplicate goes before the working files are written (the disk's peak is lower)
-        await this.tidyStore(true);
-      }
-      if (!(await this.hist.has(tip))) continue;
       // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
       // after a Stop both histories are new: joined here without asking only when nothing on the other side would be lost
@@ -1814,35 +1786,7 @@ export class MeshProject {
 
   // ---- sending ---------------------------------------------------------------------------------------------------------------
 
-  private published: string | null = null;
-  /** Our head goes into the carrier repository too, so a bundle (ours or a peer's) can name it as a prerequisite.
-   *  WHY by bundle and not `git push`: a local push starts `git receive-pack` INSIDE mesh-remote.git, which runs that folder's own hooks and drops
-   *  our command-line overrides; a project folder that arrived with its own `.youcoded/mesh-remote.git/hooks` would run them. A bundle fetch runs no
-   *  second program in the other repository (the same reason the incoming side uses bundles). */
-  private async publishLocal(): Promise<void> {
-    const head = await this.head(); if (!head || this.published === head) return;
-    await this.checkMr();
-    const pub = this.published;
-    if (pub && (await this.hist.has(pub)) && (await this.hist.isAnc(head, pub))) {
-      await this.mgit.run(['update-ref', 'refs/heads/main', head]); // the objects are already there; only the name moves
-    } else {
-      const dir = path.join(this.meshDir, 'out'); await this.rootStill(); await this.gone(() => ensureDirOne(dir));
-      const file = path.join(dir, `self-${randomBytes(6).toString('hex')}.bundle`);
-      this.cutting.add(file);
-      try {
-        await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main', ...(pub && (await this.hist.has(pub)) ? [`^${pub}`] : [])]);
-        const f = await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main'], { ok: true });
-        if (f.code !== 0 && pub) { // the carrier lost what we published before (repaired or replaced): send everything
-          await fs.promises.rm(file, { force: true });
-          await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main']);
-          await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main']);
-        } else if (f.code !== 0) throw new CarrierGitError(['fetch'], f.code, f.err);
-      } finally { await fs.promises.rm(file, { force: true }); this.cutting.delete(file); }
-    }
-    this.published = head;
-  }
-
-  private mrSig = '';
+  private storeSig = '';
   private lastTidy = -Infinity; private tidyToldOnce = false;
   /** One tidy now (a project just started: an older layout shrinks without waiting for the next change). */
   /** The older sync's `git gc --auto` for this history, run INSIDE the queue (live run 10: it ran beside a snapshot, and gc's packing of the references made the snapshot's commit fail with "cannot lock ref 'HEAD': is at ... but expected ..."). */
@@ -1890,25 +1834,21 @@ export class MeshProject {
   private async logStoreParts(): Promise<void> {
     const t = this.now(); if (t - this.lastParts < 60_000) return; this.lastParts = t;
     const hid = path.join(this.root, '.youcoded'); const mb = (b: number): string => formatMbWhole(b);
-    const [hist, quar, held] = await Promise.all([dirBytes(path.join(hid, 'sync.git')), dirBytes(path.join(hid, 'mesh-remote.git')), dirBytes(path.join(hid, 'deleted'))]);
+    const [hist, held] = await Promise.all([dirBytes(path.join(hid, 'sync.git')), dirBytes(path.join(hid, 'deleted'))]);
     const mf = path.join(hid, 'mesh-files'); const prepared = await dirBytes(path.join(mf, 'out')); const rest = await dirBytes(mf) - prepared;
     // WHY three short lines: the service's logger keeps 80 characters of a note and the project's name takes about 47 of them, so a line must fit in about 33
-    this.log(`disk: history ${mb(hist)}, check ${mb(quar)}`);
+    this.log(`disk: history ${mb(hist)}`);
     this.log(`disk: prepared ${mb(prepared)}`);
     this.log(`disk: held ${mb(held)}, other ${mb(Math.max(0, rest))}`);
   }
-  /** Keep the project's disk use near one copy of the history: drop the quarantine's duplicates and gather loose history files into a pack.
+  /** Keep the project's disk use near one copy of the history: gather packs and loose history files.
    *  Never throws (a failed tidy leaves the layout it found, which works), at most once a minute unless `force`. Runs inside the queue, so no other
-   *  operation is touching either store at the same time. */
+   *  operation is touching the history at the same time. */
   private async tidyStore(force: boolean): Promise<void> {
     const t = this.now(); if (!force && t - this.lastTidy < 60_000) return;
     this.lastTidy = t;
     const first = !this.tidyToldOnce;
     try {
-      await this.checkMr();
-      const r = await shrinkQuarantine({ sgit: this.sgit, mgit: this.mgit, mrDir: this.mrDir, histDir: this.histDir, minBytes: this.o.tidyMinBytes });
-      // WHY the logger keeps only the first 80 characters: lines here are short and put the numbers first (live run 7: an older project did not shrink and the line said nothing useful)
-      if (!r.ok) this.log(`store not shrunk: ${r.why}`); else if (r.after < r.before) this.log(`store shrunk ${r.before} to ${r.after} bytes`);
       // WHY after an import (force): a history received as one pack arrives next to the loose copies of the same files this device already made (a re-setup makes its own first commit); git keeps both until the loose ones are pruned.
       // WHY also at the first tidy of a session, and a gathering of many packs (live run 8: an older project sat at 2.7 times its size): the history's own store can hold the same objects several times over (loose copies next to packs, a pack per received history). Git's own safe cleanup, see consolidateHistory.
       // WHY not awaited here (review S8): gathering the packs rewrites the whole history; hellos, pumps and deletions must not queue behind it. See consolidateSoon.
@@ -1919,20 +1859,19 @@ export class MeshProject {
     }
     this.tidyToldOnce = true;
   }
-  /** The carrier repository is inside the project folder, which may have come from anywhere: it gets the same trust check as sync.git, before
-   *  any call that reads it: an unexpected setting (a helper program, an include, an alternate object store) refuses the project loudly. */
-  private async checkMr(): Promise<void> {
+  /** The history is inside the project folder, which may have come from anywhere: an unexpected setting (a helper program, an include, an
+   *  alternate object store) refuses the project loudly, before an update from another device is brought into it. */
+  private async checkStore(): Promise<void> {
     let sig = 'none';
     try {
-      const cs = await fs.promises.stat(path.join(this.mrDir, 'config')); const hs = await this.lstatOrNull(path.join(this.mrDir, 'hooks'));
-      // WHY the borrowing file is part of the signature: a changed alternates file must be looked at again, not trusted from the last look
-      const as = await this.lstatOrNull(path.join(this.mrDir, 'objects', 'info', 'alternates'));
+      const cs = await fs.promises.stat(path.join(this.histDir, 'config')); const hs = await this.lstatOrNull(path.join(this.histDir, 'hooks'));
+      const as = await this.lstatOrNull(path.join(this.histDir, 'objects', 'info', 'alternates'));
       sig = `${cs.mtimeMs}:${cs.size}:${hs ? hs.mtimeMs : 'nohooks'}:${as ? `${as.mtimeMs}:${as.size}` : 'noalt'}`;
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    if (sig === this.mrSig) return;
-    const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
+    if (sig === this.storeSig) return;
+    const bad = await inspectSyncRepo(this.histDir, this.root);
     if (bad) throw untrustedRepoError(bad);
-    this.mrSig = sig;
+    this.storeSig = sig;
   }
 
   private tipFrame(head: string, count: number, ack: boolean, peer: string): { kind: string; body: CborValue } {
@@ -1971,7 +1910,6 @@ export class MeshProject {
   /** Runs INSIDE the queue: decides who gets what and cuts the bundles, and starts the sends. It does NOT wait for the other devices to take them: `finish`
    *  does that, after the queue is released (see pump). */
   private async sendRound(head: string): Promise<SendPlan> {
-    await this.publishLocal();
     const out = await this.ownScanOf(head);
     if (out.issues.length) {
       // WHY not sent: the other devices would refuse it anyway and say "unsafe"; the user is told here, where the cause is
@@ -2208,7 +2146,7 @@ export class MeshProject {
       const head = await this.head();
       if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
-      const scan = scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries, this.sgit) });
+      const scan = scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries) });
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));
@@ -2254,7 +2192,7 @@ export class MeshProject {
    *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
   adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; refused: string | null; dirty: string[] }> {
     return this.serial(async () => {
-      await this.loadState(); await this.checkMr();
+      await this.loadState();
       const seen: FilesEvent[] = [];
       const prev = this.o.onEvent; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = (e) => { seen.push(e); prev?.(e); };
       try {
@@ -2308,7 +2246,7 @@ export class MeshProject {
   private async leftoverBundles(): Promise<void> {
     await this.inbox.sweep();
     for (const l of await this.inbox.leftovers()) {
-      const tip = (await this.mgit.run(['bundle', 'list-heads', l.file], { ok: true })).out.split(' ')[0];
+      const tip = (await this.sgit.run(['bundle', 'list-heads', l.file], { ok: true })).out.split(' ')[0];
       if (HEX32.test(l.sender) && SHA.test(tip)) await this.importBundle(l.sender, l.file, tip);
       else await fs.promises.rm(l.file, { force: true });
     }
@@ -2338,7 +2276,7 @@ export class MeshProject {
         this.repairSpent = true;
         this.log('the hidden history is damaged: repairing it');
         if (await this.mend()) return true;
-        if (!(await this.repair())) { this.repairSpent = false; return false; }   // put off (nothing replaced): a later failed round asks again
+        await this.repair();
         return true;
       } catch (e) {
         reportFailure({ what: 'repair a project\'s damaged history', cause: e, where: 'mesh.files', scope: this.o.projectId });
@@ -2366,7 +2304,8 @@ export class MeshProject {
       await fs.promises.rm(path.join(this.histDir, 'index'), { force: true });
       this.resetCaches();
       const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
-      if (head.code !== 0 || (await this.historyReadable()) !== 'readable') return false;
+      // WHY only 'broken' goes on to replacing the history: a check that ran out of time proves nothing
+      if (head.code !== 0 || (await this.historyReadable()) === 'broken') return false;
       await this.loadState();
       await this.sgit.run(['read-tree', head.out.trim()]);
       // WHY after read-tree: a new index forgets which tracked files are deliberately not written here; without this the next save would record them as deleted
@@ -2374,68 +2313,25 @@ export class MeshProject {
       return true;
     });
   }
-  private repairPostponed = 0; private lastPostponeAt = -Infinity;
-  /** GitTransport's repair, then bring the history back. WHY: its second tier moves a broken hidden history aside and starts an EMPTY one, whose
-   *  first snapshot would be a new root that shares nothing with the other devices ("diverged"). The carrier repository holds the last head this
-   *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
+  /** GitTransport's repair. WHY the rejoin: its second tier moves a broken history aside (kept beside it) and starts an EMPTY one, whose first snapshot
+   *  is a new root that shares nothing with the other devices ("diverged"). Joined with no common base nothing is deleted or replaced anywhere; the
+   *  folder is untouched. Loud: the list of problems says so until the histories are joined again. */
   repair(): Promise<RepairOutcome | void> {
     return this.serial(async () => {
-      // WHY a running gathering of packs finishes first (review): a repair replaces the history's store
+      // WHY a running gathering of packs finishes first: a repair replaces the history's store
       await this.storeIdle();
-      // WHY first: see materialize(); the quarantine must hold its own copy before the history can be replaced
-      let copied = false; let copyError = '';
-      // WHY remembered now: a failed copy drops the quarantine's references below, and with them the sign that this device had published a history before
-      const hadPublished = SHA.test((await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim());
-      try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { copyError = (e as Error).message.slice(0, 120); this.log(`repair: could not copy the borrowed history first: ${copyError}`); }
-      // WHY stopped (review): replacing the history while the quarantine still needs it for its objects (no room for the copy is the usual cause) would drop older versions only other devices may hold. If the history can still be read, nothing is replaced now; the repair is tried again later.
-      // WHY the repair keeps waiting while the history still reads (review): replacing a history that can be read is exactly what postponing is there to stop. Tries are spaced at least ten minutes apart (a quick succession of retries must not use them up),
-      // the problem list keeps saying so the whole time, and it is reported at the first try and again at the fifth. A check that ran out of time counts as "unknown": wait and say so, never replace.
-      if (!copied) {
-        const state = await this.historyReadable();
-        if (state !== 'broken') {
-          const t = this.now();
-          if (t - this.lastPostponeAt >= REPAIR_POSTPONE_SPACING_MS) {
-            this.lastPostponeAt = t; this.repairPostponed++;
-            if (this.repairPostponed === 1 || this.repairPostponed === REPAIR_POSTPONE_MAX) reportFailure({ what: 'repair a project\'s history (it still reads, or could not be checked in time, so nothing was replaced; it is tried again later)', cause: new Error(`repair-postponed${state === 'unknown' ? ' (check timed out)' : ''}${copyError ? `: ${copyError}` : ''}`), where: 'mesh.files', scope: this.o.projectId });
-          }
-          this.noteAttention('repair-postponed');
-          return;
-        }
-      }
-      this.clearAttention('repair-postponed'); if (copied) { this.repairPostponed = 0; this.lastPostponeAt = -Infinity; }
       const r = await this.inner.repair(this.o.space);
-      if (!copied) {
-        try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`repair: ${n} carrier reference(s) lost their objects and were dropped`); }
-        catch (e) { this.log(`repair: could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
-      }
       this.resetCaches();
       await this.loadState();
-      if (await this.head()) return r;
-      await this.checkMr();
-      const mrHead = (await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
-      // WHY the object check: the quarantine no longer keeps its own copy of our history (it reads it from the history that was just replaced), so the head may be unreachable now
-      // WHY every object and not only the commit: restoring a history with a hole in it would fail every round again
-      const whole = SHA.test(mrHead) && (await this.mgit.run(['rev-list', '--objects', '--quiet', mrHead], { ok: true })).code === 0;
-      // WHY the peers are asked about too: a start that met the damage has already dropped the carrier's dead references, and with them the other sign that this device had shared a history (found: it stayed "diverged" for good)
-      if (!whole && (hadPublished || SHA.test(mrHead) || Object.keys(this.state.peerHeads).length > 0)) {
-        this.log('the carrier copy no longer holds the history; peers will send it again');
-        // WHY the re-setup rules (review): the next snapshot is a NEW root that shares nothing with the other devices; without this they would refuse it as "diverged" for good, and so would this device refuse theirs. Joined with no common base nothing is deleted
-        // or replaced anywhere. Loud: the list of problems says so until the histories are joined again.
+      if (!(await this.head()) && Object.keys(this.state.peerHeads).length > 0) {
         await this.rejoinNow();
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
-      }
-      else if (whole) {
-        await this.sgit.run(['fetch', '--quiet', this.mrDir, '+refs/heads/main:refs/remotes/mesh/self']);
-        await this.sgit.run(['update-ref', 'refs/heads/main', mrHead]);
-        await this.sgit.run(['read-tree', mrHead]);
-        await this.syncView(null, mrHead);
-        this.log('history restored from the carrier copy after a repair');
       }
       return r;
     });
   }
 
   /** Forget remembered answers (after the hidden history was repaired). */
-  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.emptyTreeMade = false; this.published = null; this.mrSig = ''; }
+  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.emptyTreeMade = false; this.storeSig = ''; }
 }
 

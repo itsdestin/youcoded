@@ -1,4 +1,4 @@
-// The shared-history store (store-share.ts) against re-setup, repair and in-flight work. Real git, in-process devices.
+// The project's one history against re-setup, repair, tidying and in-flight work. Real git, in-process devices.
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,33 +8,32 @@ import { FilesWorld } from './world';
 import { sweepHolding } from '../../../src/main/mesh/files/trash';
 import { jobRig, B_HEX, CHAT } from './fetch-rig';
 const hidden = (w: FilesWorld, n: string): string => path.join(w.devs.get(n)!.root, '.youcoded');
-const mk = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { extra: { tidyMinBytes: 0 } } as never); await w.all(); return w; };
+const mk = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B']); await w.all(); return w; };
 const settle = async (w: FilesWorld): Promise<void> => { expect(await w.quiesce({ cap: 400 })).not.toBeNull(); };
 const seed = (w: FilesWorld): void => { for (let i = 0; i < 12; i++) w.write('A', `d/f${i}.txt`, `file ${i}\n`.repeat(200)); };
 
-describe('re-setup while the quarantine borrowed from the OLD history', () => {
-  it('the new history joins the peer: no stuck fetch over a reference whose objects went with the old history; nothing lost', async () => {
+describe('re-setup after the history is lost', () => {
+  it('the new history joins the peer; nothing lost', async () => {
     const w = await mk(); seed(w); await settle(w);
-    expect(fs.existsSync(path.join(hidden(w, 'B'), 'mesh-remote.git', 'objects', 'info', 'alternates'))).toBe(true);    // B really borrows
     // the peer moves on while B's history is lost
     fs.rmSync(path.join(hidden(w, 'B'), 'sync.git'), { recursive: true, force: true });
     w.write('A', 'newA.txt', 'a\n'); w.write('B', 'newB.txt', 'b\n');
-    await w.device('B', { tidyMinBytes: 0 }); await w.devs.get('B')!.project.rejoinWithoutBase();
+    await w.device('B'); await w.devs.get('B')!.project.rejoinWithoutBase();
     await settle(w);
     for (const n of ['A', 'B']) { expect(w.read(n, 'newA.txt')).toBe('a\n'); expect(w.read(n, 'newB.txt')).toBe('b\n'); expect(w.files(n).length).toBe(14); }
     expect(w.events('B').filter((e) => e.type === 'diverged')).toEqual([]); expect(w.events('A').filter((e) => e.type === 'diverged')).toEqual([]);
-    // and the shrink keeps working on the new history
+    // and it keeps syncing on the new history
     w.write('A', 'later.txt', 'x\n'); await settle(w); expect(w.read('B', 'later.txt')).toBe('x\n');
   }, 300_000);
 });
 
-describe('shrinking while work is in flight', () => {
-  it('rounds, incoming bundles and merges on both devices at once, with the shrink on after every merge: both converge on every file', async () => {
+describe('tidying while work is in flight', () => {
+  it('rounds, incoming bundles and merges on both devices at once, with the tidy after every import: both converge on every file', async () => {
     const w = await mk(); seed(w); await settle(w);
     for (let round = 0; round < 6; round++) {
       w.write('A', `a${round}.txt`, `a ${round}\n`.repeat(100)); w.write('B', `b${round}.txt`, `b ${round}\n`.repeat(100));
       w.write('A', 'd/f0.txt', `A edit ${round}\n`);
-      // pumps of both devices started together: a shrink of one runs while the other's frames arrive
+      // pumps of both devices started together: one tidies while the other's frames arrive
       await Promise.all([w.devs.get('A')!.project.pump(), w.devs.get('B')!.project.pump()]);
       await w.step({}); 
     }
@@ -45,7 +44,7 @@ describe('shrinking while work is in flight', () => {
   }, 300_000);
 });
 
-describe('repair that cannot restore the history from the carrier copy', () => {
+describe('repair that has to replace the history', () => {
   it('is joined with the peer by the re-setup rules (no permanent "diverged"), and says so in the problems list until joined', async () => {
     const w = await mk(); seed(w); await settle(w);
     const B = w.devs.get('B')!;
@@ -58,7 +57,7 @@ describe('repair that cannot restore the history from the carrier copy', () => {
   }, 300_000);
 });
 
-describe('waiting to join after a re-setup, postponed repair, holding place links', () => {
+describe('waiting to join after a re-setup, an unfinished history check, holding place links', () => {
   it('a related peer tip also ends the wait: our later work is sent (not only an unrelated one)', async () => {
     const w = await mk(); seed(w); await settle(w);
     await w.devs.get('B')!.project.rejoinWithoutBase();
@@ -72,32 +71,21 @@ describe('waiting to join after a re-setup, postponed repair, holding place link
   it('the wait is raised again after a restart, and a peer that holds the project with nothing in it does not hold it up', async () => {
     const w = await mk(); w.write('B', 'only.txt', 'b\n');
     await w.devs.get('B')!.project.rejoinWithoutBase();
-    await w.device('B', { tidyMinBytes: 0 });                                      // the app restarted
+    await w.device('B');                                      // the app restarted
     await w.devs.get('B')!.project.pump();
     expect((await w.devs.get('B')!.project.status()).attention.map((a) => a.reason)).toContain('history-rebuilt');
     await settle(w);                                                               // A holds the project with nothing: B's history is sent
     expect(w.read('A', 'only.txt')).toBe('b\n');
   }, 300_000);
 
-  // WHY skipped where a read-only folder can still be written (the super-user, Windows): the failure to copy cannot be made there
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('repair that cannot copy the borrowed history while the history is readable: nothing replaced, reported once however often it is tried; unreadable history still repairs', async () => {
+  it('a history whose check did not finish is never replaced', async () => {
     const w = await mk(); seed(w); await settle(w);
-    const B = w.devs.get('B')!; const mr = path.join(hidden(w, 'B'), 'mesh-remote.git', 'objects');
-    const headBefore = await B.project.head();
-    fs.chmodSync(path.join(mr, 'pack'), 0o500); fs.chmodSync(mr, 0o500);           // no room to write the copy
-    try {
-      await B.project.repair(); await B.project.repair(); await B.project.repair();
-      expect(reported.filter((r) => r.startsWith('repair-postponed')).length).toBe(1);   // (once, not on every try)
-      // spaced tries: ten minutes apart each counts; the fifth is reported again; the history is never replaced while it still reads
-      for (let i = 0; i < 5; i++) { (w as unknown as { tick: number }).tick += 400; await B.project.repair(); }
-      expect(reported.filter((r) => r.startsWith('repair-postponed')).length).toBe(2);
-      expect(await B.project.head()).toBe(headBefore);
-      expect((await B.project.status()).attention.map((x) => x.reason)).toContain('repair-postponed');
-      expect(await B.project.head()).toBe(headBefore);
-      expect(fs.readdirSync(path.join(hidden(w, 'B'))).some((n) => n.startsWith('sync.git.broken'))).toBe(false);
-      expect((await B.project.status()).attention.map((a) => a.reason)).toContain('repair-postponed');
-      expect(reported.some((r) => r.startsWith('repair-postponed'))).toBe(true);
-    } finally { fs.chmodSync(mr, 0o700); fs.chmodSync(path.join(mr, 'pack'), 0o700); }
+    const p = w.devs.get('B')!.project; const head = await p.head();
+    const inner = p as unknown as { historyReadable(): Promise<string>; mend(): Promise<boolean> };
+    vi.spyOn(inner, 'historyReadable').mockResolvedValue('unknown');
+    expect(await inner.mend()).toBe(true);
+    expect(await p.head()).toBe(head);
+    expect(fs.readdirSync(hidden(w, 'B')).some((n) => n.startsWith('sync.git.broken'))).toBe(false);
   }, 300_000);
 
   it('the holding place sweep never follows a link', async () => {
@@ -126,24 +114,15 @@ describe('disk use', () => {
   it('after a re-setup both devices are back near one copy of the history', async () => {
     const w = await mk(); bigFill(w.devs.get('A')!.root); await settle(w);
     const r0 = Math.max(ratioOf(w, 'A'), ratioOf(w, 'B')); expect(r0).toBeLessThanOrEqual(2.3);
-    fs.rmSync(path.join(hidden(w, 'B'), 'sync.git'), { recursive: true, force: true }); fs.rmSync(path.join(hidden(w, 'B'), 'mesh-remote.git'), { recursive: true, force: true });
+    fs.rmSync(path.join(hidden(w, 'B'), 'sync.git'), { recursive: true, force: true });
     w.write('A', 'newA.txt', 'a\n');
-    await w.device('B', { tidyMinBytes: 0 }); await w.devs.get('B')!.project.rejoinWithoutBase();
+    await w.device('B'); await w.devs.get('B')!.project.rejoinWithoutBase();
     await settle(w);
     for (const n of ['A', 'B']) { w.tick += 40; await w.devs.get(n)!.project.pump(); }
     await settle(w);
     expect(ratioOf(w, 'A'), 'A').toBeLessThanOrEqual(r0 + 0.1); expect(ratioOf(w, 'B'), 'B').toBeLessThanOrEqual(r0 + 0.1);
   }, 300_000);
 
-  it('an old layout on the device that shares the project shrinks at the next round', async () => {
-    const w = await mk(); bigFill(w.devs.get('A')!.root); await settle(w);
-    const A = w.devs.get('A')!.root; const mr = new CarrierGit({ gitDir: path.join(A, '.youcoded', 'mesh-remote.git'), cwd: A });
-    fs.rmSync(path.join(A, '.youcoded', 'mesh-remote.git', 'objects', 'info', 'alternates'), { force: true });
-    await mr.run(['fetch', '--quiet', path.join(A, '.youcoded', 'sync.git'), '+refs/heads/main:refs/heads/main']); await mr.run(['repack', '-a', '-d', '-q']);
-    const r0 = ratioOf(w, 'A'); expect(r0).toBeGreaterThan(2.5);
-    await w.device('A', { tidyMinBytes: 0 }); w.tick += 40; await w.devs.get('A')!.project.pump();
-    expect(ratioOf(w, 'A')).toBeLessThanOrEqual(2.3);
-  }, 300_000);
 });
 
 describe('an older project in a bloated state returns to about two copies after one start-up tidy', () => {
@@ -154,7 +133,7 @@ describe('an older project in a bloated state returns to about two copies after 
     await sg.run(['repack', '-a', '-q']); await sg.run(['repack', '-a', '-q']);                          // two more full packs next to the first
     const head = await w.devs.get('A')!.project.head(); const filesBefore = w.files('A');
     expect(ratioOf(w, 'A')).toBeGreaterThan(2.8);
-    await w.device('A', { tidyMinBytes: 0 }); await w.devs.get('A')!.project.tidyNow();                 // the app restarted: the first tidy of the session
+    await w.device('A'); await w.devs.get('A')!.project.tidyNow();                 // the app restarted: the first tidy of the session
     // WHY waited for: the gathering runs beside the project's queue now, not inside it
     await vi.waitFor(() => expect(ratioOf(w, 'A')).toBeLessThanOrEqual(r0 + 0.1), { timeout: 60_000, interval: 200 });
     expect(await w.devs.get('A')!.project.head()).toBe(head); expect(w.files('A')).toEqual(filesBefore);
