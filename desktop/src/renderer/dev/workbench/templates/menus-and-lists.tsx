@@ -17,8 +17,8 @@ import { useScrollFade } from '../../../hooks/useScrollFade';
 import { prefersTouchInput } from '../../../utils/touch-input';
 
 /** A few choices under a pill or an icon. */
-export function StatusMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
+export function StatusMenu() {
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<'Online' | 'Away'>('Online');
   return (
     <Menu open={open} onOpenChange={setOpen} label="Your status" className="w-56"

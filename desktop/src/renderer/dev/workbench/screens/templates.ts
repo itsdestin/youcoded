@@ -7,6 +7,7 @@ import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from '../templates/names'
 const STEPS: Record<string, ScreenEntry['open']> = {
   'template/one-job-popup-delete': [{ do: 'click', target: { role: 'checkbox', labelStarts: 'I understand' } }],
   'template/dropdown': ['Language'],
+  'template/small-menu': [{ do: 'click', target: { role: 'button', labelStarts: 'Your status' } }],
 };
 /** The sheet longer than a phone. */
 const TALL: Record<string, number> = { 'template/button-rows': 1240 };

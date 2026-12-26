@@ -10,9 +10,11 @@
 import type { ReactNode } from 'react';
 import { ScreenBand } from '../../../components/ScreenBand';
 import { usePhonePlaces } from '../../../components/header/phone-place-nav';
+import { useEscClose } from '../../../hooks/use-esc-close';
 
 export function FullScreen({ active, title, icon, onBack, onSettings, children }: { active: 'pages' | 'projects' | null; title: string; icon: ReactNode; onBack: () => void; onSettings: () => void; children: ReactNode }) {
   const phone = usePhonePlaces();
+  useEscClose(true, onBack);
   return (
     <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phone ? ' phone-page' : ''}`}>
       <ScreenBand settingsOpen={false} onToggleSettings={onSettings} active={active} icon={icon} title={title} onBack={onBack} />

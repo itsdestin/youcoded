@@ -126,7 +126,7 @@ const SCENES: Record<string, Scene> = {
   'template/detail-page': (close) => <VoiceDetailPage onUse={noop} onRemove={noop} onShare={noop} onClose={close} />,
   'template/card-grid': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="Installed" voices={VOICES} onOpen={noop} /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} /></div>, 'Voices'),
   'template/card-grid-green-status': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="Installed" voices={VOICES} onOpen={noop} statusTone="ok" /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} statusTone="ok" /></div>, 'Voices'),
-  'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="text-sm font-medium text-fg">Maya</span><StatusMenu defaultOpen /></div>)),
+  'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
   'template/dropdown': panel(card(<div className="min-h-56"><LanguageDropdown /></div>)),
   'template/quick-picker': (close, name) => <><NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} /><Mark name={name} /></>,
   'template/pick-list-left-manage-row': sheet(<VoiceList onManage={noop} />),
@@ -158,8 +158,14 @@ const SCENES: Record<string, Scene> = {
   'dont/menus-and-lists': sheet(<DontMenusAndLists />),
   'dont/empty-loading-error': inScreen(<DontScreenError />),
   'dont/chips-pills-tags': inScreen(<div className="w-full max-w-4xl mx-auto p-4"><DontSearchWithFilters /></div>, 'Projects'),
-  'dont/side-panel-and-full-screen': (close) => <><ChatFrame onClose={close} /><DontPopupFromTopBar onClose={close} /></>,
+  'dont/side-panel-and-full-screen': (close) => <PopupOverChat onClose={close} />,
 };
+
+/** Escape takes the popup away and leaves the chat. */
+function PopupOverChat({ onClose }: { onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  return <><ChatFrame onClose={onClose} />{open && <DontPopupFromTopBar onClose={() => setOpen(false)} />}</>;
+}
 
 const Mark = ({ name }: { name: string }) => <ScreenMark name={name} />;
 

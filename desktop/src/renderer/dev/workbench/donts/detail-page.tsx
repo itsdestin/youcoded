@@ -14,12 +14,14 @@ export function DontDetailPage({ onClose }: { onClose: () => void }) {
     <DetailPage title="Voice details" screen="dont/detail-page" onClose={onClose}
       identity={
         <DetailIdentity name="Amber" status={<Pill tone="ok">Installed</Pill>}
-          chips={<>
-            <Chip className="text-sm">@maya</Chip><Chip>English</Chip>
-            <span className="text-3xs text-fg-muted">1,204 installs</span>
-            <Pill>82 MB</Pill>
+          description={<>
+            <span className="flex items-center gap-1.5 mb-2">
+              <Chip className="text-sm">@maya</Chip><Chip>English</Chip>
+              <span className="text-3xs text-fg-muted">1,204 installs</span>
+              <Pill>82 MB</Pill>
+            </span>
+            A calm, warm voice for reading long replies aloud.
           </>}
-          description="A calm, warm voice for reading long replies aloud."
           actions={<DetailActions><Button variant="secondary">Remove</Button><Button>Use this voice</Button></DetailActions>} />
       }
       sections={[{ id: 'about', label: 'About', node: <p className="text-sm text-fg-2 leading-relaxed">Amber was recorded by one speaker over twelve hours, mostly from essays and letters.</p> }]} />
