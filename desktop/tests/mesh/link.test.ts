@@ -14,7 +14,7 @@ import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
 import { tmp, rosterIn } from './helpers';
 
 const secret = newSetSecret();
-interface Dev { id: DeviceIdentity; dir: string; carrier: MemoryCarrier; roster: RosterStore; got: string[]; saves: { n: number }; link: Link; events: string[]; failHandler: { on: boolean } }
+interface Dev { id: DeviceIdentity; dir: string; carrier: MemoryCarrier; roster: RosterStore; got: string[]; saves: { n: number }; link: Link; events: string[]; failHandler: { on: boolean; err?: () => Error } }
 
 async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<string, Dev>; setId: Buffer; remake: (n: string) => Promise<Dev> }> {
   const hub = new MemoryHub();
@@ -33,11 +33,11 @@ async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<st
     const carrier = hub.members.get(n) ?? hub.carrier(n);
     const got: string[] = [];
     const events: string[] = [];
-    const failHandler = { on: false };
+    const failHandler: Dev['failHandler'] = { on: false };
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
-      onFrame: (f) => { if (failHandler.on) throw new Error('the keyring is locked'); if (parseNoteBody(f.body) === 'garbled') throw new StoreError('bad-argument', 'not what this kind carries'); got.push(parseNoteBody(f.body)); },
+      onFrame: (f) => { if (failHandler.on) throw failHandler.err?.() ?? new Error('the keyring is locked'); if (parseNoteBody(f.body) === 'garbled') throw new StoreError('bad-argument', 'not what this kind carries'); got.push(parseNoteBody(f.body)); },
       onEvent: (e) => events.push(e),
     });
     await link.start(['g']);
@@ -700,5 +700,56 @@ describe('link: unfollow', () => {
     devs.B.link.follow('g');
     await devs.B.link.sync('g');
     expect(devs.B.got).toEqual(['one', 'two']);
+  });
+});
+
+describe('link: nothing is read past that this device does not have', () => {
+  const notYet = (d: Dev): void => { d.failHandler.on = true; d.failHandler.err = () => new FrameWait('not yet'); };
+  const ready = async (d: Dev): Promise<void> => { d.failHandler.on = false; d.link.retryPending(); await settle(); await d.link.syncAll(); await settle(); };
+  const nine = Array.from({ length: 9 }, (_, i) => `m${i + 1}`);
+  const acked = (d: Dev): string[] => { const out: string[] = []; const real = d.carrier.received.bind(d.carrier); d.carrier.received = async (g: string, n: number) => { out.push(`${g}:${n}`); return real(g, n); }; return out; };
+
+  it('a waiting message that came by wifi and then from the server is kept once, so nine of them all survive', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    notYet(devs.B);
+    devs.B.carrier.setOnline(false);
+    for (const t of nine) await send(devs.A, t);
+    for (const wire of hub.stored) expect(await devs.B.link.receiveOffered('g', wire, devs.A.id.deviceId.toString('hex'))).toBe(true);
+    devs.B.carrier.setOnline(true);
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.link.waitingCount).toBe(9);
+    await ready(devs.B);
+    expect(devs.B.got).toEqual(nine);
+  });
+
+  it('offering one waiting frame again and again while the state file cannot be written pushes nothing out', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    notYet(devs.B);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'first');
+    await send(devs.A, 'second');
+    const from = devs.A.id.deviceId.toString('hex');
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], from)).toBe(true);
+    const file = path.join(devs.B.dir, 'link-state.bin');
+    const saved = fs.readFileSync(file); fs.rmSync(file); fs.mkdirSync(file);
+    for (let i = 0; i < 20; i++) await devs.B.link.receiveOffered('g', hub.stored[1], from).catch(() => false);
+    fs.rmdirSync(file); fs.writeFileSync(file, saved);
+    await ready(devs.B);
+    expect(devs.B.got).toEqual(['first', 'second']);
+  });
+
+  it('with no room left to keep a 17th message from one device, it is not acknowledged and is taken later', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    notYet(devs.B);
+    const acks = acked(devs.B);
+    const all = Array.from({ length: 17 }, (_, i) => `n${i + 1}`);
+    for (const t of all) await send(devs.A, t);
+    await settle(); await devs.B.link.syncAll(); await settle();
+    expect(devs.B.link.waitingCount).toBe(16);
+    expect(acks.at(-1)).toBe('g:16');
+    expect(await devs.B.link.receiveOffered('g', hub.stored[16], devs.A.id.deviceId.toString('hex'))).toBe(false);
+    await ready(devs.B);
+    expect([...devs.B.got].sort()).toEqual([...all].sort());
+    expect(acks.at(-1)).toBe('g:17');
   });
 });
