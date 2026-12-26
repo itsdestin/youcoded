@@ -310,39 +310,24 @@ export class MeshService {
   }
 
   // ---------------------------------------------------------------- going live
+  /** Set by the app once the Mesh has started: going live can also fail later (a set switch, the server connection reopening), and then the whole Mesh goes down as when it fails at app start. */
+  onLiveFailed: ((cause: unknown) => void) | null = null;
   async activate(): Promise<void> {
+    try { await this.goLive(); } catch (e) { this.onLiveFailed?.(e); throw e; }
+  }
+  private async goLive(): Promise<void> {
     if (this.link || this.stopped) return;
     const setId = this.deviceOwner.k.setId as Buffer;
     const link = await this.deviceOwner.start(setId);
     if (!link) return;
     this.link = link;
     await this.link.start(this.o.testMode ? [GROUP_ROSTER, GROUP_TEST_NOTE] : [GROUP_ROSTER]);
-    try {
-      if (this.o.replicator) await this.chatOwner.start(setId, this.link);
-    } catch (e) {
-      // WHY taken down whole: half a chat side would take some messages as read and not others (onFrame refuses all of them when there is none)
-      await this.dropChats();
-      throw e;
-    } finally {
-      // WHY whatever the chat side did: the server connection and the device list do not wait for it, or nothing would open them until the app restarts
-      if (!this.stopped) this.deviceOwner.run();
-    }
-  }
-  private async dropChats(): Promise<void> {
-    this.projectOwner.stopTimers();
-    await this.chatOwner.stop();
-    await this.projectOwner.stop();
-    await this.chatOwner.closeStore();
-    this.projectOwner.stopFiles();
-    this.projectOwner.release();
-    this.chatOwner.reset();
-    this.projectOwner.reset();
+    if (this.o.replicator) await this.chatOwner.start(setId, this.link);
+    this.deviceOwner.run();
   }
   async onFrame(f: LinkFrame): Promise<void> {
     if (carriesData(f.body) && this.roster.signKeyFor(f.header.from)) this.deviceOwner.heardAt.set(toHex(f.header.from), Date.now());
     if (f.header.kind === KIND_WHERE) { this.requireMember(f); this.deviceOwner.onWhere(f.header.from, f.body); return; }
-    // WHY an error, not a silent skip: with the chat side down, a message for it is not saved yet and must be offered again
-    if (this.o.replicator && !this.chatOwner.repNow && f.group !== GROUP_ROSTER && f.group !== GROUP_TEST_NOTE) throw new Error('the chat side is not running');
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { this.requireMember(f); return this.chatOwner.repNow?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind

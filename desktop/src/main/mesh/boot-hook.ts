@@ -203,6 +203,18 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     for (const step of [() => superControl?.close(), () => started?.stop()]) { try { await step(); } catch (cause) { if (!failed) { failed = true; failure = cause; } } }
     if (failed) throw failure;
   };
+  /** The one way a Mesh that cannot run goes down, at app start or later. */
+  const giveUp = async (failure: unknown): Promise<void> => {
+    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
+    event('start-failed');
+    // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
+    await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
+    // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
+    setMeshStartFailed(true);
+    setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
+  };
+  // WHY a holder: the screens are told of a failure after start by the same poke as any change, which is made further down
+  let pokeScreens: (() => void) | null = null;
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
     const { MeshService } = await import('./service');
@@ -299,6 +311,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     });
     started = svc;
     await svc.start();
+    svc.onLiveFailed = (cause) => { svc.onLiveFailed = null; if (runningSvc === svc) { running = null; runningSvc = null; } void giveUp(cause).then(() => pokeScreens?.()); };
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
     { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0 }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
@@ -324,6 +337,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     // (a computer with windows has no `push`: visiting browsers are poked through the watched tabs they see)
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); if (i.push) i.push(); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(IPC.MESH_NOTICES_CHANGED)).catch(() => undefined /* benign: the page asks again when it next shows the chat */); };
+    pokeScreens = pokeAll;
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
     // WHY progress is thinned to about four a second per copy (review S8): the engine reports after every piece, and each report is a message to every window. A change of phase, the end and a failure are never dropped.
     const lastProgress = new Map<string, { at: number; phase: string }>();
@@ -374,13 +388,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     running = handle; runningSvc = svc;
     return handle;
   } catch (failure) {
-    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
-    event('start-failed');
-    // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
-    await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
-    // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
-    setMeshStartFailed(true);
-    setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
+    await giveUp(failure);
     return null;
   }
 }

@@ -74,6 +74,19 @@ describe('one gate turns the product on', () => {
     expect(dirs(d2)).toContain('store');
     await h2!.stop();
   });
+  it('the chat side failing to start on a later reopening takes the whole Mesh down, exactly as at app start', async () => {
+    watchStarts();
+    const d = tmp('profile-'); switchOn(d);
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      const svc = seen[seen.length - 1];
+      const stop = vi.spyOn(svc, 'stop');
+      vi.spyOn((svc as unknown as { chatOwner: { start(): Promise<void> } }).chatOwner, 'start').mockRejectedValue(new Error('the chat store cannot be opened'));
+      await expect(svc.restartLive()).rejects.toThrow('cannot be opened');
+      await vi.waitFor(() => expect(meshOffState()).toEqual({ on: true, startFailed: true }), { timeout: 10_000 });
+      expect(activeMeshUi()).toBeNull(); expect(stop).toHaveBeenCalled();
+    } finally { await h?.stop(); }
+  });
   it('an engine that cannot start answers mesh:state as on with startFailed, not as off', async () => {
     const d = tmp('profile-'); switchOn(d);
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('basic_text'), packaged: true });
