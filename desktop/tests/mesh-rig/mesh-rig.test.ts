@@ -21,7 +21,7 @@ import { RelayClient } from '../../src/main/mesh/relay-client';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
 import { seenForNextEntry } from '../../src/main/mesh/crypto/roster';
-import { DESKTOP, auditRows, buildBackend, decoyLeaks, findLeaks, inventory, killDevice, logFiles, pidsOf, planDevice, rigAvailable, runAttacker, sleep, startDevice, startRelay, stopDevice, type Device, type DeviceOptions, type Relay } from './rig';
+import { auditRows, buildBackend, decoyLeaks, findLeaks, inventory, killDevice, logFiles, pidsOf, planDevice, rigAvailable, runAttacker, sleep, startDevice, startRelay, stopDevice, type Device, type DeviceOptions, type Relay } from './rig';
 
 const avail = rigAvailable();
 const enabled = process.env.MESH_RIG === '1';
