@@ -206,8 +206,10 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
 /** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
 const STOPPED_RETRY_MS = 5 * 60_000;
 
+/** An update waiting in `out` for a device to confirm it, named so that it can go on after a restart: `<device>-<transfer id>-<head>-<base or all>.bundle`. */
+const OUT_NAME = /^([0-9a-f]{32})-([0-9a-f]{32})-([0-9a-f]{40})-([0-9a-f]{40}|all)\.bundle$/;
 /** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
-interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; sha: Buffer; head: string; count: number; base: string | null; /** units (BUNDLE_UNIT) the receiver holds */ have: Set<number>; /** pieces under way, by first unit: their length in units and the room they hold (bulk-pace.ts) */ inflight: Map<number, { units: number; ticket?: PaceTicket }>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean; /** sends again when no answer comes (watchSend) */ quiet?: ReturnType<typeof setTimeout>; unanswered?: number }
+interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; sha: Buffer; head: string; count: number; base: string | null; /** units (BUNDLE_UNIT) the receiver holds */ have: Set<number>; /** pieces under way, by first unit: their length in units and the room they hold (bulk-pace.ts) */ inflight: Map<number, { units: number; ticket?: PaceTicket }>; lastMove: number; restarts: number; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean; /** sends again when no answer comes (watchSend) */ quiet?: ReturnType<typeof setTimeout>; unanswered?: number }
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
@@ -256,7 +258,7 @@ export class MeshProject {
     this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
     this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
-    this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
+    this.inbox = new Inbox(path.join(this.meshDir, 'in'), { crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'), o.selfId, o.devOf, o.counterDir && path.join(o.counterDir, o.projectId.replace(/[^\w.-]/g, '_')));
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
@@ -370,6 +372,7 @@ export class MeshProject {
       try { await removeCoveredOldHistories(this.root, this.histDir, justSetAside); }
       catch (e) { this.log(`could not tidy an older history (it stays): ${(e as Error).message.slice(0, 120)}`); }
       await this.recoverLocked();
+      await this.resumeSends();
     });
   }
 
@@ -1445,6 +1448,10 @@ export class MeshProject {
     // yet, asked for ever and was never answered.
     void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
       .catch((cause) => reportFailure({ what: 'note that another device holds this project', cause, where: 'mesh.files', scope: this.o.projectId }));
+    this.stepped.delete(sender);   // it does not hold what it was taken to hold
+    // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
+    const t = this.out.get(sender);
+    if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; return; }
     const last = this.lastResend.get(sender) ?? -Infinity;
     if (this.now() - last < RESEND_EVERY_MS) return;
     this.lastResend.set(sender, this.now());
@@ -1510,6 +1517,9 @@ export class MeshProject {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') { this.rootLookedAt = -Infinity; return false; }
         throw e;
       }
+      // WHY: an update that is arriving is not a missing one, however long it takes; it is neither asked for again nor called lost
+      for (const u of this.unheldTips.values()) if (u.sender === sender) { u.since = this.now(); u.asked = 0; u.told = false; }
+      this.clearAttention('update-never-arrived', sender.slice(0, 8));
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
@@ -1561,9 +1571,9 @@ export class MeshProject {
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false, sender), to: Buffer.from(sender, 'hex') });
-        if (!t.step) { this.stepped.delete(sender); return false; }
+        if (t.head === await this.head()) { this.stepped.delete(sender); return false; }
         this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
-        return true;   // a round now cuts the next step
+        return true;   // we have moved on (or this was one step of the way): a round now cuts the rest
       }
       // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
       // caused it is still counted), so the sender sent it again at wire speed for ever and never said so. Now each such answer counts as one start-over, the next try waits for the quiet-transfer timer (20 s) instead of
@@ -1913,7 +1923,9 @@ export class MeshProject {
     }
     const count = await this.hist.count(head);
     let sent = 0; let cutFailures = 0;
-    for (const peer of this.o.peers()) {
+    const peers = this.o.peers();
+    for (const p of [...this.out.keys()]) if (!peers.includes(p)) await this.dropTransfer(p);   // no longer one of the person's devices
+    for (const peer of peers) {
       const ph = this.state.peerHeads[peer];
       // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
       // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
@@ -1954,44 +1966,59 @@ export class MeshProject {
       const past = had && !this.forceFull.has(peer) && (await this.hist.has(had)) && (!known || (await this.hist.isAnc(ph!, had))) ? had : null;
       const base = past ?? (known && !this.forceFull.has(peer) ? ph : shared);
       const t = this.out.get(peer);
-      // WHY a step on its way is not replaced when our head moves on: a long send would start over at every edit and never finish
-      if (t && (t.head === head || t.step) && t.base === base) {
-        if (t.stopped) {
-          if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
-          await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
-        // (a round that sends again also starts the self-resend again, which gave up after RESENDS_UNANSWERED)
-        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
+      // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
+      if (t) {
+        if (!t.stopped) { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }   // (which also starts the self-resend again)
+        if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
+        await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
       this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
-      try { await this.sendBundle(peer, head, count, base); sent++; if (base === null) this.forceFull.delete(peer); }
+      try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
     return { sent, finish: async () => cutFailures };
   }
 
-  /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and start sending it to a CONNECTED device as live pieces. A bundle already on its way
-   *  to this device is replaced (the new one holds everything the old one did). The tip goes when the receiver says the whole bundle was taken in (onHave). */
-  private async sendBundle(peer: string, head: string, headCount: number, base: string | null): Promise<void> {
-    let count = headCount;
+  /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and start sending it to a CONNECTED device as live pieces. It stays in `out` until the
+   *  receiver says the whole bundle was taken in (onHave sends the tip then), across restarts. */
+  private async sendBundle(peer: string, head: string, base: string | null): Promise<void> {
     await this.dropTransfer(peer);
-    const outDir = path.join(this.meshDir, 'out'); await this.rootStill(); await this.gone(() => ensureDirOne(outDir));
-    const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
+    await this.rootStill(); await this.gone(() => ensureDirOne(this.outDir));
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
+    const to = await this.stepToward(head, base);
+    if (to !== head) await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, to]);
+    const id = randomBytes(16);
+    const file = path.join(this.outDir, `${peer}-${id.toString('hex')}-${to}-${base ?? 'all'}.bundle`);
     this.cutting.add(file);
     try {
-      const to = await this.stepToward(head, base);
-      if (to !== head) { await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, to]); count = await this.hist.count(to); }
+      // (git writes under a lock name and renames, so a bundle under this name is whole)
       await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
-      const total = (await fs.promises.stat(file)).size;
-      if (total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
-      // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is no longer read into memory whole
-      const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
-      const t: Transfer = { best: 0, id: randomBytes(16), file, total, sha, head: to, count, base, have: new Set(), inflight: new Map(), lastMove: this.now(), restarts: 0, ...(to !== head ? { step: true } : {}) };
+      const t = await this.transferOf(file, id, to, base);
+      if (t.total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
       this.out.set(peer, t); this.cutting.delete(file);   // from here the transfer names the file
       await this.sendPieces(peer, t);
     } catch (e) { this.cutting.delete(file); await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
+  }
+
+  private async transferOf(file: string, id: Buffer, head: string, base: string | null): Promise<Transfer> {
+    const total = (await fs.promises.stat(file)).size;
+    // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is not read into memory whole
+    const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
+    return { best: 0, id, file, total, sha, head, count: await this.hist.count(head), base, have: new Set(), inflight: new Map(), lastMove: this.now(), restarts: 0 };
+  }
+
+  /** Updates cut before the app stopped are still owed: they go on under the same transfer id, so the receiver keeps the pieces it has. */
+  private async resumeSends(): Promise<void> {
+    const names = await fs.promises.readdir(this.outDir).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return [] as string[]; throw e; });
+    for (const n of names) {
+      const m = OUT_NAME.exec(n); if (!m || this.out.has(m[1])) continue;
+      const [, peer, id, head, base] = m; const file = path.join(this.outDir, n);
+      if (!(await this.hist.has(head))) { await fs.promises.rm(file, { force: true }); continue; }   // cut from a history that was replaced since
+      const t = await this.transferOf(file, Buffer.from(id, 'hex'), head, base === 'all' ? null : base);
+      this.out.set(peer, { ...t, lastMove: -Infinity });
+    }
   }
 
   /** How far towards `head` one transfer can go from `base`: `head` itself when everything fits, else the furthest commit on the way that does (the rest follows once that one is taken in). */
@@ -2239,7 +2266,7 @@ export class MeshProject {
 
   /** Bundles that were whole on disk when a crash hit before they were imported are imported now. */
   private async leftoverBundles(): Promise<void> {
-    await this.inbox.sweep();
+    await this.inbox.sweep(this.o.peers());
     for (const l of await this.inbox.leftovers()) {
       const tip = (await this.sgit.run(['bundle', 'list-heads', l.file], { ok: true })).out.split(' ')[0];
       if (HEX32.test(l.sender) && SHA.test(tip)) await this.importBundle(l.sender, l.file, tip);

@@ -5,8 +5,8 @@
 //    chunk simply rewrites the same file: nothing half-applied can exist, because nothing is applied until the bundle is whole and checked.
 //  - The whole bundle is assembled into a private temp file and renamed into place only when every part is here AND its SHA-256 and
 //    size match what the first chunk declared. A bundle that does not match is deleted and reported, never imported.
-//  - Exclusive temp files in a private folder (mode 0700) with a quota: the folder never holds more than `quotaBytes`; a chunk that would
-//    exceed it is refused (named, not silent). Partial transfers older than `staleMs` are removed.
+//  - A partial transfer is never dropped for its age (a slow link takes as long as it takes). It goes when its sender starts another one (so
+//    there is at most one per device, each no larger than a bundle may be) or is no longer one of the person's devices.
 //  - A transfer is keyed by (sender, bundle id) where sender is the VERIFIED device of the frame, never anything inside the body, so one
 //    device cannot add parts to another's transfer.
 import fs from 'fs';
@@ -16,25 +16,16 @@ import { ensureDirOne, writeFileDurable } from '../fs-durable';
 import { BUNDLE_UNIT, unitsOf, type ChunkBody } from './wire';
 
 export class InboxRefusal extends Error {
-  constructor(readonly code: 'quota' | 'inconsistent' | 'checksum' | 'size', msg: string) { super(msg); this.name = 'InboxRefusal'; }
+  constructor(readonly code: 'inconsistent' | 'checksum' | 'size', msg: string) { super(msg); this.name = 'InboxRefusal'; }
 }
 
-interface Meta { total: number; sha: string; newTip: string; baseTip: string | null; project: string; started: number }
+interface Meta { total: number; sha: string; newTip: string; baseTip: string | null; project: string }
 export interface Assembled { sender: string; bundleId: string; file: string; newTip: string; baseTip: string | null }
 
 export class Inbox {
-  constructor(private readonly dir: string, private readonly o: { quotaBytes: number; staleMs?: number; now?: () => number; crash?: (point: string) => void }) {}
+  constructor(private readonly dir: string, private readonly o: { crash?: (point: string) => void } = {}) {}
 
   private key(sender: string, id: Buffer): string { return `${sender}-${id.toString('hex')}`; }
-  private now(): number { return (this.o.now ?? Date.now)(); }
-
-  private async usedBytes(): Promise<number> {
-    let n = 0;
-    for (const f of await fs.promises.readdir(this.dir).catch((e) => { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[]; throw e; })) {
-      try { n += (await fs.promises.stat(path.join(this.dir, f))).size; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    }
-    return n;
-  }
 
   /** Take one verified chunk. Returns the finished bundle when this chunk completed one and it checked out; otherwise null (more to come). */
   async accept(sender: string, c: ChunkBody): Promise<Assembled | null> {
@@ -43,7 +34,7 @@ export class Inbox {
     const metaFile = path.join(this.dir, `${k}.meta.json`);
     let meta: Meta | null = null;
     try { meta = JSON.parse(await fs.promises.readFile(metaFile, 'utf8')) as Meta; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    const declared: Meta = { total: c.total, sha: c.sha.toString('hex'), newTip: c.newTip, baseTip: c.baseTip, project: c.project, started: this.now() };
+    const declared: Meta = { total: c.total, sha: c.sha.toString('hex'), newTip: c.newTip, baseTip: c.baseTip, project: c.project };
     if (meta) {
       // every chunk of one transfer must say the same thing about the whole
       if (meta.total !== declared.total || meta.sha !== declared.sha || meta.newTip !== declared.newTip) {
@@ -52,11 +43,9 @@ export class Inbox {
     } else {
       // WHY a late piece of a bundle that is already whole is ignored (review note): it would start a new transfer record, and its first-piece rule would throw away the sender's NEWER unfinished transfer
       if (this.#finished.includes(k) || (await fs.promises.stat(path.join(this.dir, `${k}.bundle`)).then(() => true, () => false /* benign: no assembled file */))) return null;
-      // WHY the sender's other unfinished transfers go first (review of the third live run, M1): a sender has one bundle in flight per project, and a newer snapshot REPLACES the old one. The old half-received parts
-      // used to stay for an hour, and a few replacements of a growing file filled the inbox quota, after which every first piece was refused and sync stopped silently.
+      // WHY the sender's other unfinished transfers go first (review of the third live run, M1): a sender has one bundle in flight per project, and a newer snapshot REPLACES the old one. This is what bounds the
+      // folder: one unfinished transfer for each device.
       await this.dropOthers(sender, k);
-      // WHY the quota is checked for the whole declared size up front: a transfer that cannot fit is refused at its first chunk, not after filling the disk
-      if ((await this.usedBytes()) + c.total > this.o.quotaBytes) throw new InboxRefusal('quota', 'the inbox is full of other transfers');
       await writeFileDurable(metaFile, Buffer.from(JSON.stringify(declared)), 0o600, true);
     }
     this.o.crash?.('inbox:before-part');
@@ -168,18 +157,12 @@ export class Inbox {
     return names.filter((n) => n.endsWith('.bundle')).map((n) => ({ sender: n.split('-')[0], file: path.join(this.dir, n) }));
   }
 
-  /** Remove half-received transfers older than staleMs, and stray temp files. Returns how many transfers were removed. */
-  async sweep(): Promise<number> {
-    const stale = this.o.staleMs ?? 60 * 60 * 1000;
+  /** Remove half-received transfers of devices that are not among `senders` any more, and stray temp files. */
+  async sweep(senders: readonly string[]): Promise<void> {
     let names: string[] = [];
     try { names = await fs.promises.readdir(this.dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    let removed = 0;
     for (const n of names.filter((x) => x.endsWith('.meta.json'))) {
-      const f = path.join(this.dir, n);
-      try {
-        const meta = JSON.parse(await fs.promises.readFile(f, 'utf8')) as Meta;
-        if (this.now() - meta.started > stale) { await this.drop(n.slice(0, -'.meta.json'.length)); removed++; }
-      } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+      if (!senders.includes(n.split('-')[0])) await this.drop(n.slice(0, -'.meta.json'.length));
     }
     for (const n of names.filter((x) => x.endsWith('.tmp'))) await fs.promises.rm(path.join(this.dir, n), { force: true });
     // WHY (review note): a piece's temp file (`<k>.<i>.part.tmp.<pid>.<n>`) left by a crash is never read again; those older than a minute (not one being written right now) go
@@ -188,6 +171,5 @@ export class Inbox {
       const age = await fs.promises.stat(f).then((st) => Date.now() - st.mtimeMs, () => -1 /* benign: already gone */);
       if (age > 60_000) await fs.promises.rm(f, { force: true });
     }
-    return removed;
   }
 }
