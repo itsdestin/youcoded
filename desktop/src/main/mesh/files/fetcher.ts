@@ -23,7 +23,7 @@ import { foldComponent } from './inbound';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
+import { COPY_JOB_MAX_AGE_MS, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -179,7 +179,7 @@ export class ProjectFetcher {
     const onDisk = state === 'exists' && (await fs.promises.lstat(destination).then((s) => s.isDirectory(), () => false /* benign: gone again */));
     if (state === 'exists' && !onDisk) return fail('destination-exists');
     // WHY a folder another project is about to be copied into counts as there: the person is asked "same project?" now, while they are looking, and not when the turn comes
-    const existing = onDisk || [...this.#jobs.values(), ...this.#queue].some((x) => x.project !== info.project && path.resolve(x.dest) === path.resolve(destination));
+    const existing = onDisk || this.#goingThere(destination, info.project!, this.#queue);
     const freeBytes = await (this.#o.freeBytes ?? freeBytesNear)(destination);
     const copyBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
     // what is shown includes the large files where they are fetched by themselves (a computer). WHY `enough` does not: they follow the copy and wait for room on their own
@@ -244,6 +244,12 @@ export class ProjectFetcher {
     await this.enqueue(job, chat, f.facts, answer === 'beside' ? undefined : answer, stops);
     return { ok: true, job };
   }
+  /** Is a copy of another project on its way to this folder (running, or set aside while its device is away: nothing of it is there yet)? */
+  #goingThere(dest: string, project: string, waiting: ReadonlyArray<{ dest: string; project: string }> = []): boolean {
+    // (folded: "Work" and "work" are one folder on the disks most people have)
+    const key = (p: string): string => path.resolve(p).split(path.sep).map(foldComponent).join(path.sep);
+    return [...this.#jobs.values(), ...waiting].some((x) => x.project !== project && key(x.dest) === key(dest));
+  }
   #copying(): boolean { return [...this.#jobs.keys()].some((j) => !this.#parked.has(j)); }
   /** Every press takes its turn here, at once when nothing is copying. WHY written down first: quitting the app must not throw a press away. */
   private async enqueue(job: string, chat: string, f: FetchFacts, answer: 'combine' | 'apart' | undefined, stops: StopsSeen | null): Promise<void> {
@@ -298,11 +304,14 @@ export class ProjectFetcher {
     if (ctl.signal.aborted) { if (ctl.signal.reason !== 'suspend') await end({ type: 'failed', job, failure: { reason: 'cancelled' } }); return; }
     // another chat of the same project got there first: what was asked for is done
     if (here) return end({ type: 'done', job, folder: local, syncing: true, held: [] });
-    const combine = pressed.answer === 'combine' && state === 'exists';
-    const destination = pressed.answer === 'apart' && state === 'exists' ? await freeName(f0.destination, f0.holderName) : f0.destination;
-    if (!combine && pressed.answer !== 'apart' && state === 'exists') return end({ type: 'failed', job, failure: { reason: 'destination-exists' } });
+    const coming = this.#goingThere(f0.destination, f0.project);
+    const taken = coming || state === 'exists';
+    const combine = pressed.answer === 'combine' && state === 'exists' && !coming;
+    const destination = pressed.answer === 'apart' && taken ? await freeName(f0.destination, f0.holderName, (at) => this.#goingThere(at, f0.project)) : f0.destination;
+    if (!combine && pressed.answer !== 'apart' && taken) return end({ type: 'failed', job, failure: { reason: 'destination-exists' } });
     if (overlapsProject(destination, synced)) return end({ type: 'failed', job, failure: { reason: 'inside-another-project' } });
     const f = { ...f0, destination };
+    const mine = this.#jobs.get(job); if (mine) mine.dest = destination;
     if (!combine) return this.run(job, chat, f, ctl, { told, queued: true });
     // WHY the entry stays until the two are combined: a quit in the middle does it again at the next launch, without asking a second time
     await this.combine(job, chat, f, ctl);
@@ -714,7 +723,7 @@ export class ProjectFetcher {
    * WHY polling and not an event: the link has no "device came back" signal for this, and a poll every few seconds costs nothing while waiting.
    */
   private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void, delayMs?: number): Promise<boolean> {
-    const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
+    const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? COPY_JOB_MAX_AGE_MS;
     // WHY an empty name once the device is back: the window then says the copy waits for its turn, not for the device
     const say = (name: string | null): void => emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: name });
     say(this.#o.port.nameOf(f.holder));
@@ -782,7 +791,7 @@ export class ProjectFetcher {
       try {
         if (this.#jobs.has(e.job) || this.#queue.some((q) => q.job === e.job)) continue;    // alive in this process, or waiting its turn
         const tempExists = await fs.promises.lstat(e.temp).then(() => true, () => false);
-        const fresh = typeof e.chat === 'string' && typeof e.holder === 'string' && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? 7 * 24 * 3600_000);
+        const fresh = typeof e.chat === 'string' && typeof e.holder === 'string' && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? COPY_JOB_MAX_AGE_MS);
         // a press that still waited when the app closed: it takes its turn again
         if (!tempExists && e.pressed && fresh) {
           if (![...this.#jobs.values()].some((j) => j.chat === e.chat) && !this.#queue.some((q) => q.chat === e.chat)) { this.wait(e as Waiting); this.startNextQueued(); resumed++; continue; }
@@ -900,9 +909,9 @@ async function resetUnpacked(temp: string, job: string): Promise<void> {
   for (const n of await fs.promises.readdir(files).catch(() => [] as string[] /* benign: nothing there */)) if (n !== `fetch-${job}.bundle`) await fs.promises.rm(path.join(files, n), { recursive: true, force: true });
 }
 /** Where "keep both" puts the copy: "website (from Phone)", then "website (from Phone) 2", never a place something is at. */
-async function freeName(dest: string, holderName: string | null): Promise<string> {
+async function freeName(dest: string, holderName: string | null, claimed: (at: string) => boolean): Promise<string> {
   const base = `${dest} (from ${(holderName ?? 'another device').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-')})`;
-  for (let n = 1; ; n++) { const at = n === 1 ? base : `${base} ${n}`; if ((await destinationState(at)) !== 'exists') return at; }
+  for (let n = 1; ; n++) { const at = n === 1 ? base : `${base} ${n}`; if (!claimed(at) && (await destinationState(at)) !== 'exists') return at; }
 }
 
 /** `dest`, or "dest 2", "dest 3"...: the first that nothing is at and no synced project is remembered at. */

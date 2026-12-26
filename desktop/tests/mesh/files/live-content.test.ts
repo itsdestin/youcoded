@@ -123,7 +123,7 @@ describe('a receiver that keeps refusing a transfer', () => {
   }, 900_000);
 
   it('a receiver with no room is refused the same way: bounded, reported once, and it takes the update when room exists', async () => {
-    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { maxBundleBytes: 1_000_000 });   // B keeps room for 2 MB of unfinished transfers
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { maxBundleBytes: 1_000_000 });   // B takes no transfer over 1 MB
     w.write('A', 'seed.txt', 'seed'); await settle(w);
     const data = randomBytes(3_000_000);
     fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);

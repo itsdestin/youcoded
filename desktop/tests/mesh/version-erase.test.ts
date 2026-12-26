@@ -84,6 +84,17 @@ function session() {
 }
 
 describe('delete this version', () => {
+  // another chat's files may be packed and on their way to another device at the moment of a delete
+  it('drops only this chat\'s prepared transfers', async () => {
+    await world(['A', 'B']);
+    const version = await twoVersions(['A', 'B']);
+    const made = (chat: string): string => { const f = path.join(W.dirs.A, 'mesh', 'side', 'out', sideChatDir(chat), 'fetch-abc.bundle'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'prepared'); return f; };
+    const mine = made(CHAT); const other = made('claude-code:another-chat');
+    await W.devs.A.svc.deleteVersion(CHAT, version);
+    await W.until(() => !fs.existsSync(mine), 'this chat\'s prepared copy goes', 60_000);
+    expect(fs.existsSync(other)).toBe(true);
+  }, 180_000);
+
   it('removes its words from every device, one of them away at the time, and leaves the chat as it was', async () => {
     const roots = await world(['A', 'B', 'C']);
     const version = await twoVersions(['A', 'B', 'C']);
