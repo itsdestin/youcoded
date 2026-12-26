@@ -104,6 +104,20 @@ export class RelayClient extends EventEmitter {
     if (this.#timer) { clearTimeout(this.#timer); this.#timer = null; }
     this.connect();
   }
+  /**
+   * After a sleep the socket is often dead and still says "ready": drop it and dial now. Without `woke` (the system did not say so) only a socket
+   * silent for longer than the pings allow is dropped. A back-off is cut short either way.
+   */
+  revive(woke = false): void {
+    const silent = this.#state === 'ready' && Date.now() - this.#lastRx > (this.#o.keepaliveMs ?? 20_000) * 1.5;
+    const ws = this.#ws;
+    if (ws && (woke || silent)) {
+      this.#attempt = 0;
+      this.onClose(1006);   // here, not when the socket's own 'close' comes: until then this would still read as connected
+      try { ws.terminate(); } catch { /* benign: terminating a socket that is already gone */ }
+    }
+    this.retryNow();
+  }
   /** Result of the most recent sign-in, for diagnostics ("not-on-roster" while a pairing finishes, and so on). */
   lastAuthResult = '';
   /** The relay's per-set holding switch as last told (sign-in answer, a `holding-changed` push, our own change or a refused hold). null until the relay has said. */
@@ -174,8 +188,12 @@ export class RelayClient extends EventEmitter {
     ws.on('close', (code: number) => { if (this.#ws === ws) this.onClose(code); });
     ws.on('error', () => { /* a 'close' follows; nothing useful and nothing safe to log here */ });
     const ms = this.#o.keepaliveMs ?? 20_000;
+    let ticked = Date.now();
     this.#keepalive = setInterval(() => {
       if (this.#ws !== ws) return;
+      const gap = Date.now() - ticked; ticked = Date.now();
+      // WHY the clock: a timer that comes this late means the process was frozen (a phone, a lid shut with no wake event), and the socket with it
+      if (gap > ms * 1.5) { this.log('woke-late-tick'); this.revive(true); return; }
       if (Date.now() - this.#lastRx > ms * 3) { this.log('silent-socket'); ws.terminate(); return; }
       try { ws.send('ping'); this.#o.onWrite?.(); } catch { /* benign: a ping on a socket that is closing; the reconnect logic handles the close */ }
     }, ms);

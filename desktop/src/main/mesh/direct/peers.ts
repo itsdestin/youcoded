@@ -316,6 +316,8 @@ export class DirectCarrier implements Carrier {
     this.#servers.clear();
   }
   /** TEST CONTROL (through the service): cut every connection as a network failure would; nothing redials unless discovery or a caller does. */
+  /** Drop the connections that have been silent longer than the pings allow (after a sleep), without waiting for the next ping's look. */
+  revive(): void { for (const p of [...this.#peers.values()]) if (this.now() - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'woke'); }
   dropAll(): void { for (const p of [...this.#peers.values()]) this.drop(p, 'cut'); }
   /** Close every connection to a device that is no longer a current member. */
   revalidate(): void {

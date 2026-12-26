@@ -40,6 +40,7 @@ export class PathCarrier implements Carrier {
   waitingForKeeper = false;
   constructor(private readonly o: PathOptions) {}
   get connected(): boolean { return this.o.direct?.connected === true || this.o.relay?.connected === true; }
+  revive(woke?: boolean): void { this.o.relay?.revive?.(woke); this.o.direct?.revive(); }
   connecting(): boolean { return this.o.relay?.connecting?.() === true; }
   private hasDirect(hex: string): boolean { return this.o.direct?.hasPeer(hex) === true; }
 

@@ -87,6 +87,8 @@ export interface Carrier {
   onConnected(cb: () => void): void;
   /** OPTIONAL: not connected yet, but an attempt is under way (not refused, not waiting to retry). Omitted: no. */
   connecting?(): boolean;
+  /** Drop a connection a sleep has killed and dial again now, instead of waiting out a back-off. `woke`: the system said the computer just woke. */
+  revive?(woke?: boolean): void;
   /** LIVE lane (never stored, never numbered, no acknowledgement): hand a sealed frame to the other devices that are connected right now.
    *  `to` is 'all' or one device's 32-hex id. Returns false when it could not be handed over (offline): the caller must never treat a pass as delivered. */
   pass(group: string, to: string, frame: Uint8Array): boolean;
@@ -275,7 +277,7 @@ export class Link {
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
     this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
-    this.#o.carrier.onConnected(() => { this.#soft.clear(); this.#readNow.clear(); void this.flush(); void this.syncAll(); this.wake(this.#onUp); });
+    this.#o.carrier.onConnected(() => { this.#soft.clear(); this.#readNow.clear(); void this.flush(); void this.syncAll(); });
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
   }
   /** Resolves when every save that was started has finished (call it after stop() before another link starts on the same folder). */
@@ -619,7 +621,6 @@ export class Link {
   }
   /** Groups read to the relay's end since the current connection began. */
   readonly #readNow = new Set<string>();
-  readonly #onUp = new Set<() => void>();
   readonly #onPage = new Set<() => void>();
   private wake(waiters: Set<() => void>): void { const all = [...waiters]; waiters.clear(); for (const f of all) f(); }
   /** The next wake of `waiters`, unless `or` comes first; nobody stays listed afterwards, however it ends. */
@@ -630,15 +631,17 @@ export class Link {
   }
   /** Take in what the relay already holds for these groups. 'current' at once when each was read on this connection and no read is under way.
    *  WHY limited: offline use is never blocked, so without an answer within `answerMs` the caller goes on as before; once answered, reading gets `capMs`. */
+  revive(woke = false): void { this.#o.carrier.revive?.(woke); }
   async catchUp(groups: string[], answerMs: number, capMs: number): Promise<'current' | 'offline' | 'no-answer' | 'capped'> {
+    const c = this.#o.carrier;
+    c.revive?.();   // a lid shut and opened leaves a dead connection that looks up, or a back-off still counting
+    const late = this.pause(answerMs).then(() => 'late' as const);
+    // WHY looked at again and again: a dial that fails (really offline) must let the start go at once, and nothing announces a failed dial
+    while (c.connecting?.()) if ((await Promise.race([this.pause(100), late])) === 'late') return 'no-answer';
+    if (!c.connected) return 'offline';
+    // (only now: a new connection forgets what the old one had read)
     const due = groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g)));
     if (!due.length) return 'current';
-    const late = this.pause(answerMs).then(() => 'late' as const);
-    const c = this.#o.carrier;
-    if (!c.connected) {
-      if (!c.connecting?.()) return 'offline';
-      if ((await this.nextOr(this.#onUp, late)) === 'late') return 'no-answer';
-    }
     const answered = this.nextOr(this.#onPage, late);   // (listed before the fetches start, so the first page cannot be missed)
     const done = Promise.all(due.map((g) => this.sync(g))).then(() => 'current' as const);
     if ((await Promise.race([done, answered])) === 'late') return 'no-answer';

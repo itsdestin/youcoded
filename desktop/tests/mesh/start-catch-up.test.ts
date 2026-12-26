@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { MeshService } from '../../src/main/mesh/service';
 import { cc, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); bindMoveHost(null); await W?.stopAll(); });
 
 const SESSION = '3b0d5a11-9d0e-4f6c-8a43-5a2f0c9d1e77';
 const CHAT = `claude-code:${SESSION}`;
@@ -87,6 +88,39 @@ describe('before an existing chat starts on a computer that just started', () =>
       for (const let_go of held.splice(0)) let_go();
     }, 120_000);
   }
+
+  it('a laptop that slept through two moves: the chat opened on waking, and the one left open, run only on the desktop', async () => {
+    W = serviceWorld(['A', 'B']);
+    let woke = () => {};
+    const A = await W.boot('A', { networkEvents: (cb: () => void) => { woke = cb; return () => {}; } }); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    const shut = SESSION; const open = '3b0d5a11-9d0e-4f6c-8a43-5a2f0c9d1e78';
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    for (const id of [shut, open]) fs.writeFileSync(path.join(dir, `${id}.jsonl`), Buffer.concat([
+      cc.user('q1', { sessionId: id, cwd: os.tmpdir(), parentUuid: null, timestamp: '2026-12-13T13:50:31.000Z' }),
+      nl({ type: 'assistant', uuid: `r-${id}`, sessionId: id, message: { id: `m-${id}`, model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: 'a1' }] } }), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).filter((r) => r.hostDeviceName === 'A').length === 2, 'B lists both', 60_000);
+    const programs = new Set([`A ${open}`]);
+
+    A.carrier.sleep();
+    await W.elapse(60_000, 5_000);
+    for (const id of [shut, open]) { await W.during(B.svc.takeOver(`claude-code:${id}`, { reason: 'host-offline', knowing: true }), 'B continues', 60_000); programs.add(`B ${id}`); }
+    await W.elapse(10_000, 1_000);
+    bindMoveHost({ hasSession: (c: string) => programs.has(`A ${c.split(':')[1]}`), endSession: async (c: string) => { programs.delete(`A ${c.split(':')[1]}`); return { windowId: null }; },
+      replyRunning: () => false, messageWaiting: () => false, providerOf: () => null } as never);
+
+    // the lid opens; the person opens the closed chat before anything else has noticed
+    let secondProgram = false;                          // (kept apart: a program started here is wrong even if it is ended a moment later)
+    const opened = (async () => { if (!(await new MeshDevicesUi(A.svc).startGate('claude-code', shut))) secondProgram = true; })();
+    await W.elapse(1_000, 500);
+    woke();                                            // the system's wake event, late
+    A.carrier.dialing = false; A.carrier.setOnline(true);
+    await W.during(opened, 'the open', 60_000);
+    await W.until(() => !programs.has(`A ${open}`), 'the chat left open is ended here', 30_000, 500);
+    expect(secondProgram).toBe(false);
+    expect([...programs].sort()).toEqual([`B ${shut}`, `B ${open}`].sort());
+  }, 180_000);
 
   it('does not wait at all with no connection', async () => {
     const { A } = await movedWhileAway();

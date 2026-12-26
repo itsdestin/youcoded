@@ -253,7 +253,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
       canRunPrograms: i.canRunPrograms,
-      // WHY the power monitor (review N1): a wake from sleep is the one network change the app is told about; the service moves its same-wifi listener then (and the carrier's own 5 s look catches the rest). Loaded late so the mesh-off path never pulls electron in.
+      // WHY the power monitor (review N1): a wake from sleep is the one network change the app is told about; the service dials the relay again and moves its same-wifi listener then (and the carrier's own 5 s look catches the rest). Loaded late so the mesh-off path never pulls electron in.
       networkEvents: (cb) => {
         let off = (): void => undefined; let dead = false;
         void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('resume', cb); off = () => { powerMonitor.removeListener('resume', cb); }; })

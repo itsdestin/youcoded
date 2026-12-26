@@ -115,6 +115,22 @@ describe('reconnect', () => {
     expect(delays.length).toBeGreaterThanOrEqual(1);
     await vi.waitFor(() => expect(c.reconnectAttempts).toBe(0));
   });
+  it('after a sleep the old connection is dropped at once and dialled again; one that just answered is left alone', async () => {
+    const r = await relay();
+    const { c } = mk(r);
+    c.start();
+    await when(c, 'ready');
+    c.revive();
+    expect(c.state).toBe('ready');
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);   // the lid was shut
+    c.revive();
+    later.mockRestore();
+    expect(c.state).toBe('connecting');
+    await when(c, 'ready');
+    c.revive(true);                                                               // the system said it woke
+    expect(c.state).toBe('connecting');
+    await when(c, 'ready');
+  });
   it('delay doubles up to the cap, always inside [cap/2, cap] (equal jitter)', async () => {
     const r = await relay();
     await r.close();

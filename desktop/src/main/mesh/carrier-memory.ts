@@ -77,8 +77,12 @@ export class MemoryCarrier implements Carrier {
   readonly receivedThrough = new Map<string, number>();
   constructor(private readonly hub: MemoryHub, readonly dev: string) {}
   get connected(): boolean {
-    return this.online;
+    return this.online || this.stale;
   }
+  /** A test's connection that died while the device slept: it still reads as up until revive() drops it. */
+  stale = false;
+  sleep(): void { this.online = false; this.stale = true; }
+  revive(): void { if (this.stale) { this.stale = false; this.dialing = true; } }
   /** A test's connection that is still being made (see Carrier.connecting). */
   dialing = false;
   connecting(): boolean { return this.dialing; }
