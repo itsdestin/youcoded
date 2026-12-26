@@ -57,7 +57,8 @@ const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed',
 export interface AskBody { version: string; proto: number; appVersion: string; wake?: boolean; send?: boolean }
 export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
-export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
+/** `didNotStart` (with 'gone'): the last start of the chat on the running computer failed, in the program's own words. An older app ignores it. */
+export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number; didNotStart?: string }
 export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
 export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string; said?: number }
 interface BeatBody { n: number; bootId: string }
@@ -91,7 +92,7 @@ export function parseBody(kind: string, body: unknown): Body {
       case K_no: {
         const said = asText(m.reason, 'reason', 32) as NoReason;
         const reason = NO_REASONS.includes(said) ? said : 'too-old';   // a reason from a newer host: this build is the old one
-        return { version: idText(m.version, 'version'), reason, ...(m.hostProto === undefined ? {} : { hostProto: asUint(m.hostProto, 'hostProto', 1000) }), ...(m.minProto === undefined ? {} : { minProto: asUint(m.minProto, 'minProto', 1000) }) };
+        return { version: idText(m.version, 'version'), reason, ...(m.hostProto === undefined ? {} : { hostProto: asUint(m.hostProto, 'hostProto', 1000) }), ...(m.minProto === undefined ? {} : { minProto: asUint(m.minProto, 'minProto', 1000) }), ...(typeof m.didNotStart === 'string' ? { didNotStart: m.didNotStart.slice(0, 500) } : {}) };
       }
       case K_snap: 
         return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };

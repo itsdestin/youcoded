@@ -631,7 +631,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, ...(e.info.chatId ? { chatId: e.info.chatId } : {}), state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, ...(e.info.chatId ? { chatId: e.info.chatId } : {}), state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(e.proxy.didNotStart && !e.repointFailed ? { didNotStart: e.proxy.didNotStart } : {}), ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).

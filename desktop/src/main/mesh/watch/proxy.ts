@@ -242,8 +242,15 @@ export class SessionProxy {
     this.#snap = { id: b.snapId, of: b.chunks, parts: [] };
     this.#startBeatWatch();
   }
+  /** The running computer's word that the chat's program did not start there (cleared by the next live view). */
+  didNotStart: string | undefined;
   onNo(b: NoBody): void {
     this.#awaitingSnapTimer?.cancel();
+    if (b.reason !== 'starting' && b.didNotStart !== this.didNotStart) {
+      this.didNotStart = b.didNotStart;
+      // the view may already say 'gone': the reason is news by itself
+      if (this.#state === 'gone') for (const l of [...this.#listeners]) l.onState?.(this.#state);
+    }
     if (b.reason === 'starting') {
       this.#startingAt = this.#c.clock.now();
       // WHY only the ordinary waits, begun again: the computer says this again while it is still at it, and silence after it ends like any silence
@@ -280,6 +287,7 @@ export class SessionProxy {
     this.#seen = shows.hostInstance ?? this.#seen;
     this.#said = Math.max(this.#said, shows.hostSaid ?? 0);
     this.wake = false;
+    this.didNotStart = undefined;
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
     if (this.#term.on) this.#sayTerm(true);
