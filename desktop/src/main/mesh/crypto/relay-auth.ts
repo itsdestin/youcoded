@@ -99,5 +99,9 @@ export const signRosterStatement = (id: DeviceIdentity, s: Omit<RosterStatement,
   return { sig: signWith(id, message), message };
 };
 
+/** The header of a set's FIRST device's connection: it is how the public relay lists a new set (Worker: src/mesh/create.ts). */
+export const relayCreateHeader = (id: DeviceIdentity, dialledHost: string, room: string): string =>
+  `${id.signKey.toString('hex')}.${signWith(id, utf8(`${LABEL}relay-create\0${dialledHost}\0${room}`)).toString('hex')}`;
+
 /** The relay's name for a pairing meeting point: SHA-256 of the typed code's random MEETING part ONLY (never the secret part). */
 export const meetingIdFor = (meetingPart: Bytes): Buffer => sha256(utf8(LABEL + 'meet\0'), meetingPart);

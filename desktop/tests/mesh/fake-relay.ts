@@ -220,11 +220,6 @@ export class FakeRelay {
         }
         return this.send(c, { op: 'frames-end', ...id, g: h.g, more, last, empty: list.length === 0 });
       }
-      case 'drop-group':
-        // control groups (the roster) are never dropped: any member could empty the removal bundles an offline device still needs (white-hat S5)
-        if (isControlGroup(h.g)) return this.send(c, { op: 'refused', ...id, reason: 'control-group' });
-        room.groups.delete(h.g);
-        return this.send(c, { op: 'ok', ...id });
       case 'received': return this.send(c, { op: 'ok', ...id });
       case 'presence': return this.send(c, { op: 'presence-result', ...id, devices: [...new Set([...this.conns].filter((o) => o.dev && o.room === c.room).map((o) => o.dev as string))] });
       case 'pass':

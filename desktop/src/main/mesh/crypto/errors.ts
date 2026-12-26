@@ -18,6 +18,7 @@ export type MeshCryptoErrorCode =
   | 'auth-failed' // AEAD tag did not verify (wrong key, tampered header or body)
   | 'bad-signature' // Ed25519 signature did not verify
   | 'replay' // (sender, session, counter) already seen
+  | 'in-flight' // the same frame is being applied right now
   | 'out-of-window' // counter falls in a gap the receiver closed to stay within its memory bound: cannot be told apart from a replay
   | 'stale-state' // saved receiver state is older than the caller says it must be (a rollback)
   | 'counter-exhausted' // sender hit its per-session frame limit; start a new session

@@ -378,18 +378,66 @@ describe('link: a frame can never freeze a group', () => {
     await vi.waitFor(() => { expect(got).toEqual(['next', 'early']); expect(lb2.waitingCount).toBe(0); });
   });
 
-  it('a handler that keeps failing with a plain error is given up on after a few tries instead of freezing the group', async () => {
+  const acks = (d: Dev): string[] => {
+    const out: string[] = [];
+    const real = d.carrier.received.bind(d.carrier);
+    d.carrier.received = async (g: string, through: number) => { out.push(`${g}:${through}`); return real(g, through); };
+    return out;
+  };
+  it('a frame the handler cannot save is never acknowledged, however often it is tried, and other groups carry on', async () => {
     const { devs } = await world(['A', 'B']);
+    devs.B.link.follow('h');
+    const acked = acks(devs.B);
     devs.B.failHandler.on = true;
     await send(devs.A, 'doomed');
     await settle();
-    for (let i = 0; i < 4; i++) await devs.B.link.syncAll();
+    for (let i = 0; i < 6; i++) await devs.B.link.syncAll();
     devs.B.failHandler.on = false;
-    await send(devs.A, 'fine');
-    await settle();
+    const real = devs.B.carrier.fetchAfter.bind(devs.B.carrier);
+    devs.B.carrier.fetchAfter = async (g, after, max) => (g === 'g' ? { frames: [], more: false } : real(g, after, max));   // 'g' stays stuck
+    await devs.A.link.sendDurable({ group: 'h', kind: 'note', body: noteBody('other chat') });
+    await devs.B.link.sync('h'); await settle();
+    expect(devs.B.got).toEqual(['other chat']);
+    expect(acked).toEqual(['h:1']);
+    devs.B.carrier.fetchAfter = real;
     await devs.B.link.syncAll();
-    expect(devs.B.got).toEqual(['fine']);
-    expect(devs.B.link.rejections().counts['handler-failed']).toBe(1);
+    expect(devs.B.got).toEqual(['other chat', 'doomed']);
+    expect(acked).toEqual(['h:1', 'g:1']);
+  });
+
+  it('a frame whose handler failed is not recorded as seen by any save, so a restart reads it again', async () => {
+    const { devs, remake } = await world(['A', 'B']);
+    devs.B.failHandler.on = true;
+    await send(devs.A, 'survives');
+    await settle();
+    await devs.B.link.persist();
+    await devs.B.link.stop();
+    const again = await remake('B');
+    await again.link.syncAll();
+    expect(again.got).toEqual(['survives']);
+  });
+
+  it('a frame taken from another path and then read from the relay is acknowledged there, so the relay can delete it', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    const acked = acks(devs.B);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'over wifi');
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(true);
+    devs.B.carrier.setOnline(true);
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.got).toEqual(['over wifi']);
+    expect(acked).toEqual(['g:1']);
+  });
+
+  it('an offered frame the handler cannot save is answered "offer it again"', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'not yet');
+    devs.B.failHandler.on = true;
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(false);
+    devs.B.failHandler.on = false;
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(true);
+    expect(devs.B.got).toEqual(['not yet']);
   });
 
   it('a frame from a REMOVED device is rejected as signer-removed (not parked, not blocking)', async () => {

@@ -18,7 +18,7 @@
 //    full ids or the pairing code (pinned by relay-client.test.ts and the folder-wide no-secret-logging test).
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
-import { answerRelayChallenge } from './crypto/relay-auth';
+import { answerRelayChallenge, relayCreateHeader } from './crypto/relay-auth';
 import type { DeviceIdentity } from './crypto/identity';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
@@ -53,7 +53,7 @@ export interface RelayClientOptions {
   url: string;
   setId: Buffer;
   identity: DeviceIdentity;
-  /** First device of a new set only: also present the public key so the relay can create the room. */
+  /** First device of a new set only: the connection carries its proof, and the sign-in its public key, so the relay can create the room. */
   createSet?: boolean;
   log?: (event: string, fields?: LogFields) => void;
   baseDelayMs?: number;
@@ -175,7 +175,10 @@ export class RelayClient extends EventEmitter {
   private connect(): void {
     this.setState('connecting');
     const v = this.#o.protocolVersion ?? MESH_PROTOCOL_VERSION;
-    const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/relay/${this.#room}?v=${v}`, { maxPayload: MAX_MESSAGE_BYTES });
+    const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/relay/${this.#room}?v=${v}`, {
+      maxPayload: MAX_MESSAGE_BYTES,
+      headers: this.#o.createSet ? { 'Mesh-Create': relayCreateHeader(this.#o.identity, this.#host, this.#room) } : {},
+    });
     this.#ws = ws;
     this.#lastRx = Date.now();
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
