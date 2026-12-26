@@ -229,7 +229,6 @@ export class SideFiles {
   /** These side files were deleted for good (version-erase.ts): no note here keeps their names. */
   async forget(chat: string, keys: ReadonlySet<string>): Promise<void> {
     await this.#withChat(chat, async () => {
-      await this.#lineage.forget(chat, keys);
       const note = await this.#note(chat); if (!note) return;
       let changed = false;
       for (const k of keys) for (const of of [note.attached, note.seen, note.recs] as Array<Record<string, unknown> | undefined>) if (of && k in of) { delete of[k]; changed = true; }
