@@ -762,6 +762,16 @@ export class MeshService {
     // WHY only the chat store is asked for (phase 2): the app now turns the role on from a screen, in a normal build too; testMode used to be required only because no other way to be a keeper existed
     if (this.o.keeper && !this.o.replicator) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
+    const found = await this.devicesLoad();
+    // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
+    // option is honoured only with test mode and the replicator flag, exactly like the store itself
+    if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
+    if (this.inSet()) await this.activate();
+    this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
+    if (this.inSet() && found === 'prepared') this.devicesResumeJoin();
+  }
+  /** Keys, roster and the notes this device keeps about itself. Returns how a half-finished set switch was settled. */
+  private async devicesLoad(): Promise<Awaited<ReturnType<JoinFlow['recoverFiles']>>> {
     this.#k = await this.keys.loadOrCreate();
     // WHY before the roster is read: a set switch (join-sets.ts) that a kill stopped half way is finished (committed) or removed (not committed) here, so the roster and the
     // keys can never be read from two different sets.
@@ -784,16 +794,10 @@ export class MeshService {
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
     const sd = await readFileIfExists(path.join(this.dir, 'stood-down.json'));
     if (sd) { try { const to = (JSON.parse(sd.toString('utf8')) as { to?: unknown }).to; this.#stoodDown = typeof to === 'string' ? to : null; } catch (cause) { reportFailure({ what: 'read why this device stopped being the super-host (it is not said)', cause, where: 'mesh.service' }); } }
-    // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
-    // option is honoured only with test mode and the replicator flag, exactly like the store itself
-    if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
-    if (this.inSet()) await this.activate();
-    this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
-    if (this.inSet()) {
-      // a merge this device had decided but not yet delivered to its companions is finished; removals to repeat after a move are repeated
-      if (found === 'prepared') this.bg('finish joining two device sets (it is tried again after a restart)', this.#join.resumePrepared());
-    }
+    return found;
   }
+  /** A merge this device had decided but not yet delivered to its companions is finished; removals to repeat after a move are repeated. */
+  private devicesResumeJoin(): void { this.bg('finish joining two device sets (it is tried again after a restart)', this.#join.resumePrepared()); }
   #setPrograms = false;
   #quitting = false;
   /** The app is closing: stop() no longer sits out a project's sync round. */
@@ -808,27 +812,53 @@ export class MeshService {
   }
   /** Everything stop() does after setting the flag; also the first half of a set switch (restartLive). */
   private async shutdownLive(): Promise<void> {
+    this.devicesStopTimers();
+    this.projectsStopTimers();
+    await this.chatsStop();
+    await this.projectsStop();
+    await this.chatsCloseStore();
+    await this.devicesStopLink();
+    this.projectsStopFiles();
+    await this.devicesStop();
+    this.projectsRelease();
+  }
+  private devicesStopTimers(): void {
     if (this.#presenceTimer) { clearInterval(this.#presenceTimer); this.#presenceTimer = null; }
     this.#relayIdleTimer?.cancel(); this.#relayIdleTimer = null;
     this.#presenceOkSince = null;
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#planTimer?.cancel();
-    this.#headsTimer?.cancel(); this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
+    this.#headsTimer?.cancel();
+  }
+  private projectsStopTimers(): void {
+    this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
+  }
+  private async chatsStop(): Promise<void> {
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
     this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close(); this.#watchOpens?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     await this.#side?.stop().catch((cause) => reportFailure({ what: 'stop fetching the work beside chats when the mesh stops', cause, where: 'mesh.service' }));
+  }
+  private async projectsStop(): Promise<void> {
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
     await (this.#quitting ? Promise.race([rounds, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : rounds);
     this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
+  }
+  private async chatsCloseStore(): Promise<void> {
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
+  }
+  private async devicesStopLink(): Promise<void> {
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
     await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     this.#unNet?.(); this.#unNet = null;
+  }
+  private projectsStopFiles(): void {
     this.#files?.stop();
+  }
+  private async devicesStop(): Promise<void> {
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -837,6 +867,8 @@ export class MeshService {
     await this.#afterChain;
     await this.#sync.idle();
     await this.seen.flush().catch((cause) => reportFailure({ what: 'save when each device was last seen when the mesh stops', cause, where: 'mesh.devices' }));
+  }
+  private projectsRelease(): void {
     // WHY told: a stopped Mesh owns no folder, or the older sync (put back in this same run) would go on leaving these projects out
     for (const folder of this.#sharedFolders) setMeshRoot(folder, false);
   }
@@ -866,20 +898,11 @@ export class MeshService {
     await this.shutdownLive();
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
-    this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
-    this.#sharedFolders.clear();
-    this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
-    this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
-    this.roster.flagged.clear();
-    this.keys.forget();
-    this.#k = await this.keys.loadOrCreate();
-    if (this.#halted) return;
-    await this.roster.load();
-    if (this.#halted) return;
-    this.#sync = new RelaySyncState(this.dir);
-    await this.#sync.load();
+    this.#link = null;
+    this.devicesReset();
+    this.chatsReset();
+    this.projectsReset();
+    await this.devicesReload();
     if (this.#halted) return;
     this.#switching = false;
     this.#stopped = false;
@@ -891,6 +914,32 @@ export class MeshService {
     this.o.log('switched-set', { setId: toHex(this.#k.setId as Buffer).slice(0, 8) });
   }
 
+  private devicesReset(): void {
+    this.#relay = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
+    this.#hostMeeting = null; this.#joinMeeting = null;
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0;
+    this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
+    this.roster.flagged.clear();
+  }
+  private chatsReset(): void {
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
+    this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
+  }
+  private projectsReset(): void {
+    this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null;
+    this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#sharedFolders.clear();
+  }
+  /** Read the new set's keys, roster and relay queue from disk. A stop that arrives meanwhile ends it. */
+  private async devicesReload(): Promise<void> {
+    this.keys.forget();
+    this.#k = await this.keys.loadOrCreate();
+    if (this.#halted) return;
+    await this.roster.load();
+    if (this.#halted) return;
+    this.#sync = new RelaySyncState(this.dir);
+    await this.#sync.load();
+  }
   /** What quitting looks at before it goes (quit-sync.ts). */
   quitPort(): import('./quit-sync').QuitSyncPort {
     const carrier = (): Carrier | null => this.#pathCarrier ?? this.#base;
@@ -982,9 +1031,19 @@ export class MeshService {
   // ---------------------------------------------------------------- going live
   private async activate(): Promise<void> {
     if (this.#link || this.#stopped) return;
+    const setId = this.#k.setId as Buffer;
+    const link = await this.devicesStart(setId);
+    if (!link) return;
+    this.#link = link;
+    await this.#link.start(this.o.testMode ? [GROUP_ROSTER, GROUP_TEST_NOTE] : [GROUP_ROSTER]);
+    if (this.o.replicator) await this.chatsStart(setId, this.#link);
+    this.devicesRun();
+  }
+
+  /** Everything the link runs on (relay, same-wifi path, keeper path), and the link itself, not yet started. Null: nothing to connect to. */
+  private async devicesStart(setId: Buffer): Promise<Link | null> {
     // WHY a regular look at who is on (review F3): "last heard" must keep up while connected, not only on someone connecting or the screen opening. Every five minutes, and it does nothing while the relay is not ready.
     if (!this.#presenceTimer) { this.#presenceTimer = setInterval(() => { if (!this.#halted) this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); }, this.o.presenceEveryMs ?? 300_000); this.#presenceTimer.unref?.(); }
-    const setId = this.#k.setId as Buffer;
     if (this.o.relayUrl && this.wantsRelay()) {
       const isGenesis = this.roster.entries[0] && this.roster.entries[0].device.equals(this.id.deviceId);
       this.#relay = new RelayClient({
@@ -1050,7 +1109,7 @@ export class MeshService {
     // WHY an offline stand-in for a set of one with no relay: the chat store, the control log and the feed are built on the link, which needs a carrier; this one is never connected and keeps nothing, so the link
     // keeps no durable frame (`standIn`) until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
     const carrier = carrier0 ?? (this.o.replicator && (this.o.setOfOne === true || (!!this.o.relayUrl && this.isSetOfOne())) ? offlineCarrier() : null);
-    if (!carrier) return; // no relay configured: identity and roster work, nothing connects
+    if (!carrier) return null; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
     carrier.onPresence?.(() => { this.nudgeProjectWatchers(); this.lookAtProjects(); this.o.onPresenceChange?.(); /* this device's own connection coming or going */ });
@@ -1063,7 +1122,7 @@ export class MeshService {
     if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
     if (this.o.carrier) carrier.onConnected(() => { this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-    this.#link = new Link({
+    return new Link({
       identity: this.id, setId, carrier, meshDir: this.dir,
       secrets: () => this.#book.secrets(),
       // WHY (review N3, N12): notes are sealed only under the secret made for exactly the removals this device knows of, and not at all
@@ -1087,8 +1146,8 @@ export class MeshService {
       },
       log: this.o.log,
     });
-    await this.#link.start(this.o.testMode ? [GROUP_ROSTER, GROUP_TEST_NOTE] : [GROUP_ROSTER]);
-    if (this.o.replicator) await this.startReplicator(setId, this.#link);
+  }
+  private devicesRun(): void {
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
     const armHeads = (): void => {
@@ -1311,8 +1370,16 @@ export class MeshService {
     });
   }
 
+  private projectsStart(link: Link): void {
+    if (this.o.files?.env.YOUCODED_MESH_FILES === '1') {
+      // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
+      // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
+      if (this.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.o.log('files-off', { reason: 'cannot-run-programs' }); }
+      else this.startFilesNow(link);
+    }
+  }
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
-  private async startReplicator(setId: Buffer, link: Link): Promise<void> {
+  private async chatsStart(setId: Buffer, link: Link): Promise<void> {
     const [{ ChatStore }, { Replicator }] = await Promise.all([import('./store'), import('./replicator')]);
     // WHY `now`: the store's "last line arrived" stamp follows the service's clock (one clock; tests move it by hand).
     const store = await ChatStore.open(path.join(this.dir, 'store'), { now: () => this.#clock.now(), onLineTime: () => this.o.onChatsChange?.(), ...(this.o.storeFs ? { fs: this.o.storeFs } : {}) });
@@ -1374,12 +1441,7 @@ export class MeshService {
     this.startWatchingNow(link);
     // WHY here too: a device that has just joined holds no names, and with the relay already connected nothing else asks until the next round
     this.announceControl(true);
-    if (this.o.files?.env.YOUCODED_MESH_FILES === '1') {
-      // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
-      // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
-      if (this.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.o.log('files-off', { reason: 'cannot-run-programs' }); }
-      else this.startFilesNow(link);
-    }
+    this.projectsStart(link);
     // WHY only after project files are started: a listener shares the Pages and Personal folders, and that gives up until the next app start when project files are not running yet (first pairing, on a busy computer).
     for (const l of this.#logStartListeners) { try { l(); } catch (cause) { reportFailure({ what: 'bring tags, projects, notes and Pages to the new device set (tried at the next start)', cause, where: 'mesh.records' }); } }
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
@@ -4296,25 +4358,32 @@ export class MeshService {
   }
   private async onFrame(f: LinkFrame): Promise<void> {
     if (carriesData(f.body) && this.roster.signKeyFor(f.header.from)) this.#heardAt.set(toHex(f.header.from), Date.now());
-    if (f.header.kind === KIND_WHERE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); this.onWhere(f.header.from, f.body); return; }
+    if (f.header.kind === KIND_WHERE) { this.requireMember(f); this.onWhere(f.header.from, f.body); return; }
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
-    if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
+    if (f.header.kind.startsWith('rep.')) { this.requireMember(f); return this.#rep?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
     // "run it there" frames (move-chat.ts): own group, own kinds; ignored when watching is not running like any unknown kind
-    if (f.group === GROUP_NEW_CHAT && isNewChatKind(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#newChats?.onFrame(f); return; }
-    if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#mover?.onFrame(f); return; }
-    if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
+    if (f.group === GROUP_NEW_CHAT && isNewChatKind(f.header.kind)) { this.requireMember(f); await this.#newChats?.onFrame(f); return; }
+    if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { this.requireMember(f); await this.#mover?.onFrame(f); return; }
+    if (f.group === GROUP_WATCH) { this.requireMember(f); await this.#watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
-    if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }
+    if (MeshFilesTransport.handles(f.header.kind)) { this.requireMember(f); await this.#files?.handleFrame(f); return; }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
-    if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); this.#side?.onFrame(f); return; }
+    if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { this.requireMember(f); await this.projectsOnFetchFrame(f); this.#side?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
-    if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#ctl?.onFrame(f); await this.#records?.onFrame(f); return; }
+    if (CONTROL_KINDS.has(f.header.kind)) { this.requireMember(f); await this.#ctl?.onFrame(f); await this.#records?.onFrame(f); return; }
+    await this.devicesOnFrame(f);
+  }
+  /** Frames from a device this set has removed are refused. */
+  private requireMember(f: LinkFrame): void { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); }
+  private async projectsOnFetchFrame(f: LinkFrame): Promise<void> { await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); }
+  /** The frames no other part of the Mesh claims: the device set's own, and the test note. */
+  private async devicesOnFrame(f: LinkFrame): Promise<void> {
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
     this.confirmJoin(toHex(f.header.from));
     const core = this.#core;
     if (!core || f.group !== GROUP_ROSTER) {
-      if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed');
+      this.requireMember(f);
       if (f.header.kind === KIND_NOTE && f.group === GROUP_TEST_NOTE && this.o.testMode) {
         this.inbox.push({ from: toHex(f.header.from), counter: f.header.counter, text: parseNoteBody(f.body) });
       }
