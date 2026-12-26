@@ -5,6 +5,7 @@
 // "Needs you" and "no browser" are not, and keep their own buttons in the same frame.
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
+import { isRemoteMode } from '../../platform';
 import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserPromptId, useBrowserState } from '../../state/browser-store';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { Button, ErrorState, ProgressBar } from '../ui';
@@ -112,8 +113,8 @@ export function useChatBrowserPrompt(sessionId: string): string | null {
 }
 
 /**
- * The same card on a PHONE, which has no Browser of its own: it comes from the conversation's `browserAsk`
- * fact and the answer goes back over `browser:answer`, the one Browser channel a phone may use. A hand-off
+ * The same card on a phone whose computer is too old to show it the Browser: it comes from the conversation's `browserAsk`
+ * fact and the answer goes back over `browser:answer`. A hand-off
  * needs the browser, so it offers only "I can't do this"; "no browser" cannot download from here.
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
@@ -214,7 +215,7 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel, held =
         <>
           {/* Outlined, never bare text. */}
           <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('cant').catch(sayFailed('send your answer'))}>I can't do this</Button>
-          {!state?.windowShown && !state?.myChrome && (
+          {!state?.windowShown && !state?.myChrome && !isRemoteMode() && (
             <Button variant="secondary" size="sm" disabled={sending} onClick={() => void openWindow()}>Show window</Button>
           )}
           {!paneOpen && (

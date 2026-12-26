@@ -5,6 +5,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
 vi.mock('../src/renderer/state/chat-context', () => ({ useSessionIsEmpty: () => false }));
+// Loaded by the strip's button; the real one is large enough to still be loading when this file has finished.
+vi.mock('../src/renderer/remote-shim', () => ({ checkConnectionAfterWake: vi.fn() }));
 import { ConnectionStrip } from '../src/renderer/components/ConnectionStrip';
 
 describe('the phone\'s connection band', () => {

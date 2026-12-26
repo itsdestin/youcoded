@@ -1,6 +1,8 @@
 // The Browser panel's place in the chat's one right-side slot: opening one pane closes the others. A conversation's hidden
 // browser opens its panel by itself the first time, unless another pane is in use. Reads boolean slices only.
 import { useEffect, useRef } from 'react';
+import { isRemoteMode } from '../platform';
+import { usePhoneLayout } from './use-phone-layout';
 import { browserSupported, closeBrowserPane, openBrowserPane, useBrowserPaneOpen, useBrowserWantsPane } from '../state/browser-store';
 
 export function useBrowserRightPane(
@@ -22,7 +24,9 @@ export function useBrowserRightPane(
     if ((drawerOpen || gamePanelOpen) && sessionId) closeBrowserPane(sessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawerOpen, gamePanelOpen]);
-  const wants = useBrowserWantsPane(sessionId);
+  // On a phone the panel covers the whole chat, so it never opens by itself there; the menu's dot says it is in use.
+  const covers = usePhoneLayout() && isRemoteMode();
+  const wants = useBrowserWantsPane(sessionId) && !covers;
   const autoOpened = useRef(new Set<string>());
   useEffect(() => {
     if (!wants || !sessionId || autoOpened.current.has(sessionId)) return;

@@ -19,6 +19,18 @@ import BrowserAskCard, { BrowserDownloadFailed, BrowserDownloadProgress } from '
 import { MenuIcon } from '../context-menu/menu-icons';
 import { addPagePicture, askAboutPage } from './ask-about-page';
 import { shortcutLetter } from '../../utils/shortcut-letter';
+import { isRemoteMode } from '../../platform';
+import { isAppleTouch } from '../../android-page';
+import { prefersTouchInput } from '../../utils/touch-input';
+import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
+import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
+import { TYPING_SEED, typingSteps } from './soft-typing';
+
+/** A phone or tablet using the computer's browser. Never the computer's own touchscreen. */
+const onPhone = () => isRemoteMode() && prefersTouchInput();
+
+/** The page ends above a keyboard that covers it. The chat's own keyboard (--vvp-offset) lifts the message box instead. */
+const CLEAR_OF_KEYBOARD = { paddingBottom: 'calc(0.5rem + max(0px, var(--kb-offset, 0px) - var(--vvp-offset, 0px) - var(--bottom-chrome-height, 0px)))' };
 
 const dismissedDownloads = new Set<number>();
 
@@ -29,11 +41,11 @@ function DownloadNotice({ sessionId, download: d }: { sessionId: string; downloa
   const file = d.status === 'done' ? d.path : undefined;
   return (
     <Callout tone={d.status === 'failed' ? 'danger' : 'info'} compact className="mx-3 my-2" role="status"
-      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button>
+      actions={file && !isRemoteMode() ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button>
         : d.status === 'saving' ? <Button variant="secondary" size="sm" onClick={() => void bridge().open({ sessionId, cancelDownload: d.id }).catch((err) => announceFailed('cancel the download', err))}>Cancel</Button>
         : undefined}
       onDismiss={d.status === 'saving' ? undefined : () => { dismissedDownloads.add(d.id); redraw((n) => n + 1); }}>
-      <span className="break-all">{d.status === 'saving' ? `Downloading ${d.name}…` : d.status === 'done' ? `Downloaded ${d.name}` : `Couldn't download ${d.name}.`}</span>
+      <span className="break-all">{d.status === 'saving' ? `Downloading ${d.name}…` : d.status === 'done' ? `Downloaded ${d.name}${isRemoteMode() ? ' to your computer' : ''}` : `Couldn't download ${d.name}.`}</span>
     </Callout>
   );
 }
@@ -200,10 +212,14 @@ function PagePickerMenu({ sessionId, picker, at, onClose }: { sessionId: string;
 }
 
 /** The live picture of the chat's current tab — also the person's way to use it. */
-const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPanelKey, zoom, onZoom, onAsk }: {
+const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPanelKey, zoom, onZoom, onAsk, typing, field }: {
   sessionId: string; title: string; onPanelKey: (k: PanelKey) => void;
   /** A drop-down pressed on the page, whose list is drawn here. */
   picker: BrowserPicker | null;
+  /** A phone's last press that landed in a box to type in (BrowserSessionState.typing). */
+  typing: number | null;
+  /** The hidden box that takes the typing. The panel's keyboard button focuses it. */
+  field: React.RefObject<HTMLTextAreaElement | null>;
   /** "Ask about this"; absent on an empty tab, where there is nothing to ask about. */
   onAsk?: () => void;
   /** The page zoom to show in the pill; null hides it (pages can't be zoomed). */
@@ -212,13 +228,17 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
 }) {
   const img = useRef<HTMLImageElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  // A hidden text field takes the typing: input methods (Chinese, Japanese, Korean) only compose into one.
-  const field = useRef<HTMLTextAreaElement>(null);
+  // `field` takes the typing: input methods (Chinese, Japanese, Korean) only compose into a text field.
+  const phone = onPhone();
   const focusPage = () => field.current?.focus({ preventScroll: true });
+  /** After a menu over the page: a finger's press must not raise the on-screen keyboard. */
+  const backToPage = () => { if (phone) box.current?.focus({ preventScroll: true }); else focusPage(); };
   const [hasFrame, setHasFrame] = useState(false);
   /** The page size the current picture shows (CSS px) — clicks map onto it. */
   const frame = useRef({ w: 1280, h: 800 });
 
+  const watchAgain = useRef<() => void>(() => {});
+  useOnRemoteReconnect(() => watchAgain.current());
   useEffect(() => {
     const b = bridge();
     let watching = false;
@@ -236,6 +256,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
       else img.current.src = src;
       setHasFrame(true); // a no-op after the first frame (same value)
     });
+    watchAgain.current = () => { watching = false; start(); };
     start();
     document.addEventListener('visibilitychange', onVis);
     return () => { off(); stop(); document.removeEventListener('visibilitychange', onVis); };
@@ -250,16 +271,19 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     if (!el || typeof ResizeObserver === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let size = { w: 0, h: 0 };
+    const report = () => { if (!size.w || (phone && document.hidden)) return; if (phone) bridge().viewSize(sessionId, size.w, size.h, true); else bridge().viewSize(sessionId, size.w, size.h); };
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, report);
+    if (phone) document.addEventListener('visibilitychange', report);
     const ro = new ResizeObserver((entries) => {
       const r = entries[entries.length - 1]?.contentRect;
       if (!r || r.width <= 0 || r.height <= 0) return;
       size = { w: r.width, h: r.height };
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { timer = null; bridge().viewSize(sessionId, size.w, size.h); }, 200);
+      timer = setTimeout(() => { timer = null; report(); }, 200);
     });
     ro.observe(el);
-    return () => { ro.disconnect(); if (timer) clearTimeout(timer); };
-  }, [sessionId]);
+    return () => { ro.disconnect(); window.removeEventListener(REMOTE_RECONNECTED_EVENT, report); document.removeEventListener('visibilitychange', report); if (timer) clearTimeout(timer); };
+  }, [sessionId, phone]);
 
   const zoomOut = zoom ? zoomStepOut(zoom.percent) : null;
   const zoomIn = zoom ? zoomStepIn(zoom.percent) : null;
@@ -269,6 +293,18 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
 
   const point = (e: { clientX: number; clientY: number }) => (img.current ? pagePoint(img.current.getBoundingClientRect(), frame.current, e.clientX, e.clientY) : null);
   const send = useCallback((ev: BrowserInputEvent) => bridge().input(sessionId, ev), [sessionId]);
+
+  // The page said the press landed in a box to type in, or outside one. iPhones raise the keyboard only inside the
+  // press itself, so there the panel's keyboard button does it.
+  const typed = useRef(TYPING_SEED);
+  const restart = () => { typed.current = TYPING_SEED; if (field.current) field.current.value = TYPING_SEED; };
+  const wasTyping = useRef(typing);
+  useEffect(() => {
+    if (!phone || typing === wasTyping.current) return;
+    wasTyping.current = typing;
+    if (typing === null) field.current?.blur();
+    else if (!isAppleTouch()) field.current?.focus({ preventScroll: true });
+  }, [typing, phone, field]);
 
   // A mouse sends press, drag and release as separate steps, so a drag
   // highlights text the way it does in any browser (a click is press + release).
@@ -280,7 +316,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     e.preventDefault(); // no image drag, no app text selection
     // A tap was already sent by onPointerUp; its follow-on mouse events are not a second one. (A finger focuses
     // the box only: focusing the field would raise the on-screen keyboard at every tap.)
-    if (lastPointerWasTouch.current) { box.current?.focus({ preventScroll: true }); return; }
+    if (lastPointerWasTouch.current) { if (!phone) box.current?.focus({ preventScroll: true }); return; }
     focusPage();
     if (e.button !== 0) return;
     const p = point(e);
@@ -411,7 +447,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     lastPointerWasTouch.current = e.pointerType !== 'mouse';
     if (e.pointerType === 'mouse') return;
     stopGlide();
-    box.current?.focus({ preventScroll: true });
+    if (!phone) box.current?.focus({ preventScroll: true }); // it would take the keyboard away mid-scroll
     e.currentTarget.setPointerCapture?.(e.pointerId);
     touch.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, dragging: false, samples: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] };
   };
@@ -435,6 +471,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     touch.current = null;
     if (!t.dragging) {
       const p = point(e);
+      restart(); // another place on the page: what was typed before is not before this caret
       if (p) send({ type: 'click', x: p.x, y: p.y, clickCount: 1, button: 'left' });
       return;
     }
@@ -495,15 +532,28 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
         ref={field}
         aria-label="Typing into the page"
         autoComplete="off"
+        // It may be a password: the keyboard must send exactly what is pressed.
+        autoCapitalize="off"
+        autoCorrect="off"
         spellCheck={false}
         className="absolute left-0 top-0 w-px h-px opacity-0 resize-none pointer-events-none"
+        onFocus={phone ? restart : undefined}
         onCompositionEnd={(e) => {
+          if (phone) return;
           const text = e.currentTarget.value || e.data;
           e.currentTarget.value = '';
           if (text) send({ type: 'text', text });
         }}
         // Text that arrives without keys (the system's emoji picker, dictation). Typed keys never get here.
         onInput={(e) => {
+          if (phone) {
+            const now = e.currentTarget.value;
+            for (const step of typingSteps(typed.current, now)) send(step);
+            typed.current = now;
+            // Mid-word the keyboard still holds the text; putting the seed back then would type the word twice.
+            if (!now.startsWith(TYPING_SEED) && !(e.nativeEvent as InputEvent).isComposing) restart();
+            return;
+          }
           if ((e.nativeEvent as InputEvent).isComposing || !e.currentTarget.value) return;
           send({ type: 'text', text: e.currentTarget.value });
           e.currentTarget.value = '';
@@ -547,17 +597,18 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
           and the box would send the menu's arrow keys on to the page. */}
       {openPicker && (
         <PagePickerMenu key={openPicker.id} sessionId={sessionId} picker={openPicker} at={screenPoint(openPicker)}
-          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); focusPage(); }} />
+          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); backToPage(); }} />
       )}
       {menu && (
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          onClose={() => { setMenu(null); focusPage(); }}
+          onClose={() => { setMenu(null); backToPage(); }}
           entries={[
             ...(onAsk ? [{ type: 'item' as const, id: 'ask', label: 'Ask about this', icon: 'ask' as const, primary: true, run: onAsk }] : []),
             { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void copyText(menu.text).then((ok) => { if (!ok) announceFailed('copy'); }); } },
-            { type: 'item', id: 'paste', label: 'Paste', icon: 'paste', run: paste },
+            // A phone's page may not read the clipboard over this connection; its keyboard pastes instead.
+            ...(phone && !navigator.clipboard?.readText ? [] : [{ type: 'item' as const, id: 'paste', label: 'Paste', icon: 'paste' as const, run: paste }]),
             { type: 'item', id: 'select-all', label: 'Select all', icon: 'select-all', run: () => send({ type: 'key', key: 'ControlOrMeta+a' }) },
           ]}
         />
@@ -669,6 +720,7 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
   const addressBox = useRef<HTMLInputElement>(null);
   // What Try again repeats after a start failure: the last thing asked for that would open a page.
   const lastAsked = useRef<{ sessionId: string; req: { address: string } | { tab: 'new' } } | null>(null);
+  const typingField = useRef<HTMLTextAreaElement>(null);
   const go = useCallback(async (req: { address: string } | { nav: 'back' | 'forward' | 'reload' | 'stop' } | { tab: 'new' | 'select' | 'close'; index?: number } | { zoom: number | 'auto' }) => {
     setOpenError(null);
     if (!('zoom' in req)) setFailedAddress(null);
@@ -795,14 +847,14 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
     showingPicture = true;
     body = (
       // An outlined, rounded window inset from the edges reads as the page, apart from the panel's controls.
-      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
+      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2" style={onPhone() ? CLEAR_OF_KEYBOARD : undefined}>
         {myChrome && <p className="text-2xs text-fg-muted px-1 pb-1.5">Working in your Chrome. You can watch it there too.</p>}
         {/* A new tab is a white page: say what to do instead (the picture is
             still drawn underneath it, so the stream stays warm). */}
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
           {active?.crashed
             ? <ErrorState className="m-3" message="This page crashed." onRetry={() => { void go({ nav: 'reload' }); }} />
-            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} picker={state?.picker ?? null} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />}
+            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} picker={state?.picker ?? null} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} typing={state?.typing ?? null} field={typingField} />}
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />
@@ -845,7 +897,7 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
         )}
         <span className="text-2xs text-fg-muted shrink-0 mx-1" aria-live="polite">{status}</span>
         {/* My Chrome's window is the person's own Chrome: nothing separate to open. */}
-        {hasTabs && !myChrome && (
+        {hasTabs && !myChrome && !isRemoteMode() && (
           <PanelIconButton name="external" title={windowShown ? 'Hide the browser window' : 'Open the browser in its own window'} active={windowShown} onClick={onWindowButton} />
         )}
         {active && <PanelIconButton name={copied ? 'check' : 'link'} title={copied ? 'Copied' : 'Copy link'} onClick={copyLink} />}
@@ -875,6 +927,9 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
           onBlur={() => setDraft(null)}
           onKeyDown={onAddressKey}
         />
+        {showingPicture && !blank && onPhone() && (
+          <PanelIconButton name="keyboard" title="Keyboard" onClick={() => { typingField.current?.blur(); typingField.current?.focus({ preventScroll: true }); }} />
+        )}
         {hasTabs && !blank && canAsk && (
           <>
             <PanelIconButton title="Ask about this" glyph={<MenuIcon name="ask" />} onClick={ask} />
