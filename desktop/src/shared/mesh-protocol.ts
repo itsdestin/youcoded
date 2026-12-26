@@ -81,8 +81,8 @@ export const GROUP_TTL_MS = 30 * DAY_MS;
 /** WHY (review 2, dead member): a control group's frame (the roster group) is dropped only when EVERY roster device has acknowledged it, so a device that
  *  is on the roster but dead would pin those frames forever. They are therefore also released this long after they were written. SAFE BEHAVIOUR for a
  *  device that comes back later: its fetch starts below the group's released_through mark, so it is answered with `gap`; the app treats a gap in the
- *  roster group as "ask for everything again" and heals from its other devices. 90 days matches SET_IDLE_ERASE_MS: a set nobody touched that long is
- *  erased anyway, and a phone that sat in a drawer for a season is the longest honest absence we plan for. */
+ *  roster group as "ask for everything again" and heals from its other devices.
+ *  90 days, not the chat lines' 30: these are what a device needs to find its way back, and it is asked to pair again only after 90 days away. */
 export const CONTROL_FRAME_TTL_MS = 90 * DAY_MS;
 /** A set nobody has connected to for this long is erased entirely (design 5.6). */
 export const SET_IDLE_ERASE_MS = 90 * DAY_MS;
