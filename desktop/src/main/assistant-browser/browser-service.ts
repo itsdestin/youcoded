@@ -9,6 +9,7 @@
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pasteDir } from '../upload-store';
 import type { Browser, BrowserContext, CDPSession, Frame, Page, chromium as ChromiumType } from 'playwright-core';
 import { pickerAt, type PagePicker } from './browser-select';
 import type { FoundBrowser } from '../../shared/browser-types';
@@ -1132,7 +1133,8 @@ export class BrowserService extends EventEmitter {
   /** The camera: what the page shows right now, saved with the browser's other pictures (pruned after 7 days). */
   async personPagePicture(sessionId: string): Promise<BrowserCapture> {
     const page = await this.shownPage(sessionId);
-    const dir = path.join(this.opts.rootDir, 'shots');
+    // With pasted pictures: a phone may show its message box's pictures from there, never from the app's data folder.
+    const dir = pasteDir();
     await fs.promises.mkdir(dir, { recursive: true });
     const buf = await page.screenshot({ type: 'jpeg', quality: 80, scale: 'css', timeout: CAPTURE_MS });
     // Named for the site, since the name is what the message box shows.

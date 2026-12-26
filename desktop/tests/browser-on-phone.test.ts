@@ -74,6 +74,14 @@ describe('one page, two screens', () => {
   });
 });
 
+it('takes the ids the Browser hands out, which start from the clock', async () => {
+  const id = Date.now(), pc = screen(false);
+  await pc.call('open', { sessionId: 'e', pick: { id, index: 1 } });
+  await pc.call('open', { sessionId: 'e', cancelDownload: id });
+  expect(client.command.mock.calls.map((c) => c[0])).toEqual([
+    { cmd: 'open', sessionId: 'e', pick: { id, index: 1 } }, { cmd: 'open', sessionId: 'e', cancelDownload: id }]);
+});
+
 describe('what a phone hears and may change', () => {
   it('is told only about chats it asked about, until its connection ends', async () => {
     const phone = screen(true);

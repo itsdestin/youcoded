@@ -121,6 +121,12 @@ function num(v: unknown, field: string): number {
   return v;
 }
 
+/** An id the Browser gave out: some start from the clock, far past what `num` allows a coordinate. */
+function idOf(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw new TypeError('id must be a whole number');
+  return v;
+}
+
 /** The person's click/scroll/key on the panel's picture, checked field by field
  *  (it is forwarded to a real page). */
 function inputEvent(v: any): BrowserInputEvent {
@@ -303,13 +309,13 @@ export const browserChannels: MainChannelDef[] = [
         if (typeof payload.dialog?.ok !== 'boolean') throw new TypeError('ok must be true or false');
         const text = payload.dialog.text;
         if (text !== undefined && (typeof text !== 'string' || text.length > 100_000)) throw new TypeError('text must be a string');
-        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: num(payload.dialog.id, 'id'), ok: payload.dialog.ok, ...(text === undefined ? {} : { text }), ...(payload.dialog.closeTab === true ? { closeTab: true } : {}) } });
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: idOf(payload.dialog.id), ok: payload.dialog.ok, ...(text === undefined ? {} : { text }), ...(payload.dialog.closeTab === true ? { closeTab: true } : {}) } });
       }
       if (payload && 'cancelDownload' in payload) {
-        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, cancelDownload: num(payload.cancelDownload, 'cancelDownload') });
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, cancelDownload: idOf(payload.cancelDownload) });
       }
       if (payload && 'pick' in payload) {
-        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, pick: { id: num(payload.pick?.id, 'id'), index: num(payload.pick?.index, 'index') } });
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, pick: { id: idOf(payload.pick?.id), index: num(payload.pick?.index, 'index') } });
       }
       if (payload && 'zoom' in payload) {
         // The panel's − / + / %: a percent, or 'auto' for the default.
