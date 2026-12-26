@@ -117,8 +117,10 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
     if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
     else {
-      const [sum, head, st] = await Promise.all([d.store.summary(local), d.store.head(local), d.rep.status(wire)]);
+      // WHY the claims first and what is held last: lines land while a chat is read, and a claim read after the count would make a live chat look behind.
       const peers = d.rep.peerView(wire);
+      const st = await d.rep.status(wire);
+      const [sum, head] = await Promise.all([d.store.summary(local), d.store.head(local)]);
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
       announcedLines = Math.max(sum.lines, best);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);

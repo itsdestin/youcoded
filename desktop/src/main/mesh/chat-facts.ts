@@ -22,6 +22,10 @@ export interface ChatFactsInput {
 /** "Another device" stands in only for a host the roster no longer lists (a removed device): never a raw id on screen. */
 const UNKNOWN_NAME = 'Another device';
 
+// A copy a few lines behind in one of these states is being kept up as the chat is written: the lines are on their way, and no
+// bar flickers. Any other state is one that asked for lines and waits (a first copy, a catch-up) or one that stopped.
+const RECEIVING = new Set(['in-sync', 'comparing', 'serving']);
+
 export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChatFact[] {
   const out: MeshChatFact[] = [];
   for (const r of rows) {
@@ -41,7 +45,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     let contents: MeshChatFact['contents'];
     if (isThis) contents = 'here';
     else if (!readable) contents = holdersOn ? 'arriving' : 'away';
-    else contents = holdersOn && !isWhole(main) ? 'arriving' : 'here';   // (with every holder off, what is here stays readable)
+    else contents = holdersOn && !isWhole(main) && !(main.lines > 0 && RECEIVING.has(main.state)) ? 'arriving' : 'here';   // (with every holder off, what is here stays readable)
     const bytesHere = main?.bytes ?? 0;
     // WHY an estimate: other devices say how many LINES they hold, never how many bytes. Held bytes scaled by the lines still to come is the closest honest number; null until some lines are here to scale from.
     const bytesTotal = main && main.lines > 0 ? Math.round(bytesHere * (main.lines + main.behindBy) / main.lines) : null;

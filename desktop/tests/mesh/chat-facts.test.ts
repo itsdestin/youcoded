@@ -56,9 +56,14 @@ describe('a chat that is not on this device yet', () => {
     const [f] = chatFacts([chat('c1', PHONE, { state: 'not-copied-yet', heldBy: [PHONE, HOME] })], on(HOME));
     expect(f).toMatchObject({ contents: 'arriving', deviceOnline: false });
   });
-  it('a copy behind by any line while its holder is on is arriving, whatever the copy says of itself', () => {
+  it('a chat a few lines behind (someone is typing into it) is NOT arriving: no bar flickers on a live chat', () => {
     const [f] = chatFacts([chat('c1', PHONE, { behindBy: 3, state: 'in-sync' })], on(PHONE));
-    expect(f.contents).toBe('arriving');
+    expect(f.contents).toBe('here');
+    for (const state of ['comparing', 'serving']) expect(chatFacts([chat('c1', PHONE, { behindBy: 3, state })], on(PHONE))[0].contents, state).toBe('here');
+  });
+  it('a copy that stopped part way, or has no line yet, is arriving', () => {
+    for (const state of ['pulling', 'refilling', 'stuck', 'stale']) expect(chatFacts([chat('c1', PHONE, { behindBy: 3, state })], on(PHONE))[0].contents, state).toBe('arriving');
+    expect(chatFacts([chat('c1', PHONE, { lines: 0, behindBy: 3, state: 'comparing' })], on(PHONE))[0].contents).toBe('arriving');
   });
 });
 
