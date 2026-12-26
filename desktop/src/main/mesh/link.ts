@@ -246,11 +246,11 @@ export class Link {
   #holdCounter = 0;
   /** Keys already reported as given up (one report each, cleared by the next frame of that key that goes through). */
   readonly #gaveUp = new Set<string>();
-  #blockWake = false;
+  /** When flush() next runs by itself; one for every reason to try again. */
+  #wakeAt = Infinity;
   #flushing = false;
   #turn = 0;
   #retryTries = 0;       // consecutive carrier failures (grows the wait, reset by any success)
-  #retryWaiting = false; // one retry timer at a time, however many failures pile up
   #stopped = false;
   constructor(o: LinkOptions) {
     this.#o = o;
@@ -350,21 +350,21 @@ export class Link {
     this.#kept.set(key, a);
     if (!armed) this.later(() => { const all = [...this.#kept.values()]; this.#kept.clear(); for (const k of all) this.sendLive(k); }, this.budget.retryInMs());
   }
+  private seal(a: { group: string; kind: string; body: CborValue; to?: Buffer | null; wide?: boolean }): Buffer {
+    const gen = this.currentGen(a);
+    return this.#sender.seal({ secret: this.#o.secrets().get(gen) as Buffer, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
+  }
   /** A sealed live frame for a path that writes it itself (the same-wifi greeting, direct/peers.ts). Null when no secret is usable yet. */
   sealFor(a: { group: string; kind: string; body: CborValue; to: Buffer; wide?: boolean }): Buffer | null {
-    try {
-      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
-      return this.#sender.seal({ secret: this.#o.secrets().get(gen) as Buffer, gen, group: a.group, kind: a.kind, body: a.body, to: a.to });
-    } catch (e) { this.log('seal-for-dropped', { reason: e instanceof MeshCryptoError ? e.code : 'no-secret' }); return null; }
+    try { return this.seal(a); }
+    catch (e) { this.log('seal-for-dropped', { reason: e instanceof MeshCryptoError ? e.code : 'no-secret' }); return null; }
   }
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ /** with `yields`: see keepForLater */ keep?: string; yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     // WHY asked before sealing: a message that has to wait is sealed again when its turn comes, and sealing thousands of waiting ones at every look froze the app for a quarter of a second at a time
     if (a.yields && !this.budget.hasMessageRoom() && !(a.to && this.#o.carrier.directPeer?.(a.to.toString('hex')))) { if (a.keep) this.keepForLater(a.keep, a); return false; }
     try {
-      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
-      const secret = this.#o.secrets().get(gen) as Buffer;
-      const wire = this.#sender.seal({ secret, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
+      const wire = this.seal(a);
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
@@ -439,8 +439,8 @@ export class Link {
     this.#blocked.clear(); // anything that changed (holding on, a device or keeper came on, a new secret) is a reason to try every waiting key now
     void this.flush();
   }
-  private currentGen(head?: Outgoing): number {
-    if (this.#o.sealLabel && head) {
+  private currentGen(head: { group: string; kind: string; wide?: boolean }): number {
+    if (this.#o.sealLabel) {
       const l = this.#o.sealLabel(head.group, head.kind, head.wide === true);
       if (l === null) throw new NoSecretYet();
       if (!this.#o.secrets().has(l)) throw new NoSecretYet();
@@ -484,16 +484,11 @@ export class Link {
         const metered = this.#o.carrier.metered?.() !== false;
         if (metered && !this.budget.tryHold(head.lane === 'live')) {
           if (head.lane !== 'live' && this.budget.hasUrgentRoom() && this.#outbox.some((o) => o.lane === 'live' && free(o))) { this.#turn = 0; continue; }
-          this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return;
+          this.flushIn(this.budget.retryInMs(true)); return;
         }
         const done = (): void => { const i = this.#outbox.indexOf(head); if (i >= 0) this.#outbox.splice(i, 1); };
         try {
-          if (!head.sealed) {
-            const gen = this.currentGen(head);
-            const secret = this.#o.secrets().get(gen) as Buffer;
-            const wire = this.#sender.seal({ secret, gen, group: head.group, kind: head.kind, body: head.body, to: head.to ?? null });
-            head.sealed = { wire, counter: this.#sender.framesSealed - 1 };
-          }
+          if (!head.sealed) { const wire = this.seal(head); head.sealed = { wire, counter: this.#sender.framesSealed - 1 }; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#retryTries = 0;
@@ -538,10 +533,8 @@ export class Link {
           this.#retryTries++;
           this.log('send-retry', { err: String((e as Error)?.message ?? e).slice(0, 80), tries: this.#retryTries, kind: head.kind, bytes: head.sealed?.wire.length ?? 0 }); // WHY kind and size (never the body): a frame the relay refuses as too big could not be told from any other trouble // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
-          // WHY `later` (the injected timer) and not a bare setTimeout (a test world on a virtual clock saw the length of its catch-up depend on how fast the machine was): in the app `later` IS a real unref'd setTimeout, so
-          // nothing changes there; under a virtual clock this wait now counts in virtual time like every other wait of the link, instead of leaking real milliseconds into it.
-          // WHY a growing wait (2 s, 4 s ... 60 s) and a single timer: with a failure that never goes away (the real app once failed every seal) this retried several times a second forever, filling the log and burning battery.
-          if (!this.#retryWaiting) { this.#retryWaiting = true; this.later(() => { this.#retryWaiting = false; void this.flush(); }, Math.min(60_000, 2000 * 2 ** (this.#retryTries - 1))); }
+          // WHY a growing wait (2 s, 4 s ... 60 s): with a failure that never goes away (the real app once failed every seal) this retried several times a second forever, filling the log and burning battery.
+          this.flushIn(Math.min(60_000, 2000 * 2 ** (this.#retryTries - 1)));
           return;
         }
       }
@@ -550,15 +543,16 @@ export class Link {
       this.scheduleBlockWake();
     }
   }
-  /** One timer for the earliest pause that is still running, so a blocked key is tried again by itself. */
   private scheduleBlockWake(): void {
-    if (this.#blockWake || this.#stopped || this.#blocked.size === 0) return;
     const live = new Set(this.#outbox.map(outKey));
     for (const k of [...this.#blocked.keys()]) if (!live.has(k)) this.#blocked.delete(k);
-    if (this.#blocked.size === 0) return;
-    const wait = Math.max(10, Math.min(...[...this.#blocked.values()].map((b) => b.until)) - this.now());
-    this.#blockWake = true;
-    this.later(() => { this.#blockWake = false; void this.flush(); }, wait);
+    if (this.#blocked.size) this.flushIn(Math.max(10, Math.min(...[...this.#blocked.values()].map((b) => b.until)) - this.now()));
+  }
+  private flushIn(ms: number): void {
+    const at = this.now() + ms;
+    if (this.#stopped || at >= this.#wakeAt) return;
+    this.#wakeAt = at;
+    this.later(() => { if (this.#wakeAt === at) this.#wakeAt = Infinity; void this.flush(); }, ms);
   }
   /** How many durable frames are waiting to be sent (memory held for them). */
   outboxSize(): number { return this.#outbox.length; }
