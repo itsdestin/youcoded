@@ -363,7 +363,7 @@ describe('Continue here: the app\'s own chat file is replaced only when it is ce
     await B.svc.stop();
     const again = await W.boot('B', { chatInUse: () => false });
     type Named = { lines: number; v: string } | null;
-    const svc = again.svc as unknown as { handOverCopy(c: string): Promise<Named>; hostChange: { named(c: string, e: string): Promise<unknown> } };
+    const svc = again.svc.chatOwner as unknown as { handOverCopy(c: string): Promise<Named>; hostChange: { named(c: string, e: string): Promise<unknown> } };
     const text = async (n: Named): Promise<string> => (n ? cat(await again.svc.chatLines(n.v, 0, n.lines)).toString() : '');
     expect(await text(await svc.handOverCopy(chat)), 'what would be handed over').toContain('the newer question');
     // the named lines not being here is answered "nothing to name yet", and only until they are

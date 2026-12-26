@@ -153,7 +153,7 @@ async function chatOnA(c: Case): Promise<{ chat: string; id: string; folderA: st
   const lines = [...(c.kind === 'native' || (c.kind === 'antigravity' && c.said) ? [header] : []), ...(c.said ? turn : [])];
   if (lines.length) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, Buffer.concat(lines)); }
   apps.A.live.set(chat, id);
-  await on('A', async () => { await (dev.A.svc as unknown as { claimNewChat(chat: string): Promise<unknown> }).claimNewChat(chat); await dev.A.svc.chatFeedPoke(); });
+  await on('A', async () => { await (dev.A.svc.chatOwner as unknown as { claimNewChat(chat: string): Promise<unknown> }).claimNewChat(chat); await dev.A.svc.chatFeedPoke(); });
   const a = dev.A.svc.status().deviceId;
   await W.until(async () => (await dev.B.svc.chats()).some((r) => r.chatId === chat && r.hostDevice === a && (!c.said || r.versions.some((v) => v.lines === lines.length))), 'B lists the chat as A\'s', 60_000);
   return { chat, id, folderA, folderB };
@@ -516,7 +516,7 @@ describe('a close saved before this computer was restarted', () => {
     await W.inSync(60_000);
     await onDevice('B', () => W.stop('B'));
     // the records are held back from being acted on until a press has been made, as on a computer that has only just started
-    const proto = Object.getPrototypeOf(dev.B.svc) as { onControlChanged(c: string): Promise<void> };
+    const proto = Object.getPrototypeOf(dev.B.svc.chatOwner) as { onControlChanged(c: string): Promise<void> };
     const real = proto.onControlChanged; let go = (): void => {}; const held = new Promise<void>((done) => { go = done; });
     const spy = vi.spyOn(proto, 'onControlChanged').mockImplementation(async function (this: unknown, c: string) { await held; return real.call(this, c); });
     dev.B = await onDevice('B', () => W.boot('B', { chatInUse: (c) => apps.B.live.has(c) }));
@@ -572,7 +572,7 @@ describe('closed while it moved, and word of the close comes late', () => {
     const { chat } = await chatOnA({ action: 'move to', kind: c.kind, model: 'here', project: 'here', said: true });
     const was = onDevice('A', () => opens.A.instanceOf(apps.A.live.get(chat)!));
     const word = holdBack();
-    const hc = (dev.A.svc as unknown as { hostChange: { handOver(...a: unknown[]): Promise<unknown> } }).hostChange;
+    const hc = (dev.A.svc.chatOwner as unknown as { hostChange: { handOver(...a: unknown[]): Promise<unknown> } }).hostChange;
     const real = hc.handOver.bind(hc);
     vi.spyOn(hc, 'handOver').mockImplementation(async (...a: unknown[]) => {
       const entry = await real(...a);

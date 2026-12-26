@@ -109,7 +109,7 @@ async function setup(kind: Kind) {
     : [header, nl({ type: 'user-message', sessionId: id, uuid: randomUUID(), timestamp: 1, data: { text: 'words' } }), nl({ type: 'turn-complete', sessionId: id, uuid: randomUUID(), timestamp: 2, data: { model: 'm-1' } })];
   fs.writeFileSync(path.join(dirOf, `${id}.jsonl`), Buffer.concat(lines));
   const first = a.start(id, true);
-  await on('A', async () => { await (dev.A.svc as unknown as { claimNewChat(c: string): Promise<unknown> }).claimNewChat(chat); await dev.A.svc.chatFeedPoke(); });
+  await on('A', async () => { await (dev.A.svc.chatOwner as unknown as { claimNewChat(c: string): Promise<unknown> }).claimNewChat(chat); await dev.A.svc.chatFeedPoke(); });
   let version = '';
   await W.until(async () => { const r = (await dev.B.svc.chats()).find((x) => x.chatId === chat); version = r?.versions[0]?.version ?? ''; return !!version && r!.versions[0].lines === lines.length; }, 'B lists the chat', 60_000);
   // the window on B, watching

@@ -216,7 +216,7 @@ describe('starting a new chat on another device', () => {
 
   it('a chat that started but could not be taken is ended again, and the asking device is told it did not start', async () => {
     const { A, B, app, a } = await setup();
-    vi.spyOn(A.svc as never as { claimNewChat(chat: string): Promise<string | null> }, 'claimNewChat').mockRejectedValue(new Error('disk'));
+    vi.spyOn(A.svc.chatOwner as never as { claimNewChat(chat: string): Promise<string | null> }, 'claimNewChat').mockRejectedValue(new Error('disk'));
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toEqual({ ok: false, reason: 'cannot-start' });
     expect(app.ended).toEqual(['app-1']);
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toEqual({ ok: false, reason: 'cannot-start' });

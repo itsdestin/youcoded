@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
-import { MeshService } from '../../src/main/mesh/service';
+import { MeshChats } from '../../src/main/mesh/service-chats';
 import { cc, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 
@@ -50,7 +50,7 @@ describe('before an existing chat starts on a computer that just started', () =>
   // the app's resume (ipc-handlers.ts): ask the start gate, start the program unless the chat is named as elsewhere. B's program is already up.
   for (const [gate, expected] of [['with the gate', ['B']], ['without it', ['B', 'A']]] as const) {
     it(`a chat opened on A in the first moment, ${gate}: programs on ${expected.join(' and ')}`, async () => {
-      if (gate === 'without it') vi.spyOn(MeshService.prototype, 'catchUpBeforeStart').mockResolvedValue();
+      if (gate === 'without it') vi.spyOn(MeshChats.prototype, 'catchUpBeforeStart').mockResolvedValue();
       const { A } = await movedWhileAway();
       const programs = ['B'];
       const opened = (async () => { if (!(await new MeshDevicesUi(A.svc).startGate('claude-code', SESSION))) programs.push('A'); })();

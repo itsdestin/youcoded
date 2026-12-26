@@ -563,7 +563,7 @@ export class MeshProjects {
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
       if (this.#unsynced.delete(projectId)) this.#tellAttention();
       this.lookAtProjects();
-      if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
+      if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.chatOwner.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       await p.hello(); this.armAbsent();
       // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
       this.mesh.clock.setTimeout(() => { if (this.mesh.stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);

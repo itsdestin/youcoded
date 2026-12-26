@@ -26,6 +26,6 @@ describe('windows follow mesh changes', () => {
     expect(read('main/mesh/boot-hook.ts')).toMatch(/onPresenceChange: \(\) => tellPresence\?\.\(\)/);
   });
   it('the service says when a chat\'s host may have changed', () => {
-    expect(read('main/mesh/service.ts')).toMatch(/this\.o\.onChatsChange\?\.\(\);\s*\n\s*const dec = await hc\.decision/);
+    expect(read('main/mesh/service-chats.ts')).toMatch(/this\.mesh\.o\.onChatsChange\?\.\(\);\s*\n\s*const dec = await hc\.decision/);
   });
 });

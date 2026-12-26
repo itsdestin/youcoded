@@ -56,6 +56,6 @@ describe('the permission mode a watching device shows', () => {
     const fs = await import('node:fs'); const path = await import('node:path');
     const read = (p: string) => fs.readFileSync(path.join(__dirname, '../src/main', p), 'utf8');
     expect(read('status-feed.ts')).toMatch(/permissionModeMap\[desktopId\] = m/);
-    expect(read('mesh/service.ts')).toMatch(/permissionMode: data\.permissionModeMap\[id\]/);
+    expect(read('mesh/service-chats.ts')).toMatch(/permissionMode: data\.permissionModeMap\[id\]/);
   });
 });
