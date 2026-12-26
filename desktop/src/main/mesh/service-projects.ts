@@ -189,7 +189,7 @@ export class MeshProjects {
     }));
   }
   async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
-    const on = this.mesh.onNow();
+    const on = this.mesh.deviceOwner.onNow();
     if (!on) return null;
     const others = this.mesh.roster.activeDevices().filter((d) => !d.deviceId.equals(this.mesh.id.deviceId)).map((d) => ({ id: toHex(d.deviceId), name: d.name }));
     return offHolder(others, on, () => at.addedBy(rel), (id) => this.mesh.seen.get(id) ?? this.mesh.seen.firstSeen(id));
@@ -225,7 +225,7 @@ export class MeshProjects {
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
-      online: (h) => this.mesh.onNow()?.includes(h) ?? true,
+      online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true,
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -235,7 +235,7 @@ export class MeshProjects {
     const ids = new ProjectIds(path.join(this.mesh.dir, 'files', 'project-ids.json'), undefined, this.#projectRefs); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.mesh.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => this.mesh.onNow()?.includes(h) ?? true, home: home ?? '', log: this.mesh.o.log, workDir: path.join(this.mesh.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
+      link, isMember, online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true, home: home ?? '', log: this.mesh.o.log, workDir: path.join(this.mesh.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
@@ -296,7 +296,7 @@ export class MeshProjects {
         },
       },
     });
-    this.#fetchClient = new FetchClient({ link, heard: this.mesh.heardAt, log: this.mesh.o.log, isOnline: async (h) => (await this.mesh.devicesOnline()).includes(h) });
+    this.#fetchClient = new FetchClient({ link, heard: this.mesh.deviceOwner.heardAt, log: this.mesh.o.log, isOnline: async (h) => (await this.mesh.devicesOnline()).includes(h) });
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
       client: this.#fetchClient, ids, home, selfHex, autoLarge: this.mesh.o.platform !== 'android', folderIsHere: (x) => (this.mesh.o.projectIsHere ? this.mesh.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.mesh.dir, 'files', 'fetch-jobs.json'),
