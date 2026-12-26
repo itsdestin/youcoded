@@ -23,7 +23,7 @@ import { foldComponent } from './inbound';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
+import { COPY_JOB_MAX_AGE_MS, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -723,7 +723,7 @@ export class ProjectFetcher {
    * WHY polling and not an event: the link has no "device came back" signal for this, and a poll every few seconds costs nothing while waiting.
    */
   private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void, delayMs?: number): Promise<boolean> {
-    const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
+    const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? COPY_JOB_MAX_AGE_MS;
     // WHY an empty name once the device is back: the window then says the copy waits for its turn, not for the device
     const say = (name: string | null): void => emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: name });
     say(this.#o.port.nameOf(f.holder));
@@ -791,7 +791,7 @@ export class ProjectFetcher {
       try {
         if (this.#jobs.has(e.job) || this.#queue.some((q) => q.job === e.job)) continue;    // alive in this process, or waiting its turn
         const tempExists = await fs.promises.lstat(e.temp).then(() => true, () => false);
-        const fresh = typeof e.chat === 'string' && typeof e.holder === 'string' && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? 7 * 24 * 3600_000);
+        const fresh = typeof e.chat === 'string' && typeof e.holder === 'string' && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? COPY_JOB_MAX_AGE_MS);
         // a press that still waited when the app closed: it takes its turn again
         if (!tempExists && e.pressed && fresh) {
           if (![...this.#jobs.values()].some((j) => j.chat === e.chat) && !this.#queue.some((q) => q.chat === e.chat)) { this.wait(e as Waiting); this.startNextQueued(); resumed++; continue; }

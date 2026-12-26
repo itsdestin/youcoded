@@ -5,7 +5,7 @@
 //   probe  "do you have this chat's project, how big is it, what stays behind?"  Computed asynchronously, bounded in time and entries, and stopped by `end` (cancel) or by a timer.
 //   begin  "send it": the project's whole history is cut into ONE file on this device, its SHA-256 taken, and its size and hash handed back.
 //   get    "piece N": read from that file and sent. The file is deleted at `end` (the downloader finished or a person pressed Stop), and is otherwise KEPT (with a small index) for the same device to continue from:
-//          after an idle time, when this device stops, or when the downloader's link was cut. A kept file stays until the device that asked has it, stops, or leaves the group; it is handed out again only to the same device for the same head
+//          after an idle time, when this device stops, or when the downloader's link was cut. A kept file stays until the device that asked has it, stops, or leaves the group, or a copy job's time limit passes; it is handed out again only to the same device for the same head
 //          (its SHA-256 is checked first), and leftovers nobody can claim are removed at start and at the next `begin`.
 // THE CLIENT (the device that wants it) asks, then pulls the pieces itself in a small window, asks again for one that did not come, and says `end` when done or stopped on purpose. After a CUT it says nothing,
 // keeps the pieces that arrived and, when the holder is back, asks again and pulls only the missing pieces (fetcher.ts).
@@ -25,7 +25,7 @@ import { findStays, freeBytesNear } from './fetch-place';
 import { surveyFolder, type Survey } from './survey';
 import { CarrierGit } from './git-run';
 import {
-  FETCH_CHUNK_BYTES, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, MAX_PARTS, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
+  COPY_JOB_MAX_AGE_MS, FETCH_CHUNK_BYTES, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, MAX_PARTS, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, parseWorkingBody, probeBody, workingBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
   KIND_FETCH_LIST, KIND_FETCH_LISTED, listBody, listedBody, parseListBody, parseListedBody, type ListedProject,
@@ -441,8 +441,12 @@ export class FetchHolder {
     // WHY the files being cut right now count as in use too (review note): a cut of a whole project takes minutes and has no transfer yet; its half-written file must not be removed under it
     const mine = new Set([...this.#transfers.values()].map((t) => t.file).concat(live, [...this.#beingMade]));
     const kept = await readKept(dir);
-    // WHY a copy for a device that left the group goes here: nobody else is ever handed it
-    if (kept && this.#o.isMember(kept.sender)) mine.add(path.join(dir, `fetch-${kept.id}.bundle`)); else if (kept) await dropKept(dir, kept);
+    // WHY dropped for a device that left the group, and when older than its job can be (a Stop pressed while this device was out of reach never arrives); never one being sent
+    const keptFile = kept && path.join(dir, `fetch-${kept.id}.bundle`);
+    if (keptFile && !mine.has(keptFile)) {
+      const since = (await fs.promises.stat(path.join(dir, KEPT_INDEX))).mtimeMs;
+      if (this.#o.isMember(kept.sender) && this.now() - since < COPY_JOB_MAX_AGE_MS) mine.add(keptFile); else await dropKept(dir, kept);
+    }
     // WHY plain files only: this folder is ours, but a link or a folder that happens to be named like a prepared copy is never touched
     for (const n of await fs.promises.readdir(dir)) if (/^fetch-[A-Za-z0-9]+\.bundle$/.test(n) && !mine.has(path.join(dir, n))) await removeIfPlainFile(path.join(dir, n));
     // WHY also the cuts nobody uses (live run 10: the disk line kept saying "prepared 270 MB" for files two days old): a cut made for a device (`<device>-….bundle`, `self-….bundle`) that no transfer is using, and git's half-written `….bundle.lock` of a cut that was killed. A quarter of an hour of age keeps one that was just started by another part of the app.

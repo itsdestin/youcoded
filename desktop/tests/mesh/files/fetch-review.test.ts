@@ -62,21 +62,48 @@ describe('exactly one final event, whatever goes wrong at the end', () => {
 
 describe('the copy the holder keeps', () => {
   const heldOf = (r: Awaited<ReturnType<typeof jobRig>>): HeldProject => r.chats.get(CHAT) as HeldProject;
-  it('is kept after a cut however long nobody asks, never lives inside the project\'s own history, and goes when the asker leaves the group', async () => {
-    let t = 5_000_000;
-    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60, now: () => t } }); big(r); cutter(r, 2);
+  const daysOld = (file: string, days: number): void => { const at = new Date(Date.now() - days * 24 * 3600_000); fs.utimesSync(file, at, at); };
+  const bundles = (r: Awaited<ReturnType<typeof jobRig>>): string[] => fs.readdirSync(heldOf(r).project.outDir).filter((n) => n.endsWith('.bundle'));
+  const stopJob = async (r: Awaited<ReturnType<typeof jobRig>>): Promise<void> => { r.fetcher.cancel(JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs[0].job); await r.fetcher.idle(); };
+
+  it('is kept after a cut, never lives inside the project\'s own history, and goes when the asker leaves the group', async () => {
+    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60 } }); big(r); cutter(r, 2);
     await r.fetcher.start(CHAT); await until(() => waiting(r.events));
     await until(() => fs.existsSync(keptIndex(r)));
     const g = (args: string[]) => execFileSync('git', args, { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, GIT_DIR: path.join(r.folderA, '.youcoded', 'sync.git'), GIT_CONFIG_GLOBAL: '/dev/null' } }).toString();
     expect(g(['ls-tree', '-r', '--name-only', 'refs/heads/main']).split('\n').filter((p) => p.startsWith('.youcoded'))).toEqual([]);   // the hidden folder (and the kept file in it) is never part of the project
-    t += 30 * 24 * 3600_000;
     await r.holder.sweepHeld([heldOf(r)]);
     expect(fs.existsSync(keptIndex(r))).toBe(true);
     r.members.clear();
     await r.holder.sweepHeld([heldOf(r)]);
     expect(fs.existsSync(keptIndex(r))).toBe(false);
-    expect(fs.readdirSync(heldOf(r).project.outDir).filter((n) => n.endsWith('.bundle'))).toEqual([]);
-    r.fetcher.cancel((await (async () => { const j = JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs[0]; return { job: j.job }; })()).job); await r.fetcher.idle();
+    expect(bundles(r)).toEqual([]);
+    await stopJob(r);
+  }, 40000);
+
+  // a Stop pressed while this device is out of reach never arrives; past the asker's own limit on a copy job nobody can still be collecting
+  it('goes once it is older than a copy job may be, and not a day sooner', async () => {
+    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60 } }); big(r); cutter(r, 2);
+    await r.fetcher.start(CHAT); await until(() => waiting(r.events)); await until(() => fs.existsSync(keptIndex(r)));
+    daysOld(keptIndex(r), 6);
+    await r.holder.sweepHeld([heldOf(r)]);
+    expect(fs.existsSync(keptIndex(r))).toBe(true);
+    daysOld(keptIndex(r), 8);
+    await r.holder.sweepHeld([heldOf(r)]);
+    expect(fs.existsSync(keptIndex(r))).toBe(false);
+    expect(bundles(r)).toEqual([]);
+    await stopJob(r);
+  }, 40000);
+
+  it('is never removed while it is being sent, however old its note says it is', async () => {
+    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60_000 } }); big(r); cutter(r, 2);
+    await r.fetcher.start(CHAT); await until(() => waiting(r.events));
+    const [name] = bundles(r);
+    fs.writeFileSync(keptIndex(r), JSON.stringify({ id: name.slice('fetch-'.length, -'.bundle'.length), req: 'r', tip: 'a'.repeat(40), count: 1, total: 1, sha: '00'.repeat(32), sender: [...r.members][0] }));
+    daysOld(keptIndex(r), 8);
+    await r.holder.sweepHeld([heldOf(r)]);
+    expect(bundles(r)).toEqual([name]);
+    await stopJob(r);
   }, 40000);
 
   it('is not handed to a different device: that device\'s request removes it and gets its own cut', async () => {
