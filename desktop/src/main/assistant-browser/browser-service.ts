@@ -46,6 +46,8 @@ const PICTURE_MAX = 2560;
 const MAX_DOWNLOADS = 20;
 /** Frame gap while the person only watches. */
 const MIN_FRAME_GAP_MS = 100;
+/** Every quarter second: five seconds for a slow page to take over its tab. */
+const PICTURE_TRIES = 20;
 /** For this long after the person's input, frames go as fast as the screen acks (a 100 ms gap made the
  *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
@@ -1535,6 +1537,7 @@ class LiveView {
   private screenReady = true;
   private lastSent = 0;
   private gapTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
   private generation = 0;
   private latest: { data: string; w: number; h: number; sx: number; sy: number } | null = null;
   /** Until this time, frames are acked with no gap (the person is using the page). */
@@ -1547,7 +1550,7 @@ class LiveView {
     private readonly warn: (msg: string, err: unknown) => void,
   ) {}
 
-  async attach(ctx: BrowserContext, page: Page): Promise<void> {
+  async attach(ctx: BrowserContext, page: Page, tries = 0): Promise<void> {
     if (this.page === page && this.cdp) return;
     await this.detach();
     const gen = ++this.generation;
@@ -1567,8 +1570,11 @@ class LiveView {
       });
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: PICTURE_MAX, maxHeight: PICTURE_MAX, everyNthFrame: 1 });
     } catch (err) {
-      this.warn('Browser: the live picture could not start', err);
-      if (gen === this.generation) await this.detach(); // or the next attach takes this one for a working picture
+      if (gen !== this.generation) return;
+      await this.detach(); // or the next attach takes this one for a working picture
+      // Chrome refuses while a tab changes from one page to the next ("Not attached to an active page").
+      if (tries < PICTURE_TRIES && !page.isClosed()) this.retryTimer = setTimeout(() => { void this.attach(ctx, page, tries + 1); }, 250);
+      else this.warn('Browser: the live picture could not start', err);
     }
   }
 
@@ -1629,6 +1635,7 @@ class LiveView {
 
   async detach(): Promise<void> {
     this.generation++;
+    if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     if (this.gapTimer) { clearTimeout(this.gapTimer); this.gapTimer = null; }
     const cdp = this.cdp;
     this.cdp = null;

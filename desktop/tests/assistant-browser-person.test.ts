@@ -326,7 +326,7 @@ describe('a page that crashes', () => {
 });
 
 describe('the panel\'s live picture', () => {
-  it('can be started again after failing to start', async () => {
+  it('starts by itself after a refusal while the page was changing', async () => {
     const { service, page } = setup();
     let fail = true;
     const sessions: unknown[] = [];
@@ -338,8 +338,8 @@ describe('the panel\'s live picture', () => {
     service.watch('s');
     await vi.waitFor(() => expect((sessions[0] as any).detach).toHaveBeenCalled());
     fail = false;
-    (service as any).retargetWatcher('s');
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    expect((sessions[1] as any).detach).not.toHaveBeenCalled();
     expect(page.closed).toBe(false);
   });
 });
