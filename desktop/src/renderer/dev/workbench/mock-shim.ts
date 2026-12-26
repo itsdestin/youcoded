@@ -33,10 +33,9 @@ import { setLatency, getLatency, delay } from './mock/latency';
 import { createDocCommentsMock } from './mock/doc-comments';
 import { createPagesMock } from './mock/pages';
 import { createOfficeMock } from './mock/office';
-import { createVoiceMock } from './mock/voice-engine';
 import { createUsageViewMock } from './mock/usage-view';
 
-export { HAND_WRITTEN, setLatency, getLatency, createVoiceMock };
+export { HAND_WRITTEN, setLatency, getLatency };
 
 /** Every namespace the fake answers by hand, built from the files in ./mock. */
 function handWritten(store: MockStore): Record<string, Record<string, unknown>> {
@@ -106,6 +105,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseen.opened) { unseen.opened = true; summarySubs.forEach((say) => say()); } } } }),
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, mcp: createConnectionsMock(store, activeScenario), performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
+    // Only with `?github=code`: a fixed one-time code for the "Connect GitHub" modal; without it GitHub stays unavailable.
+    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('github') === 'code' ? { github: {
+      status: async () => ({ installed: true, authed: false }),
+      connectStart: async () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 15 * 60_000 }),
+      connectCancel: async () => ({ ok: true }),
+      onConnectDone: () => () => {},
+      disconnect: async () => ({ ok: true }),
+    } } : {}),
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).
     automations: createAutomationsMock(activeScenario),

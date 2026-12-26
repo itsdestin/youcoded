@@ -9,7 +9,7 @@ export function ChipRow({ children }: { children: React.ReactNode }) {
   // The app's CSS scroll fade; no per-card state or listeners.
   return (
     // py-1/-my-1: a scroller clips vertically too, cutting borders at 1.5× scale. shrink-0 so chips
-    // never squeeze. Pinned by tests/marketplace-detail-shell.test.ts.
+    // never squeeze.
     <div data-detail-chips
       className="scroll-mask-x scroll-mask--chips flex-1 min-w-0 flex items-center gap-1.5 flex-nowrap overflow-x-auto py-1 -my-1 [&>*]:shrink-0">
       {children}

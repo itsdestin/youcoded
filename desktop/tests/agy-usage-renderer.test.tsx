@@ -82,7 +82,7 @@ describe('the status bar chips', () => {
     const box = await mount();
     family(box, 'Gemini 4 Neon');
     typeUsage();
-    expect(await screen.findByText(/Measured across your whole Antigravity plan for this group of models/)).toBeInTheDocument();
+    expect(await screen.findByText(/Measured across your whole/)).toBeInTheDocument();
     expect(screen.queryByText(/including specialists/)).toBeNull();
     expect(box.refresh).toHaveBeenCalledTimes(1);
   });

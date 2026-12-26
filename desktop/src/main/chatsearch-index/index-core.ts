@@ -31,7 +31,8 @@ export function isRealUserTurn(parsed: unknown): boolean {
 }
 
 /** Text of a CC user line: a string, or the `text` blocks of an array (tool results collapse to ''). */
-export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
+// Not exported: its tests go through the extract functions (tests/searching-past-chats.test.ts).
+function userTurnText(parsed: unknown, joiner: string = '\n'): string {
   if (!parsed || typeof parsed !== 'object') return '';
   const message = (parsed as Record<string, unknown>).message;
   if (!message || typeof message !== 'object') return '';
@@ -50,13 +51,13 @@ export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
  * Drops text starting '<' (injected wrappers; a real pasted-HTML prompt too). Only for the index and title scan:
  * chat rendering must keep such a prompt.
  */
-export function isIndexableText(text: string): boolean {
+function isIndexableText(text: string): boolean {
   const t = text.trim();
   return t.length > 0 && !t.startsWith('<');
 }
 
 /** ISO-8601 from either lane's timestamp format; '' when unparseable. */
-export function normalizeTimestamp(v: unknown): string {
+function normalizeTimestamp(v: unknown): string {
   if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
   if (typeof v === 'string') {
     const ms = Date.parse(v);

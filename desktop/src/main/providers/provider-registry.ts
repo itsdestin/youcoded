@@ -147,7 +147,7 @@ export class ProviderRegistry {
 
   /** Create or update an entry; returns its id. Picks ProviderConfig keys explicitly: a caller may
    *  hand back a ProviderStatus row, and spreading it would persist builtIn/hasKey/ready.
-   *  Pinned by tests/provider-registry.test.ts. */
+   *  Pinned by tests/ai-providers.test.ts. */
   async upsert(input: Omit<ProviderConfig, 'id'> & { id?: string }): Promise<string> {
     const id = input.id ?? ulid();
     // Never written to disk (see CHATGPT_ROW), by id or by type.
@@ -369,7 +369,7 @@ export class ProviderRegistry {
           // llama.cpp's cache_n rides the final frame and the SDK's usage drops it (cache-usage.ts).
           metadataExtractor: localTimingsExtractor,
           // The SDK takes ONE transformRequestBody, so both options share it. Attach it only when needed:
-          // otherwise the body must stay byte-identical to the SDK default (provider-registry.test.ts).
+          // otherwise the body must stay byte-identical to the SDK default (ai-providers.test.ts).
           ...(opts?.serialToolCalls || opts?.onPrefillProgress || slot !== undefined
             ? {
               transformRequestBody: (b: Record<string, any>) => ({

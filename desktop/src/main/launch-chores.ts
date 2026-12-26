@@ -18,6 +18,7 @@ import { getPageSharingService } from './pages/sharing/sharing-service';
 import { perfMark } from './perf-marks';
 import { runInstallHooksChore, runSettingsChores, startLaunchSettingsRetry } from './launch-settings-chores';
 import { reconcileMcp } from './mcp-reconciler';
+import { seedClaudeFirstRun } from './claude-first-run-seed';
 import { startAnnouncementService } from './announcement-service';
 import { createAuthStore } from './marketplace-auth-store';
 import { registerMarketplaceApiHandlers } from './marketplace-api-handlers';
@@ -158,6 +159,14 @@ export async function runLaunchChores(o: LaunchChoreOptions): Promise<void> {
     logFor('ERROR', 'Failed to reconcile MCP servers', { error: String(e) });
   }
   perfMark('main:chore:reconcile-mcp:done');
+
+  // Claude Code's own first-run "Choose a Theme" question means nothing in YouCoded: a new user's is answered for
+  // them. Never overwrites an existing choice.
+  try {
+    logFor('INFO', 'Claude Code first-run theme seed', { result: await seedClaudeFirstRun() });
+  } catch (e) {
+    logFor('ERROR', 'Failed to seed Claude Code first-run answers', { error: String(e) });
+  }
 }
 
 export function startAnnouncements(side: BootSide): void {

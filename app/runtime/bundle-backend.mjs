@@ -46,6 +46,9 @@ const NEVER_INSTALLED = ['fsevents', '@aws-sdk/client-s3', 'bufferutil', 'utf-8-
 
 const isExternal = (id) => [...EXTERNAL, ...NEVER_INSTALLED].some((n) => id === n || id.startsWith(n + '/')) || id.endsWith('.node');
 
+/** The bundler names files with backslashes on Windows. */
+const slashed = (id) => id.replaceAll('\\', '/');
+
 const virtualPaths = {
   name: 'virtual-dirname',
   transform(code, id) {
@@ -69,7 +72,7 @@ const virtualPaths = {
 const hiddenRequires = {
   name: 'hidden-requires',
   transform(code, id) {
-    if (!id.includes('/node_modules/') || !code.includes('createRequire(getCurrentModulePath())')) return null;
+    if (!slashed(id).includes('/node_modules/') || !code.includes('createRequire(getCurrentModulePath())')) return null;
     return { code: code.replace(/createRequire\(getCurrentModulePath\(\)\)\(\s*"undici"\s*\)/g, 'require("undici")'), map: null };
   },
 };
@@ -99,7 +102,7 @@ async function bundleOne(entry, dist, onPackage) {
     minify: false,
   });
   await bundle.close();
-  for (const chunk of output) for (const id of chunk.moduleIds ?? []) {
+  for (const chunk of output) for (const id of (chunk.moduleIds ?? []).map(slashed)) {
     const at = id.lastIndexOf('/node_modules/');
     if (at < 0) continue;
     const root = id.indexOf('/node_modules/') + '/node_modules/'.length;

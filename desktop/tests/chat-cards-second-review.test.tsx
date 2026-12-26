@@ -41,7 +41,7 @@ it.each([undefined, 'use the other file'])('the automatic check hears a No (note
 
 it('a plan says what a Yes lets through, before the Yes', () => {
   show({ toolName: 'ExitPlanMode', permissionMode: 'ask', input: { plan: '# Do it', allowedPrompts: [{ tool: 'Bash', prompt: 'run the tests' }] } });
-  expect(screen.getByText(/Yes also allows, without asking again: run the tests\./)).toBeTruthy();
+  expect(screen.getByText(/Yes also allows/).textContent).toContain('run the tests');
 });
 
 it('a dangerous request stays red when its buttons stop working', () => {

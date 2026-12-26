@@ -28,12 +28,12 @@ import { LONG_RUN_NOTICE_MS } from './harness/shell-registry';
 export const RING_MAX_EVENTS = 2000;
 export const RING_MAX_BYTES = 2 * 1024 * 1024;
 /** The fill tail's bounds: merged entries are few, so the byte bound is what matters. */
-export const TAIL_MAX_ENTRIES = 4000;
+const TAIL_MAX_ENTRIES = 4000;
 const TAIL_MAX_BYTES = 2 * 1024 * 1024;
 /** The `session:live` kinds the fill tail keeps: the dividers, which exist nowhere on disk. */
 const TAIL_LIVE_KINDS = new Set(['model-switch', 'model-switch-retract', 'clear', 'stop-confirmed']);
 /** The terminal stream, in UTF-16 units (JavaScript string length). */
-export const PTY_STREAM_UNITS = 4 * 1024 * 1024;
+const PTY_STREAM_UNITS = 4 * 1024 * 1024;
 /** While the newest terminal chunk is this small, append INTO it instead of pushing another entry (one-keystroke chunks). */
 const PTY_CHUNK_COALESCE_BELOW = 4096;
 /** How far into a trimmed window to look for a clean start; binary output with none is sent as it is. */
@@ -982,7 +982,7 @@ export class SessionRecords {
 
   // --- folding events into live facts ---------------------------------------------------------
   // The dots are drawn from this summary, so each rule must reach the same answer as the renderer's chat reducer.
-  // Pinned by tests/session-record-shadow.test.ts, whose header lists what is deliberately not mirrored.
+  // Pinned by tests/session-attention.test.tsx, which feeds each event to both and compares after every step.
 
   private endTurn(rec: Rec, terminalTimestamp?: number): void {
     // chat-reducer endTurn(): turn over, attention back to ok, orphaned asks failed.

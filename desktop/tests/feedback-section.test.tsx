@@ -90,7 +90,7 @@ describe('FeedbackSection', () => {
     render(<FeedbackSection pluginId="p1" installed />);
     const btn = screen.getByRole('button', { name: /helpful/i });
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText(/only people who have used it can vote/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(btn.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -99,8 +99,15 @@ describe('FeedbackSection', () => {
     render(<FeedbackSection pluginId="p1" installed />);
     const btn = screen.getByRole('button', { name: /helpful/i });
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText(/couldn.t save your vote/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(btn.getAttribute('aria-pressed')).toBe('false');
+    // "Not allowed to vote" has its own answer: trying again would not help there.
+    const unsaved = screen.getByRole('alert').textContent;
+    cleanup();
+    thumb.mockResolvedValueOnce({ ok: false, status: 403, error: 'must install plugin before voting' });
+    render(<FeedbackSection pluginId="p1" installed />);
+    fireEvent.click(screen.getByRole('button', { name: /helpful/i }));
+    expect((await screen.findByRole('alert')).textContent).not.toBe(unsaved);
   });
 
   it('ignores a second click while the first is still saving', async () => {
@@ -117,9 +124,13 @@ describe('FeedbackSection', () => {
   });
 
   it('shows a count, not a percentage, until there are enough votes', () => {
-    expect(thumbsLabel(1, 0)).toBe('1 person found this helpful');
-    expect(thumbsLabel(2, 1)).toBe('2 of 3 people found this helpful');
-    expect(thumbsLabel(4, 0)).toBe('4 people found this helpful');
+    // The label states the real counts: how many found it helpful, and out of how many.
+    expect(thumbsLabel(1, 0)).toMatch(/\b1\b/);
+    expect(thumbsLabel(2, 1)).toMatch(/\b2\b.*\b3\b/);
+    expect(thumbsLabel(4, 0)).toMatch(/\b4\b/);
+    // Singular vs plural: with the number blanked out, the wording itself must still differ.
+    const blank = (s: string | null) => s!.replace(/\d+/g, 'N');
+    expect(blank(thumbsLabel(1, 0))).not.toBe(blank(thumbsLabel(4, 0)));
     // At or above the threshold the approved G-19 markup renders instead, so the
     // helper deliberately says nothing rather than competing with it.
     expect(thumbsLabel(9, 1)).toBeNull();
@@ -183,7 +194,7 @@ describe('FeedbackSection', () => {
     const box = screen.getByLabelText('Write a comment') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: /post comment/i }));
-    await waitFor(() => expect(screen.getByText(/couldn.t post your comment/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     // Keeping the text is the difference between "try again" and "retype it".
     expect(box.value).toBe('hello');
   });
@@ -196,7 +207,7 @@ describe('FeedbackSection', () => {
       expect(screen.getByRole('button', { name: /helpful/i }).getAttribute('aria-pressed')).toBe('true'),
     );
     expect(screen.queryByText(/no votes yet/i)).toBeNull();
-    expect(screen.getByText(/1 person found this helpful/i)).toBeTruthy();
+    expect(screen.getByText(/1 person.*helpful/i)).toBeTruthy();
   });
 
   it('pushes the new totals into the shared stats, so the CARD updates too', async () => {
@@ -250,10 +261,10 @@ describe('ThumbsSummary (the card)', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('explains the low-count form in its tooltip, in words', () => {
+  it('explains the low-count form in its tooltip with the real counts', () => {
     const { container } = render(<ThumbsSummary up={2} down={1} />);
-    expect(container.querySelector('[data-thumbs]')?.getAttribute('data-hint'))
-      .toBe('2 of 3 people who installed this found it helpful');
+    const hint = container.querySelector('[data-thumbs]')?.getAttribute('data-hint') ?? '';
+    expect(hint).toMatch(/\b2\b.*\b3\b/);
   });
 
   it('drops the separate total in the low-count form — the number IS the count', () => {

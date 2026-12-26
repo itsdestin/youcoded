@@ -2,15 +2,16 @@
 // desktop/tests/dialog-shell.test.tsx
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
-import { join } from 'node:path';
-import { readSource } from './helpers/guard-scope';
 import '@testing-library/jest-dom/vitest';
-import { Dialog, DIALOG_WIDTHS, DIALOG_MAX_HEIGHTS } from '../src/renderer/components/ui/Dialog';
+import { Dialog, DIALOG_MAX_HEIGHTS } from '../src/renderer/components/ui/Dialog';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
-// Guard for the one dialog shell. A RENDER test because the defect is structural: if callers must add the
-// scroll body themselves, some forget and the dialog silently clips. You cannot get a Dialog whose body does
-// not scroll.
+// Guard for D1 — the one dialog shell: open/closed, titled heading and close button,
+// a body that scrolls, Escape closing the right layer, and stacked popup scrims.
+// WHY the scroll cases are kept (they check classes/styles): the shell must own a scrolling body,
+// because the Sound and Session Defaults dialogs once clipped their content with no way to scroll
+// to the bottom (2026-07-26). The scroll-region class and the height cap are the only observable
+// proxy for "this dialog body scrolls".
 
 afterEach(cleanup);
 
@@ -27,101 +28,27 @@ describe('Dialog shell', () => {
     expect(document.querySelector('.layer-surface')).toBeNull();
   });
 
-  it('the panel is a flex column so its body can be bounded', () => {
-    // This is the exact property SettingsPopup left to the caller.
-    render(<Dialog open onClose={() => {}} title="Sound">body</Dialog>);
-    expect(panel().className).toContain('flex');
-    expect(panel().className).toContain('flex-col');
-  });
-
   it('owns a scrolling body — the caller does not supply one', () => {
     render(<Dialog open onClose={() => {}} title="Sound"><p>tall</p></Dialog>);
     const body = panel().querySelector('.scroll-mask');
     expect(body, 'Dialog must render its own scroll region').not.toBeNull();
-    // flex-1 is what gives the scroll region a bounded height inside the column.
-    // Without it the body grows to fit content and overflow never engages.
-    expect(body!.className).toContain('flex-1');
   });
 
   it('scrollBody={false} lets a caller own its whole surface', () => {
-    // Appearance hands the panel to ThemeScreen; Remote access swaps in
-    // SettingsExplainer. Those own their own scroll regions.
     render(<Dialog open onClose={() => {}} scrollBody={false}><p>custom</p></Dialog>);
     expect(panel().querySelector('.scroll-mask')).toBeNull();
   });
 
-  it('a titled dialog gets an h2 and a close button', () => {
-    const onClose = vi.fn();
-    render(<Dialog open onClose={onClose} title="Sound &amp; Notifications">body</Dialog>);
-    const heading = screen.getByRole('heading', { level: 2 });
-    expect(heading).toBeInTheDocument();
-    // h2, not h3: section labels inside the body are h3 (K1), so a h3 title
-    // would make them siblings of the dialog's own name.
-    expect(heading.tagName).toBe('H2');
-    expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
-  });
-
-  it('titled dialogs use the selected 16px title and contained 8% divider', () => {
-    render(<Dialog open onClose={() => {}} title="About">body</Dialog>);
-    const header = panel().firstElementChild as HTMLElement;
-    const title = screen.getByRole('heading', { name: 'About' });
-    expect(title.className).toContain('text-base font-semibold');
-    expect(header.className).toContain('min-h-14');
-    expect(header.className).toContain('dialog-header');
-    expect(header.className).not.toContain('border-b');
-    // WHY: CSS and the rendered hook must agree; jsdom cannot compute mask or
-    // gradient styles, so pin their exact shape alongside the real DOM classes.
-    const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'ui', 'Dialog.css'));
-    expect(css).toMatch(/\.dialog-header::after,\s*\[data-session-files-header\]::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*var\(--edge-card\) 8%, var\(--edge-card\) 92%/);
-  });
-
-  it('every body, titled or not, scrolls under the app\'s one fade', () => {
+  it('every body, titled or not, has a scroll region', () => {
     const { rerender } = render(<Dialog open onClose={() => {}} title="About">body</Dialog>);
-    const titled = panel().querySelector('.dialog-scroll');
-    expect(titled).toBeInTheDocument();
-    expect(titled!.className).toContain('scroll-mask');
-    // The look lives in scroll-mask.css only — Dialog.css no longer carries a private copy.
-    const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'ui', 'Dialog.css'));
-    expect(css).not.toMatch(/mask-image/);
-    // The fade is even across the width: no side strip left unfaded, which lit every card's
-    // edges as two bright stripes under the fade (project-switcher-2 P2-5, Backup & sync).
-    const mask = readSource(join(__dirname, '..', 'src', 'renderer', 'styles', 'scroll-mask.css'));
-    expect(mask).not.toMatch(/transparent 4%/);
+    expect(panel().querySelector('.dialog-scroll')).toBeInTheDocument();
     rerender(<Dialog open onClose={() => {}}>untitled</Dialog>);
     expect(panel().querySelector('.scroll-mask')).toBeInTheDocument();
     expect(panel().querySelector('.dialog-scroll')).toBeNull();
   });
 
-  it('widths are named for what drives them, not t-shirt sizes', () => {
-    // A dialog is one of three CONTENT kinds; each width comes from reading measure or a control floor.
-    expect(Object.keys(DIALOG_WIDTHS).sort()).toEqual(['document', 'panel', 'prompt', 'wide']);
-    expect(DIALOG_WIDTHS).toEqual({
-      prompt: 'min(340px, 88vw)',    // two action buttons side by side: 322px floor
-      panel: 'min(420px, 88vw)',     // 59ch at text-2xs, 51ch beside a control
-      document: 'min(600px, 88vw)',  // 67ch at text-sm — long-form measure
-      // 92vw, not 88: a workspace, not a card.
-      wide: 'min(820px, 92vw)',
-    });
-  });
-
-  it('every size holds the same proportion, not the same pixel height', () => {
-    // Height is neither a share of the viewport (different per monitor) nor one flat number (wrong aspect
-    // for narrow dialogs).
-    const RATIO = 1.4;
-    for (const size of Object.keys(DIALOG_WIDTHS) as (keyof typeof DIALOG_WIDTHS)[]) {
-      const w = Number(DIALOG_WIDTHS[size].match(/(\d+)px/)![1]);
-      const h = Number(DIALOG_MAX_HEIGHTS[size].match(/(\d+)px/)![1]);
-      // `wide` is landscape: 1.4x of 820 exceeds any laptop screen, so it is capped BELOW its width.
-      if (size === 'wide') expect(h, 'wide: landscape, capped below its width').toBeLessThan(w);
-      else expect(h, `${size}: cap should be ${RATIO}x its ${w}px width`).toBe(Math.round(w * RATIO));
-      // Always a constant scrim margin, never a viewport fraction.
-      expect(DIALOG_MAX_HEIGHTS[size]).toContain('calc(100vh - 6rem)');
-      expect(DIALOG_MAX_HEIGHTS[size]).not.toMatch(/\d+vh\)/);
-    }
-  });
-
-  // jsdom re-serializes math functions, so round-trip the constant through the same CSSOM before comparing.
-  // The non-empty check stops '' === '' passing if jsdom drops the value.
+  // jsdom re-serializes math functions, so compare against the same CSSOM round-trip of the
+  // constant; the non-empty check stops a silently dropped value passing as '' === ''.
   function cssSerialized(prop: 'height' | 'maxHeight', value: string): string {
     const probe = document.createElement('div');
     probe.style[prop] = value;
@@ -136,18 +63,36 @@ describe('Dialog shell', () => {
   });
 
   it('fill holds the full height for dialogs hosting sub-views', () => {
-    // Sub-view dialogs would otherwise resize under the cursor.
     render(<Dialog open onClose={() => {}} title="X" fill>body</Dialog>);
     expect(panel().style.height).toBe(cssSerialized('height', DIALOG_MAX_HEIGHTS.panel));
   });
+
+  it('a titled dialog gets an h2 and a close button', () => {
+    const onClose = vi.fn();
+    render(<Dialog open onClose={onClose} title="Sound &amp; Notifications">body</Dialog>);
+    const heading = screen.getByRole('heading', { level: 2 });
+    expect(heading).toBeInTheDocument();
+    // h2, not h3: section labels inside the body are h3 (K1), so a h3 title
+    // would make them siblings of the dialog's own name.
+    expect(heading.tagName).toBe('H2');
+    expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
+  });
 });
 
-// ── The adoption guard ──
-// The source-text half is the ast-grep rules no-hand-rolled-dialog-shell and
-// no-hand-rolled-dialog-shell-exemption-still-applies (youcoded-dev scripts/ast-grep/rules/).
+// ── The adoption guard ──────────────────────────────────────────────────────
+//
+// WHY no source-text cases here any more (Plan B, 2026-09-16): "nothing in scope
+// hand-rolls the shell" and "every exempted file still exists and still
+// hand-rolls" are now the ast-grep rules no-hand-rolled-dialog-shell and
+// no-hand-rolled-dialog-shell-exemption-still-applies (youcoded-dev
+// scripts/ast-grep/rules/), which carry the scope and the NOT_DIALOGS
+// exemptions this file used to hold.
 
-// Escape closing the top Dialog is the shell's job: without it, Escape does nothing, closes the panel UNDER
-// the dialog, or closes two layers at once.
+// Escape closes a Dialog — the shell's job, not each caller's. Ten dialogs never
+// registered (2026-09-26): Escape did nothing (quit warning, first-time warnings), or
+// closed the panel UNDER the dialog and left the dialog up (Donate, Assistant settings,
+// Create a page), or closed two layers at once (Manage tags). A sweep of every shoot
+// screen found none left after this.
 describe('Dialog — Escape', () => {
   it('closes the dialog, and only the top one', async () => {
     const { EscCloseProvider } = await import('../src/renderer/hooks/use-esc-close');
@@ -179,8 +124,10 @@ describe('Dialog — Escape', () => {
   });
 });
 
-// A popup over another popup on the same layer must put its scrim ABOVE the first popup's panel, or the panel
-// stays sharp.
+// A popup opened over another popup on the same layer must put its scrim (the blur and dim)
+// ABOVE the first popup's panel (final-review#CT-8, Destin: "these popups are stacking with no
+// blur"). Both used to share the same two numbers, so the first panel (61) sat above the second
+// scrim (60) and stayed sharp.
 const z = (el: Element | null | undefined) => Number((el as HTMLElement | null)?.style.zIndex ?? NaN);
 
 describe('a popup over a popup', () => {

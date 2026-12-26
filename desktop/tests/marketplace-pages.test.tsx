@@ -18,7 +18,7 @@ describe('usePagesBrowse', () => {
     const { result } = renderHook(() => usePagesBrowse(true));
     await waitFor(() => expect(result.current.browse).toEqual({ kind: 'ready', pages: null, offline: false }));
     render(<MarketplacePages browse={result.current.browse} retry={() => {}} query="" />);
-    expect(screen.getByText('The marketplace has no list of pages yet.')).toBeInTheDocument();
+    expect(screen.getByText(/The marketplace has no/)).toBeInTheDocument();
   });
 
   it('a failed read offers Try again', () => {

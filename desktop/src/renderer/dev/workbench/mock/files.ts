@@ -351,6 +351,8 @@ export function createFileMocks(ctx: MockContext) {
     // Student: every session's drawer lists the Econ 201 files.
     listSession: async (sessionId: string) => {
       if (filesRefused()) return refuseAsToday('artifacts:list-session');
+      // `?files=none`: a conversation that has touched no files, for the drawer's empty state.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('files') === 'none') return { ok: true, artifacts: [] };
       return { ok: true, artifacts: withRemoteRows(studentSwitch ? studentSessionFiles() : sessionArtifacts(sessionId)) };
     },
     listProject: async (projectId: string) => ({
@@ -566,16 +568,24 @@ export function createFileMocks(ctx: MockContext) {
     },
   ];
   let gitStagedCount = 0;
+  const gitSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('git') : null;
+  const gitError = gitSwitch === 'error';
+  const gitClean = gitSwitch === 'clean';
   const gitSubs = new Set<() => void>();
   const gitFireChanged = () => gitSubs.forEach((cb) => cb());
   const git = {
     fileStatus: async (): Promise<GitFileStatusResult> => ({
       ok: true, isRepo: true, branch: 'session/ui-consistency-audit',
-      counts: { added: 4, removed: 1 }, hasHistory: true, staged: gitStagedCount > 0, conflicted: false,
+      counts: gitClean ? null : { added: 4, removed: 1 }, hasHistory: true, staged: gitStagedCount > 0, conflicted: false,
     }),
-    fileReview: async (): Promise<GitFileReviewResult> => ({
+    fileReview: async (): Promise<GitFileReviewResult> => gitError ? ({
+      // `?git=error`: the real handler's failure answer (ok:false with git's words), not a rejected call.
+      ok: false, error: 'fatal: not a git repository (or any of the parent directories): .git', isRepo: true, branch: null,
+      uncommitted: null, log: [], hasMore: false, stagedCount: 0, unmerged: [], mergeReady: false,
+    }) : ({
       ok: true, isRepo: true, branch: 'session/ui-consistency-audit',
-      uncommitted: {
+      // `?git=clean`: nothing uncommitted, so the review shows only history.
+      uncommitted: gitClean ? null : {
         hunks: [GIT_HUNK], counts: { added: 4, removed: 1 }, staged: gitStagedCount > 0,
         untracked: false, inHead: true, binary: false, conflicted: false,
       },

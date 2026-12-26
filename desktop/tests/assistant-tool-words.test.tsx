@@ -29,7 +29,8 @@ describe('a tool this assistant has switched off', () => {
 
   it('keeps the list from the person for a made-up tool too', () => {
     expect(withoutToolList('Unknown tool Fly. Available: Read, Write.')).toBe('Unknown tool Fly.');
-    expect(withoutToolList('Command failed. Available: 3 MB.')).toBe('Command failed. Available: 3 MB.');
+    const said = 'Command failed. Available: 3 MB.';
+    expect(withoutToolList(said)).toBe(said);
   });
 });
 

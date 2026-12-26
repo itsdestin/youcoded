@@ -136,14 +136,14 @@ files:
   - "!scripts/{diag,vendor}/**"
   - "!scripts/{after-pack-permissions.cjs,audit-theme-contrast.mjs,build-preload.mjs,chatgpt-cache-summary.mjs,check-mac-signing-keychain.mjs,fetch-office.mjs,first-draw-scroll-probe.mjs,generate-engine-pin.mjs,generate-release-manifest.mjs}"
   - "!scripts/{hygiene-allowlist.json,hygiene-check.mjs,knip-ratchet.js,make-office-fixtures.py,notarize-mac-installers.mjs,office-packaged-smoke.mjs,office-workbench-server.mjs,patch-mac-signing-keychain.mjs,patch-node-pty.js,patch-xterm-webgl-mipmap.js,patch-markdown-speed.js}"
-  - "!scripts/{prune-renderer-tsc.mjs,refresh-bundled-plugin-pins.mjs,run-dev.js,silent-catch-baseline.json,silent-catch-check.mjs,smoke-test.js,stamp-official-build.mjs,verify-mac-signature.sh}"
+  - "!scripts/{prune-renderer-tsc.mjs,refresh-bundled-plugin-pins.mjs,mutation-check.mjs,run-dev.js,silent-catch-baseline.json,silent-catch-check.mjs,smoke-test.js,stamp-official-build.mjs,verify-mac-signature.sh}"
   - hook-scripts/**/*
   - assets/**/*
   - package.json
   # office-root.ts requires this from app.asar's root; without it the app cannot start.
   - office-pin.json
 # x2t runs from a real folder and, being AGPL, stays a separate program. Each installer takes its own
-# platform's converter; a platform with none packs no Office. Pinned by tests/office/fetch-office.test.ts.
+# platform's converter; a platform with none packs no Office. Pinned by tests/office/office-engine-download.test.ts.
 extraResources:
   # WHY: native contextual BPE needs an ordinary absolute file, not an asar member.
   # This small matching tokenizer ships independently of the existing model download.

@@ -45,7 +45,7 @@ async function pressTryAgain(answer: () => Promise<unknown>) {
 describe('a refused Try again', () => {
   it('says it did not go through', async () => {
     await pressTryAgain(async () => false);
-    expect(getChatNotice('s1')?.text).toBe("That didn't go through. Try again in a moment.");
+    expect(getChatNotice('s1')?.text).toContain("That didn't go through");
   });
 
   it('says nothing when the reply runs', async () => {

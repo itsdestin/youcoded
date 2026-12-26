@@ -59,7 +59,7 @@ describe('a Word file', () => {
   it('is labelled as a plain preview', async () => {
     claude({ readBinary: async () => ({ ok: true, bytes: new Uint8Array(4) }) });
     render(<DocxView path="cv.docx" absolutePath="/p/cv.docx" content="" isEditable={false} />);
-    expect(await screen.findByText(/Plain preview: layout and colours are not shown\./)).toBeTruthy();
+    expect(await screen.findByText(/Plain preview/)).toBeTruthy();
   });
 
   it('records a hand edit once Office has saved it', async () => {

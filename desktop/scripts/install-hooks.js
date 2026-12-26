@@ -47,7 +47,7 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
       fs.cpSync(path.join(srcDir, file), path.join(stableDir, file), { recursive: true });
       if (file.endsWith('.sh')) fs.chmodSync(path.join(stableDir, file), 0o755);
     }
-    // usage-fetch.js is no longer bundled (legal reason: tests/statusline-rate-limits.test.ts).
+    // usage-fetch.js is no longer bundled (legal reason: tests/plan-usage.test.ts).
     // The copy loop above only adds and overwrites, so remove the copy earlier
     // app versions staged here; no token-reading code should be left on disk.
     try { fs.rmSync(path.join(stableDir, 'usage-fetch.js'), { force: true }); } catch { /* best effort */ }

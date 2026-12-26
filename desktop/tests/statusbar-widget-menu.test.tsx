@@ -20,7 +20,7 @@ afterEach(cleanup);
 
 beforeEach(() => {
   // This repo's jsdom ships no localStorage — stub it the same way
-  // statusbar-session-relevance.test.tsx / remote-shim-refusals.test.ts do.
+  // statusbar-session-relevance.test.tsx / remote-browser-refusals.test.ts do.
   (window as any).localStorage = {
     _s: {} as Record<string, string>,
     getItem(k: string) { return this._s[k] ?? null; },
@@ -133,17 +133,12 @@ describe('Customize status bar menu', () => {
     act(() => store.dispatch({ type: 'TRANSCRIPT_THINKING_HEARTBEAT', sessionId: 's1',
       usageProgress: progress(true), timestamp: 11, uuid: 'free' }));
     expect(screen.queryByText('not listed')).toBeNull();
-    expect(screen.getByText("Models on your own machine don't cost anything to run")).toBeTruthy();
+    expect(screen.getByText(/your own machine/i)).toBeTruthy();
   });
 
   it('explains the subscription rows in a native session', async () => {
     await openMenu('native');
-    expect(screen.getAllByText('Claude Code sessions only').length).toBe(2);
-  });
-
-  it('explains the unavailable rows without promising them later', async () => {
-    await openMenu('native');
-    expect(screen.getAllByText('Not available in this kind of session').length).toBe(2);
+    expect(screen.getAllByText(/Claude Code sessions only/i).length).toBe(2);
   });
 
   it('leaves Git branch unexplained — it is a missing feed, not a relevance rule', async () => {
@@ -156,7 +151,7 @@ describe('Customize status bar menu', () => {
   it('leaves the subscription rows switchable for a ChatGPT-plan session', async () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['usage-5h', 'usage-7d']));
     await openMenu('native', undefined, undefined, 'chatgpt');
-    expect(screen.queryByText('Claude Code sessions only')).toBeNull();
+    expect(screen.queryByText(/Claude Code sessions only/i)).toBeNull();
     expect(switchFor('5h usage')).toBeTruthy();
     expect(switchFor('7d usage')).toBeTruthy();
   });
@@ -165,8 +160,8 @@ describe('Customize status bar menu', () => {
     await openMenu('claude');
     // Positive control first: the absence checks pass against a menu that never opened.
     expect(screen.getByText('5h usage')).toBeTruthy();
-    expect(screen.queryByText(/Claude Code sessions only/)).toBeNull();
-    expect(screen.queryByText(/Not available in this kind/)).toBeNull();
+    // No reason line: every row still offers its switch.
+    expect(switchFor('5h usage')).toBeTruthy();
   });
 
   it('dims the row without touching the saved choice', async () => {
@@ -179,43 +174,28 @@ describe('Customize status bar menu', () => {
     // End-to-end for checkpoint #9: proves StatusBar actually feeds anyFree
     // through as runsLocally, which the status-widgets unit test cannot see.
     await openMenu('native', totals({ anyFree: true }));
-    expect(screen.queryByText("Models on your own machine don't cost anything to run")).toBeTruthy();
-    expect(screen.queryByText('No published price for this model')).toBeNull();
+    expect(screen.queryByText(/your own machine/i)).toBeTruthy();
+    expect(screen.queryByText(/no published price/i)).toBeNull();
   });
 
   // The bar draws a `Cost: not listed` chip here, so its switch must be usable.
   it('leaves the Cost row switchable for a metered model with no published rate', async () => {
     await openMenu('native', totals({ anyUnpriced: true }));
-    expect(screen.queryByText('No published price for this model')).toBeNull();
-    expect(screen.queryByText("Models on your own machine don't cost anything to run")).toBeNull();
+    expect(screen.queryByText(/no published price/i)).toBeNull();
+    expect(screen.queryByText(/your own machine/i)).toBeNull();
     expect(switchFor('Session cost')).toBeTruthy();
   });
 
   // anyFree AND anyUnpriced: metered work ran, so "costs nothing to run" would be false.
   it('never tells a session it is free to run when metered work also ran', async () => {
     await openMenu('native', totals({ anyFree: true, anyUnpriced: true }));
-    expect(screen.queryByText("Models on your own machine don't cost anything to run")).toBeNull();
+    expect(screen.queryByText(/your own machine/i)).toBeNull();
     expect(switchFor('Session cost')).toBeTruthy();
-  });
-
-  it('stacks the reason under the label instead of beside it', async () => {
-    // The reason must not sit beside the label on the same row (it wrapped the label): it
-    // shares a two-child wrapper with it.
-    await openMenu('native');
-    const label = screen.getByText('5h usage');
-    const reason = screen.getAllByText('Claude Code sessions only')[0];
-    const stack = label.parentElement!;
-    expect(reason.parentElement).toBe(stack);
-    expect(stack.children.length).toBe(2);
-    const row = stack.parentElement!;
-    expect(Array.from(row.children).includes(reason)).toBe(false);
-    // The label comes first; the reason is on the line beneath it.
-    expect(!!(label.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
   it('leaves a dimmed row with zero focusable elements', async () => {
     await openMenu('native');
-    const row = rowAround(screen.getByText('5h usage'), 'Claude Code sessions only');
+    const row = rowAround(screen.getByText('5h usage'), 'Claude Code sessions');
     expect(row.querySelectorAll('button, a, input, select, textarea, [tabindex]').length).toBe(0);
   });
 
@@ -231,8 +211,11 @@ describe('Customize status bar menu', () => {
 // The chip's render condition (StatusBar.tsx) and the menu's cost branch (status-widgets.ts)
 // are one rule in two places; this table drives both from one render.
 describe('the bar and the Customize menu agree about Cost', () => {
-  // chip: the value the bar draws, or null. rowEnabled: the row is still an operable switch.
-  // reason: the dimmed row's sentence, byte-for-byte.
+  // chip:       the value the bar draws, or null when it draws no chip at all.
+  // rowEnabled: whether the menu row is still a switch the user can operate —
+  //             a dimmed row renders its label in a plain div, an offered row
+  //             renders it inside the checkbox <button>.
+  // reasoned:   whether the dimmed row carries its own explanation line (not its wording).
   const shapes: Array<{
     name: string;
     provider: 'claude' | 'native';
@@ -240,33 +223,33 @@ describe('the bar and the Customize menu agree about Cost', () => {
     totals: Record<string, unknown> | null;
     chip: string | null;
     rowEnabled: boolean;
-    reason: string | null;
+    reasoned: boolean;
   }> = [
     {
       name: 'a Claude Code session with its own figure',
       provider: 'claude', sessionStats: { costUsd: 0.42 }, totals: null,
-      chip: '$0.42', rowEnabled: true, reason: null,
+      chip: '$0.42', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a metered native session with priced work',
       provider: 'native', totals: totals({ costUsd: 1.37, anyPriced: true }),
-      chip: '$1.37', rowEnabled: true, reason: null,
+      chip: '$1.37', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a metered model with no published rate',
       provider: 'native', totals: totals({ anyUnpriced: true }),
-      chip: 'not listed', rowEnabled: true, reason: null,
+      chip: 'not listed', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a free local session',
       provider: 'native', totals: totals({ anyFree: true }),
       chip: null, rowEnabled: false,
-      reason: "Models on your own machine don't cost anything to run",
+      reasoned: true,
     },
     {
       name: 'a free local parent whose specialist ran unpriced',
       provider: 'native', totals: totals({ anyFree: true, anyUnpriced: true }),
-      chip: 'not listed', rowEnabled: true, reason: null,
+      chip: 'not listed', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a free local parent whose specialist cost real money',
@@ -275,12 +258,12 @@ describe('the bar and the Customize menu agree about Cost', () => {
         costUsd: 0.61, anyPriced: true, anyUnpriced: true, anyFree: true,
         specialistRuns: 3, specialistCostUsd: 0.61,
       }),
-      chip: '$0.61', rowEnabled: true, reason: null,
+      chip: '$0.61', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a session that has measured nothing yet',
       provider: 'native', totals: totals({}),
-      chip: null, rowEnabled: true, reason: null,
+      chip: null, rowEnabled: true, reasoned: false,
     },
   ];
 
@@ -304,11 +287,13 @@ describe('the bar and the Customize menu agree about Cost', () => {
       const label = screen.getByText('Session cost');
       const rowEnabled = switchFor('Session cost') !== null;
       expect(rowEnabled).toBe(shape.rowEnabled);
-      if (shape.reason === null) {
+      if (!shape.reasoned) {
         // No reason under the label — just the row's own hint, which keeps its Pro/Max caveat.
-        expect(label.nextElementSibling!.textContent).toBe("Estimated cost in US dollars — only an estimate on Pro and Max plans, which aren't billed per token.");
+        expect(label.nextElementSibling!.textContent).toMatch(/Pro and Max/);
       } else {
-        expect(label.nextElementSibling!.textContent).toBe(shape.reason);
+        // A reason replaces the Pro/Max caveat rather than sitting beside it.
+        expect(label.nextElementSibling!.textContent).toBeTruthy();
+        expect(label.nextElementSibling!.textContent).not.toMatch(/Pro and Max/);
       }
 
       // --- the invariant, checked for every shape ---

@@ -112,6 +112,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#control-failure-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { controlFailure: 'compact-detail', platform: 'android' }, open: ['Details'] },
   { ...chat('chat/sessions#failure-dot', 'menu'), session: 'wb-1', params: { dot: '1' }, waitMs: 2_500 },
   chat('chat/sessions', 'menu'),
+  // A row pointed at: its close x widens in (it takes no room until then; no newIn: the menu exists in v1.3.3).
+  { ...chat('chat/sessions#close-hover', 'menu'), open: [{ do: 'hover', target: { role: 'button', labelStarts: 'theme contrast pass' } }] },
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { ...chat('chat/sessions#menu-drawer', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the menu stays' },
   // Scrolled down so open and past chats' cards both show.
@@ -264,7 +266,24 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome', tags: ['view'], scenario: 'empty' },
   { name: 'welcome/back', tags: ['dialog'], scenario: 'welcome-back', mark: 'chat/resume',
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
+  // The folder list in a window as small as the buddy's chat (320 wide, short): never wider than the window, and it opens upward when
+  // there is no room below the button. No newIn: the folder list exists in v1.3.3 (only its fit changed).
+  { name: 'welcome/new-session#folders-small-window', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 320, height: 380 }, open: ['youcoded'] },
+  // A returning user: past conversations but none open, so Resume session shows beside New session.
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
+  // Install on Start (design deck 2026-12-03, D-3): a Claude Code model chosen on a computer without Claude Code.
+  // Start installs it first, and the wait (or the failure) takes the whole form's place.
+  { name: 'welcome#installing-claude-code', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', startOn: 'claude', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-unknown-total', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', startOn: 'claude', ccInstall: 'wait-unknown' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', startOn: 'claude', ccInstall: 'fail' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', startOn: 'claude', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', startOn: 'claude', ccInstall: 'fail' }, open: ['Start session'] },
+  // Install on Start with a chat already open: Start adds a "New session" tab that looks like an ordinary empty chat, with the download
+  // band above the message box; a failure keeps the tab and shows the notice in its pane. (`installTab=1` presses Start for the screen.)
+  { ...chat('chat#installing-claude-code-tab', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1' } },
+  { ...chat('chat#installing-claude-code-tab-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1', platform: 'android' } },
+  { ...chat('chat#install-claude-code-tab-failed', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1' } },
+  { ...chat('chat#install-claude-code-tab-failed-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1', platform: 'android' } },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
   { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', labelStarts: 'Model:' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
@@ -447,7 +466,15 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#background-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   { ...chat('chat#background-native-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-background-native' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/specialists#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // A watcher that reached its time limit reads as ended, not "Watching" forever (new since v1.3.3; fixtures/bubbles/background-expired-cc.jsonl).
+  { ...chat('chat#background-expired-cc', 'view'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-expired-cc' } },
+  { ...chat('chat/background#cc-expired', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-expired-cc' } },
+  // A file named in the chat that cannot be opened: the note the files drawer shows (new words since v1.3.3), once for a file that is
+  // nowhere (the drawer says where it looked) and once for a name two folders share (it lists both).
+  ...([['missing', 'todo.md'], ['two-folders', 'summary.md']] as const).map(([which, chip]) => (
+    { ...chat(`chat/files#chip-${which}`, 'pane', 'error-state'), newIn: 'after' as const, session: 'wb-1', params: { seed: 'bubbles-file-chips-cc' }, open: [chip] })),
   { ...chat('chat/background#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // Helpers and a command started further back than the loaded part of the chat (2026-12-19), and everything finished.
   { ...chat('chat#background-far-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
   { ...chat('chat/specialists#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
   { ...chat('chat/background#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
@@ -480,6 +507,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/update#installing-phone', 'dialog', 'narrow'),
     params: { update: 'available', updateInstall: 'installing' },
     open: ['Launch installer'], viewport: { width: 390, height: 844 } },
+  // The update's download failed: the notice box with its sentence, Open in browser instead and
+  // Try again, in the Update button's place (small-fixes-2).
+  // A download refused because the release is older than one this computer already ran (new since v1.3.3): its own sentence, no Open-in-browser.
+  { ...chat('chat/update#older', 'dialog', 'error-state'), newIn: 'after', params: { update: 'available', updateDownloadError: 'older-than-installed' }, open: ['Update now…'] },
   { ...chat('chat/update#download-failed', 'dialog', 'error-state'), params: { update: 'available', fail: 'update.download' }, open: ['Update now…'] },
   chat('chat/files/open/a-sent-chart', 'pane', 'viewer'),
   chat('chat/files/open/a-sent-diagram', 'pane', 'viewer'),
@@ -494,7 +525,9 @@ export const CHAT: readonly ScreenEntry[] = [
   // Marked by the drawer ('chat/files'): the review replaces the viewer and its mark.
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
-  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
+  // sameAs: a review that throws and one that answers "error" draw the same notice.
+  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'],
+    sameAs: { name: 'chat/files/open/a-launch-brief#git-review-error', why: 'both show the same could-not-load notice with Try again' } },
   // A text file's header carries "Earlier versions"; Office files keep their own history.
   chat('chat/files/open/a-sent-report', 'pane', 'viewer'),
   { ...chat('chat/files/open/a-sent-report#phone', 'pane', 'viewer', 'narrow'), viewport: { width: 390, height: 844 } },

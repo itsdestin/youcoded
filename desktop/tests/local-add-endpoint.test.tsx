@@ -59,7 +59,7 @@ it('a failed re-check after adding keeps the row, marked added', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
   expect(await screen.findByText('Connected — manage it below.')).toBeInTheDocument();
   await vi.waitFor(() => expect(detectEndpoints).toHaveBeenCalledTimes(2));
-  expect(screen.queryByText('No other local model apps found running.')).toBeNull();
+  expect(screen.queryByText(/No other local model/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
 });
 

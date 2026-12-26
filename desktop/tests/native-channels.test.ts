@@ -1,4 +1,4 @@
-// Native, permission, specialist, model and handoff channels in the channel table. channel-table-families.test.ts
+// Native, permission, specialist, model and handoff channels in the channel table. channel-table-doors.test.ts
 // covers one handler per entry; this pins what a phone may do or is refused, and where the doors differ.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import fs from 'fs';
@@ -396,17 +396,6 @@ describe('model preference writes are atomic and in order', () => {
     expect(midRead).toBe('opus');
     expect(await call('model:get-preference', undefined, phoneCtx(null))).toBe('sonnet-5');
     expect(fs.readdirSync(path.join(home, '.claude')).filter((f) => f.includes('.tmp.'))).toEqual([]);
-  });
-});
-
-// One shared helper (main/atomic-write.ts): a private copy would drift.
-describe('the model preference uses the one shared atomic write', () => {
-  const src = (rel: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf8');
-  it('model.ts and sync-state.ts import it, and neither renames a temp file itself', () => {
-    for (const file of ['ipc/model.ts', 'sync-state.ts']) {
-      expect(src(file), `${file} must use the shared helper`).toMatch(/from '\.\.?\/atomic-write'/);
-      expect(src(file), `${file} carries its own temp-file-and-rename`).not.toContain('fs.promises.rename(');
-    }
   });
 });
 

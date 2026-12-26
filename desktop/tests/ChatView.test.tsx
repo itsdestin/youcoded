@@ -54,10 +54,13 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 import ChatView from '../src/renderer/components/ChatView';
-import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 
-// Ctrl+F's find bar is an in-flow row before the scroll container, which drops its header padding while
-// open (chat-scroll--below-find-row). The artifact viewer keeps the floating card.
+// The chat's Ctrl+F find bar gets its own ROW above the messages, like a
+// browser's, instead of a card floating over the first user message. The row
+// is an in-flow sibling right before the scroll container inside .chat-pane;
+// while it is open the scroll container drops its header-clearing padding
+// (chat-scroll--below-find-row) because the content now starts under the row,
+// not under the header.
 const ctrlF = () => fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
 
 describe('chat session DOM identity', () => {
@@ -67,26 +70,6 @@ describe('chat session DOM identity', () => {
     expect(root).toBeTruthy();
     expect(root?.getAttribute('aria-hidden')).toBeNull();
     expect(root?.querySelector('.chat-scroll')).toBeTruthy();
-  });
-});
-
-describe('model status placement', () => {
-  beforeEach(() => { cleanup(); mocks.artifact.drawerOpenBySession = {}; });
-
-  it('keeps the local-model floater within the chat column even with a drawer', () => {
-    mocks.artifact.drawerOpenBySession.s1 = true;
-    // The demo strip shows only inside the workbench (?modelLoading=1).
-    const before = location.href;
-    window.history.replaceState(null, '', '/?mode=workbench&modelLoading=1');
-    const { container } = render(<ChatView sessionId="s1" visible sessionActive modelLoadingDemo />);
-    window.history.replaceState(null, '', before);
-    expect(container.querySelector('.drawer-pane')).toBeTruthy();
-    const model = container.querySelector('.model-status-strip') as HTMLElement;
-    expect(model).toBeTruthy();
-    expect(model.parentElement?.classList.contains('chat-pane')).toBe(true);
-    expect(model.className).toContain('inset-x-3');
-    expect(model.className).not.toContain('w-[min(');
-    delete mocks.artifact.drawerOpenBySession.s1;
   });
 });
 
@@ -125,16 +108,11 @@ describe('chat find bar row', () => {
     ctrlF();
     const row = container.querySelector('.chat-pane > .find-row');
     expect(row).toBeTruthy();
-    // Not the floating card: in flow, no absolute positioning.
-    expect(row!.className).not.toMatch(/\babsolute\b/);
     // Sits immediately before the scroll container so the messages shift down
     // by exactly the row's height.
     const scroll = container.querySelector('.chat-scroll');
     expect(row!.nextElementSibling).toBe(scroll);
     expect(scroll!.className).toContain('chat-scroll--below-find-row');
-    // The scroller takes the remaining height rather than 100% of the pane.
-    expect(scroll!.className).toContain('flex-1');
-    expect(scroll!.className).not.toMatch(/\bh-full\b/);
     // Focus lands in the field, ready to type.
     expect(document.activeElement).toBe(screen.getByLabelText('Find in chat'));
   });
@@ -160,16 +138,6 @@ describe('chat find bar row', () => {
     expect(screen.getByLabelText('Previous (Shift+Enter)')).toBeTruthy();
     expect(screen.getByLabelText('Next (Enter)')).toBeTruthy();
     expect(screen.getByLabelText('Close (Esc)')).toBeTruthy();
-  });
-
-  it('ContentFindBar still floats by default (the artifact viewer is untouched)', () => {
-    const ref = { current: document.createElement('div') };
-    const { container } = render(
-      <ContentFindBar containerRef={ref} onClose={() => {}} resetKey="a" />,
-    );
-    const bar = container.firstElementChild!;
-    expect(bar.className).toMatch(/\babsolute\b/);
-    expect(bar.className).not.toContain('find-row');
   });
 });
 

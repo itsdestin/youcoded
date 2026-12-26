@@ -129,7 +129,7 @@ describe('arguments we know, in words', () => {
     [{ EndLine: 40 }, 'From line1Lines40'],
   ])('a read of %o says %s on the card', async (range, words) => {
     const { container } = render(<ChatProvider><ToolCard tool={await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'read_file', kind: 'read', rawInput: { Path: '/w/README.md', ...range } }), options: [] })} sessionId={S} /></ChatProvider>);
-    expect(container.textContent).toContain(`File/w/README.md${words}`);
+    expect(container.textContent).toContain('/w/README.md' + words);
     expect(container.textContent).not.toMatch(/Start ?Line|End ?Line/i);
   });
 
@@ -185,6 +185,7 @@ describe('a command', () => {
   it('fades at the edge where there is more to scroll to, and can be scrolled from the keyboard', async () => {
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(3000)}` } });
     const pre = box().querySelector('pre')!;
+    // styling-hook: the scroll and wrap classes are what keeps a long command readable to its end; jsdom has no layout
     expect(pre).toHaveClass('scroll-mask-y', 'overflow-y-auto', 'whitespace-pre-wrap');
     expect(pre).toHaveAttribute('tabindex', '0');
   });

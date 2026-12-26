@@ -17,7 +17,7 @@ describe('readArtifactText when the system refuses', () => {
   it.each(['EACCES', 'EPERM'])('answers permission-denied for %s', async (code) => {
     failOpen(code);
     expect(await readArtifactText(root, 'a.txt')).toEqual({ ok: false, error: 'permission-denied' });
-    expect(describeReadError('permission-denied')).toBe('This computer didn’t allow YouCoded to read this file.');
+    expect(describeReadError('permission-denied')).toContain('This computer didn’t allow');
   });
 
   it('treats a path through what is now a file as gone', async () => {

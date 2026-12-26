@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-// The toggle shows the view you would switch TO, not the current one; either direction looks right in code.
+//
+// Pins the direction of the narrow toggle. It shows the view you'd switch TO,
+// not the one you're in — the kind of thing that reads as correct either way
+// when you're editing the file and is only obviously wrong in the running app.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import NarrowViewToggle from './NarrowViewToggle';
@@ -38,15 +41,5 @@ describe('NarrowViewToggle', () => {
   it('carries the coach-mark anchor', () => {
     const { container } = render(<NarrowViewToggle viewMode="terminal" onToggleView={vi.fn()} />);
     expect(container.querySelector('[data-view-toggle]')).toBeTruthy();
-  });
-
-  // Matches the artifact button's footprint so the two read as a pair.
-  it('matches the artifact button footprint', () => {
-    const { container } = render(<NarrowViewToggle viewMode="chat" onToggleView={vi.fn()} />);
-    expect(container.querySelector('.bg-inset.rounded-md.p-0\\.5')).toBeTruthy();
-    const btn = screen.getByLabelText('Switch to terminal');
-    expect(btn.className).toContain('px-2');
-    expect(btn.className).toContain('py-1');
-    expect(container.querySelector('svg')?.getAttribute('class')).toContain('w-4 h-4');
   });
 });

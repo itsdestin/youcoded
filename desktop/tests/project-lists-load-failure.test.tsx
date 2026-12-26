@@ -57,10 +57,11 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(listConversations).toHaveBeenCalled());
     fireEvent.click(await view.findByRole('button', { name: 'Conversations' }));
-    expect(await view.findByText(/Couldn.t load this project.s conversations: transcripts folder unreadable/)).toBeTruthy();
-    expect(view.queryByText('No conversations in this project yet.')).toBeNull();
+    // An alert carrying the reason the read gave, not the sentence around it.
+    expect((await view.findByRole('alert')).textContent).toContain('transcripts folder unreadable');
+    expect(view.queryByText(/no conversations/i)).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.getByText('No conversations in this project yet.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/no conversations/i)).toBeTruthy());
     expect(listConversations).toHaveBeenCalledTimes(2);
   });
 
@@ -72,10 +73,10 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(listContext).toHaveBeenCalled());
     fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
-    expect(await view.findByText(/Couldn.t load this project.s instructions and memories: context read failed/)).toBeTruthy();
-    expect(view.queryByText('No instructions or memories for this project yet.')).toBeNull();
+    expect((await view.findByRole('alert')).textContent).toContain('context read failed');
+    expect(view.queryByText(/No instructions or memories/)).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.getByText('No instructions or memories for this project yet.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/No instructions or memories/)).toBeTruthy());
   });
 
   // The lists are cached per project, so a file written from here has to be read again.
@@ -105,10 +106,10 @@ describe('Project View when a list will not load', () => {
       .mockResolvedValue({ ok: true, projects: [project] });
     (window as any).claude.artifacts.listProjectsIndex = list;
     const view = render(<Harness />);
-    expect(await view.findByText("Couldn't load your projects.")).toBeTruthy();
-    expect(view.queryByText('Select a project to view its artifacts.')).toBeNull();
+    expect(await view.findByRole('alert')).toBeTruthy();
+    expect(view.queryByText(/Select a project/)).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.queryByText("Couldn't load your projects.")).toBeNull());
+    await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
     expect(list).toHaveBeenCalled();
   });
 
@@ -116,7 +117,7 @@ describe('Project View when a list will not load', () => {
     setup(() => Promise.resolve({ ok: true, conversations: [] }), () => Promise.resolve({ ok: true, groups: [] }));
     const view = render(<Harness />);
     await waitFor(() => expect(view.getAllByText('Proj').length).toBeGreaterThan(0));
-    expect(view.queryByText("Couldn't load your projects.")).toBeNull();
+    expect(view.queryByRole('alert')).toBeNull();
   });
 });
 

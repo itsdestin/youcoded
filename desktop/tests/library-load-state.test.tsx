@@ -112,7 +112,8 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     expect(await screen.findByText('Nothing installed yet.')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /themes/i })); });
 
-    expect(await screen.findByText(/your installed themes couldn.t load/i)).toBeInTheDocument();
+    // The themes half failed to load: a notice with a retry shows instead of the empty state.
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByText('No themes installed yet.')).toBeNull();
   });
 
@@ -133,13 +134,13 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     (window as any).claude.marketplace.getPackages = getPackages;
     await renderLibrary();
 
-    expect(await screen.findByText('Couldn\u2019t check for updates.')).toBeInTheDocument();
+    // The failed check says so, with the reason kept under Details and a way to report it.
+    expect(await screen.findByRole('button', { name: 'Report bug' })).toBeInTheDocument();
     expect(screen.queryByText(/update service unreachable/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByText('Details')); });
     expect(screen.getByText(/update service unreachable/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-    expect(screen.queryByText(/Couldn.t check for updates/)).toBeNull();
+    expect(screen.queryByText(/update service unreachable/)).toBeNull();
     expect(getPackages).toHaveBeenCalledTimes(2);
   });
 });

@@ -61,7 +61,7 @@ describe('while it is being made', () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'making', progress: 0.4, etaSec: 120 }]);
     draw();
     expect(screen.getByText('Making your video')).toBeInTheDocument();
-    expect(screen.getByText(/About 2 minutes left\. You can keep chatting\./)).toBeInTheDocument();
+    expect(screen.getByText(/About 2 minutes left/)).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
     expect(media.info).not.toHaveBeenCalled(); expect(media.read).not.toHaveBeenCalled();
   });
@@ -81,7 +81,7 @@ describe('while it is being made', () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'making', saving: true }]);
     draw();
     expect(screen.getByText('Saving your video')).toBeInTheDocument();
-    expect(screen.getByText(/It is made\. You can keep chatting\./)).toBeInTheDocument();
+    expect(screen.getByText(/It is made\. You/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
   it('a chat opened after a restart has no fact yet: media:info saying "making" still draws the making line', async () => {
@@ -138,7 +138,7 @@ describe('the finished card', () => {
   it('a video too large to bring here is named, with a glyph instead of the frame', async () => {
     media.read.mockResolvedValue({ ok: false, error: 'too large to send here' });
     const { container } = draw();
-    expect(await screen.findByText(/too large to show here/)).toBeInTheDocument();
+    expect(await screen.findByText(/too large to show/)).toBeInTheDocument();
     expect(container.querySelector('video')).toBeNull();
   });
   it('made on another computer says it is not here', async () => {
@@ -153,8 +153,8 @@ describe('a video that did not arrive', () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'failed', reason: 'failed', detail: 'content blocked', chargeId: CH, service: 'openrouter' }]);
     draw();
     expect(screen.getByText('Making the video didn’t work')).toBeInTheDocument();
-    expect(screen.getByText('The service said it could not finish the video.')).toBeInTheDocument();
-    expect(screen.getByText(/May have been charged — check your OpenRouter account\./)).toBeInTheDocument();
+    expect(screen.getByText(/The service said it/)).toBeInTheDocument();
+    expect(screen.getByText(/charged — check your OpenRouter/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(media.clearUnconfirmed).toHaveBeenCalledWith('s1', CH));
     await waitFor(() => expect(screen.queryByText(/May have been charged/)).toBeNull());
@@ -164,7 +164,7 @@ describe('a video that did not arrive', () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'unconfirmed', reason, chargeId: CH, service: 'google' }]);
     draw();
     expect(screen.getByText(words)).toBeInTheDocument();
-    expect(screen.getByText(/May have been charged — check your Google account\./)).toBeInTheDocument();
+    expect(screen.getByText(/charged — check your Google/)).toBeInTheDocument();
   });
   it('after a restart the file index says what became of it', async () => {
     media.info.mockResolvedValue({ ok: true, info: { mediaId: MID, kind: 'video', name: 'v.mp4', jobState: 'unconfirmed', jobReason: 'timed-out', chargeId: CH, service: 'openrouter', onThisComputer: false } });
@@ -175,7 +175,7 @@ describe('a video that did not arrive', () => {
   it('made but not saved: says it was paid for, and offers no charge line', () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'failed', reason: 'download' }]);
     draw();
-    expect(screen.getByText(/made and paid for, but it could not be saved/)).toBeInTheDocument();
+    expect(screen.getByText(/made and paid for/)).toBeInTheDocument();
     expect(screen.queryByText(/May have been charged/)).toBeNull();
   });
 });
@@ -200,7 +200,7 @@ describe('a finished video in a browser connected to the computer', () => {
   it('too large to send, it says where it can be watched and offers no Save', async () => {
     media.read.mockResolvedValue({ ok: false, error: 'This file is too large to send.' });
     draw();
-    expect(await screen.findByText(/watch it on the computer/)).toBeInTheDocument();
+    expect(await screen.findByText(/watch it on the/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

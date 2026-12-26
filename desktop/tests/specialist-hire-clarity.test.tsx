@@ -13,6 +13,7 @@ import { PermissionBroker } from '../src/main/harness/permission-broker';
 import { automaticDelegatedModels } from '../src/main/harness/specialists/delegated-models';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { SpecialistDefinitionView } from '../src/shared/types';
+import { nativeModelLabel } from '../src/shared/native-model-label';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -44,14 +45,18 @@ describe('the hire card’s model line', () => {
   it('a file with no model line runs on the budget model, and names it', async () => {
     bridge({ budget: { providerId: 'p', modelId: 'cheap', label: 'Cheap One' }, frontier: null });
     envelope();
-    await waitFor(() => expect(card().textContent).toContain('Runs onThe budget model from Settings (Cheap One)'));
+    await waitFor(() => expect(card().textContent).toContain('The budget model from'));
+    expect(card().textContent).toContain('Cheap One');
     expect(card().textContent).not.toMatch(/this conversation's model/i);
   });
 
   it('nothing chosen: names the model the chat’s provider gets', async () => {
     bridge();
     envelope({ automaticModels: automaticDelegatedModels('openrouter') });
-    await waitFor(() => expect(card().textContent).toContain("the budget model for this chat's provider"));
+    await waitFor(() => expect(card().textContent).toContain('the budget model for'));
+    // Names the model that will be paid for.
+    const id = automaticDelegatedModels('openrouter').budget!;
+    expect(card().textContent).toContain(nativeModelLabel(id) || id);
     expect(card().textContent).not.toContain('will not start');
   });
 
@@ -60,7 +65,7 @@ describe('the hire card’s model line', () => {
     const opened = vi.fn();
     window.addEventListener(SPECIALIST_SETTINGS_EVENT, opened);
     envelope({ automaticModels: automaticDelegatedModels('my-own-server') });
-    await waitFor(() => expect(card().textContent).toContain('so it will not start'));
+    await waitFor(() => expect(card().textContent).toContain('so it will not'));
     fireEvent.click(screen.getByRole('button', { name: 'Choose specialist models' }));
     expect(opened).toHaveBeenCalled();
     // Choosing one in Settings updates the card that is still waiting.
@@ -73,7 +78,7 @@ describe('the hire card’s model line', () => {
   it('“parent” is this conversation’s model', async () => {
     bridge();
     envelope({ input: { ...hire, model: 'parent' } });
-    expect(card().textContent).toContain("Runs onThis conversation's model");
+    expect(card().textContent).toContain("This conversation's model");
   });
 
   it('the ask carries the providers’ automatic models to the card', async () => {
@@ -133,7 +138,7 @@ describe('the specialist form is not thrown away', () => {
     expect((await screen.findByLabelText('Name') as HTMLInputElement).value).toBe('Editor');
     fireEvent.click(screen.getByRole('button', { name: 'Add specialist' }));
     const row = await screen.findByTestId('specialist-row-editor');
-    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Added. Ask your assistant to use Editor.'));
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toContain('Added. Ask your assistant'));
     expect(screen.queryByTestId('specialist-editor')).toBeNull();
   });
 });

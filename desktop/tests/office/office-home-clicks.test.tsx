@@ -144,7 +144,7 @@ describe('Make a copy of a file with unsaved typing', () => {
     expect(duplicate).not.toHaveBeenCalled();
     await act(async () => { done(); });
     expect(duplicate).toHaveBeenCalledTimes(copies);
-    expect(screen.queryByText("Your latest changes couldn't be saved, so no copy was made.") === null).toBe(saved);
+    expect(screen.queryByText(/Your latest changes couldn't/) === null).toBe(saved);
   });
 });
 

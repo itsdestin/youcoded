@@ -596,7 +596,7 @@ export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
 // ---------------------------------------------------------------------------
 
 /** PLAIN Errors, no `status`/`code`: retry layers key on those, and describeProviderError would
- *  append a status and break the card's exact wording (tests/chatgpt-oauth.test.ts). */
+ *  append a status and break the card's exact wording (tests/chatgpt-token-and-limit-parsing.test.ts). */
 function plainError(name: string, message: string): Error {
   const e = new Error(message);
   e.name = name;

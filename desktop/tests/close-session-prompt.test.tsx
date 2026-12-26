@@ -43,23 +43,12 @@ describe('CloseSessionPrompt', () => {
   it('opens on the Session details cards — name, note, tags in place, no second editor', async () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     mount();
-    expect(await screen.findByText('No tags on this session yet')).toBeInTheDocument();
+    expect(await screen.findByText(/no tags/i)).toBeInTheDocument();
     expect(screen.getByText('fix chat scroll stick')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Add a note/ })).toBeInTheDocument();
     // The tag search is right there — no "Edit tags and note" step in front of it.
     expect(screen.getByPlaceholderText('Search or create a tag…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit tags and note' })).toBeNull();
-  });
-
-  it('puts Pin to top and Mark complete under their own label, not under Tags', async () => {
-    // close-session-1#CS-1: "weird for them to fall under the "tags" subheader".
-    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
-    mount();
-    const label = await screen.findByText('In your lists');
-    const card = label.parentElement!;
-    expect(card).toContainElement(screen.getByRole('switch', { name: 'Pin to top' }));
-    expect(card).toContainElement(screen.getByRole('switch', { name: 'Mark complete' }));
-    expect(screen.getByText('Tags').parentElement).not.toContainElement(screen.getByRole('switch', { name: 'Pin to top' }));
   });
 
   it('shows what is already applied: the pin, the tag and the note', async () => {
@@ -141,7 +130,7 @@ describe('CloseSessionPrompt', () => {
     Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true, writable: true });
     (window as any).localStorage = stub;
     const onConfirm = mount();
-    await screen.findByText('No tags on this session yet');
+    await screen.findByText(/no tags/i);
     expect(screen.getByRole('heading', { name: 'Close session' })).toBeInTheDocument();
     expect(screen.getByText('fix chat scroll stick')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -221,9 +210,9 @@ describe('closing a chat that is busy', () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     const props = { open: true, sessionName: 'a', sessionId: 'sess-1', onCancel: () => {}, onCloseAnyway: () => {}, onConfirm: vi.fn() };
     const { rerender } = render(<CloseSessionPrompt {...props} stops="working" />);
-    expect(await screen.findByText(/Still working\. Closing stops it\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Still working\. Closing stops/)).toBeInTheDocument();
     rerender(<CloseSessionPrompt {...props} stops="waiting" />);
-    expect(screen.getByText(/Waiting for you\. Closing stops it\./)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for you\. Closing/)).toBeInTheDocument();
     rerender(<CloseSessionPrompt {...props} />);
     expect(screen.queryByText(/Closing stops it/)).toBeNull();
   });

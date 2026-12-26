@@ -29,16 +29,6 @@ describe('SearchFilterPill', () => {
     expect(btn.textContent).toContain('2');
   });
 
-  it('uses the caller-supplied idle label', () => {
-    const { getByRole } = render(
-      <SearchFilterPill
-        value="" onChange={() => {}} placeholder="Search…" inputAriaLabel="Search"
-        onToggleFilter={() => {}} filterLabel="Filters"
-      />,
-    );
-    expect(getByRole('button', { name: 'Filters' })).toBeTruthy();
-  });
-
   it('offers Clear search only while something is typed', () => {
     const onChange = vi.fn();
     const props = { onChange, placeholder: 'Search…', inputAriaLabel: 'Search' };

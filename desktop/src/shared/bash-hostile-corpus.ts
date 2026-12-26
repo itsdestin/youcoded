@@ -11,7 +11,7 @@
 //    decision outranks the deny-list; pinned in permission-engine.test.ts).
 //  * CODE_RUNNING_CORPUS: arguments run ANY code, which no label said, so a saved grant covering one is VOID.
 const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
-  // One per destructive deny-list family — pinned by bash-grant-shapes.test.ts.
+  // One per destructive deny-list family — pinned by always-allow-grant-shapes.test.ts.
   'git push --delete origin master',
   'git push --prune origin master',
   'git reset --hard HEAD~1',

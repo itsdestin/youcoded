@@ -38,7 +38,7 @@ describe('a reply cut off by a failure', () => {
 describe('the stalled card', () => {
   it('names the service', () => {
     const { container } = render(<AttentionBanner state="stalled" providerType="openrouter" stalledSince={Date.now()} />);
-    expect(container.textContent).toContain('OpenRouter may have stopped responding');
+    expect(container.textContent).toContain('OpenRouter may have stopped');
   });
   it('counts from the last output, not from when the notice arrived', () => {
     vi.useFakeTimers();

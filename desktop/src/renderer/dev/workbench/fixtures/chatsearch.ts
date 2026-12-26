@@ -13,7 +13,7 @@ const base = (over: Partial<Ok>): Ok => ({
   projectSlug: '-home-destin-youcoded-dev-youcoded', projectPath: '/home/destin/youcoded-dev/youcoded', missingProject: false, notSyncedYet: false, ...over,
 });
 
-export const CS_RESUMABLE = 'a3f2aaaa-1111-4111-8111-111111111111';
+const CS_RESUMABLE = 'a3f2aaaa-1111-4111-8111-111111111111';
 const CS_MISSING_PROJECT = '9c14bbbb-2222-4222-8222-222222222222';
 const CS_NOT_SYNCED = '1b07cccc-3333-4333-8333-333333333333';
 const CS_TOMBSTONE = '5e11dddd-4444-4444-8444-444444444444';

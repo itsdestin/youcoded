@@ -72,7 +72,9 @@ describe('the used-up sentence', () => {
     expect(agyLimitMessage(at(100, 100), now)).toBe("You have reached Antigravity's weekly limit for Gemini Models (Resets Tuesday @ 9:05am).");
   });
   it('says no time when agy gave none', () => {
-    expect(agyLimitMessage(at(100, 0, false), now)).toBe("You have reached Antigravity's 5-hour limit for Gemini Models.");
+    const said = agyLimitMessage(at(100, 0, false), now);
+    expect(said).toContain('5-hour limit');
+    expect(said).not.toMatch(/Resets|\d:\d\d/); // no made-up reset time
   });
   it('says nothing while something is left, for an unknown group, or once the reset has passed', () => {
     expect(agyLimitMessage(at(99, 99), now)).toBeNull();

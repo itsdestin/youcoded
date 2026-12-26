@@ -55,9 +55,9 @@ describe('Previous sessions in the phone menu', () => {
     render(<ScreenMenuPrevious openIds={new Set()} onOpen={onOpen} />);
     const waiting = (await screen.findByText('Chat 1')).closest('button')!;
     expect(waiting).toBeDisabled();
-    expect(waiting).toHaveTextContent('Not synced to this device yet');
+    expect(waiting).toHaveTextContent(/Not synced to this/);
     const elsewhere = screen.getByText('Chat 2').closest('button')!;
-    expect(elsewhere).toHaveTextContent('Project folder not on this device');
+    expect(elsewhere).toHaveTextContent(/Project folder not on/);
     elsewhere.click();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-2', missingProject: true }));
   });

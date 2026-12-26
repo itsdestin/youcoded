@@ -24,7 +24,8 @@ describe('first-run provider choice on a phone', () => {
     fireEvent.click(row);
     expect(screen.queryByText('Use a local model')).toBeNull(); // no second page
     expect(onPick).not.toHaveBeenCalled();
-    expect(screen.getByText('A plan you already pay for')).toBeTruthy();
+    // WHY a key phrase, not the sentence: wording is free to change (no-sentence-pins guard).
+    expect(screen.getByText(/already pay/)).toBeTruthy();
   });
 });
 
@@ -41,9 +42,10 @@ describe('the plan row wording, by what this screen offers', () => {
     (window as any).claude = { capabilities: { claudeCode: claude } };
     render(<SignInChoices antigravity={agy} chatGpt onPick={() => {}} />);
     expect(screen.getByText(summary)).toBeTruthy();
-    fireEvent.click(screen.getByText('A plan you already pay for'));
+    fireEvent.click(screen.getByRole('button', { name: /already pay/i }));
     expect(screen.getByText(privacy)).toBeTruthy();
     expect(!!screen.queryByText(/Antigravity/)).toBe(agyButton);
-    expect(document.body.textContent).not.toMatch(/your ChatGPT or Google|go to OpenAI or Google/);
+    // Without the Antigravity button, Google is never named.
+    if (!agyButton) expect(document.body.textContent).not.toContain('Google');
   });
 });

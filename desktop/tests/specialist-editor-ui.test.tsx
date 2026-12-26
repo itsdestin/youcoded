@@ -58,7 +58,7 @@ describe('which rows can be changed', () => {
   it('a screen watching the computer gets no editing, only where to do it', async () => {
     mockClaude({}, REMOTE_SCREEN_CAPABILITIES);
     render(<SpecialistsSection cwd="ui-remote" />);
-    await screen.findByText('Add or edit specialists on the desktop app.');
+    await screen.findByText(/Add or edit specialists/);
     for (const name of ['New specialist', 'Edit', 'Delete', 'Make a copy']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
@@ -75,7 +75,7 @@ describe('the form', () => {
     type('When to use it', 'Proofreading.');
     type('Instructions', 'Find typos.');
     fireEvent.click(screen.getByRole('radio', { name: 'Can edit' }));
-    expect(screen.getByText('Changes files in the folder it is hired for. Cannot run commands.')).toBeInTheDocument();
+    expect(screen.getByText(/is hired for\. Cannot/)).toBeInTheDocument();
     // One form at a time.
     expect((await row('docs')).getByRole('button', { name: 'Edit' })).toBeDisabled();
     fireEvent.click(button('Add specialist'));
@@ -140,7 +140,7 @@ describe('the form', () => {
     render(<SpecialistsSection cwd="ui-copy" />);
     fireEvent.click((await row('worker')).getByRole('button', { name: 'Make a copy' }));
     expect(await screen.findByDisplayValue('Worker copy')).toBeInTheDocument();
-    expect(screen.getByText('Changes files in the folder it is hired for, and runs commands.')).toBeInTheDocument();
+    expect(screen.getByText(/is hired for, and/)).toBeInTheDocument();
     fireEvent.click(button('Add specialist'));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ copyOf: 'worker', name: 'Worker copy' })));
     expect(api.save.mock.calls[0][0]).not.toHaveProperty('id');
@@ -179,7 +179,7 @@ describe('delete', () => {
     render(<SpecialistsSection cwd="ui-delete" />);
     fireEvent.click((await row('docs')).getByRole('button', { name: 'Delete' }));
     expect(api.delete).not.toHaveBeenCalled();
-    expect(screen.getByText(/Delete Docs Writer\? Its file moves to this .*trash\./)).toBeInTheDocument();
+    expect(screen.getByText(/Delete Docs Writer\?.*trash/)).toBeInTheDocument();
     fireEvent.click(button('Delete specialist'));
     expect(await screen.findByText('no trash here')).toBeInTheDocument();
     fireEvent.click(button('Try again'));

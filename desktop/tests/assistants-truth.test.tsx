@@ -55,7 +55,7 @@ describe('the instructions viewer', () => {
     popup({ tools: all });
     fireEvent.click(screen.getByText('Built into YouCoded'));
     for (const name of all) expect(screen.getByText(name)).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('An action the assistant can take in this chat.');
+    expect(document.body.textContent).not.toContain('An action the assistant');
   });
 
   it('marks the parts a copy cannot change as built in', () => {

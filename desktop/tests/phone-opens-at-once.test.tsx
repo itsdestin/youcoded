@@ -78,7 +78,7 @@ describe('setup on a phone whose assistant is still starting', () => {
     // The choices never flash back between the press and the sign-in.
     expect(screen.getByText('Getting ready to sign in…')).toBeTruthy();
     await act(async () => listen(state({ authMode: 'oauth' })));
-    expect(screen.getByText(/please sign in to Claude Code/)).toBeTruthy();
+    expect(screen.queryByText('Getting ready to sign in…')).toBeNull();
   });
 
   it('Cancel goes back to the opened choice and nothing starts later', async () => {
@@ -105,7 +105,7 @@ describe('setup on a phone whose assistant is still starting', () => {
   it('a full phone says so where the choices were, and Try again starts over', async () => {
     const f = await load();
     f.backend({ state: 'failed', outOfSpace: true, detail: 'ENOSPC' });
-    expect(screen.getByText('Your phone is out of storage space.')).toBeTruthy();
+    expect(screen.getByText(/out of storage/)).toBeTruthy();
     expect(screen.queryByText(CHOICE)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(asked).toHaveBeenCalledWith('android:retry-backend');

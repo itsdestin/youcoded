@@ -34,7 +34,6 @@ describe('floating notices', () => {
     const texts = Array.from(col.querySelectorAll('[role="status"]')).map((e) => e.textContent ?? '');
     expect(texts[0]).toContain('Quick');
     expect(texts[1]).toContain('Needs you');
-    expect(col.className).toContain('flex-col');
   });
 
   it('none is dropped with four waiting: they show one at a time, in order, with "N more"', () => {

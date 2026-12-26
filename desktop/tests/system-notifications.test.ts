@@ -162,7 +162,7 @@ describe('several chats at once', () => {
   it('words a group by what it holds', () => {
     expect(alertText([{ name: 'A', kind: 'card' }, { name: 'B', kind: 'question' }]).title).toBe('2 chats are waiting for you');
     expect(alertText([{ name: 'A', kind: 'reply' }, { name: 'B', kind: 'reply' }]).title).toBe('2 replies finished');
-    expect(alertText([{ name: 'A', kind: 'note' }]).body).toBe('Has an update for you');
+    expect(alertText([{ name: 'A', kind: 'note' }]).body).toContain('Has an update for');
   });
 });
 

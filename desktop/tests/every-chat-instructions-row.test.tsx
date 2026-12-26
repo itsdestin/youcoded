@@ -34,7 +34,7 @@ describe('Instructions for every chat', () => {
     };
     render(<EveryChatInstructionsRow />);
     fireEvent.click(screen.getByText('Instructions for every chat'));
-    expect(await screen.findByText('There are no instructions yet. Add them on your computer first.')).toBeTruthy();
+    expect(await screen.findByText(/no instructions yet/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.queryByTestId('editor')).toBeNull();
   });

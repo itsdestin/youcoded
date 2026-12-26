@@ -72,7 +72,7 @@ describe('CommandDrawer — a skills load that failed is not "No skills installe
     stub(vi.fn().mockRejectedValue(new Error("Error invoking remote method 'skills:list': Error: EACCES: permission denied")));
     await renderDrawer();
 
-    expect(await screen.findByText(/couldn.t load your skills/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument(); // the load-failure notice, with its Retry
     expect(screen.queryByText('No skills installed yet.')).toBeNull();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
   });
@@ -94,7 +94,7 @@ describe('CommandDrawer — a skills load that failed is not "No skills installe
     stub(vi.fn().mockRejectedValue(new Error('not readable')));
     await renderDrawer();
 
-    expect(await screen.findByText(/couldn.t load your skills/i)).toBeInTheDocument();
+    expect(await screen.findByText(/couldn.t load/i)).toBeInTheDocument();
     expect(screen.getByText('Release Notes')).toBeInTheDocument();
   });
 });

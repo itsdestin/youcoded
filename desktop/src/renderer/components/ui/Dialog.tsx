@@ -22,7 +22,7 @@ import { useDialogFocus } from './use-dialog-focus';
  * action buttons side by side; panel = UI prose at 45-75ch; document = ~67ch long-form.
  * Code blocks scroll. Capped in vw so narrow windows shrink them.
  */
-export const DIALOG_WIDTHS = {
+const DIALOG_WIDTHS = {
   prompt: 'min(340px, 88vw)',
   panel: 'min(420px, 88vw)',
   document: 'min(600px, 88vw)',

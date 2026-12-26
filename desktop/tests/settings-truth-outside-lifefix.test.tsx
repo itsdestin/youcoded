@@ -20,7 +20,7 @@ describe('first run', () => {
   it('says Gemini on the Antigravity choice', () => {
     (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES };
     render(<SignInChoices chatGpt antigravity="signed-out" antigravityInstallHere onPick={() => {}} />);
-    fireEvent.click(screen.getByText('A plan you already pay for'));
+    fireEvent.click(screen.getByText(/A plan you already/));
     expect(screen.getByText('Uses your Gemini plan.')).toBeInTheDocument();
   });
 });

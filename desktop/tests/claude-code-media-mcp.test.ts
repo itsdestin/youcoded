@@ -164,7 +164,7 @@ describe('media relay: who may call', () => {
   it('outside the app (no session id) the script says so and sends nothing', async () => {
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: '' });
     r.send(call(12, { prompt: 'a cat' }, 'toolu_1'));
-    expect((await r.next(12)).result.content[0].text).toBe('Making pictures is only available inside the YouCoded app.');
+    expect((await r.next(12)).result.content[0].text).toContain('Making pictures is only');
     expect(runCalls).toHaveLength(0);
     r.child.kill();
   });

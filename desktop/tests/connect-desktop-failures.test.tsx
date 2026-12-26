@@ -52,7 +52,7 @@ describe('Connect to Desktop when connecting fails', () => {
     connectToHost.mockRejectedValue(signInError('Connection timed out', { kind: 'unreachable' }));
     open();
     await tapSaved();
-    await screen.findByText(/please ensure YouCoded is open and Tailscale is enabled/);
+    await screen.findByText(/please ensure YouCoded is/);
     expect(screen.getByText('Try again')).toBeTruthy();
   });
 

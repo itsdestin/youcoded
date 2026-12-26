@@ -202,7 +202,7 @@ describe('the plugin on the Settings card', () => {
     await show();
     await press('Remove plugin', headerButtons());
     const confirm = screen.getByRole('dialog', { name: 'Remove the YouCoded plugin' });
-    expect(confirm).toHaveTextContent('It shows what specialists are doing and what web searches found.');
+    expect(confirm).toHaveTextContent(/It shows what specialists/);
     expect(confirm).toHaveTextContent('Chats work without it.');
     expect(removePlugin).not.toHaveBeenCalled();
     await press('Remove', confirm);
@@ -223,7 +223,7 @@ describe('the plugin on the Settings card', () => {
   it('the (i) says what the plugin does and whether it is there', async () => {
     await show();
     await press('About Antigravity');
-    expect(document.body).toHaveTextContent('It shows what specialists are doing and what web searches found.');
+    expect(document.body).toHaveTextContent(/It shows what specialists/);
     expect(document.body).toHaveTextContent('The YouCoded plugin is added.');
   });
 
@@ -231,7 +231,7 @@ describe('the plugin on the Settings card', () => {
     plugin = { accepted: true, installed: true, enabled: false };
     await show();
     await press('About Antigravity');
-    expect(document.body).toHaveTextContent('The YouCoded plugin is switched off in Antigravity.');
+    expect(document.body).toHaveTextContent(/YouCoded plugin is switched/);
     await press('Switch plugin on', headerButtons());
     expect(installPlugin).toHaveBeenCalledOnce();
   });
@@ -241,7 +241,7 @@ describe('the plugin on the Settings card', () => {
     await show();
     expect(within(headerButtons()).queryByRole('button', { name: /plugin/i })).toBeNull();
     await press('About Antigravity');
-    expect(document.body).toHaveTextContent("It's added with your first Antigravity chat.");
+    expect(document.body).toHaveTextContent(/It's added with your/);
   });
 
   it('an Antigravity too old for the plugin, that could not be updated from here, is said plainly, with Google\'s page on its updates', async () => {

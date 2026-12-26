@@ -122,7 +122,7 @@ describe('a model app on this computer', () => {
     const detectEndpoints = vi.fn(async () => []);
     (window as any).claude = { models: { detectEndpoints } };
     render(<LocalAppConnect onBack={() => {}} />); await settle();
-    expect(screen.getByText('No Ollama or LM Studio found running.')).toBeTruthy();
+    expect(screen.getByText(/No Ollama or LM/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Check again' })); await settle();
     expect((screen.getByRole('button', { name: 'Looking…' }) as HTMLButtonElement).disabled).toBe(true);
     await tick(1000);
@@ -135,10 +135,10 @@ describe('a model app on this computer', () => {
     (window as any).claude = { models: { detectEndpoints } };
     render(<LocalAppConnect onBack={() => {}} />); await settle();
     expect(screen.getByText('Couldn’t look for model apps.')).toBeTruthy();
-    expect(screen.queryByText('No Ollama or LM Studio found running.')).toBeNull();
+    expect(screen.queryByText(/No Ollama or LM/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' })); await settle();
-    expect(screen.queryByText('No Ollama or LM Studio found running.')).toBeNull();
+    expect(screen.queryByText(/No Ollama or LM/)).toBeNull();
   });
 
   it('the free-model screen says Back, not Back to sign-in', async () => {

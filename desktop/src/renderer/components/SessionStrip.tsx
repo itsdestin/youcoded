@@ -126,7 +126,7 @@ export default function SessionStrip({
   const [showNewForm, setShowNewForm] = useState(false);
   // The popover at z-9000 sits above a first-time warning, and its outside-click closer reads a click in the dialog as
   // "outside", so the popover hides while one is up. Only `menuOpen` flips: the form keeps every field.
-  const form = useNewSessionForm({ active: showNewForm, warning: { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) } });
+  const form = useNewSessionForm({ active: showNewForm, installsClaude: true, warning: { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) } });
   const { load, create } = form;
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {

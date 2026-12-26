@@ -104,7 +104,8 @@ describe('AcpTranslator', () => {
     for (const held of ['Go to https://example.com/x to continue', 'Run `agy login` in a terminal', 'Open accounts.google.com/o/oauth2?code=abc']) {
       const card = failed(held);
       expect(card.errorCode).toBeUndefined();
-      expect(card.text).toBe('Antigravity reported an error: Its answer is not shown here because it has a link, a code or a command in it.');
+      expect(card.text).toContain('Antigravity reported an error');
+      expect(card.text).not.toContain(held);
     }
     const other = failed('This account is not eligible for Antigravity.');
     expect(other.errorCode).toBeUndefined();

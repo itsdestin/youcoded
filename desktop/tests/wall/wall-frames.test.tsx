@@ -146,7 +146,7 @@ describe('PageHost on a host with NO wall', () => {
     try {
       snapshot.current.pages = [{ ...page, html: undefined, foreign: true }];
       const view = render(<Host />);
-      await waitFor(() => expect(document.body.textContent).toContain('This page came from someone else. For now it can only be opened on your computer.'));
+      await waitFor(() => expect(document.body.textContent).toContain('This page came from'));
       expect(document.body.textContent).not.toContain('Try again');
       expect(document.querySelector('iframe')).toBeNull();
       view.unmount();

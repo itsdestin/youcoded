@@ -40,7 +40,7 @@ export const shellChannels: MainChannelDef[] = [
     name: IPC.DIALOG_OPEN_FILE, kind: 'handle', desktopOnly: true,
     handler: async (_p, ctx) => {
       // NO `filters`, ever: Electron cannot default to All Files beside a category list (electron#43491, #19492).
-      // Pinned by tests/ipc-handlers.test.ts → "dialog:open-file attachment picker filters".
+      // Pinned by tests/window-requests.test.ts → "dialog:open-file attachment picker filters".
       const result = await dialog.showOpenDialog(parent(ctx), { properties: ['openFile', 'multiSelections'] });
       return result.canceled ? [] : result.filePaths;
     },

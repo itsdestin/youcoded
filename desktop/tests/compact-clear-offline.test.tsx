@@ -235,7 +235,7 @@ describe('the other ways to ask', () => {
     const dispatch = vi.fn();
     box.native.compact.mockResolvedValueOnce({ ok: false, reason: 'nothing-to-compact' });
     await summariseAndContinue({ sessionId: 's', dispatch });
-    expect(getChatNotice('s')?.text).toBe('There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.');
+    expect(getChatNotice('s')?.text).toContain('There’s nothing older left');
     box.native.compact.mockResolvedValueOnce({ ok: false, reason: 'summary-failed' });
     await summariseAndContinue({ sessionId: 's', dispatch });
     expect(dispatch).toHaveBeenLastCalledWith({ type: 'CONTROL_FAILURE_CARD', sessionId: 's', op: 'compact', why: 'summary-failed' });

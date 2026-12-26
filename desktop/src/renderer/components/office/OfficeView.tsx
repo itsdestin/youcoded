@@ -268,9 +268,10 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   const actions = useRowActions(onOpen, onChanged, setRowError, onAsked);
   const recentActions = useMemo<OfficeRowActions>(() => ({ ...actions, forget: (f) => void forgetRecent(f, onChanged, setRowError) }), [actions, onChanged]);
 
-  if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
+  // WHY the two hidden marks (screen coverage): lets `shoot` prove which of these notices is showing; photo build only.
+  if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ScreenMark name="office/home/failed" /><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
   // Specific and certain, and no Retry: nothing the person can do here changes it.
-  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="This copy of YouCoded doesn't include Office." /></div>;
+  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><ScreenMark name="office/home/unavailable" /><EmptyState message="This copy of YouCoded doesn't include Office." /></div>;
   // Home is drawn while Recent loads: New and "Browse files" need no list.
   const recent = load.state === 'ready' ? load.status.recent : null;
   const projectFiles = (project?.files ?? []).filter((f) => !recent?.some((r) => r.path === f.path));

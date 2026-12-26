@@ -8,7 +8,7 @@ export const FIELD_SURFACE = 'bg-inset border border-edge-card rounded-lg';
 export const FIELD_TEXT = 'text-fg placeholder:text-fg-muted';
 
 /** Focus is a border colour, never a ring. */
-export const FIELD =
+const FIELD =
   `${FIELD_SURFACE} ${FIELD_TEXT} ` +
   'focus:outline-none focus:border-accent ' +
   'disabled:opacity-50 disabled:cursor-not-allowed';

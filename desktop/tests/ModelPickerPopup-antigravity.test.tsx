@@ -48,7 +48,7 @@ describe('the model popup for an Antigravity chat', () => {
 
   it('says where other models are', async () => {
     mount(vi.fn());
-    expect(await screen.findByText('For other models, start a new chat.')).toBeInTheDocument();
+    expect(await screen.findByText(/For other models, start/)).toBeInTheDocument();
   });
 
   it('shows only the agy model families: no Fast mode, no Claude aliases, no native models', async () => {
@@ -146,7 +146,7 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     fireEvent.click(within(group).getByRole('tab', { name: 'Extra' }));
     expect(onPickEffortForLater).toHaveBeenCalledWith('xhigh');
     expect(switchModel).not.toHaveBeenCalled();
-    expect(screen.queryByText(/could not change the effort/)).toBeNull();
+    expect(screen.queryByText(/could not change the/)).toBeNull();
   });
   it("a refused level shows agy's own words", async () => {
     const switchModel = vi.fn().mockResolvedValue({ status: 'failed', reason: 'error', detail: 'ACP -32602: invalid value "xhigh" for config option thought_level' });
@@ -162,6 +162,7 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     const group = await screen.findByLabelText('Effort');
     for (const t of within(group).getAllByRole('tab')) expect(t.className).toMatch(/\bflex-auto\b/);
     expect(within(group).getByRole('tab', { name: 'Low' }).className).toMatch(/\bon-inset-control\b/);
+    // styling-hook: jsdom has no layout; a sideways scroller would clip the last options
     expect(group.parentElement?.className ?? '').not.toMatch(/overflow-x-auto/);
   });
   it('a picked level shows at once, before agy confirms, then follows agy\'s own report', async () => {

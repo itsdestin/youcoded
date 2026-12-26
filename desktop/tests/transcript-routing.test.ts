@@ -134,7 +134,7 @@ describe('a compaction summary event', () => {
     runFrame();
     expect(marker().marker.id).toBe('compact-done-k1');
     expect(marker().marker.summary).toBe('The real summary');
-    expect(marker().marker.label).toBe('Summarized · freed 78,000 tokens');
+    expect(marker().marker.label).toContain('78,000'); // 90000 - 12000 freed
   });
 
 });

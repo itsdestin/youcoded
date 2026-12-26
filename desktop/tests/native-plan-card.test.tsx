@@ -23,7 +23,7 @@ const sent = () => respondToPermission.mock.calls[0];
 describe('plan card, YouCoded engine', () => {
   it('names the mode Yes goes back to, and approves', async () => {
     mount();
-    expect(screen.getByText('Yes switches to Auto edit and carries it out.')).toBeTruthy();
+    expect(screen.getByText(/switches to Auto edit/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(sent()).toEqual(['native-1', { decision: { behavior: 'allow' } }]));
   });

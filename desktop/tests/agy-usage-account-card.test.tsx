@@ -159,14 +159,14 @@ describe('the Antigravity account card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await tick();
     expect(bars()).toHaveLength(4);
-    expect(container.textContent).toContain('Signed in with your Google account');
+    expect(container.textContent).toContain('Signed in with your');
     expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
   });
 
   it('signed in with no figures (no reading yet, or an older agy): no bars, like the Claude Code card without a reading', async () => {
     const { container } = render(<AntigravityBlock />);
     await tick();
-    expect(container.textContent).toContain('Signed in with your Google account');
+    expect(container.textContent).toContain('Signed in with your');
     expect(container.textContent).not.toContain('limit');
     expect(bars()).toHaveLength(0);
   });

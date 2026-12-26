@@ -141,6 +141,10 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Scrolls first: the backup warning pushes the folder rows below the fold at 1440×900.
   { ...settings('settings/assistant/permissions#folder-open-hover', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'youcoded /home/destin/youcoded-dev/youcoded 7 ▸', { do: 'hover', target: { role: 'button', label: 'youcoded /home/destin/youcoded-dev/youcoded 7 ▾' } }] },
   { ...settings('settings/assistant/permissions#never-ask-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 2 }, 'Look-only commands Used in Ask first and Auto edit. Checking things ne'] },
+  // The (i) explainer swaps the page body out, so the dialog's own mark ('settings/assistant') is the one that stays. The second
+  // scrolled to the end: "Commands that never ask" and the rest of the page's rewritten sections.
+  { ...settings('settings/assistant/permissions#explainer', 'dialog'), mark: 'settings/assistant', escapeStepsBack: 'the explanation covers its page; Escape goes back to that page, as ‹ does', open: ['What is this?'] },
+  { ...settings('settings/assistant/permissions#explainer-never-ask', 'dialog'), mark: 'settings/assistant', escapeStepsBack: 'the explanation covers its page; Escape goes back to that page, as ‹ does', open: ['What is this?', { do: 'scroll', dir: 'down', times: 2 }] },
   // Full auto's automatic check switch, under the modes card.
   { ...settings('settings/assistant/permissions#auto-check', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   { ...settings('settings/assistant/permissions#auto-check-on', 'dialog', 'fold'), params: { autoCheck: '1' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
@@ -177,6 +181,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip'] },
   { ...settings('settings/performance#fold-open-hover', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip', { do: 'hover', target: { role: 'button', label: 'Why YouCoded uses the faster graphics chip' } }], sameAs: { name: 'settings/performance#fold-open', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
   { ...settings('settings/assistant/browser', 'dialog', 'browser'), params: { browser: 'working' } },
+  // "Sites where it can send forms" (new since v1.3.3), under "Sites you've allowed" and below the fold.
+  { ...settings('settings/assistant/browser#form-sites', 'dialog', 'browser'), newIn: 'after', params: { browser: 'working' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
   { ...settings('settings/assistant/browser#no-browser', 'dialog', 'browser'), params: { browser: 'no-browser' } },
   { ...settings('settings/assistant/browser#downloading', 'dialog', 'browser'), params: { browser: 'downloading' } },
   settings('settings/sync', 'dialog', 'error-state'),
@@ -186,6 +192,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#back-up-failed-scrolled', 'dialog', 'error-state'), params: { sync: 'ok', fail: 'sync.force' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Back up all now'] },
   { ...settings('settings/sync#back-up-failed', 'dialog', 'error-state'), params: { sync: 'ok', fail: 'sync.force' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Back up all now', { do: 'scroll', dir: 'up', times: 8 }] },
   { ...settings('settings/sync#auth-error', 'dialog', 'error-state'), params: { sync: 'auth-error' } },
+  // The three pauses added by the security hardening (new since v1.3.3): the pause's own sentence sits behind "Show details".
+  ...(['repo-public', 'repo-unconfirmed', 'folder-untrusted'] as const).map((w) => (
+    { ...settings(`settings/sync#${w}`, 'dialog', 'error-state'), newIn: 'after' as const, params: { sync: w }, open: ['Show details'] })),
   { ...settings('settings/sync#oversize', 'dialog', 'error-state'), params: { sync: 'oversize' } },
   { ...settings('settings/sync#github-unsupported', 'dialog'), params: { syncWarn: 'github' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/sync#phone-drive-unsupported', 'dialog'), params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
@@ -211,7 +220,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
   { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access on' } }], mark: 'settings/remote' },
-  { ...settings('settings/remote#off', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' } },
+  { ...settings('settings/remote#off', 'dialog'), mark: 'settings/remote', params: { remote: 'off' } },
   { ...settings('settings/remote#turned-on', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' }, open: [{ do: 'click', target: { role: 'button', label: 'Turn on and show QR code' } }] },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
@@ -248,7 +257,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
-  { ...settings('settings/android/connect-desktop#manual', 'dialog'), newIn: 'after' as const, mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
+  { ...settings('settings/android/connect-desktop#manual', 'dialog'), mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
   // Page-level marks, so a before side without the card can still be captured.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt', 'dialog', 'sign-in'), params: { connection: 'remote', chatgpt: 'signed-out' } },

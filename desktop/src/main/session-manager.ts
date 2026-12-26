@@ -385,7 +385,7 @@ export class SessionManager extends EventEmitter {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
       }
       // --mcp-config and --allowedTools are variadic: pass each ONCE, since a repeated flag may replace the
-      // earlier one. SendUserLink goes first (session-manager.test.ts reads the first value).
+      // earlier one. SendUserLink goes first (starting-and-closing-chats.test.ts reads the first value).
       const { mcpConfigPaths, allowedToolNames, appendPrompt } = this.attachAppTools(id, resolvedCwd, nodePath);
       // Media making: the money card is the only ask. Not in attachAppTools, which Antigravity shares.
       const mediaRelay = mediaRelayAttachment();

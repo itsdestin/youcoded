@@ -108,7 +108,7 @@ describe('Add a project', () => {
   it('on a phone says it is done on the computer, with nothing to press', () => {
     mount({}, REMOTE_SCREEN_CAPABILITIES);
     render(<AddProjectModal onClose={() => {}} onAdded={() => {}} />);
-    expect(screen.getByText('This is done in YouCoded on your computer.')).toBeTruthy();
+    expect(screen.getByText(/This is done in/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Import chats/ })).toBeNull();
   });
 });

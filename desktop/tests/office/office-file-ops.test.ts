@@ -22,10 +22,11 @@ describe('nameProblem', () => {
   });
   it('refuses control characters and non-text input', () => {
     expect(nameProblem('a\u0001b.docx', 'a.docx')).toMatch(/control characters/);
-    expect(nameProblem(42, 'a.docx')).toBe('Type a name for this file.');
+    expect(nameProblem(42, 'a.docx')).toBeTruthy(); // a non-text name is refused with a message
   });
   it('counts bytes, not letters, for the 255 limit', () => {
-    expect(nameProblem('é'.repeat(130) + '.docx', 'a.docx')).toBe('That name is too long.');
+    expect(nameProblem('é'.repeat(130) + '.docx', 'a.docx')).toBeTruthy(); // 130 two-byte letters pass a letter count but not 255 bytes
+    expect(nameProblem('é'.repeat(100) + '.docx', 'a.docx')).toBeNull();
   });
 });
 

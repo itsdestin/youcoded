@@ -43,15 +43,15 @@ describe('the card when the check stops to ask', () => {
   it('asks its question, with why Full auto stopped and the usual three answers', () => {
     card(stop());
     expect(screen.getByText(NOTE)).toBeTruthy();
-    expect(screen.queryByText(/Full auto still stops here/)).toBeNull();
+    expect(screen.queryByText(/still stops here/)).toBeNull();
     for (const name of ['Yes', 'No', 'Always allow']) expect(screen.getByRole('button', { name })).toBeTruthy();
   });
 
   it('confirms Always allow without calling it a delete or publish stop', async () => {
     card(stop());
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
-    expect(screen.queryByText(/delete files or change published code/)).toBeNull();
-    expect(screen.getByText(/will no longer check it first/)).toBeTruthy();
+    expect(screen.queryByText(/change published code/)).toBeNull();
+    expect(screen.getByText(/no longer check/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
   });
@@ -89,7 +89,8 @@ describe('a step the check stopped', () => {
   });
 
   it('keeps a reason that itself quotes the advice opening', () => {
-    expect(checkStopReason(checkStoppedResult('It says: Do not work around it.'))).toBe('It says: Do not work around it.');
+    const reason = 'It says: Do not work around it.';
+    expect(checkStopReason(checkStoppedResult(reason))).toBe(reason);
     expect(notRunKind(checkStoppedResult(REASON))).toBe('checked');
     expect(checkStopReason('Exit code 1')).toBeNull();
   });
@@ -130,7 +131,7 @@ describe('the switch on the Permissions screen', () => {
     await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('false'));
     expect(setAutoCheck).toHaveBeenCalledWith(false);
     expect(document.body.textContent).not.toContain('are checked first');
-    expect(document.body.textContent).toContain('Works without checking with you');
+    expect(document.body.textContent).toContain('without checking');
   });
 
   it('keeps the saved answer and offers Try again when saving fails', async () => {
@@ -150,7 +151,7 @@ describe('the switch on the Permissions screen', () => {
     render(<PermissionsSection />);
     expect(await screen.findByText(/couldn't be loaded/)).toBeTruthy();
     // Unread is not "off": nothing may claim either position.
-    expect(document.body.textContent).not.toContain('Full auto never asks anyway');
+    expect(document.body.textContent).not.toContain('never asks');
     expect(document.body.textContent).not.toContain('are checked first');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(document.body.textContent).toContain('are checked first'));

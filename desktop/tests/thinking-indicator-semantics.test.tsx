@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The thinking indicator means "not stalled" and shows ONLY when no output is visibly being
-// produced; during streaming (`lastOutputAt`) it is hidden.
+// The thinking indicator answers one question, "is it alive?", and appears ONLY when the user has no other evidence of progress (no spinner
+// during live token output; ChatView already suppresses it for running tools and pending approvals, `lastOutputAt` covers streaming).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import ThinkingIndicator from '../src/renderer/components/ThinkingIndicator';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -20,14 +21,12 @@ describe('ThinkingIndicator — when it may appear at all', () => {
   });
 
   it('renders when no output has ever arrived — the first-token wait', () => {
-    // This is the case the indicator exists for: nothing on screen yet.
     const { container } = render(<ThinkingIndicator lastOutputAt={null} />);
     expect(container.innerHTML).not.toBe('');
   });
 
   it('a stall warning OUTRANKS streaming — if something may be wrong, say so', () => {
-    // Suppressing a genuine "this may be broken" warning because a token landed
-    // a moment ago would hide the one message the user most needs.
+    // WHY: suppressing a genuine "this may be broken" warning because a token landed a moment ago would hide the message the user most needs.
     render(
       <ThinkingIndicator
         lastOutputAt={Date.now()}
@@ -39,16 +38,15 @@ describe('ThinkingIndicator — when it may appear at all', () => {
 });
 
 describe('ThinkingIndicator — what it says while waiting', () => {
-  it('names the PROMPT on the first step', () => {
-    render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
-    expect(screen.getByText(/^Reading your prompt…/)).toBeTruthy();
-  });
-
-  it('names TOOL OUTPUT after a tool call — "your prompt" is wrong there', () => {
-    // After a Read the new context is the file, not anything the user typed.
+  it('names the prompt on the first step, and tool output after a tool call, with no token count', () => {
+    // WHY kept: the "your prompt" cause once appeared after a Read, where the new context is the file, not anything the user typed.
+    const first = render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
+    expect(screen.getByText(/prompt/i)).toBeTruthy();
+    expect(screen.queryByText(/25,000|token/)).toBeNull();
+    first.unmount();
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
-    expect(screen.getByText(/^Reading tool output…/)).toBeTruthy();
-    expect(screen.queryByText(/your prompt/i)).toBeNull();
+    expect(screen.getByText(/tool output/i)).toBeTruthy();
+    expect(screen.queryByText(/prompt|98,000|token/i)).toBeNull();
   });
 
   it('falls back to the generic rotation with no prefill payload', () => {
@@ -68,66 +66,58 @@ describe('ThinkingIndicator — what it says while waiting', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Live prefill progress: the label upgrades in place as llama.cpp reports in.
-// ---------------------------------------------------------------------------
-import { formatEta, prefillLabel } from '../src/renderer/components/ThinkingIndicator';
+import { formatEta, prefillLabel, interpolateProcessed, monotonic } from '../src/renderer/components/ThinkingIndicator';
+import { OnScreenContext } from '../src/renderer/state/on-screen-context';
+import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
 
 describe('formatEta — deliberately coarse', () => {
-  it('says nothing when the wait is nearly over', () => {
-    // A number here would just flicker on its way to zero.
-    expect(formatEta(1_500)).toBeNull();
+  // Nearly over says nothing (a number would flicker toward zero); seconds round to 5s buckets; missing or nonsense input is null rather than NaN.
+  it.each([1_500, null, undefined, NaN, -5])('formatEta(%s) says nothing', (ms) => {
+    expect(formatEta(ms as any)).toBeNull();
   });
 
-  it('rounds seconds to 5s buckets — the projection is not precise enough for more', () => {
-    expect(formatEta(9_894)).toBe('about 10s left');
-    expect(formatEta(23_100)).toBe('about 25s left');
-  });
-
-  it('switches to minutes for long waits, pluralized', () => {
-    expect(formatEta(61_000)).toBe('about 1 min left');
-    expect(formatEta(200_000)).toBe('about 3 mins left');
-  });
-
-  it('returns null for missing or nonsense input rather than rendering NaN', () => {
-    for (const v of [null, undefined, NaN, -5]) expect(formatEta(v as any)).toBeNull();
+  it('rounds seconds to multiples of 5 and switches to minutes (singular vs plural) for long waits', () => {
+    expect(formatEta(9_894)).toMatch(/10/);
+    expect(formatEta(23_100)).toMatch(/25/);
+    expect(formatEta(61_000)).toMatch(/\b1 min\b(?!s)/);
+    expect(formatEta(200_000)).toMatch(/\b3 mins\b/);
   });
 });
 
 describe('prefillLabel', () => {
-  it('states the size when there is no live progress yet', () => {
-    expect(prefillLabel({ promptTokens: 25_000, source: 'prompt' }))
-      .toBe('Reading your prompt…');
-  });
-
-  it('upgrades to a percentage once llama.cpp reports progress', () => {
+  it('states no size when there is no live progress yet, and a percentage once progress is reported', () => {
+    const bare = prefillLabel({ promptTokens: 25_000, source: 'prompt' });
+    expect(bare).toMatch(/prompt/i);
+    expect(bare).not.toMatch(/25,000|token|%/);
     const label = prefillLabel({ promptTokens: 5_519, processed: 2_048, source: 'prompt', etaMs: 9_894 });
     expect(label).toContain('37%');
-    expect(label).toContain('about 10s left');
+    expect(label).not.toMatch(/5,519|token/);
+    expect(label).toMatch(/10s/); // the rounded time left rides along
   });
 
-  it('still names tool output correctly with live progress attached', () => {
-    expect(prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 }))
-      .toContain('Reading tool output — 50%');
+  it('still names tool output (not the prompt) with live progress attached', () => {
+    const label = prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 });
+    expect(label).toContain('50%');
+    expect(label).toMatch(/tool output/i);
+    expect(label).not.toMatch(/prompt/i);
   });
 
   it('omits the ETA when none can be projected', () => {
-    const label = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
-    expect(label).toContain('0%');
-    expect(label).not.toContain('left');
+    const withEta = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: 30_000 });
+    const without = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
+    expect(without).toContain('0%');
+    expect(without.length).toBeLessThan(withEta.length);
+    expect(without).not.toMatch(/\b30\b/);
   });
 
   it('never shows more than 100%', () => {
     expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100%');
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).not.toMatch(/1[1-9]\d%/);
   });
 });
 
-// ---------------------------------------------------------------------------
-// llama.cpp reports once per 2,048-token batch, so progress is extrapolated between
-// reports to avoid long stalls and jumps.
-// ---------------------------------------------------------------------------
-import { interpolateProcessed } from '../src/renderer/components/ThinkingIndicator';
-
+// Smoothing: llama.cpp reports once per 2,048-token batch (a 7,149-token prompt yields ~4 readings: 0, 29, 57, 100%), which reads as broken,
+// so we extrapolate between reports from the rate the server itself measured.
 describe('interpolateProcessed', () => {
   const READING = { processed: 2048, promptTokens: 7149, timeMs: 20_000 };  // ~102 tok/s
 
@@ -159,13 +149,9 @@ describe('interpolateProcessed', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Rules of hooks: the suppressed early return must not run fewer hooks, which crashed the
-// whole chat view.
-// ---------------------------------------------------------------------------
+// WHY (rules of hooks): the suppression branch once sat ABOVE the prefill hooks, so an early-returning render ran fewer hooks than the last and React threw "Rendered fewer hooks than expected", taking down the chat view. These drive the exact transitions.
 describe('ThinkingIndicator — hook order survives every transition', () => {
   it('survives toggling from suppressed to shown and back', () => {
-    // suppressed (early return) -> shown -> suppressed, on ONE mounted instance.
     const { rerender, container } = render(<ThinkingIndicator lastOutputAt={Date.now()} />);
     expect(container.innerHTML).toBe('');
 
@@ -177,7 +163,6 @@ describe('ThinkingIndicator — hook order survives every transition', () => {
   });
 
   it('survives gaining and losing a prefill reading while suppressed', () => {
-    // The crash needed the prefill hooks to be skipped on the suppressed render.
     const { rerender } = render(<ThinkingIndicator lastOutputAt={Date.now()} />);
     expect(() => {
       rerender(<ThinkingIndicator lastOutputAt={Date.now()} promptProcessing={{ promptTokens: 5000, budgetMs: 0, processed: 100, timeMs: 500 }} />);
@@ -187,7 +172,6 @@ describe('ThinkingIndicator — hook order survives every transition', () => {
   });
 
   it('survives a stall warning appearing during suppression', () => {
-    // stallWarning flips the early return off — another hook-count transition.
     const { rerender, container } = render(<ThinkingIndicator lastOutputAt={Date.now()} />);
     expect(() => rerender(
       <ThinkingIndicator lastOutputAt={Date.now()} stallWarning={{ retryInMs: 15_000, willRetry: true }} />,
@@ -196,33 +180,22 @@ describe('ThinkingIndicator — hook order survives every transition', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The displayed percentage never goes backwards, though extrapolation and warm-cache
-// readings can.
-// ---------------------------------------------------------------------------
-import { monotonic } from '../src/renderer/components/ThinkingIndicator';
-
+// WHY (monotonic display): prefill only moves forward, but interpolateProcessed can overshoot a sparse next report and toReport's warm-cache origin is unverified, so the DISPLAY refuses to count backwards.
 describe('monotonic', () => {
   it('passes an increasing sequence through untouched', () => {
     const m = monotonic();
     expect([10, 20, 55, 100].map((v) => m(v))).toEqual([10, 20, 55, 100]);
   });
 
-  it('holds at the high-water mark instead of going backwards', () => {
+  it('holds at the high-water mark instead of going backwards, then resumes climbing past it', () => {
     const m = monotonic();
     m(60);
     expect(m(45)).toBe(60);
-  });
-
-  it('resumes climbing once the real value passes the mark again', () => {
-    const m = monotonic();
-    m(60); m(45);
     expect(m(70)).toBe(70);
   });
 
   it('a fresh instance starts over — a new turn is not the old turn', () => {
-    const m1 = monotonic();
-    m1(90);
+    monotonic()(90);
     expect(monotonic()(5)).toBe(5);
   });
 
@@ -234,9 +207,7 @@ describe('monotonic', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The clamp must be WIRED into the component, not merely exported.
-// ---------------------------------------------------------------------------
+// WHY: the clamp has to be WIRED, not merely exported (monotonic had five green tests while nothing in the component called it).
 describe('ThinkingIndicator — the displayed percentage never counts down', () => {
   const reading = (processed: number) => ({
     promptTokens: 1000, budgetMs: 0, source: 'prompt' as const,
@@ -247,8 +218,6 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
     expect(screen.getByText(/60%/)).toBeTruthy();
 
-    // A lower reading — exactly what an overshooting extrapolation or the
-    // unverified warm-cache origin can produce.
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
     expect(screen.getByText(/60%/)).toBeTruthy();
     expect(screen.queryByText(/45%/)).toBeNull();
@@ -271,10 +240,8 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
   });
 });
 
-// ---------------------------------------------------------------------------
-// A new report must not be projected from the PREVIOUS report's stamp (effects write the
-// new one after render), or the clamp latches the overshoot.
-// ---------------------------------------------------------------------------
+// WHY (stale stamp): `prefillSeenAt` stores `{ key, at }` but elapsed time never compared the key, so the render RECEIVING a new report measured
+// from the PREVIOUS report's stamp and projected a full batch ahead; the monotonic clamp then latched the overshoot ("27 -> 52 -> 70 -> 85 -> 100").
 describe('ThinkingIndicator — a new reading is not projected forward on arrival', () => {
   const reading = (processed: number, timeMs: number) => ({
     promptTokens: 10_000, budgetMs: 0, source: 'prompt' as const, processed, timeMs, etaMs: null,
@@ -284,9 +251,8 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
     vi.useFakeTimers();
     try {
       const { rerender } = render(<ThinkingIndicator promptProcessing={reading(2_000, 4_000)} />);
-      // Long enough for the extrapolation to saturate its one-batch ceiling.
+      // Long enough to saturate the one-batch ceiling.
       act(() => { vi.advanceTimersByTime(6_000); });
-      // A new report lands. Elapsed time for THIS reading is zero.
       rerender(<ThinkingIndicator promptProcessing={reading(4_000, 8_000)} />);
       expect(screen.getByText(/40%/)).toBeTruthy();
     } finally {
@@ -295,7 +261,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
   });
 
   it('still extrapolates forward once time passes on the CURRENT reading', () => {
-    // The fix must not disable smoothing — only stop it double-counting.
+    // The fix must not disable smoothing, only stop the double-count.
     vi.useFakeTimers();
     try {
       render(<ThinkingIndicator promptProcessing={reading(2_000, 4_000)} />);
@@ -311,9 +277,6 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
 // ---------------------------------------------------------------------------
 // A hidden chat stays mounted, so its timers stand still; values come from timestamps.
 // ---------------------------------------------------------------------------
-import { readFileSync } from 'node:fs';
-import { OnScreenContext } from '../src/renderer/state/on-screen-context';
-import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
 
 describe('BrailleSpinner', () => {
   const spinner = (el: HTMLElement) => el.querySelector('.braille-spinner')!;

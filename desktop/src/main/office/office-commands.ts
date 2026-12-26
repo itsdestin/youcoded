@@ -160,7 +160,7 @@ const SAFE_ERROR_KINDS = ['TypeError', 'RangeError', 'ReferenceError', 'SyntaxEr
 const EDITOR_SCRIPTS = new Set(['sdk-all.js', 'sdk-all-min.js', 'app.js', 'code.js', 'AllFonts.js', 'yc-bridge.js', 'yc-early.js', 'yc-comments.js']);
 // Bounds the scan of a huge message.
 const LOG_SCAN_CHARS = 4000;
-export function editorLogFacts(msg: string): Record<string, unknown> {
+function editorLogFacts(msg: string): Record<string, unknown> {
   const head = msg.slice(0, LOG_SCAN_CHARS);
   const kinds = SAFE_ERROR_KINDS.filter((k) => head.includes(k));
   // From "at fn (office://TOKEN/path/sdk-all.js:12:34)" keep "sdk-all.js:12:34".
@@ -175,7 +175,7 @@ const CONVERTER_MARKERS = [
   'out of memory', 'terminate called', 'std::bad_alloc', 'std::exception', 'Uncaught', 'TypeError', 'ReferenceError',
   'RangeError', 'SyntaxError', 'System error', 'validity error', 'stream corrupt', 'Failed to parse', 'USAGE:',
 ];
-export function converterLogFacts(e: X2tError): Record<string, unknown> {
+function converterLogFacts(e: X2tError): Record<string, unknown> {
   // Head and tail only: output can be 64 MB.
   const t = e.stderr;
   const scan = t.length > 2 * LOG_SCAN_CHARS ? `${t.slice(0, LOG_SCAN_CHARS)}\n${t.slice(-LOG_SCAN_CHARS)}` : t;
@@ -219,7 +219,7 @@ export type EditorBinData = string | Uint8Array | ArrayBuffer;
  * Frame data to bytes, size-capped before allocating; null if neither form. Raw bytes avoid building ~140 MB of base64
  * (froze the app). A view, not a copy.
  */
-export function editorBinBytes(data: unknown, max: number): Buffer | null {
+function editorBinBytes(data: unknown, max: number): Buffer | null {
   if (typeof data === 'string') {
     // Checked before decoding; base64 decodes to 3/4 of its length.
     if ((data.length * 3) / 4 > max) throw userError(MSG.binTooLarge);
@@ -237,7 +237,7 @@ export function editorBinBytes(data: unknown, max: number): Buffer | null {
 }
 
 /** "Save a copy…" for a failed save. */
-export interface OfficeCopyRunner {
+interface OfficeCopyRunner {
   /** False with no edited Editor.bin, or when translation itself failed (a copy would fail too). */
   canCopy(token: string): boolean;
   /**
@@ -253,9 +253,9 @@ export interface OfficeCopyRunner {
   printPdf(token: string, json?: unknown): Promise<{ file: string; dispose(): Promise<void> }>;
 }
 /** Checked by x2t.ts exportParams. */
-export interface SaveAsOptions { text?: unknown; json?: unknown }
+interface SaveAsOptions { text?: unknown; json?: unknown }
 /** Work that must not interleave with saves (restore). */
-export interface OfficeExclusiveRunner {
+interface OfficeExclusiveRunner {
   /**
    * Set aside pictures for an editor that keeps typing after a restore. Call inside exclusive work, before a reload
    * rebuilds them.
@@ -804,8 +804,8 @@ export function createOfficeCommands(deps: {
   });
 }
 
-// Save folders are .<file><MARK><random> beside the file (versions.ts restores through them too).
-export const SAVE_DIR_MARK = '.office-save-';
+// Save folders are .<file><MARK><random> beside the file (a restore writes back through the same kind of folder).
+const SAVE_DIR_MARK = '.office-save-';
 /** Folder names cap at 255 bytes, so a long file name is truncated plus a hash, still matching only its own leftovers. */
 const SAVE_DIR_NAME_BYTES = 100;
 export function saveDirPrefix(base: string): string {

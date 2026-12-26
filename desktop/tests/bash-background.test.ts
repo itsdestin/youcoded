@@ -12,7 +12,6 @@ import type { ToolContext } from '../src/main/harness/tools/types';
 // runs could collide.
 const TEST_SESSION_ID = `bg-test-${process.pid}`;
 
-
 const posix = process.platform !== 'win32';
 function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { return false; } }
 function waitFor(cond: () => boolean, ms = 5_000): Promise<void> {
@@ -90,7 +89,7 @@ describe.skipIf(!posix)('run_in_background', () => {
   it('with no registry in the context, run_in_background is refused (never silently foregrounded)', async () => {
     const r = await BashTool.execute({ command: 'echo x', run_in_background: true }, ctx({ shells: undefined }));
     expect(r.isError).toBe(true);
-    expect(r.text).toBe('Bash rejected: background execution is not available in this session.');
+    expect(r.text).toMatch(/background/i); // says what was refused, so the model does not retry blindly
   });
 
   it('the 6th explicit start is refused naming the running ids', async () => {

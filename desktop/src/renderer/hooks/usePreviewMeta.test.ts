@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // usePreviewMeta backs the preview header's tag/note sheet: load, optimistic apply, and rollback on a
-// refused write. The sheet itself is covered in tests/SessionDrawer.test.tsx.
+// refused write. The sheet itself is covered in tests/chat-list-drawer.test.tsx.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor, act, cleanup } from '@testing-library/react';
 import { usePreviewMeta } from './usePreviewMeta';

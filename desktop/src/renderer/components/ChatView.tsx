@@ -1248,7 +1248,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
 
 // memo: App renders a ChatView for EVERY open session and re-renders on each switch; unmemoised each re-walks its
 // timeline inside the click. Chat state still arrives through useChatState. App must hand STABLE props
-// (hooks/use-chatview-handlers.ts). Guard: tests/chatview-skips-uninvolved-sessions.test.tsx.
+// (hooks/use-chatview-handlers.ts). Guard: tests/chat-screen.test.tsx.
 const MountedChatView = React.memo(ChatView);
 function DeferredChatView(props: Props) {
   const visited = useRef(false);

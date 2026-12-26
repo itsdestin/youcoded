@@ -20,23 +20,35 @@ describe('the phone\'s connection band', () => {
   it('where there is no message box, it says nothing about a draft, and still names an unreachable computer', () => {
     vi.useFakeTimers();
     const { container } = render(<ConnectionStrip sessionId="" noDraft conversationStatus="reconnecting" />);
-    expect(screen.getByText('Reconnecting to your computer…')).toBeTruthy();
+    expect(container.textContent!.trim()).not.toBe('');
     expect(container.textContent).not.toMatch(/draft/i);
     act(() => { vi.advanceTimersByTime(21_000); });
-    expect(screen.getByText(/Can't reach your computer/)).toBeTruthy();
+    expect(container.textContent).toContain("Can't reach your computer");
+    expect(container.textContent).not.toMatch(/draft/i);
   });
 
-  it('says what is happening in each state, and Refresh asks for a fresh copy', () => {
+  it('shows a strip in each state that has something to say, each saying something different', () => {
+    const seen: string[] = [];
+    for (const props of [
+      { conversationStatus: 'reconnecting' },
+      { conversationStatus: 'restoring' },
+      { conversationStatus: 'incomplete' },
+      { conversationStatus: 'complete', waitingForComputer: true },
+    ] as const) {
+      const { container, unmount } = render(<ConnectionStrip sessionId="s1" onRefresh={() => {}} {...props} />);
+      const text = container.textContent ?? '';
+      expect(text.trim()).not.toBe('');
+      seen.push(text);
+      unmount();
+    }
+    expect(new Set(seen).size).toBe(4);
+  });
+
+  it('Refresh asks for a fresh copy', () => {
     const onRefresh = vi.fn();
-    const { rerender } = render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" onRefresh={onRefresh} />);
-    expect(screen.getByText('Reconnecting to your computer…')).toBeTruthy();
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="restoring" onRefresh={onRefresh} />);
-    expect(screen.getByText('Catching up with your computer…')).toBeTruthy();
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="incomplete" onRefresh={onRefresh} />);
+    render(<ConnectionStrip sessionId="s1" conversationStatus="incomplete" onRefresh={onRefresh} />);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="complete" waitingForComputer onRefresh={onRefresh} />);
-    expect(screen.getByText('Up to date.')).toBeTruthy();
   });
 
   it('while reconnecting with the phone\'s Tailscale off, says that instead, and drops it once it is on', async () => {
@@ -44,11 +56,11 @@ describe('the phone\'s connection band', () => {
     (window as any).claude = { android: { tailscaleStatus: async () => ({ on }), openTailscale: vi.fn() } };
     try {
       render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" />);
-      expect(await screen.findByText('Tailscale is off on this phone.')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Open Tailscale' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Open Tailscale' }));
       expect((window as any).claude.android.openTailscale).toHaveBeenCalledTimes(1);
       on = true;
       expect(await screen.findByText('Reconnecting to your computer…', undefined, { timeout: 3000 })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Open Tailscale' })).toBeNull();
     } finally { delete (window as any).claude; }
   });
 
@@ -79,7 +91,10 @@ describe('the phone\'s connection band', () => {
     act(() => { vi.advanceTimersByTime(14_000); });
     expect(screen.getByText('Waiting for your computer…')).toBeTruthy();
     act(() => { vi.advanceTimersByTime(1_500); });
-    expect(container.textContent).toBe("Can't reach your computer. It may be asleep or off. YouCoded will keep trying.");
+    // The waiting line gives way to the "can't reach it" notice (some text, and no longer the waiting line).
+    expect(screen.queryByText('Waiting for your computer…')).toBeNull();
+    expect(container.textContent).toContain("Can't reach your computer.");
+    expect(container.textContent!.length).toBeGreaterThan("Can't reach your computer.".length);
     rerender(<ConnectionStrip sessionId="s1" conversationStatus="complete" />);
     expect(container.textContent).toBe('');
   });

@@ -36,10 +36,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); __resetMissingArtifactsCache(); delete (window as any).claude; setShowDeleted.mockClear(); width = 800; });
 
-async function mount(artifacts: ArtifactRecord[], activeId?: string) {
+async function mount(artifacts: ArtifactRecord[], activeId?: string, read: () => Promise<unknown> = () => new Promise(() => {})) {
   const dispatch = vi.fn();
   (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, shell: {}, artifacts: {
-    get: vi.fn(() => new Promise(() => {})),
+    get: vi.fn(read), onChanged: () => () => {},
     checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }),
     listSession: vi.fn().mockResolvedValue({ ok: true, artifacts }),
   } };
@@ -62,6 +62,27 @@ describe('deleted files under a list that still has files', () => {
   it('says nothing when nothing is hidden', async () => {
     await mount([file('a', 'active')]);
     expect(screen.queryByText(/deleted/)).toBeNull();
+  });
+});
+
+// Both float over the bottom of the file, so the button must stand above the bar (on a phone the bar is two lines tall).
+describe('the Comments button over a large file', () => {
+  const big = (truncated: boolean) => () => Promise.resolve({ ok: true, content: '# notes', orphan: false, binary: false, truncated, sizeBytes: 9_000_000, mtimeMs: 1 });
+  const lift = () => (screen.getByRole('button', { name: /^Comments/ }).closest('.inset-x-0') as HTMLElement).style.bottom;
+
+  it.each([[false, '36px'], [true, '104px']])('lifts above the Large file bar (cut short: %s)', async (truncated, bottom) => {
+    await mount([file('a', 'active')], 'a', big(truncated));
+    if (truncated) await screen.findByText('Large file');
+    await vi.waitFor(() => expect(lift()).toContain(bottom));
+  });
+
+  it('lifts by however tall the bar is', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) { return this.dataset.fileBar === undefined ? 0 : 80; });
+    try {
+      await mount([file('a', 'active')], 'a', big(true));
+      await vi.waitFor(() => expect(lift()).toContain('138px'));
+    } finally { height.mockRestore(); }
   });
 });
 

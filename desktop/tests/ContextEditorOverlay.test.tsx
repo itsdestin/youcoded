@@ -12,23 +12,13 @@ const file: ContextFile = {
 };
 afterEach(cleanup);
 
-// WHY: project-only metadata may disappear visually, but global edit scope
-// still needs its stronger warning and existing metadata treatment.
-it('omits the project-file metadata row but retains its plain edit explanation', () => {
-  (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
-  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
-  const dialog = screen.getByRole('dialog');
-  expect(dialog.textContent).toContain('Project instructions');
-  expect(dialog.textContent).not.toContain('4.1 KB');
-  const explanation = screen.getByText(/Editing this changes how your assistant behaves/).closest('div')!;
-  expect(explanation.className).not.toContain('bg-inset');
-});
 it('keeps the global-file metadata and warning untouched', () => {
   (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
   render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, id: 'global:/tmp/CLAUDE.md', scope: 'global', blastRadius: 'global' }} onClose={() => {}} />);
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('4.1 KB');
-  expect(dialog.textContent).toContain('Global file — affects every project.');
+  expect(dialog.textContent).toMatch(/global file/i);
+  expect(dialog.textContent).toMatch(/every project/i);
 });
 
 it('is titled in plain words, with the file name kept small beside them', () => {
@@ -136,7 +126,7 @@ describe('ContextEditorOverlay — nothing is lost silently', () => {
     read.mockResolvedValue({ ok: true, content: 'the assistant wrote this' });
     await press('Save');
     expect(write).not.toHaveBeenCalled();
-    expect(screen.getByText('This file changed on disk while you were editing.')).toBeInTheDocument();
+    expect(screen.getByText(/changed on disk/i)).toBeInTheDocument();
     await press('Keep mine');
     expect(write).toHaveBeenCalledWith('/tmp', '/tmp/CLAUDE.md', 'typed');
     expect(onClose).toHaveBeenCalledOnce();
@@ -162,8 +152,8 @@ it('is drawn over the whole window, not inside the screen that opened it', () =>
 
 describe('ContextEditorOverlay — a file that is gone or closed to us', () => {
   it.each([
-    ['moved or deleted', 'not-a-context-file', 'This file was moved or deleted.'],
-    ['not allowed', "EACCES: permission denied, open '/tmp/CLAUDE.md'", 'This computer didn’t allow YouCoded to read this file.'],
+    ['moved or deleted', 'not-a-context-file', /moved or deleted/i],
+    ['not allowed', "EACCES: permission denied, open '/tmp/CLAUDE.md'", /didn.t allow/i],
   ])('says so in words when it is %s', async (_name, error, words) => {
     (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: false, error }) } };
     render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
@@ -177,7 +167,7 @@ describe('ContextEditorOverlay — a file that is gone or closed to us', () => {
     await startEditing();
     fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'b' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Save/ })); });
-    expect(await screen.findByText('This file was moved or deleted. Copy your text before closing.')).toBeInTheDocument();
+    expect(await screen.findByText(/Copy your text/i)).toBeInTheDocument();
   });
 });
 

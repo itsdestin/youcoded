@@ -44,16 +44,21 @@ describe('what a waiting conversation wants', () => {
 
 describe('describeAsk', () => {
   it('reads commands, files, questions and falls back', () => {
-    expect(describeAsk({ payload: { tool_name: 'Bash', tool_input: { command: 'rm x' } } })).toBe('Wants to run: rm x');
-    expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: 'C:\\Users\\sam\\plan.docx' } } })).toBe('Wants to change plan.docx');
+    // WHY: a command is named whole; a file is named by its file name alone (no folders).
+    expect(describeAsk({ payload: { tool_name: 'Bash', tool_input: { command: 'rm x' } } })).toContain('rm x');
+    const edit = describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: 'C:\\Users\\sam\\plan.docx' } } });
+    expect(edit).toContain('plan.docx');
+    expect(edit).not.toContain('sam');
   });
 
   it('says a plan is waiting, not the tool\'s internal name', () => {
-    expect(describeAsk({ payload: { tool_name: 'ExitPlanMode', tool_input: { plan: '# Plan' } } })).toBe('Has a plan for you to approve');
+    expect(describeAsk({ payload: { tool_name: 'ExitPlanMode', tool_input: { plan: '# Plan' } } })).toContain('Has a plan for');
   });
 
   it('keeps forward-slash paths working', () => {
-    expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: '/a/b.ts' } } })).toBe('Wants to change b.ts');
+    const slash = describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: '/a/b.ts' } } });
+    expect(slash).toContain('b.ts');
+    expect(slash).not.toContain('/a/');
     expect(describeAsk({ payload: { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which one?' }] } } })).toBe('Which one?');
     expect(describeAsk(undefined)).toBe('Waiting for your approval');
     expect(describeAsk({ payload: { tool_name: 'Bash', tool_input: { command: 'x'.repeat(300) } } }).length).toBe(120);

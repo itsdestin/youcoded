@@ -1,5 +1,6 @@
 // Full auto's automatic check as the engine wires it. Most rows fake the checker's answer (tests/auto-check.test.ts
 // covers it); the last block runs the real one through a real host.
+import { checkStoppedResult } from '../src/shared/tool-result-words';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { z } from 'zod';
@@ -107,7 +108,7 @@ describe('the check inside a reply', () => {
     expect(r.ran).toEqual([]);
     expect(r.asks).toEqual([]);
     expect(r.results[0]).toMatchObject({ isError: true });
-    expect(r.results[0].toolResult).toBe('Not run. The automatic check stopped this: It sends your files out. Do not work around it. Find a safer way, or tell the user what you need; if they ask for it in their own words it can run.');
+    expect(r.results[0].toolResult).toBe(checkStoppedResult('It sends your files out.'));
   });
 
   it('asks on the third block in a row, and a Yes starts the count again', async () => {

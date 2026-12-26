@@ -78,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('installRclone on Mac and Linux', 
     await serve();
     const r = await installRclone();
     expect(r.success).toBe(false);
-    expect(r.error).toBe("The download didn't match the expected file, so nothing was installed.");
+    expect(r.error).toContain("The download didn't match");
     expect(fs.existsSync(path.join(userLocalToolsBinDir(), 'rclone'))).toBe(false);
   });
 
@@ -90,7 +90,7 @@ describe.skipIf(process.platform === 'win32')('installRclone on Mac and Linux', 
       return req;
     }) as any);
     const r = await installRclone();
-    expect(r.error).toBe("Couldn't install the Google Drive tool.");
+    expect(r.error).toContain("Couldn't install the Google");
     expect(r.details).toContain('ENOTFOUND');
   });
 });

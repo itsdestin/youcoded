@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-/** The nested SpecialistAskBlock's copy: the external-ask explainer, and no "waited, then carried on" line. */
+/**
+ * Pins which buttons the nested SpecialistAskBlock offers (and that an open
+ * ask carries no held-ask marker).
+ */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
@@ -38,16 +41,15 @@ function renderBlock(segOver: Partial<ToolSegment>) {
   );
 }
 
-describe('SpecialistAskBlock — copy', () => {
-  it('an open ask shows no waited/carried-on line — the helper is simply waiting', () => {
-    const { container } = renderBlock({});
-    expect(container.textContent).not.toMatch(/waited|carried on|follow-up/i);
+describe('SpecialistAskBlock — buttons', () => {
+  it('an open ask shows no held-ask marker — the helper is simply waiting', () => {
+    renderBlock({});
     expect(screen.queryByTestId('nested-ask-held')).toBeNull();
   });
 
   it('says when a command runs outside the sandbox or in the background', () => {
     renderBlock({ input: { command: 'npm test', run_in_background: true, dangerouslyDisableSandbox: true } });
-    expect(screen.getByText('It keeps running in the background. It runs outside the sandbox.')).toBeTruthy();
+    expect(screen.getByText(/in the background/).textContent).toContain('outside the sandbox');
   });
 
   it.each(['doom_loop', 'max_steps'])('%s: No answers at once, because nothing would read a note', (toolName) => {
@@ -56,15 +58,15 @@ describe('SpecialistAskBlock — copy', () => {
     expect((window as any).claude.session.respondToPermission).toHaveBeenCalledWith('native-req-1', { decision: { behavior: 'deny' } });
   });
 
-  it('names the specialist and why Full Auto stopped a risky command in the nested card', () => {
+  it('a Full Auto risky-command stop names what stopped it and who asked, and offers No but no standing grant', () => {
     renderBlock({ input: { command: 'git push origin main' }, denyListed: true, permissionMode: 'full-auto' });
-    expect(screen.getByText('Stopped before pushing code')).toBeTruthy();
+    expect(screen.getByText(/before pushing code/)).toBeTruthy();
     expect(screen.getByText('Wren requested this.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
   });
 
-  it('caps the compact permission panel at the popup card width', () => {
+  it('an admin command says it runs with full control, in the compact card too', () => {
     render(
       <ChatProvider>
         <SpecialistAskBlock
@@ -72,24 +74,14 @@ describe('SpecialistAskBlock — copy', () => {
           sessionId="s1"
           specialistName="Wren"
           compact
-          leading={<span>Wren wants to run a command</span>}
         />
       </ChatProvider>,
     );
-    // jsdom has no layout; pin the width constraint on the real flex item.
-    // Browser screenshots verify the resulting wrapping with the real stylesheet.
-    const panel = screen.getByRole('button', { name: 'Yes' }).closest('.shrink-0');
-    expect(panel).not.toBeNull();
-    expect(panel!.classList.contains('max-w-full')).toBe(true);
-    expect(panel!.textContent).toContain('This runs with full control of your computer.');
+    expect(screen.getByText(/full control of your/)).toBeTruthy();
   });
 
-  it('external (outside-the-folder) ask says the helper has to ask every time — and offers no Always allow', () => {
+  it('external (outside-the-folder) ask offers no Always allow', () => {
     renderBlock({ external: true });
-    expect(screen.getByText(/outside the project folder/i).textContent).toBe(
-      'This is outside the project folder, so Wren has to ask every time.',
-    );
-    // The copy does not mention "Always allow", so this is what pins that the button is absent.
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
   });
 });

@@ -27,6 +27,8 @@ export function createVoiceNamespaces(ctx: MockContext) {
   // unavailable`. The fake "hears" one scripted sentence word by word.
   const voice = createVoiceMock(
     typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('voice'),
+    // `?voiceHold=<n>`: stop after n words and keep listening, so two pictures show the same words.
+    { holdAt: typeof location === 'undefined' ? undefined : Number(new URLSearchParams(location.search).get('voiceHold')) || undefined },
   );
   const ttsMock = createTtsMock();
   return { voice, voiceVocabulary, ttsMock };

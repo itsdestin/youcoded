@@ -69,7 +69,7 @@ const whenIdle = async () => { for (let i = 0; i < 5000 && !jobs.idle; i++) awai
 const settleIo = whenIdle;
 // For calls that never answer: "idle" cannot come, so wait until every running step is parked on the service (its own signal).
 const whenParked = async () => { for (let i = 0; i < 5000 && !(jobs.idle || jobs.parked); i++) await realSleep(2); for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(0); await new Promise<void>((r) => setImmediate(r)); } };
-const advanceParked = async (ms: number) => { for (let left = ms; left > 0; left -= 1000) { await vi.advanceTimersByTimeAsync(Math.min(1000, left)); await whenParked(); } };
+const advanceParked = async (ms: number, step = 1000) => { for (let left = ms; left > 0; left -= step) { await vi.advanceTimersByTimeAsync(Math.min(step, left)); await whenParked(); } };
 const advance = async (ms: number) => { for (let left = ms; left > 0; left -= 1000) { await vi.advanceTimersByTimeAsync(Math.min(1000, left)); await whenIdle(); } };
 
 describe('one poller per owner', () => {
@@ -420,8 +420,16 @@ describe('a slow or hung service never blocks the others or the deadline', () =>
     await advanceParked(6_000);
     expect(calls).toBe(1);
     expect(charges.get('ch_1')!.state).toBe('sent'); // still waiting on the stalled download
-    await advanceParked(120_000);
-    await vi.waitFor(() => expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 }));
+    // Each stall check reads the disk, then sets its next timer: wait for that before moving the clock again.
+    const armed = vi.getTimerCount();
+    const nextCheck = async () => {
+      await advanceParked(10_000, 10_000);
+      for (let w = 0; w < 1000 && vi.getTimerCount() < armed && charges.get('ch_1')!.state === 'sent'; w++) await realSleep(2);
+    };
+    for (let i = 0; i < 4; i++) await nextCheck();
+    expect(calls).toBe(1); // under a minute of silence is not a stall
+    for (let i = 0; i < 40 && charges.get('ch_1')!.state === 'sent'; i++) await nextCheck();
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
     expect(calls).toBe(2);
   });
 });

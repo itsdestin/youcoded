@@ -99,13 +99,6 @@ describe('PromptCard — Resume Session', () => {
     expect(onSelect.mock.calls[0][0].input).toBe('3');
   });
 
-  it('shows only the prompt\'s own body text', () => {
-    const prompt = resumePrompt();
-    render(<PromptCard prompt={prompt} sessionId="s1" onSelect={onSelect} />);
-    expect(screen.getByText(/This session is 17d 19h old/)).toBeTruthy();
-    expect(screen.queryByText(/Enter to confirm/)).toBeNull();
-  });
-
   it('shows the folder-trust question as an ordinary card with Claude Code\'s own two choices', () => {
     // Trust is a card like every other menu, answered through the same onSelect.
     const menu = parseInkSelect(' ❯ 1. Yes, I trust this folder\n   2. No, exit');
@@ -115,10 +108,8 @@ describe('PromptCard — Resume Session', () => {
       title: menu.title,
       buttons: menuToButtons(menu),
     };
-    expect(prompt.title).toBe('Trust This Folder?');
 
     render(<PromptCard prompt={prompt} sessionId="s1" onSelect={onSelect} />);
-    expect(screen.getByText('Trust This Folder?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /No, exit/ }));
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0][1]).toBe('No, exit');

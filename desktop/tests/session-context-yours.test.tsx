@@ -135,7 +135,7 @@ describe('files pulled in with @ lines', () => {
   it('says what was not imported and why', () => {
     show(project, 'Project context');
     expect(screen.getByText('Imported by CLAUDE.md')).toBeInTheDocument();
-    expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
+    expect(screen.getByText(/Read before every chat/)).toBeInTheDocument();
     expect(screen.getByText('private-plan.md')).toBeInTheDocument();
     expect(screen.getByText('Not imported: it is outside this project’s folder')).toBeInTheDocument();
     expect(screen.getByText('Not imported: it can hold passwords or keys')).toBeInTheDocument();

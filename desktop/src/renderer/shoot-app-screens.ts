@@ -5,7 +5,8 @@ import type { Dispatch, SetStateAction } from 'react';
 import { useScreenOpen } from './shoot-mode';
 import { GUIDE_STOPS } from './components/guide/guide-stops';
 import { gateAgyNotice, noteAgyNotice } from './state/agy-notice';
-import { setTourStart } from './components/guide/guide-state';
+import { setTourStart, setTipsArmed } from './components/guide/guide-state';
+import { TIPS, resetTipsForSitting, triggerTip } from './components/guide/tips';
 import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import type { PendingTab } from './state/pending-handoff';
@@ -55,6 +56,8 @@ export type AppScreenSetters = {
   setResumeNotice: Setter<ScreenNoticeData | null>;
   setPendingTab: Setter<PendingTab | null>;
   setHandoffNote: Setter<{ tabId: string; text: string } | null>;
+  // Install on Start with a chat open: presses Start for a Claude Code session (the screen's `?installTab=1`), which adds the waiting tab.
+  startInstallTab: () => void;
 };
 
 export function useAppScreens(s: AppScreenSetters): void {
@@ -62,11 +65,19 @@ export function useAppScreens(s: AppScreenSetters): void {
   useScreenOpen('settings', () => s.setSettingsOpen(true));
   // The buddy tour on one stop: `tour/<stop id>`.
   useScreenOpen('tour', (stop) => { setTourStart(stop); s.setTourOpen(true); }, GUIDE_STOPS.map((t) => t.id));
-  // Not a screen: the driver selects a practice session through this.
+  // WHY (screen coverage): the buddy's tips show only at their own moment (a first tag, a first resume…). `tip/<id>` arms tips
+  // in this throwaway photo tab, clears the one-per-sitting cap and raises that tip through the same triggerTip a real moment calls.
+  useScreenOpen('tip', (tip) => { if (tip) { setTipsArmed(true); resetTipsForSitting(); triggerTip(tip); setTipsArmed(false); } }, TIPS.map((t) => t.id));
+  // (Disarmed again at once: the arming is stored in the tab, and left on it would let the NEXT screen's own moment raise a tip over it.)
+  // Not a screen: the driver selects an entry's practice session through this first.
   useScreenOpen('_select-session', (id) => { if (id) s.selectSession(id); });
-  // The chat is where the app starts.
-  useScreenOpen('chat', () => s.setActiveView('chat'));
-  // The welcome screen (its entry uses the `empty` scenario).
+  // The chat itself: nothing to open, it is where the app starts.
+  useScreenOpen('chat', () => {
+    s.setActiveView('chat');
+    // WHY a switch, not a button click: the Start press lives inside a portal'd list; the screen only needs the press itself.
+    if (new URLSearchParams(location.search).get('installTab') === '1') s.startInstallTab();
+  });
+  // The welcome screen shows when there is no session (its entry uses the `empty` scenario).
   useScreenOpen('welcome', () => {});
   useScreenOpen('welcome/new-session', s.openWelcomeForm);
   // The drawer in its "/" state.

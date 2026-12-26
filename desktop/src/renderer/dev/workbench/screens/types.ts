@@ -26,6 +26,8 @@ export type ScreenEntry = {
   mark?: string;
   /** `'after'`: only the new code has it, so a before/after skips the before side. Remove once both do. */
   newIn?: 'after';
+  /** What is new in a `newIn` state, in plain words: filled from whats-new.ts by index.ts, never set by hand. */
+  whatsNew?: string;
   /** Why Escape steps back inside the popup; `shoot --check` then expects every layer to stay open. */
   escapeStepsBack?: string;
   /** Escape puts another popup on top: `top` is its name. It lands over every layer (a confirm), or with

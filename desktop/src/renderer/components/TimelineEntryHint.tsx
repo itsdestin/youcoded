@@ -2,7 +2,7 @@
 // Tooltip per entry is too costly while streaming). It sits BESIDE the entry and applies what
 // <Tooltip> gives a stand-in onto the entry element: wrapping the entry only when hinted would
 // change its parent type, and React would rebuild every message above a new /compact line.
-// Guard: tests/timeline-entry-hint.test.tsx.
+// Guard: tests/chat-screen.test.tsx.
 import React, { useLayoutEffect, useRef } from 'react';
 import { Tooltip } from './ui';
 

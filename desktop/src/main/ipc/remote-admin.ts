@@ -3,7 +3,7 @@
 //     reach this computer, and a source-address check cannot tell phones apart from the computer.
 //   - The reads must answer a phone: its Remote Access screen asks for them together.
 //   - remote:disconnect-client has no entry on purpose: released phone builds would read `{ ok:false }` as
-//     success, but all reject "unsupported". Pinned by channel-table-policy.test.ts and remote-channel-parity.test.ts.
+//     success, but all reject "unsupported". Pinned by channel-table-rules.test.ts and remote-channel-parity.test.ts.
 import { safeOpenExternal } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { RemoteConfig, MIN_REMOTE_PASSWORD_LENGTH } from '../remote-config';

@@ -2,6 +2,7 @@
 // while busy, but leaves a visible one until dismissed. Steps aside while the guide is held (guide-hold.ts).
 import { useEffect, useState } from 'react';
 import GuideBubble from './GuideBubble';
+import { ScreenMark } from '../../shoot-mode';
 import { dismissTip, stopAllTips, useActiveTip } from './tips';
 import { useTipsHeld } from './guide-hold';
 
@@ -24,12 +25,16 @@ export default function GuideTipHost({ busy }: Props) {
       eyebrow="Tip"
       label="Tip"
       pose="inquisitive"
+      // WHY: the notes tip is raised BY the Close session popup, right where its confirm button is.
+      underPopups={tip.id === 'notes'}
       buttons={[
         { label: 'Got it', role: 'next', onClick: dismissTip },
         { label: 'Stop showing tips', onClick: stopAllTips },
       ]}
     >
       {tip.text}
+      {/* shoot's `tip/<id>` screens prove which tip is showing (renders nothing outside the photo-only build). */}
+      <ScreenMark name={`tip/${tip.id}`} />
     </GuideBubble>
   );
 }

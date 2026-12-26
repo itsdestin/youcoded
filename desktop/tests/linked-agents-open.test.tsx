@@ -35,6 +35,6 @@ describe('Other agents, reached from the model list', () => {
     bridge();
     showOtherAgents();
     render(<LinkedAgentsSection />);
-    expect(await screen.findByText('Also works with Hermes, Gemini CLI, Codex, Pi once installed.')).toBeInTheDocument();
+    expect(await screen.findByText(/Also works with Hermes/)).toBeInTheDocument();
   });
 });

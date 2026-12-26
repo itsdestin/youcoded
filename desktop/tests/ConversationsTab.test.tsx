@@ -130,8 +130,8 @@ describe('ConversationsTab', () => {
     const onShowFiles = vi.fn();
     const { getByText, getByRole, queryByText } = render(
       <ConversationsTab conversations={[]} onOpenPreview={() => {}} importedChats={130} onShowFiles={onShowFiles} />);
-    expect(getByText('Your 130 imported chats are under Files.')).toBeTruthy();
-    expect(queryByText('No conversations in this project yet.')).toBeNull();
+    expect(getByText(/130 imported chats/)).toBeTruthy();
+    expect(queryByText(/No conversations/)).toBeNull();
     fireEvent.click(getByRole('button', { name: 'Open Files' }));
     expect(onShowFiles).toHaveBeenCalled();
   });

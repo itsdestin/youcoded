@@ -2,7 +2,6 @@
 // mechanics are reconnecting-ws; with no token it waits for usePresence to reconnect after sign-in.
 import {
   createReconnectingWs,
-  type ReconnectingWebSocketLike,
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
@@ -35,8 +34,7 @@ export async function probeHiddenPresence(fetchImpl: typeof fetch = fetch, timeo
   }
 }
 
-// Exported so tests can substitute a fake socket.
-export type PresenceWebSocketLike = ReconnectingWebSocketLike;
+// Injectable so tests/who-is-online.test.ts can substitute a fake socket.
 export type WebSocketCtor = ReconnectingWebSocketCtor;
 
 export interface PresenceSocket {

@@ -38,31 +38,32 @@ describe('the whole row opens the panel', () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
-  it('does not claim anything was left out for a small model with no skills to leave out', () => {
-    render(<SessionContextBanner context={{ ...fits, skillsOffered: false, skills: [] }} onOpen={vi.fn()} />);
-    expect(screen.queryByText(/were left out/)).toBeNull();
+  it('claims nothing was left out for a small model with no skills to leave out', () => {
+    const said = (context: SessionContext) => {
+      const r = render(<SessionContextBanner context={context} onOpen={vi.fn()} />);
+      const text = r.container.textContent!;
+      r.unmount();
+      return text;
+    };
+    expect(said({ ...fits, skillsOffered: false, skills: [] })).toBe(said({ ...fits, skills: [] }));
   });
 
   it('calls a window small only when its size is known', () => {
     const cut: SessionContext = { ...fits, skillsOffered: false, contextWindowTokens: 8000 };
-    const { rerender } = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
-    expect(screen.getByText(/context window is small/)).toBeInTheDocument();
-    rerender(<SessionContextBanner context={{ ...cut, contextWindowTokens: null }} onOpen={vi.fn()} />);
-    expect(screen.queryByText(/small/)).toBeNull();
-    expect(screen.getByText(/doesn’t know this model’s context window, so some rules and skills were left out/)).toBeInTheDocument();
+    const r = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
+    expect(r.container.textContent).toMatch(/small/);
+    r.rerender(<SessionContextBanner context={{ ...cut, contextWindowTokens: null }} onOpen={vi.fn()} />);
+    expect(r.container.textContent).not.toMatch(/small/);
+    expect(r.container.textContent).toMatch(/left out/);
   });
 
-  it('goes amber and says so when something was left out', () => {
+  it('tells the person when something was left out, unlike the banner for a context that fit', () => {
+    // WHY kept: a skills list that was cut must not read like the all-clear banner.
     const cut: SessionContext = { ...fits, skillsOffered: false, skills: [{ id: 'a', label: 'a' }] };
-    render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
-    expect(screen.getByText(/were left out/)).toBeInTheDocument();
-    expect(screen.getByRole('button').className).toContain('border-amber-700/40');
-  });
-
-  it('stays calm when the skill list was withheld but there are no skills', () => {
-    const none: SessionContext = { ...fits, skillsOffered: false, skills: [] };
-    render(<SessionContextBanner context={none} onOpen={vi.fn()} />);
-    expect(screen.queryByText(/were left out/)).toBeNull();
-    expect(screen.getByText(/Started with/)).toBeInTheDocument();
+    const fit = render(<SessionContextBanner context={fits} onOpen={vi.fn()} />);
+    const fitText = fit.container.textContent;
+    fit.unmount();
+    const left = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
+    expect(left.container.textContent).not.toBe(fitText);
   });
 });

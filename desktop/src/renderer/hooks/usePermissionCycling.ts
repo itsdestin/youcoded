@@ -51,6 +51,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
   const cyclePermission = useCallback((forId?: unknown) => {
     const sessionId = cycleTarget(forId, latest);
     if (!sessionId) return;
+    if (String(sessionId).startsWith('pending-handoff:')) return; // a pending tab has no process to cycle
     // Shell is refused: this raw write skips the send guard and would type into the person's prompt.
     if (registry.find(sessionId)?.provider === 'shell') return;
     // Antigravity's modes are set through its process (state/agy-mode.ts).

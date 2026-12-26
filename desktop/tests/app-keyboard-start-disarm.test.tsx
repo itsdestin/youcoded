@@ -30,10 +30,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia; });
 
+let asked = vi.fn();
 async function mount(create: (args: any) => Promise<unknown>, more?: (claude: any) => void) {
+  asked = vi.fn(create);
   await mountAgyApp({ sessions: [agySession({ id: 'one', name: 'One' }), agySession({ id: 'two', name: 'Two' })], beforeRender: () => {
     const c = window.claude as any;
-    c.session = new Proxy(c.session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
+    c.session = new Proxy(c.session, { get: (t, k) => (k === 'create' ? asked : Reflect.get(t, k)) });
     more?.(c);
   } });
   await waitFor(() => expect(seam.props?.sessions).toHaveLength(2));
@@ -44,6 +46,8 @@ const frames = () => act(async () => { for (let i = 0; i < 3; i++) await new Pro
 async function startThenSwitch(start: { provider: 'antigravity' | 'claude'; newWindow?: boolean }, during?: () => Promise<void>): Promise<boolean> {
   fireEvent.keyDown(window, { key: 'Enter' });
   await act(async () => { void seam.props.onCreateSession('/p', false, 'm1', start.provider, start.newWindow); });
+  // A Claude Code start first asks whether Claude Code is installed, so the request itself goes out a moment later.
+  await waitFor(() => expect(asked).toHaveBeenCalled());
   await during?.();
   await frames();
   (document.activeElement as HTMLElement | null)?.blur();
@@ -90,5 +94,28 @@ describe('a chat start from the keyboard that leaves this window on the same cha
       expect(openDetached).toHaveBeenCalled();
       await act(async () => { destroyed('elsewhere'); });   // the window it moved to owns it now
     })).toBe(false);
+  });
+
+  it('stops waiting when a second press only finds the chat already waiting for Claude Code to install', async () => {
+    await mount(async () => agySession({ id: 'never' }), (c) => {
+      c.claudeCode = { ...c.claudeCode, status: async () => ({ state: 'not-installed' }), install: () => new Promise(() => {}) };
+    });
+    const press = async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+      await act(async () => { void seam.props.onCreateSession('/p', false, 'm1', 'claude'); });
+      await frames();
+    };
+    await press();
+    await waitFor(() => expect(seam.props.sessions).toHaveLength(3));
+    const waiting = seam.props.activeSessionId;
+    await press();
+    expect(seam.props.activeSessionId).toBe(waiting);
+    expect(seam.props.sessions).toHaveLength(3);
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await act(async () => { seam.props.onSelectSession('one'); });
+    await frames();
+    expect(document.activeElement?.matches('textarea')).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
   });
 });

@@ -69,14 +69,14 @@ describe('the question', () => {
   it('a browser, which is not sent files, gets a sentence instead of a retry', async () => {
     (window as any).claude.marketplace.readComponent = vi.fn(async () => { throw new Error('remote-unsupported: marketplace:read-component'); });
     open({ kind: 'skill', id: 'weekly' });
-    expect(await screen.findByText(/in the app on your computer/)).toBeInTheDocument();
+    expect(await screen.findByText(/in the app on/)).toBeInTheDocument();
   });
 });
 
 describe('after installing', () => {
   it('says where it is', () => {
     open({ kind: 'skill', id: 'claudes-inbox' });
-    expect(screen.getByText(/Browse skills beside the message box/)).toBeInTheDocument();
+    expect(screen.getByText(/Browse skills beside the/)).toBeInTheDocument();
   });
 });
 

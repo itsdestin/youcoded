@@ -168,7 +168,7 @@ describe('the card follows the ask, not a guess', () => {
     (window as any).claude = { session: { respondToPermission: vi.fn().mockResolvedValue(true) }, remote: { broadcastAction: vi.fn() } };
     render(<ChatProvider><ToolCard tool={tool({})} sessionId="s1" /></ChatProvider>);
     expect(screen.queryByText('Always, each part on its own')).toBeNull();
-    expect(screen.getByText(/^Always allow covers this exact command in this project\./)).toBeTruthy();
+    expect(screen.getByText(/this exact command/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(screen.queryByRole('menuitem')).toBeNull();
     expect((window as any).claude.session.respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });

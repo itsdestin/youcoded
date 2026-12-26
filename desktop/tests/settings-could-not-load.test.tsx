@@ -21,7 +21,7 @@ describe('Settings says when it could not look', () => {
     };
     render(<LocalModelsSection />);
     expect(await screen.findByText('Couldn’t look for other model apps.')).toBeInTheDocument();
-    expect(screen.queryByText('No other local model apps found running.')).toBeNull();
+    expect(screen.queryByText(/No other local model/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 

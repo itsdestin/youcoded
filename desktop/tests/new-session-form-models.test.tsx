@@ -60,7 +60,7 @@ describe('new-chat form, models', () => {
     }
     render(<Host />);
     expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
-    expect(screen.queryByText(/Claude Code isn.t installed/)).toBeNull();
+    expect(screen.queryByText(/Code isn.t installed/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Choose' }));
     expect(onManageModels).toHaveBeenCalled();
   });
@@ -79,7 +79,7 @@ describe('new-chat form, models', () => {
     view.rerender(app(true));
     providers = [LOCAL];
     view.rerender(app(false));
-    expect(await screen.findByText(/Claude Code isn.t installed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Code isn.t installed/)).toBeInTheDocument();
     expect(screen.queryByText('Choose how answers are powered')).toBeNull();
   });
 
@@ -107,7 +107,7 @@ describe('new-chat form, models', () => {
     expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
     providers = [LOCAL];
     act(() => { window.dispatchEvent(new Event('focus')); });
-    expect(await screen.findByText(/Claude Code isn.t installed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Code isn.t installed/)).toBeInTheDocument();
   });
 
   it('an open model list re-reads when the window regains focus', async () => {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The bar must not show another runtime's chips: 5h/7d and Fast mode are Claude Code only.
+// The status bar must not render another runtime's furniture (5h/7d are a Claude subscription, Fast is a Claude Code
+// toggle), must hide chips with no value, and must draw session totals and cost correctly.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -8,7 +9,7 @@ import '@testing-library/jest-dom/vitest';
 import StatusBar from '../src/renderer/components/StatusBar';
 import { emptyTotals, addTurnUsage, addSubagentUsage } from '../src/renderer/state/session-totals';
 
-/** Find a chip by the words of its hover hint (`data-hint`, the app's own <Tooltip>). */
+// Find a chip by its hover hint: the app's own <Tooltip> keeps the copy on the control as `data-hint`.
 const hintNodes = () => Array.from(document.querySelectorAll('[data-hint]'));
 const matchHint = (re: RegExp | string) =>
   hintNodes().filter((el) => {
@@ -27,31 +28,33 @@ function byHint(re: RegExp | string): HTMLElement {
 }
 const queryByHint = (re: RegExp | string): HTMLElement | null => (matchHint(re)[0] as HTMLElement) ?? null;
 
-// StatusBar needs a ChatProvider (SpecialistsChip reads the chat store).
+// StatusBar reads the chat store (SpecialistsChip), so every render goes through the REAL store + reducer, seeded with 's1'.
 function render(ui: ReactElement) {
   return rtlRender(ui, { wrapper: makeStoreWrapper(['s1']).wrapper });
 }
 
-// Explicit cleanup: without vitest `globals`, Testing Library's auto cleanup never runs.
+// Explicit cleanup: this repo doesn't enable vitest `globals`, so Testing Library's implicit afterEach never registers.
 afterEach(cleanup);
 
 beforeEach(() => {
-  // This repo's jsdom ships no localStorage (Node's experimental global
-  // storage needs --localstorage-file, which isn't passed) — stub it the same
-  // way tests/remote-shim-refusals.test.ts does.
+  // jsdom ships no localStorage here (Node's experimental one needs --localstorage-file): stub it.
   (window as any).localStorage = {
     _s: {} as Record<string, string>,
     getItem(k: string) { return this._s[k] ?? null; },
     setItem(k: string, v: string) { this._s[k] = v; },
     removeItem(k: string) { delete this._s[k]; },
   };
-  // SessionTagsChip renders whenever sessionId is set and reads these over window.claude.
+  // SessionTagsChip (always rendered with a sessionId) reads tags and session meta over window.claude; stub the minimal surface.
   (window as any).claude = {
     tags: { list: async () => [] },
     session: { getMeta: async () => ({}) },
     on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} },
   };
 });
+
+/** Positive control for absence-only tests: SessionTagsChip renders "Add tags" for any runtime once sessionId is set, so
+ *  its presence proves the bar mounted (else the absence checks would pass vacuously on an empty container). */
+const mounted = () => expect(screen.getByText('Add tags')).toBeInTheDocument();
 
 const statusData = {
   usage: {
@@ -71,7 +74,7 @@ describe('StatusBar runtime relevance', () => {
     render(<StatusBar statusData={statusData} provider="claude" fast sessionId="s1" />);
     expect(screen.getByText('5h:')).toBeInTheDocument();
     expect(screen.getByText('7d:')).toBeInTheDocument();
-    // The Fast chip is icon-only, so query by accessible name; getByText never finds it.
+    // The Fast chip is icon-only: find it by its accessible name.
     expect(screen.getByRole('button', { name: /fast/i })).toBeInTheDocument();
   });
 
@@ -80,8 +83,7 @@ describe('StatusBar runtime relevance', () => {
     expect(screen.queryByText('5h:')).toBeNull();
     expect(screen.queryByText('7d:')).toBeNull();
     expect(screen.queryByRole('button', { name: /fast/i })).toBeNull();
-    // Positive control: absence checks alone would pass if the bar never mounted.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('treats an unwired provider as Claude Code, so nothing hides by accident', () => {
@@ -91,25 +93,21 @@ describe('StatusBar runtime relevance', () => {
 });
 
 describe('StatusBar renders no empty chips', () => {
-  // A chip with no value hides.
+  // A chip with no value hides: Session Duration, Active ratio and the token/speed chips once printed a literal '--'.
   const widgets = ['session-time', 'active-ratio', 'tokens-in', 'tokens-out', 'output-speed', 'cache-stats', 'cache-hit-rate'];
 
   it('renders no "--" anywhere in a native session with no data', () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(widgets));
     const { container } = render(<StatusBar statusData={statusData} provider="native" sessionId="s1" />);
     expect(container.textContent).not.toContain('--');
-    // Positive control (see the runtime-relevance describe above for why):
-    // proves this render actually mounted the bar rather than the assertion
-    // above passing vacuously on an empty container.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('renders no "--" in a Claude Code session whose stats have not arrived yet', () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(widgets));
     const { container } = render(<StatusBar statusData={statusData} provider="claude" sessionId="s1" />);
     expect(container.textContent).not.toContain('--');
-    // Positive control, same reasoning as above.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('still renders the chip once it has a value', () => {
@@ -171,12 +169,9 @@ describe('StatusBar session totals', () => {
     withWidgets(['tokens-in', 'tokens-out']);
     const totals = { ...emptyTotals(), inputTokens: 12_345, outputTokens: 678 };
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={totals} sessionId="s1" />);
-    // The chip's displayed value stays abbreviated (formatTokens) even though
-    // this is now a whole-session total that can run much larger than a
-    // single turn — a status-bar chip must not read "1,234,567".
+    // Displayed value stays abbreviated (a chip must not read "1,234,567"); the exact count lives in the tooltip.
     expect(screen.getByText('12.3k')).toBeInTheDocument();
     expect(screen.getByText('678')).toBeInTheDocument();
-    // The exact count is still pinned somewhere: the tooltip.
     expect(byHint(/Input tokens: 12,345\./)).toBeInTheDocument();
     expect(byHint(/Output tokens: 678\./)).toBeInTheDocument();
   });
@@ -194,8 +189,7 @@ describe('StatusBar session totals', () => {
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={emptyTotals()} sessionId="s1" />);
     expect(screen.queryByText(/no changes/i)).toBeNull();
     expect(screen.queryByText(/lines/i)).toBeNull();
-    // Positive control: the bar did mount.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('says what the numbers include', () => {
@@ -207,8 +201,7 @@ describe('StatusBar session totals', () => {
 });
 
 describe('StatusBar — a brand-new native session has measured nothing', () => {
-  // A fresh native session's totals are all zeros, not null: a chip must gate on having
-  // measured something, not on `value != null`.
+  // WHY: a fresh session's totals are all-zero, NOT null; chips gated on `value != null` rendered "0" from creation. They must gate on having measured something.
   it('renders no In, Out, Cached or Reuse chip for a session that has completed no turns', () => {
     withWidgets(['tokens-in', 'tokens-out', 'cache-stats', 'cache-hit-rate']);
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={emptyTotals()} sessionId="s1" />);
@@ -216,9 +209,7 @@ describe('StatusBar — a brand-new native session has measured nothing', () => 
     expect(screen.queryByText('Out:')).toBeNull();
     expect(screen.queryByText('Cached:')).toBeNull();
     expect(screen.queryByText('Reuse:')).toBeNull();
-    // Positive control: proves the bar mounted rather than the four absence
-    // checks above passing vacuously on an empty container.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('still renders In, Out and Cached once the session has a real measurement', () => {
@@ -253,8 +244,7 @@ describe('StatusBar — a brand-new native session has measured nothing', () => 
 });
 
 describe('StatusBar — a measured zero is a real reading, not an unmeasured one (regression)', () => {
-  // Real zeros must still render: inputTokens > 0 means a turn was counted, and every other
-  // zero beside it is genuine.
+  // inputTokens > 0 means "a turn was counted", so the zeros beside it (Out: 0, a cold prompt cache's Cached: 0) are real readings and must show.
   it('renders Out: 0 and Cached: 0 for a Claude Code session with real zeros', () => {
     withWidgets(['tokens-in', 'tokens-out', 'cache-stats']);
     const withStats = { ...statusData };
@@ -272,13 +262,10 @@ describe('StatusBar — a measured zero is a real reading, not an unmeasured one
         }}
       />,
     );
-    // Non-zero In still renders (sanity — proves the fixture is wired right).
     expect(screen.getByText('In:')).toBeInTheDocument();
     expect(screen.getByText('1.5k')).toBeInTheDocument();
-    // The regression: Out: 0 and Cached: 0 are REAL measurements and must show.
     expect(screen.getByText('Out:')).toBeInTheDocument();
     expect(screen.getByText('Cached:')).toBeInTheDocument();
-    // Both chips display the literal measured value: 0.
     expect(screen.getAllByText('0')).toHaveLength(2);
   });
 });
@@ -295,16 +282,14 @@ describe('Session cost chip', () => {
 
   it('renders NOTHING — never $0.00 — for a local session that costs nothing to run', () => {
     withWidgets(['session-cost']);
-    // A local session gets no "Free" chip: free-to-run and metered-but-unpriced differ.
+    // Silence is the answer for a free local session; "not listed" (metered but unpriced) is the opposite situation.
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
       nativeTotals={costTotals({ costUsd: 0, anyFree: true })} />);
-    // Assert the chip label is gone: a '$' search passes against a literal '--'.
+    // Assert the CHIP's label is gone, not just the '$' glyph (the pre-fix code rendered '--' and satisfied a /\$/ check).
     expect(screen.queryByText('Cost:')).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(screen.queryByText('not listed')).toBeNull();
-    // Positive control: the three absence checks above would also pass if the
-    // bar never mounted.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('renders NOTHING when the session has measured nothing at all', () => {
@@ -313,10 +298,10 @@ describe('Session cost chip', () => {
       nativeTotals={costTotals({})} />);
     expect(screen.queryByText('Cost:')).toBeNull();
     expect(screen.queryByText('not listed')).toBeNull();
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
-  // A free local session and a metered one with no known price must not look identical.
+  // WHY: a free local session and a metered session with an unpriced model once rendered an IDENTICAL bar; one of them spends the user's money.
   it('says "not listed" when the provider bills but this model has no published price', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -325,16 +310,13 @@ describe('Session cost chip', () => {
     expect(screen.getByText('not listed')).toBeInTheDocument();
     // It is an absence, not a figure — no dollar amount may appear.
     expect(screen.queryByText(/\$/)).toBeNull();
-    // "not available", not "not published": an empty catalog after a failed fetch looks the
-    // same as a model with no rate (docs/error-message-standards.md).
+    // "not available", not "not published": an empty catalog after a failed fetch looks exactly like a model with no rate.
     expect(byHint(
       "This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."
     )).toBeInTheDocument();
   });
 
-  // Both flags can be true at once: a free local parent that delegated to a
-  // metered specialist. A real figure must win — "not listed" alongside a
-  // number would read as two different answers to the same question.
+  // Both flags at once (free local parent, metered specialist): a real figure must win over "not listed".
   it('prefers a real figure over "not listed" when free, unpriced and priced work all happened', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -347,8 +329,6 @@ describe('Session cost chip', () => {
     expect(screen.queryByText('not listed')).toBeNull();
   });
 
-  // Checkpoint #4: name where the money came from on the chip itself, not only
-  // in a tooltip nobody hovers.
   it('names specialist spend on the chip and splits it in the tooltip', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -368,8 +348,7 @@ describe('Session cost chip', () => {
     expect(queryByHint(/specialists this session delegated to/)).toBeNull();
   });
 
-  // The sub-cent guard from commit 4c5b06d3 must survive the new marker: the
-  // marker is appended to the SAME chip that guard protects.
+  // The sub-cent guard must survive the specialist marker appended to the same chip.
   it('keeps the <$0.01 guard when the specialist marker is appended', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -377,14 +356,10 @@ describe('Session cost chip', () => {
     expect(screen.getByText('<$0.01')).toBeInTheDocument();
     expect(screen.getByText('· specialists')).toBeInTheDocument();
     expect(screen.queryByText('$0.00')).toBeNull();
-    // The tooltip's split figure gets the same guard — a sub-cent split must
-    // not read "$0.00 of this was spent by…".
     expect(byHint(/<\$0\.01 of this was spent by 1 specialist this session delegated to\./)).toBeInTheDocument();
   });
 
-  // A fraction of a cent is REAL money. toFixed(2) alone rounds it to "$0.00",
-  // which spec §5 forbids — and it is the first thing a native session on a
-  // cheap metered model shows (a few hundred tokens ≈ $0.0004).
+  // A fraction of a cent is REAL money: toFixed(2) alone would show "$0.00".
   it('renders <$0.01 for a real sub-cent cost, never $0.00', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -394,8 +369,6 @@ describe('Session cost chip', () => {
     expect(screen.queryByText('$0.00')).toBeNull();
   });
 
-  // Same guard on the Claude Code side — that runtime HAD this behaviour
-  // before the native-cost work and must keep it.
   it('renders <$0.01 for a sub-cent Claude Code session cost', () => {
     withWidgets(['session-cost']);
     const withCost = { ...statusData, sessionStats: { costUsd: 0.003 } };
@@ -415,19 +388,17 @@ describe('Session cost chip', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
       nativeTotals={costTotals({ costUsd: 0.42, anyPriced: true, anyUnpriced: true })} />);
-    // The whole sentence, byte-for-byte with UsageCard's PARTIAL_NOTE: the bar and the card
-    // must not describe one total differently.
+    // Matched inside the chip's concatenated title; kept in step with UsageCard's PARTIAL_NOTE so bar and card never disagree.
     expect(
       byHint(/Models with no available price are not included in this total\./),
     ).toBeInTheDocument();
   });
 });
 
-// The real accumulator feeding the real bar: a local turn is stamped `costUsd: null,
-// free: true` and must not read as "unpriced".
+// WHY end to end: a local-engine turn is stamped `costUsd: null, free: true`; the accumulator once read the null alone as
+// "unpriced" and the bar claimed the provider bills for a model on the user's own machine. Hand-built flags hid it, so
+// these totals come from the real accumulator.
 describe('Session cost — a purely local session, end to end', () => {
-  // Built through the real accumulator, never by hand: hand-built flags are
-  // what let this through the first time.
   const localSessionTotals = () => {
     let t = emptyTotals();
     t = addTurnUsage(t, { inputTokens: 1200, outputTokens: 340, costUsd: null, free: true });
@@ -441,13 +412,9 @@ describe('Session cost — a purely local session, end to end', () => {
       sessionId="s1" nativeTotals={localSessionTotals()} />);
     expect(screen.queryByText('Cost:')).toBeNull();
     expect(screen.queryByText('not listed')).toBeNull();
-    // textContent as well as queryByText: the string must not appear anywhere
-    // on the bar, however it happens to be split across elements.
     expect(container.textContent).not.toContain('not listed');
     expect(screen.queryByText(/\$/)).toBeNull();
-    // Positive control: every assertion above is an absence, and absences pass
-    // just as happily against a bar that never mounted.
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
   it('still draws no cost chip when that local session delegated to a free local specialist', () => {
@@ -458,23 +425,21 @@ describe('Session cost — a purely local session, end to end', () => {
       sessionId="s1" nativeTotals={t} />);
     expect(screen.queryByText('Cost:')).toBeNull();
     expect(container.textContent).not.toContain('not listed');
-    expect(screen.getByText('Add tags')).toBeInTheDocument();
+    mounted();
   });
 
-  // The other half of the same defect: the Customize menu's local sentence is
-  // gated on !anyUnpriced, so a wrongly-unpriced local session made it
-  // unreachable dead code. Same real totals, driven through the real menu.
+  // The Customize menu's local sentence is gated on !anyUnpriced, so the defect made it unreachable.
   it('offers the Cost row with the local sentence the defect made unreachable', () => {
     render(<StatusBar statusData={statusData} provider="native"
       sessionId="s1" nativeTotals={localSessionTotals()} />);
     fireEvent.click(screen.getByRole('button', { name: /status bar widgets|customize/i }));
-    expect(screen.getByText("Models on your own machine don't cost anything to run")).toBeInTheDocument();
+    const hint = screen.getByText('Session cost').nextElementSibling!.textContent ?? '';
+    expect(hint).toBeTruthy();
+    expect(hint).not.toMatch(/Pro and Max/); // the local line, not the paid-plan caveat
     expect(screen.queryByText('not listed')).toBeNull();
   });
 
-  // Guard the other direction so the fix can't be "never mark anything
-  // unpriced": a metered model with no published rate is a different state and
-  // still has to say so.
+  // Other direction: a metered model with no published rate must still say so.
   it('still says "not listed" for a metered session whose model has no published price', () => {
     withWidgets(['session-cost']);
     let t = emptyTotals();

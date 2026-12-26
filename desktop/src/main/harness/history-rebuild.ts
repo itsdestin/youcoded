@@ -1,5 +1,5 @@
 // Rebuild ModelMessages from persisted transcript events (resume). Grouping must mirror the live
-// driver's pushes exactly; tests/harness-history-rebuild.test.ts's deep-equal is the arbiter.
+// driver's pushes exactly; tests/reopened-chat-history.test.ts's deep-equal is the arbiter.
 // Consecutive assistant text plus following tool-uses make one assistant message, their results one
 // tool message. readRegistry, todos and shell cwd are runtime state, not rebuilt.
 import * as path from 'path';

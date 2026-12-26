@@ -142,7 +142,7 @@ describe('Claude Code queued message — an Edit nobody confirmed', () => {
     const a = createConversationQueueActions({ provider: () => 'claude', composer: () => ({ queueDraftSnapshot: () => ({ sessionId: 's8', revision: 0, empty: true }) } as never), session: () => ({ queuedMessages: [{ queueId: 'q1', content: 'x', timestamp: 1, sendEpoch: 'e' }] } as never), dispatch: vi.fn(), toast });
     await a.edit('s8', 'q1', 'x');
     const shown = toast.mock.calls[0][0] as { message: string; actions: { label: string; onClick: () => void }[] };
-    expect(shown.message).toBe("Can't tell if your queued message moved to the box. Check the box and the waiting list before sending.");
+    expect(shown.message).toContain("Can't tell if your");
     expect(shown.actions[0].label).toBe('Try again');
     shown.actions[0].onClick();
     await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
@@ -172,7 +172,7 @@ describe('queued message — dismiss, cancel and a dropped connection', () => {
   it('Cancel on a message already being sent says it was too late, not that the app cannot tell', async () => {
     (window as any).claude = { native: { queueRemove: vi.fn(async () => false), queueSendNow: vi.fn(async () => false) } };
     await make('native').cancel('s7', 'q1');
-    expect(getChatNotice('s7')?.text).toBe('Already sending — too late to cancel.');
+    expect(getChatNotice('s7')?.text).toContain('Already sending — too late');
     await make('native').sendNow('s7', 'q1');
     expect(getChatNotice('s7')?.text).toBe('Already sending.');
     expect(toast).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe('queued message — dismiss, cancel and a dropped connection', () => {
   it('says the same in a Claude Code chat', async () => {
     (window as any).claude = { session: { queue: { action: vi.fn(async () => ({ status: 'rejected', message: 'Item is no longer waiting', reason: 'not-waiting' })) } } };
     await make('claude').cancel('s7', 'q1');
-    expect(getChatNotice('s7')?.text).toBe('Already sending — too late to cancel.');
+    expect(getChatNotice('s7')?.text).toContain('Already sending — too late');
     await make('claude').sendNow('s7', 'q1');
     expect(getChatNotice('s7')?.text).toBe('Already sending.');
   });

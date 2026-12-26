@@ -1,6 +1,6 @@
 // The props App hands every <ChatView>, as STABLE references: ChatView is memoised, and an inline arrow
 // at the call site redraws every open chat on each session switch.
-// Guards: ast-grep `app-chatview-props-are-stable`; tests/chatview-skips-uninvolved-sessions.
+// Guards: ast-grep `app-chatview-props-are-stable`; tests/chat-screen.test.tsx.
 import { useMemo } from 'react';
 import type { createConversationQueueActions } from '../state/conversation-queue-actions';
 import { deviceNoun } from '../platform';

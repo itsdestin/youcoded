@@ -90,15 +90,15 @@ describe('gameReducer — challenges (account identity)', () => {
     const state: GameState = { ...withUsers([bob]), screen: 'waiting' };
     const next = gameReducer(state, { type: 'CHALLENGE_FAILED', target: 'github:2' });
     expect(next.screen).toBe('lobby');
-    expect(next.lobbyNotice).toBe("Your challenge to Bob didn't go through.");
-    // Not a server failure: the full-pane error and "Can't reach the game server" stay away.
+    expect(next.lobbyNotice).toContain('Bob'); // the visible name, not the account id
+    // Not a server failure: the full-pane error stays away.
     expect(next.partyError).toBeNull();
   });
 
   it('ROOM_FULL is a lobby notice, not a server failure', () => {
     const next = gameReducer({ ...createInitialGameState(), screen: 'joining' }, { type: 'ROOM_FULL' });
     expect(next.screen).toBe('lobby');
-    expect(next.lobbyNotice).toBe('That game is already full.');
+    expect(next.lobbyNotice).toBeTruthy();
     expect(next.partyError).toBeNull();
   });
 

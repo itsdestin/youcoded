@@ -31,10 +31,10 @@ describe('ConnectionsSection', () => {
     mount();
     expect(screen.getByText(/Loading connections/)).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }));
-    expect(screen.getByText(/The service sees what the assistant sends it/)).toBeTruthy();
-    expect(screen.queryByText(/runs a program on your computer/)).toBeNull();
+    expect(screen.getByText(/The service sees what/)).toBeTruthy();
+    expect(screen.queryByText(/runs a program on/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Advanced/ }));
-    expect(screen.getByText(/runs a program on your computer/)).toBeTruthy();
+    expect(screen.getByText(/runs a program on/)).toBeTruthy();
   });
 
   it('saves a web connection and then lists what it found', async () => {

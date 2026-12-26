@@ -495,7 +495,7 @@ function getWsUrl(): string {
  *   'user-action': refused while disconnected, NEVER queued.
  *   'read':        safe to send twice (mostly reads; also `session:resize`).
  *   'transport':   the connection talking about itself.
- * An unclassified channel fails remote-shim.test.ts. */
+ * An unclassified channel fails remote-browser-bridge.test.ts. */
 export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'transport'>> = {
   // Never replay a stale attempt action on a new connection.
   'handoff:begin': 'user-action', 'handoff:status': 'user-action', 'handoff:wait': 'user-action',
@@ -751,7 +751,7 @@ export function markConnectedForNotices(): void {
  * caller sees success, or redraws defaults from a failure object.
  * 
  * MEMBERSHIP: the success shape can never itself be `{ ok:false }`; a channel that returns that as data stays
- * out. Pinned by tests/remote-shim-refusals.test.ts. */
+ * out. Pinned by tests/remote-browser-refusals.test.ts. */
 export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   'session:create',
   // Android's unsupported response and host failures must reject, not read as statuses.
@@ -790,7 +790,7 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
 ]);
 
 /** What a `<channel>:response` payload means, extracted so it can be tested
- * (remote-shim-refusals.test.ts):
+ * (remote-browser-refusals.test.ts):
  *   'unsupported'  the host lacks the channel
  *   'failure'      its handler threw
  *   'value'        an ordinary answer */
@@ -951,6 +951,8 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   // {ok, login?, error?} only: the GitHub token never crosses the socket.
   'syncspaces:event', 'github:connect-done', 'appearance:sync',
   'engine:install-progress', 'engine:status-changed', 'models:download-progress',
+  // The computer's Claude Code download, so a phone that pressed Start sees it move.
+  'claude-code:install-progress',
   'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
   // Android's hardware back.
   'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
@@ -2476,6 +2478,7 @@ export function installShim(): void {
     // The computer's probe: that is where sessions run.
     claudeCode: {
       ...shared.claudeCode,
+      onInstallProgress: subscribe('claude-code:install-progress'),
       // Refused over remote access; invokes exist for parity.
       signIn: () => invoke('claude-code:sign-in'),
       cancelSignIn: () => invoke('claude-code:cancel-sign-in'),

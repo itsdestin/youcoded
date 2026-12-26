@@ -3,6 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
+import net from 'net';
 import { SessionManager } from '../src/main/session-manager';
 import { SessionCleanup } from '../src/main/session-cleanup';
 import { makeRig } from './helpers/screens-rig';
@@ -50,20 +51,17 @@ describe('cleanup registry unit behaviour', () => {
 });
 
 describe('the leak check itself', () => {
-  it('waits out file work still in flight, and still reports a timer that never ends', async () => {
+  it('waits out file work still in flight, and still reports a handle that never closes', async () => {
     const before = activeResources();
     const reading = new Promise<void>((r) => { fs.stat(__filename, () => r()); });
     expect(activeResources()).not.toEqual(before); // really in flight at the first look
     expect(await settledResources(before)).toEqual({});
     await reading;
-    // Twenty timers, not one: the runner's own timers are in the count and one ending could hide a single leak.
-    const other = new Promise<void>((r) => { setTimeout(r, 5); });
-    const withOther = activeResources();
-    const leaked = Array.from({ length: 20 }, () => setInterval(() => {}, 60_000));
-    try {
-      await other;
-      expect((await settledResources(withOther, 50)).Timeout).toBeGreaterThan(10);
-    } finally { leaked.forEach(clearInterval); }
+    // WHY a listening server and not a timer: the baseline may hold a timer that expires on its own mid-test (seen on Windows CI,
+    // 2026-12-20: "expected {} to equal { Timeout: 1 }" when the leaked timer replaced one that had just ended). No other
+    // handle of this kind exists in the run, so a one-handle growth can only be the one made here.
+    const leaked = net.createServer().listen(0);
+    try { expect(await settledResources(before, 50)).toEqual({ TCPServerWrap: 1 }); } finally { leaked.close(); }
   });
 });
 

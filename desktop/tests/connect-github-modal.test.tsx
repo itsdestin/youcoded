@@ -27,7 +27,7 @@ describe('Connect GitHub failures', () => {
 
   it('still says the connection when GitHub could not be reached', async () => {
     startFailing('network');
-    expect(await screen.findByText("Couldn't reach GitHub — check your connection.")).toBeTruthy();
+    expect(await screen.findByText(/Couldn't reach GitHub — check/)).toBeTruthy();
   });
 
   it('does not guess a cause for anything else', async () => {

@@ -73,7 +73,7 @@ describe('a shell or interpreter with no script of its own', () => {
   });
 
   it('the card says why there is nothing to remember', () => {
-    expect(bashNoGrantNote('bash')).toBe('Nothing to remember here — this runs any text it is given, so next time it could do something else.');
+    expect(bashNoGrantNote('bash')).toContain('Nothing to remember here');
     expect(bashNoGrantNote('bash build.sh')).toBeNull();
   });
 

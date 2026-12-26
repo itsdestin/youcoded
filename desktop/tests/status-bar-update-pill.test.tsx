@@ -19,9 +19,11 @@ const pill = (update_available: boolean) => {
 
 describe('the version pill at phone width', () => {
   it('shows when an update is waiting', () => {
+    // styling-hook: show or hide on a phone is a class, and jsdom has no layout
     expect(pill(true).className.split(' ')).not.toContain('hidden');
   });
   it('stays off a narrow screen otherwise', () => {
+    // styling-hook: show or hide on a phone is a class, and jsdom has no layout
     expect(pill(false).className.split(' ')).toContain('hidden');
   });
 });

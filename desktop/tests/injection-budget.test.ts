@@ -70,9 +70,7 @@ describe('fitInjection', () => {
     expect(r.text.length).toBeLessThanOrEqual(budgetTokens * 4);
   });
 
-  // A slice at an exact character offset lands mid-word, and half a written
-  // instruction reads as a whole one. The root-instruction fitter has always cut
-  // on a line boundary; this one now does too.
+  // WHY: a slice at an exact offset lands mid-word, and half a written instruction reads as a whole one.
   it('cuts on a line boundary rather than mid-word', () => {
     const body = Array.from({ length: 400 }, (_, i) => `line ${i} of the procedure`).join('\n');
     const r = fitInjection(body, 100);

@@ -1,6 +1,7 @@
 // The hover / press / focus treatment for chrome controls, in ONE place: inside a `bg-inset` pill the standard
 // hover fill (`inset`) is invisible, so buttons that hand-copy classes drift. The ladder itself is
-// styles/motion.css → "Hover and press: one ladder". Guard: tests/hover-press-ladder.test.ts.
+// styles/motion.css → "Hover and press: one ladder". Looks are checked on the before/after
+// screenshot review.
 import { FOCUS_RING } from '../ui/Button';
 
 /** The UNSELECTED state of a control inside a `bg-inset` pill: caption buttons,

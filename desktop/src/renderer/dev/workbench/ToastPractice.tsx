@@ -12,6 +12,7 @@ import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { NOTICE_CATALOGUE } from './notice-catalogue';
 import { showChatNotice, type ChatNotice } from '../../state/chat-notice-store';
 import { pendingInteractionRefusalCopy } from '../../state/pty-input-gate';
+import { commandNotInNativeChat, modelSwitchFailed, MODE_UNCHANGED, SKILL_CANT_START, STOP_OFFLINE } from '../../utils/notice-words';
 
 // The per-chat strip above the message box, one kind each (`?strip=<which>`).
 const noop = () => {};
@@ -24,6 +25,28 @@ const STRIPS: Record<string, ChatNotice> = {
   // Failed before anything was sent: red dot, Try again.
   failed: { key: 'failed', tone: 'error', leave: 'next-action', text: "Couldn't run /review: two installed skills have that name (a:review, b:review).",
     actions: [{ label: 'Try again', onClick: noop, primary: true }] },
+};
+
+// The most-seen one-line notices. Words that live inline in App.tsx are copied here and must be kept in step;
+// the toast itself is the app's own <Toast>.
+const NOTICES: Record<string, string> = {
+  'resume-failed': "Couldn't resume this conversation.",
+  'model-switch-failed': modelSwitchFailed('Opus'),
+  'handoff-unavailable': 'Live handoff is available from a computer or a remote connection to one.',
+  'slash-unavailable': commandNotInNativeChat('/compact'),
+  'skill-unavailable': SKILL_CANT_START,
+  'stop-offline': STOP_OFFLINE,
+  'mode-unconfirmed': MODE_UNCHANGED,
+  'download-failed': 'Couldn’t download Q3 sales.xlsx: the file is no longer on your computer.',
+  'open-first': 'Open a conversation first, then try again.',
+};
+
+// WHY two call shapes (what-changed run 3, 2026-12-08): the before/after picture tool runs THIS page inside a copy of
+// the last release, whose announce() still took the time as a bare number (three parameters). Handed today's options
+// object it read the time as nothing, the notice vanished at once, and seven old notices read as "changed".
+const hold = (text: string) => {
+  if (announce.length >= 3) (announce as unknown as (m: string, ms: number) => void)(text, 60_000);
+  else announce(text, { durationMs: 60_000 });
 };
 
 export default function ToastPractice() {
@@ -66,7 +89,8 @@ export default function ToastPractice() {
     else if (which === 'folders-reset') announceDamagedFile({ file: 'youcoded-folders.json', copyPath: '/home/me/.claude/youcoded-folders.json.damaged-1' });
     else if (which === 'action-failed') announceFailed('copy the path');
     else if (which === 'signed-out') announceSessionLost(() => {}, 60_000);
-    else announce(which === 'password' ? savedPasswordRefusedNotice('Home PC') : LOST_SEND_NOTICE, { durationMs: 60_000 });
+    // `hold` also works on an older release's announce(), which the before/after picture tool runs this page against.
+    else hold(which === 'password' ? savedPasswordRefusedNotice('Home PC') : (which && NOTICES[which]) || LOST_SEND_NOTICE);
     setShown(true);
   });
   useEffect(() => {

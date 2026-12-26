@@ -57,7 +57,7 @@ describe('a drafted automation and its chat', () => {
   it('says runs need YouCoded open and the computer on, and where they are listed', () => {
     render(<Chat />);
     act(() => propose(draft()));
-    expect(screen.getByText(/only while YouCoded is open and the computer is on/)).toBeInTheDocument();
+    expect(screen.getByText(/only while YouCoded is/)).toBeInTheDocument();
     expect(screen.getByText(/listed under Pages, Automations/)).toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe('a drafted automation and its chat', () => {
     render(<Chat onOpenJob={(id) => opened.push(id)} />);
     act(() => propose(draft()));
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
-    await waitFor(() => expect(notices[0]?.message).toBe('Turned on: Morning briefing, Daily at 7:00'));
+    await waitFor(() => expect(notices[0]?.message).toContain('Turned on: Morning briefing'));
     act(() => notices[0].action!.onClick());
     fireEvent.click(await screen.findByRole('button', { name: 'Open in Automations' }));
     expect(opened).toEqual([draft().id, draft().id]);

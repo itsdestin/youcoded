@@ -32,7 +32,7 @@ describe('AskAgent card', () => {
 
   it('shows the task and the warning above the buttons, without Always allow', () => {
     const c = draw(call({ status: 'awaiting-approval', requestId: 'native-1' }));
-    expect(c.textContent).toContain('Read, change and run things without asking, using its own settings and safety rules');
+    expect(c.textContent).toContain('own settings and safety');
     expect(c.textContent).toContain('Find why the date test fails.');
     expect(c.textContent).not.toMatch(/always allow/i);
   });

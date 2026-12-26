@@ -32,6 +32,7 @@ describe('save notices for small settings', () => {
     render(<Harness open save={() => d.promise} />);
     fireEvent.click(screen.getByText('flip'));
     expect(screen.getByTestId('value')).toHaveTextContent('true');
+    // settle: negative — a notice for a merely slow save would appear within this window.
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(screen.queryByText(/Couldn't save/)).toBeNull();
     await act(async () => { d.resolve(true); });

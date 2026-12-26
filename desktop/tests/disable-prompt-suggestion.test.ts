@@ -31,6 +31,11 @@ describe('applyPromptSuggestionDisabled', () => {
   function settingsFile() {
     return path.join(tmpHome, '.claude', 'settings.json');
   }
+  // Seeds ~/.claude/settings.json (raw text) in the fake home.
+  function seed(text: string) {
+    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
+    fs.writeFileSync(settingsFile(), text);
+  }
   function readSettings(): any {
     return JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   }
@@ -43,11 +48,7 @@ describe('applyPromptSuggestionDisabled', () => {
   });
 
   it('flips the key from true → false', async () => {
-    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
-    fs.writeFileSync(
-      settingsFile(),
-      JSON.stringify({ promptSuggestionEnabled: true, theme: 'dark' }, null, 2),
-    );
+    seed(JSON.stringify({ promptSuggestionEnabled: true, theme: 'dark' }, null, 2));
 
     const result = await apply();
 
@@ -59,11 +60,7 @@ describe('applyPromptSuggestionDisabled', () => {
   });
 
   it('inserts the key when absent (CC default of enabled)', async () => {
-    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
-    fs.writeFileSync(
-      settingsFile(),
-      JSON.stringify({ theme: 'dark', model: 'sonnet' }, null, 2),
-    );
+    seed(JSON.stringify({ theme: 'dark', model: 'sonnet' }, null, 2));
 
     const result = await apply();
 
@@ -76,9 +73,8 @@ describe('applyPromptSuggestionDisabled', () => {
   });
 
   it('is a no-op when already false (does not rewrite)', async () => {
-    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
     const original = JSON.stringify({ promptSuggestionEnabled: false, theme: 'dark' }, null, 2);
-    fs.writeFileSync(settingsFile(), original);
+    seed(original);
     const mtimeBefore = fs.statSync(settingsFile()).mtimeMs;
 
     const result = await apply();
@@ -92,14 +88,13 @@ describe('applyPromptSuggestionDisabled', () => {
   });
 
   it('preserves all other settings when flipping', async () => {
-    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
     const settings = {
       model: 'sonnet',
       hooks: { SessionStart: [{ matcher: '', hooks: [{ type: 'command', command: 'echo hi' }] }] },
       enabledPlugins: { 'foo@youcoded': true },
       statusLine: { type: 'command', command: 'bash status.sh' },
     };
-    fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+    seed(JSON.stringify(settings, null, 2));
 
     await apply();
 
@@ -113,8 +108,7 @@ describe('applyPromptSuggestionDisabled', () => {
 
   // Every writer goes through claude-settings.ts, which keeps a corrupt file as a backup.
   it('backs up an unparseable settings.json and writes a fresh well-formed file', async () => {
-    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
-    fs.writeFileSync(settingsFile(), '{not valid json');
+    seed('{not valid json');
 
     const result = await apply();
 

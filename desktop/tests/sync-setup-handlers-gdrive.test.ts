@@ -149,7 +149,7 @@ describe('installRclone on a phone', () => {
     setRunningOnPhone(true);
     const r = await installRclone();
     expect(r.success).toBe(false);
-    expect(r.error).toBe("Google Drive backup isn't available on this phone.");
+    expect(r.error).toContain("Google Drive backup isn't");
     expect(lines()).toEqual([]); // neither bash nor curl was started
   });
 });

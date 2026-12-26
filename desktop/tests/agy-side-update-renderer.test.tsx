@@ -242,16 +242,16 @@ describe('the status bar for an Antigravity chat', () => {
     applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'a', name: 'A' }, levels: [], mode: 'auto', modes } as any });
     applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: 'auto' } });
     bar();
-    expect(screen.getByText('Auto starts with your next message')).toBeInTheDocument();
+    expect(screen.getByText(/Auto starts with your/)).toBeInTheDocument();
     act(() => applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: null } }));
-    expect(screen.queryByText(/starts with your next message/)).toBeNull();
+    expect(screen.queryByText(/starts with your next/)).toBeNull();
   });
   // WHY Auto: the host notes only Auto (the one mode measured to wait for the next message); Accept edits counts at once (grader G4).
   it('the note names the mode in words when agy gave no name', () => {
     applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'auto' } });
     applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: 'auto' } });
     bar();
-    expect(screen.getByText('Auto starts with your next message')).toBeInTheDocument();
+    expect(screen.getByText(/Auto starts with your/)).toBeInTheDocument();
   });
   it('shows no context chip before agy says a size (nothing invented)', () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['context']));

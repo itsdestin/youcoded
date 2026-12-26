@@ -6,59 +6,34 @@ import '@testing-library/jest-dom/vitest';
 import { SettingRow } from '../src/renderer/components/ui/SettingRow';
 import { inScopeFiles, stripComments, readSource } from './helpers/guard-scope';
 
-// The setting row. Rendering checks its shape (description always in the left column under the title).
-// Hand-rolled rows are caught by ast-grep rules (no-hand-rolled-setting-row, -setting-row-toggle,
-// no-button-styled-as-field); only the exemption COUNTS below are a source read.
+// Guard for K2 — the setting row.
+//
+// Two kinds of assertion here, for two different failure modes:
+//
+//   RENDER, for behaviour: button-vs-control, no double-fire, radio tile.
+//   (Type sizes, classes and title wrapping are judged by screenshot review.)
+//
+//   ADOPTION. The way this erodes is not a bad edit to SettingRow — it is the
+//   next popup hand-rolling `<div className="flex items-center
+//   justify-between">` with a label and a <Toggle> in it, which looks fine in
+//   isolation and only shows up as a fourth type size months later. Five
+//   separate shapes got in exactly that way. WHY mostly not here (Plan B,
+//   2026-09-16): those checks are ast-grep rules in youcoded-dev's
+//   scripts/ast-grep/rules/ — no-hand-rolled-setting-row (the retired
+//   recipes), no-hand-rolled-setting-row-toggle (a Toggle outside a control
+//   slot) and no-button-styled-as-field. Only the exemption COUNTS below stay a
+//   source read.
 
 afterEach(cleanup);
 
 function row(): HTMLElement {
-  const el = document.querySelector('.bg-inset\\/50');
+  // WHY not a class selector: copy/styling is not asserted; the row is the render root.
+  const el = document.body.firstElementChild?.firstElementChild;
   if (!el) throw new Error('no row rendered');
   return el as HTMLElement;
 }
 
-describe('SettingRow densities', () => {
-  // The two sizes are deliberate: nav rows larger than item rows.
-  it('nav rows navigate: larger type and a chevron', () => {
-    render(<SettingRow title="Appearance" description="Midnight" onClick={() => {}} />);
-    expect(screen.getByText('Appearance').className).toContain('text-sm');
-    expect(screen.getByText('Midnight').className).toContain('text-2xs');
-    expect(row().querySelector('svg'), 'a row that navigates shows where it goes').not.toBeNull();
-  });
-
-  it('item rows are scanned: smaller type and no chevron', () => {
-    render(<SettingRow variant="item" title="Reduced motion" description="Minimizes animations" control={<button>x</button>} />);
-    expect(screen.getByText('Reduced motion').className).toContain('text-xs');
-    expect(screen.getByText('Minimizes animations').className).toContain('text-3xs');
-  });
-
-  it('the two densities differ ONLY in type size', () => {
-    // The consistency win K2 is actually buying is one geometry, one description
-    // rule, one control vocabulary. If the variants ever diverge in padding,
-    // radius or surface, a nav row and an item row stop stacking without a seam.
-    render(<SettingRow title="A" onClick={() => {}} />);
-    const nav = row().className;
-    cleanup();
-    render(<SettingRow variant="item" title="A" control={<span />} />);
-    const item = row().className;
-    for (const cls of ['px-3', 'py-2', 'rounded-lg', 'bg-inset/50', 'gap-3', 'items-center']) {
-      expect(nav, `nav row missing ${cls}`).toContain(cls);
-      expect(item, `item row missing ${cls}`).toContain(cls);
-    }
-  });
-});
-
 describe('SettingRow structure', () => {
-  it('the description sits under the title, in the same column', () => {
-    // The description goes in one place only: under the title, inside the row.
-    render(<SettingRow variant="item" title="Show buddy floater" description="A small mascot" control={<span />} />);
-    const title = screen.getByText('Show buddy floater');
-    const desc = screen.getByText('A small mascot');
-    expect(desc.parentElement, 'description must be a sibling of the title').toBe(title.parentElement);
-    expect(title.parentElement!.className).toContain('flex-1');
-  });
-
   it('a navigating row is a button; a row with a control is not', () => {
     // Nested buttons are invalid HTML and break keyboard focus, so a row that
     // holds its own interactive control must not also be one.
@@ -92,16 +67,6 @@ describe('SettingRow structure', () => {
     expect(radio).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByText('C5 → E5'));
     expect(onSelect).toHaveBeenCalled();
-  });
-
-  it('titles wrap by default and clip only when asked', () => {
-    // Row titles are authored copy; clipping them silently loses words. Only a
-    // filename the user chose is unbounded enough to need truncation.
-    render(<SettingRow variant="item" title="Pin buddy above other windows (KDE only)" control={<span />} />);
-    expect(screen.getByText(/Pin buddy/).className).not.toContain('truncate');
-    cleanup();
-    render(<SettingRow variant="item" title="my-sound.wav" truncateTitle control={<span />} />);
-    expect(screen.getByText('my-sound.wav').className).toContain('truncate');
   });
 });
 

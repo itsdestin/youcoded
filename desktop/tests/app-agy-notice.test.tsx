@@ -224,7 +224,7 @@ describe('the welcome screen', () => {
       c.firstRun = proxied(c.firstRun, { getState: async () => at({}), onStateChanged: (cb: any) => { say = cb; return cb; }, startAuth });
       c.antigravity = proxied(c.antigravity, { status: async () => ({ state: account }) });
     });
-    fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
+    fireEvent.click((await screen.findByText(/A plan you already/)).closest('button')!);
     return { startAuth, clear, say: (over: Record<string, unknown>) => act(async () => { say(at(over)); }) };
   };
 
@@ -245,7 +245,7 @@ describe('the welcome screen', () => {
     expect(startAuth).toHaveBeenCalledWith('antigravity');
     if (account === 'signed-out') {
       await say({ authMode: 'antigravity' });
-      expect(await screen.findByText(/please sign in to Antigravity\./)).toBeInTheDocument();
+      expect(await screen.findByText(/please sign in to/)).toBeInTheDocument();
     }
     await say({ currentStep: 'COMPLETE', authMode: 'antigravity', authComplete: true });
     await screen.findByLabelText('Settings', {}, { timeout: 15_000 });

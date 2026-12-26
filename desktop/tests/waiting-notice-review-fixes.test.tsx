@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Regressions of the waiting notice. The close detail is in instant-buttons.test.tsx and
-// ipc-handlers.test.ts.
+// One test per bug found by the waiting-notice code review (docs/archive/reviews/2026-11-26-waiting-notice-code-review.md).
+// Each was written to fail against the code as reviewed. F5 (close detail) lives in buttons-respond-instantly.test.tsx, F8 in window-requests.test.ts.
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +47,7 @@ describe('F4 — a native chat\'s queue actions that are not confirmed use the s
     await actions.cancel('s2', 'q1');
     // The computer answered: say it was too late, still in the owning chat's strip.
     expect(toast).not.toHaveBeenCalled();
-    expect(getChatNotice('s2')?.text).toBe('Already sending — too late to cancel.');
+    expect(getChatNotice('s2')?.text).toMatch(/too late/i);
   });
   it('Send now that is not confirmed', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

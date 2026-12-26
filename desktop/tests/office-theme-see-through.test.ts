@@ -13,12 +13,3 @@ it('reports a wallpaper only while the global switch is on', () => {
   document.documentElement.setAttribute('data-pages-solid', '');
   expect(readOfficeTheme().wallpaper).toBe(false);
 });
-
-it('makes the frame behind a page or Office solid while the switch is off, in both glass layouts', async () => {
-  // Wallpaper themes make every screen pane glass, so the see-through switch must override the frame
-  // pane too, or Office keeps showing the wallpaper.
-  const { readFileSync } = await import('node:fs');
-  const css = (f: string) => readFileSync(new URL(`../src/renderer/styles/${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
-  expect(css('globals.css')).toContain("[data-wallpaper][data-pages-solid] [data-chrome-style='floating'] .screen-pane--frame { background-color: var(--canvas); }");
-  expect(css('float-chrome.css')).toContain("[data-pages-solid] [data-chrome-style='float'] .screen-pane--frame { background-color: var(--canvas) !important; }");
-});

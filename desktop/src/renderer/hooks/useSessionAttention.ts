@@ -39,7 +39,7 @@ function lightOf(asking: boolean, attention: 'red' | 'amber' | null, busy: boole
 /**
 * One session's dot from the computer's summary (a phone gets no events for chats it is not
 * watching), with the same priority as `useSessionAttention`. Blue is the computer's own
-* answer (main/reply-attention.ts). tests/session-summary-dots.test.tsx holds both to the
+* answer (main/reply-attention.ts). tests/session-attention.test.tsx holds both to the
 * same colour.
 */
 export function statusFromSummary(summary: SessionSummary): SessionStatusColor {

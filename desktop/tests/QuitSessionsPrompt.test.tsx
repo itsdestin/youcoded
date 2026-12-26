@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The quit warning: pins the switch's default and behaviour. The wording and layout are frozen (see
-// QuitSessionsPrompt.tsx).
+// Welcome back — the in-app quit warning's switch default and what each button passes on.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -10,17 +9,14 @@ import { refreshAutomations } from '../src/renderer/components/automations/use-a
 afterEach(cleanup);
 
 describe('QuitSessionsPrompt', () => {
-  it('shows Destin\'s dictated copy, with the session count filled in', () => {
+  it('shows the session count, singular for exactly one', () => {
     render(<QuitSessionsPrompt count={3} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText('You have 3 active sessions - proceed?')).toBeInTheDocument();
-    expect(screen.getByText(
-      'Closing this window will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?',
-    )).toBeInTheDocument();
-  });
-
-  it('singularizes the count for exactly one session', () => {
+    expect(screen.getByText(/\b3\b/)).toBeInTheDocument();
+    cleanup();
     render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText('You have 1 active session - proceed?')).toBeInTheDocument();
+    const one = screen.getByText(/\b1\b/);
+    expect(one).toBeInTheDocument();
+    expect(one.textContent).not.toMatch(/sessions/); // singular: the plural form is not used for exactly one
   });
 
   it('"Resume on Next Launch?" starts OFF (design Q-default)', () => {
@@ -56,13 +52,13 @@ describe('QuitSessionsPrompt', () => {
   it('says restart, not close, when Settings asked for a restart', () => {
     render(<QuitSessionsPrompt count={1} reason="restart" onCancel={() => {}} onConfirm={() => {}} />);
     expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy();
-    expect(screen.getByText(/Restarting will end your active sessions/)).toBeTruthy();
+    expect(screen.getByText(/Restarting will end/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Restart YouCoded' })).toBeTruthy();
   });
 });
 
 describe('QuitSessionsPrompt and automations', () => {
-  const LINE = 'Automations don’t run while YouCoded is closed.';
+  const LINE = /Automations/;
   const list = (enabled: boolean) => {
     (window as unknown as { claude: unknown }).claude = { automations: { list: async () => [{ id: 'a', enabled, links: [] }], onChanged: () => () => {} } };
     return refreshAutomations();

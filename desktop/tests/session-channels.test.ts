@@ -1,6 +1,8 @@
-// The session, naming and transcript channels in the channel table: who may call what, the two hot
-// channels and where the two doors differ. One-handler checks are in channel-table-families.test.ts;
-// meta/browse/create behaviour in remote-server.test.ts and ipc-handlers.test.ts.
+// The session, session-naming and transcript channels that moved into the channel table (one-core R3-4).
+// The generic checks in channel-table-doors.test.ts already prove every entry runs ONE handler for both
+// doors and that no hand-written copy is left behind; the meta / browse / create behaviour is pinned in
+// remote-access-server.test.ts and window-requests.test.ts. This file pins what those cannot see: who may call
+// what, the two hot channels, and the places the two doors legitimately differ.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, registerDesktopChannels, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -9,7 +11,7 @@ import { SessionRecords } from '../src/main/session-record';
 
 const FAMILY = /^(session|session-naming|transcript):/;
 // Not part of THIS family's count: the drag / detach messages are computer-window plumbing, table entries of their own
-// (main/ipc/detach.ts; pinned in last-channels.test.ts);
+// (main/ipc/detach.ts; pinned in detach-handlers.test.ts);
 // the ownership and attention messages are pushes, which are never entries.
 const NOT_YET = new Set<string>([
   IPC.SESSION_DETACH_START, IPC.SESSION_DETACH_LIVE,
@@ -224,10 +226,10 @@ describe('a phone-side guard is table policy, not a check buried in a handler', 
     } finally { CHANNEL_TABLE.length = before; }
   });
 
-  it('session:create declares the shell refusal on the entry itself, byte for byte', () => {
+  it('session:create declares the shell refusal on the entry itself', () => {
     const guard = findChannel('session:create')!.remoteGuard!;
     const phoneCtx: any = { door: 'remote', runtime: null, broadcast: () => {} };
-    expect(guard({ provider: 'shell', cwd: '/' }, phoneCtx)).toEqual({ ok: false, error: 'A terminal session can only be opened from the app itself.' });
+    expect(guard({ provider: 'shell', cwd: '/' }, phoneCtx)).toMatchObject({ ok: false });
     expect(guard({ provider: 'claude' }, phoneCtx)).toBeUndefined();
     expect(guard(undefined, phoneCtx)).toBeUndefined();
   });

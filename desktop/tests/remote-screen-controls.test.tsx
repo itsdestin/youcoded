@@ -17,6 +17,7 @@ describe('a file row', () => {
   it('shows its remove button on touch screens, which have no hover', () => {
     const artifact = { id: 'a', path: 'notes.md', versions: [] } as any;
     render(<ArtifactListItem artifact={artifact} projectRoot="/p" sessionId="s" isActive={false} isDeleted={false} onSelectId={() => {}} onRemoveId={() => {}} />);
+    // styling-hook: a stylesheet selector shows the button on touch screens through this class
     expect(screen.getByRole('button', { name: /^Remove notes.md from this list/ }).className).toContain('touch-reveal');
   });
 });

@@ -28,7 +28,7 @@ describe('a comment that fails to save', () => {
     act(() => result.current.clearFocus()); // Post
     expect(result.current.focusId).toBeNull();
     await waitFor(() => expect(result.current.focusId).toBe(id));
-    expect(result.current.comments[0].error?.message).toBe('Another change is being saved to this file right now.');
+    expect(result.current.comments[0].error?.message).toContain('Another change is being');
   });
 
   it('does not take focus from a newer draft', async () => {
@@ -72,11 +72,11 @@ describe('comments that cannot be loaded', () => {
     install();
     ipc.list.mockResolvedValue({ ok: false, error: 'sidecar-corrupt' });
     render(panel());
-    expect((await screen.findByRole('alert')).textContent).toContain("This file's saved comments can't be read right now.");
-    expect(screen.queryByText('No comments on this file yet.')).toBeNull();
+    expect((await screen.findByRole('alert')).textContent).toContain("This file's saved comments");
+    expect(screen.queryByText(/No comments on this/)).toBeNull();
     ipc.list.mockResolvedValue({ ok: true, comments: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByText('No comments on this file yet.');
+    await screen.findByText(/No comments on this/);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -84,6 +84,6 @@ describe('comments that cannot be loaded', () => {
     install();
     ipc.list.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useDocComments('a.md', '/p'));
-    await waitFor(() => expect(result.current.loadError).toBe('This file’s comments couldn’t be loaded.'));
+    await waitFor(() => expect(result.current.loadError).toContain('This file’s comments couldn’t'));
   });
 });

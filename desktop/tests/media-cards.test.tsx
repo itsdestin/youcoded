@@ -40,9 +40,9 @@ describe('the money card, drawn from the fact', () => {
     expect(screen.getByText('A quiet valley')).toBeInTheDocument();
     expect(screen.getByText('Make this picture?')).toBeInTheDocument();
     expect(screen.getAllByText('Nano Banana 2.1, from Google').length).toBeGreaterThan(0);
-    expect(screen.getByText('About $0.03, charged to your Google account')).toBeInTheDocument();
+    expect(screen.getByText(/charged to your Google/).textContent).toContain('$0.03');
     for (const b of ['Yes', 'Allow for this chat', 'No']) expect(screen.getByRole('button', { name: b })).toBeInTheDocument();
-    expect(screen.getByText('Up to $5.00 if you allow it for this chat')).toBeInTheDocument();
+    expect(screen.getByText(/Up to \$5\.00/)).toBeInTheDocument();
   });
   it('Yes sends only the ask id, the choice and the maker id', async () => {
     draw(approve);
@@ -70,7 +70,7 @@ describe('the money card, drawn from the fact', () => {
   });
   it('with several accounts of one service the note names the account', () => {
     draw({ ...approve, makers: [{ ...makers[0], accountLabel: 'Work key' }, makers[1]] });
-    expect(screen.getByText(/^About \$0\.03, charged to your Work key account$/)).toBeInTheDocument();
+    expect(screen.getByText(/your Work key/)).toBeInTheDocument();
   });
   it('an edit shows what is being changed', () => {
     draw({ ...approve, edit: { name: 'cabin.png' } });
@@ -81,7 +81,7 @@ describe('the money card, drawn from the fact', () => {
     expect(screen.getByText(/tax\.png/)).toBeInTheDocument();
     expect(screen.getByText(/\/home\/me\/Documents/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Allow for this chat/ })).toBeNull();
-    expect(screen.queryByText(/if you allow it for this chat/)).toBeNull(); // and the line about that button goes too
+    expect(screen.queryByText(/if you allow it/)).toBeNull(); // and the line about that button goes too
     expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument();
   });
   it('a picture inside the project keeps "Allow for this chat"', () => {
@@ -145,7 +145,7 @@ describe('R1: an answer that did not take must not look dead', () => {
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
     fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirm your answer/i);
   });
 });
 
@@ -200,7 +200,7 @@ describe('R13: the same ask with a new price', () => {
     const updated = { ...approve, makers: [{ ...makers[0], priceUsd: 0.05 }, makers[1]] };
     r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={updated} /></ChatProvider>);
     expect(screen.getAllByText(/About \$0\.05/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/^About \$0\.05, charged to/)).toBeInTheDocument();
+    expect(screen.getByText(/About \$0\.05, charged/)).toBeInTheDocument();
   });
   it('a maker picked by the person stays picked when the prices change', () => {
     const r = draw(approve);
@@ -215,7 +215,7 @@ describe('the two notices', () => {
   it('ChatGPT plan: says so, points at chatgpt.com, and Connect a provider opens Cloud providers', async () => {
     const opened = vi.fn(); window.addEventListener('youcoded:open-model-providers', opened);
     draw(chatgpt);
-    expect(screen.getByText(/Your ChatGPT plan only includes image generation on chatgpt\.com/)).toBeInTheDocument();
+    expect(screen.getByText(/Your ChatGPT plan only/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open chatgpt.com' }));
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith('https://chatgpt.com'));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_3', choice: 'decline' }));
@@ -227,7 +227,7 @@ describe('the two notices', () => {
   });
   it('no provider: its own sentence and Not now', async () => {
     draw(none);
-    expect(screen.getByText('Making images here needs a paid image provider. Connect one to continue.')).toBeInTheDocument();
+    expect(screen.getByText(/Making images here needs/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_4', choice: 'decline' }));
   });

@@ -37,7 +37,7 @@ describe('Delete page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete page' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await act(async () => {});
-    expect(screen.getByText('This page could not be deleted.')).toBeInTheDocument();
+    expect(screen.getByText(/This page could not/)).toBeInTheDocument();
   });
 });
 
@@ -54,7 +54,7 @@ describe('Put back with changes still unsaved', () => {
     await act(async () => {});
     expect(pages.restoreVersion).not.toHaveBeenCalled();
     expect(after).toHaveBeenCalledWith(false);
-    expect(screen.getByText(/not saved yet, so nothing was put back/)).toBeInTheDocument();
+    expect(screen.getByText(/not saved yet, so/)).toBeInTheDocument();
   });
 });
 
@@ -82,7 +82,7 @@ describe('Page settings, a press that fails', () => {
     await open(site);
     await press('Remove');
     await press('Remove');
-    expect(screen.getByText('This connection could not be removed.')).toBeInTheDocument();
+    expect(screen.getByText(/This connection could not/)).toBeInTheDocument();
     await press('Try again');
     expect(pages.removeConnection).toHaveBeenCalledTimes(2);
   });
@@ -91,7 +91,7 @@ describe('Page settings, a press that fails', () => {
     pages.forgetOpenSite = vi.fn(async () => { throw new Error('EBUSY'); });
     await open(site);
     await press('Ask before opening example.test');
-    expect(screen.getByText('That website could not be removed from the list.')).toBeInTheDocument();
+    expect(screen.getByText(/That website could not/)).toBeInTheDocument();
   });
 
   it('does not keep an old delete failure after Keep it', async () => {
@@ -100,7 +100,7 @@ describe('Page settings, a press that fails', () => {
     await press('Delete');
     await press('Keep it');
     await press('Delete page');
-    expect(screen.queryByText('This page could not be deleted.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/This page could not/)).not.toBeInTheDocument();
   });
 });
 

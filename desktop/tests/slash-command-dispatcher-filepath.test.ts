@@ -1,20 +1,7 @@
 // A pasted absolute path is not a slash command (it must not be consumed as "skill not found"). The
 // discriminator is the COMMAND WORD: no real command contains a second '/' (skill ids namespace with ':').
 import { describe, it, expect } from 'vitest';
-import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
-
-function dispatch(raw: string) {
-  return dispatchSlashCommand({
-    raw,
-    sessionId: 'sess-1',
-    view: 'chat',
-    files: [],
-    dispatch: () => {},
-    timeline: [],
-    callbacks: {},
-    deferUiEffectsToRuntime: false,
-  } as any);
-}
+import { dispatchSlash as dispatch } from './helpers/dispatch-slash-command';
 
 describe('dispatchSlashCommand — absolute paths are text, not commands', () => {
   for (const path of [

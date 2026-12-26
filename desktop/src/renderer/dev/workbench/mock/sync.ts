@@ -100,6 +100,13 @@ export function createSyncMocks(ctx: MockContext) {
       const st = await base();
       const events = st.recentEvents.filter((e: { type: string }) => e.type !== 'error');
       if (syncSwitch === 'auth-error') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, errorCode: 'github-auth', message: 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings' }] };
+      // The security pauses, with the words main sends (github-client.ts, sync-spaces/repo-visibility.ts, repo-trust.ts),
+      // copied because the renderer cannot import main-process files.
+      const pause = syncSwitch === 'repo-public' ? { errorCode: 'repo-public', message: 'Sync is paused because the GitHub repository "you/youcoded-personal" is public, so anyone could read what YouCoded syncs there. Make it private on GitHub (Settings, then Danger Zone), or delete it so YouCoded can create a private one, then try again.' }
+        : syncSwitch === 'repo-unconfirmed' ? { errorCode: undefined, message: 'Sync is paused because YouCoded couldn\'t confirm that the GitHub repository "you/youcoded-personal" is private. It will check again shortly. If this keeps happening, make sure you\'re connected to GitHub in the Sync settings.' }
+        : syncSwitch === 'folder-untrusted' ? { errorCode: 'sync-repo-untrusted', message: 'This folder came with its own hidden sync data that YouCoded did not create, so sync is paused for it. If you trust the folder, delete or rename the ".youcoded" folder inside it and sync will start fresh. (unexpected setting core.fsmonitor)' }
+        : null;
+      if (pause) return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, ...pause }] };
       if (syncSwitch === 'oversize') return { ...st, recentEvents: events, oversize: [{ spaceId: 'personal', files: ['Conversations/claude/transcripts/youcoded-dev/84ee31a9.jsonl', 'Conversations/claude/transcripts/youcoded-dev/b4c2255f.jsonl'] }], oversizeLimitMb: 50 };
       return { ...st, recentEvents: events };
     };

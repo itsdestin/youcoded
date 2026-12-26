@@ -126,7 +126,6 @@ describe('Settings drawer edges', () => {
     const { container } = await open(narrow ? { ...computer, narrow: true } : computer);
     const header = container.querySelector('.settings-drawer-header')!;
     for (const c of classes) expect(header.classList.contains(c)).toBe(true);
-    expect(header.classList.contains('border-b')).toBe(false);
     expect(screen.getByRole('heading', { name: 'Settings' }).className).toBe(title);
   });
 

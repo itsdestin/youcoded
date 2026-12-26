@@ -172,7 +172,7 @@ export class SyncService extends EventEmitter {
     this.skippedSincePath = path.join(this.claudeDir, 'toolkit-state', '.sync-skipped-since');
     this.backupLogPath = path.join(this.claudeDir, 'backup.log');
     // Owned by SpaceManager (sync-spaces/space-manager.ts) — read-only here.
-    // Pinned to SpaceManager's default path by sync-service.test.ts (primary-vs-additional section).
+    // Pinned to SpaceManager's default path by backup-health-check.test.ts (primary-vs-additional section).
     this.syncSpacesStatePath = path.join(this.claudeDir, 'toolkit-state', 'sync-spaces.json');
     this.conversationIndexPath = path.join(this.claudeDir, 'conversation-index.json');
   }
@@ -1068,7 +1068,7 @@ export class SyncService extends EventEmitter {
 
   /**
    * Whether GitHub sync spaces is on. Reads SpaceManager's state file directly: sync-spaces/service.ts pulls in the
-   * engine and electron. Path agreement pinned by `sync-service.test.ts` (primary-vs-additional section).
+   * engine and electron. Path agreement pinned by `backup-health-check.test.ts` (primary-vs-additional section).
    */
   private isPrimarySyncEnabled(): boolean {
     return !!this.readJson(this.syncSpacesStatePath)?.enabled;

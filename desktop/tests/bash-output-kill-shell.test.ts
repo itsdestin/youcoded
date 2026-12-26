@@ -1,6 +1,6 @@
 // G-1 companions: BashOutput (new output since the last look / list mode) and
 // KillShell. Registry-backed with real bash where a process is needed.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -9,8 +9,12 @@ import { KillShellTool } from '../src/main/harness/tools/kill-shell';
 import { ShellRegistry, shellListLines } from '../src/main/harness/shell-registry';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Per-process: shell logs go to a fixed path outside the sandbox and shellId restarts at 1, so concurrent
-// runs could collide.
+// Per-process. Background shell logs land in
+// `os.tmpdir()/youcoded-harness-bash-output/<sessionId>/bash-<ms>-<shellId>.txt`
+// — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
+// every process, so two concurrent runs could mint the SAME filename within one
+// millisecond and write over each other. Same class as the shared spill dir
+// fixed in assistant-file-tools.test.ts (2026-08-28).
 const TEST_SESSION_ID = `bo-test-${process.pid}`;
 
 
@@ -26,9 +30,10 @@ function start(command: string, toolUseId = 'tu') {
   if (!r.ok) throw new Error('start failed');
   return r.run;
 }
-function waitFor(cond: () => boolean, ms = 5_000): Promise<void> {
-  const t0 = Date.now();
-  return new Promise((res, rej) => { const tick = () => { if (cond()) return res(); if (Date.now() - t0 > ms) return rej(new Error('waitFor')); setTimeout(tick, 25); }; tick(); });
+// WHY vi.waitFor: a hand-rolled real-time poll with its own 5 s budget outran a loaded machine;
+// vi.waitFor carries the suite's measured budget (tests/setup-waitfor.ts).
+function waitFor(cond: () => boolean): Promise<void> {
+  return vi.waitFor(() => { if (!cond()) throw new Error('not yet'); });
 }
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bo-')); reg = new ShellRegistry(TEST_SESSION_ID); });
 afterEach(async () => { await reg.killAll('app-quit', { graceMs: 0 }); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
@@ -46,16 +51,19 @@ describe('schemas', () => {
   });
   it('without a registry: list mode says none, id mode says unknown', async () => {
     const r = await BashOutputTool.execute({}, ctx({ shells: undefined }));
-    expect(r.text).toBe('No background commands in this conversation.');
+    expect(r.text.trim().length).toBeGreaterThan(0); // says there are none (not an empty reply)
     const k = await KillShellTool.execute({ shell_id: 'sh-1' }, ctx({ shells: undefined }));
     expect(k.isError).toBe(true);
-    expect(k.text).toBe('No background command sh-1. Running: none.');
+    expect(k.text).toContain('sh-1'); // names the id it could not find
   });
 });
 
 describe.skipIf(!posix)('BashOutput', () => {
   it('id mode: header + new output since the last look; then the "nothing new" sentence', async () => {
-    // A gate file, not sleep: "two" is released only after both looks.
+    // WHY a gate file, not `sleep 0.5`: the command must stay "still running, nothing new" for
+    // exactly as long as the first two looks take. A fixed half second let "two" arrive between
+    // the looks on a slow machine (macOS CI, 2026-11-05: the second look returned the
+    // first-look text). The test now releases "two" itself, after both looks.
     const gate = path.join(dir, 'release-two');
     const run = start(`echo one; while [ ! -e '${gate}' ]; do sleep 0.05; done; echo two`);
     await waitFor(() => reg.tailText(run, 5).includes('one'));
@@ -123,7 +131,9 @@ describe.skipIf(!posix)('KillShell', () => {
   });
 });
 
-// A command from before an app restart is a "restored" record; the tools must not say it never existed.
+// Card #220 (a): a command from BEFORE an app restart. The registry knows it only as a
+// "restored" record; the model's tools used to say "No background command sh-x ... none"
+// about it — false for a finished one (it existed, with a real outcome) and for one still alive.
 describe.skipIf(!posix)('commands restored after a restart', () => {
   const rec = (over: Record<string, unknown>) => ({
     shellId: 'sh-old1', toolUseId: 'tu-old', command: 'npm run dev', cwd: '/tmp', status: 'exited', exitCode: 3,

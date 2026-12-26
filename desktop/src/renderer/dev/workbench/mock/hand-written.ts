@@ -71,6 +71,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'firstRun.getState',
   'firstRun.localSetup', 'firstRun.localDownload',
   'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'firstRun.continueWithoutGit', 'claudeCode.install',
+  'claudeCode.onInstallProgress',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
   'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',

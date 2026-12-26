@@ -1,6 +1,9 @@
 name: Desktop Test Build
 
 on:
+  # Fresh installers of master for the Monday walk-through (release-walkthrough.yml); without them it would test the last release.
+  schedule:
+    - cron: '10 5 * * 1'
   workflow_dispatch:
     inputs:
       base:
@@ -94,6 +97,9 @@ jobs:
           # The lockfile's root too: `npm test` below fails when the two disagree (single-version-source.test.ts).
           node -e "var fs=require('fs'),v=process.argv[1];for(const f of ['package.json','package-lock.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;if(j.packages)j.packages[''].version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')}" "$BETA_VERSION"
           echo "Set desktop/package.json version to $BETA_VERSION"
+          # WHY the lock too: tests/single-version-source.test.ts requires the lock's root version to mirror package.json, so
+          # stamping only package.json made `npm test` fail on every platform in this workflow (seen 2026-12-20).
+          node -e "var fs=require('fs'),p=require('path').resolve('package-lock.json'),l=JSON.parse(fs.readFileSync(p,'utf8'));l.version=process.argv[1];if(l.packages&&l.packages[''])l.packages[''].version=process.argv[1];fs.writeFileSync(p,JSON.stringify(l,null,2)+'\n')" "$BETA_VERSION"
 
       - name: Install dependencies
         run: npm ci

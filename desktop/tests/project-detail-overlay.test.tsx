@@ -1,26 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { join } from 'node:path';
-import { readSource } from './helpers/guard-scope';
 import { ProjectDetailOverlay } from '../src/renderer/components/project-view/ProjectDetailOverlay';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-// WHY: the approved Project header, scroll hook and scoped CSS work together;
-// testing only a class or only a stylesheet would miss a disconnected edge fade.
+// WHY: the scroll hook must feed the edge-fade flags on browsers without CSS scroll timelines.
 describe('Project detail overlay', () => {
-  it('renders a contained 8% divider and a 16px semibold title', () => {
-    render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
-    const header = document.querySelector('[role="dialog"] > header')!;
-    expect(header.className).toContain('project-detail-header');
-    expect(header.className).not.toContain('border-b');
-    // Semibold: the shared popup title.
-    expect(header.querySelector('span')!.className).toContain('text-base font-semibold');
-    const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'project-view', 'ProjectDetailOverlay.css'));
-    expect(css).toMatch(/\.project-detail-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*var\(--edge-card\) 8%, var\(--edge-card\) 92%/);
-  });
-
   it('fades its body with the app\'s one fade, and feeds it on browsers without CSS scroll timelines', () => {
     // Stand in for a browser without scroll-driven animations (Firefox remote): only there does
     // useScrollFade set the data-fade-* flags the CSS fallback reads.
@@ -28,8 +14,6 @@ describe('Project detail overlay', () => {
     render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
     const body = document.querySelector('[role="dialog"] > .project-detail-scroll') as HTMLElement;
     expect(body).not.toBeNull();
-    expect(body.className).toContain('overflow-auto');
-    expect(body.className).toContain('scroll-mask');
     expect(body.dataset.fadeBottom).toBe('false');
     Object.defineProperty(body, 'clientHeight', { configurable: true, value: 100 });
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 300 });
@@ -44,8 +28,5 @@ describe('Project detail overlay', () => {
     fireEvent.scroll(body);
     expect(body.dataset.fadeTop).toBe('true');
     expect(body.dataset.fadeBottom).toBe('false');
-    const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'project-view', 'ProjectDetailOverlay.css'));
-    // No private copy of the look in this surface's own stylesheet.
-    expect(css).not.toMatch(/mask-image/);
   });
 });

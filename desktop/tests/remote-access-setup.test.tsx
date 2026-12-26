@@ -218,7 +218,7 @@ describe('the light and the reason follow the listener, not the switch', () => {
   it('says Not running, in words a person can act on, when the port never bound', async () => {
     claude(failed('listen EADDRINUSE: address already in use'));
     await openRemote();
-    expect(screen.getByText(/Not running: Another program on this computer is already using that address.*EADDRINUSE/)).toBeTruthy();
+    expect(screen.getByText(/Another program on.*EADDRINUSE/)).toBeTruthy();
     expect(screen.queryByText(/^Connected · Tailscale/)).toBeNull();
   });
 

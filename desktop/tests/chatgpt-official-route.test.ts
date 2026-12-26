@@ -1,7 +1,7 @@
 // The OFFICIAL route of Sign in with ChatGPT (OpenAI's sign-in for open-source apps), built in but off
 // (YOUCODED_CHATGPT_ROUTE=official). Wire facts were measured against a real account:
 // youcoded-dev docs/archive/investigations/2026-10-05-chatgpt-official-siwc-phase0.md.
-// Harness: as in chatgpt-auth.test.ts.
+// Harness: as in chatgpt-sign-in.test.ts.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';

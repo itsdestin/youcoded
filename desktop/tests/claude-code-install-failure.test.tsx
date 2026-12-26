@@ -38,7 +38,7 @@ describe('installing Claude Code from Settings', () => {
 
   it('keeps the shell command out of the headline and offers Try again', async () => {
     const call = await pressInstall({ success: false, error: 'Error: Command failed: bash -c set -o pipefail; curl …' });
-    expect(screen.getByRole('alert').textContent).toContain("Claude Code couldn't be installed.");
+    expect(screen.getByRole('alert').textContent).toContain("Claude Code couldn't be");
     expect(screen.queryByText(/pipefail/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /details/i }));
     expect(screen.getByText(/pipefail/)).toBeTruthy();

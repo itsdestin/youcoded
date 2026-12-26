@@ -29,7 +29,7 @@ describe.each(screens)('%s', (_name, set) => {
     render(<PageApproval page={page([program])} onNotNow={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Allow and open' })).toBeNull();
     expect(screen.getByRole('button', { name: /Finish on your computer/ })).toBeDisabled();
-    expect(screen.getByText('A program can only be allowed on your computer. Open this page there.')).toBeInTheDocument();
+    expect(screen.getByText(/A program can only/)).toBeInTheDocument();
   });
   it('does not ask for a key to be typed', () => {
     set();
@@ -64,12 +64,12 @@ describe('the Android app and a page from someone else', () => {
     render(<PageApproval page={{ ...page([chats]), foreign: true }} onNotNow={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Allow and open' })).toBeNull();
     expect(screen.getByRole('button', { name: /Finish on your computer/ })).toBeDisabled();
-    expect(screen.getByText('This page came from someone else. For now it can only be opened on your computer.')).toBeInTheDocument();
+    expect(screen.getByText(/This page came from/)).toBeInTheDocument();
   });
   it('asks for no tick that could not be used', () => {
     setConnectionMode('remote'); w.claude = { capabilities: { pageFiles: true, wall: true }, wall: { open: () => {} } };
     render(<PageApproval page={{ ...page([program]), foreign: true }} onNotNow={() => {}} />);
-    expect(screen.getByText(/Nobody has reviewed this program/)).toBeInTheDocument();
+    expect(screen.getByText(/Nobody has reviewed this/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 });

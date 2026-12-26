@@ -62,7 +62,7 @@ describe('Claude control environment isolation', () => {
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBe('http://127.0.0.1:1234');
     expect(spawnedEnv.PATH).not.toBe('untrusted-path');
   });
-  // An INHERITED bridge or session identity is removed by the two places that start a computer worker (pinned in session-manager.test.ts
+  // An INHERITED bridge or session identity is removed by the two places that start a computer worker (pinned in starting-and-closing-chats.test.ts
   // and claude-login-start.test.ts). The worker removes them too, because a box (iPhone) worker is started with no environment of its own.
   it('takes out another session’s identity and control pair even when its starter did not (a box worker)', () => {
     const outer = Object.fromEntries([...INHERITED_SESSION_NAMES, 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN', 'claudecode'].map((n) => [n, 'outer']));

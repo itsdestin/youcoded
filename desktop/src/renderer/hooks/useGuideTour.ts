@@ -6,7 +6,7 @@ import { getCapabilities } from '../platform';
 import { findGuideAnchor } from '../components/guide/GuideRing';
 import { requestGuideReset } from '../components/guide/guide-events';
 import { bumpCounter, guideDoneAt, markGuideDone } from '../components/guide/guide-state';
-import { triggerTip } from '../components/guide/tips';
+import { triggerTip, retractTip } from '../components/guide/tips';
 import type { GuideScreen } from '../components/guide/guide-stops';
 import type { ArtifactAction } from '../state/artifact-actions';
 
@@ -63,6 +63,8 @@ export function useGuideTour({ sessionId, sessionCount, hasResumable, isFirstRun
   useEffect(() => {
     if (isFirstRun !== false || tourOpen) return;
     if (sessionCount === 0 && hasResumable === true) triggerTip('resume');
+    // Once a chat is open, the past session the tip is about may be that very one.
+    else if (sessionCount > 0) retractTip('resume');
   }, [isFirstRun, tourOpen, sessionCount, hasResumable]);
   useEffect(() => {
     if (isFirstRun !== false) return;

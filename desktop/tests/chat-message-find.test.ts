@@ -131,7 +131,10 @@ describe('chat message Find corpus', () => {
     const body = view.container.querySelector<HTMLElement>('[data-message-find-body]')!;
     const index = new ChatMessageFindIndex();
     index.setRows([{ id: message.id, bodies: [content], markdown: false }]);
-    expect(body.textContent).toContain('lines 2-3 · hidden-source.txt');
+    // The pill shows the file's name and the line range the message carried (not the full path).
+    expect(body.textContent).toContain('hidden-source.txt');
+    expect(body.textContent).toContain('2-3');
+    expect(body.textContent).not.toContain('/tmp/hidden-source');
     expect(index.blocksOf(message.id, 0)).toEqual(messageBodyBlocks(body));
     for (const query of ['Review', 'lines 2-3', 'other.txt', 'now']) {
       expect(index.search(query)).toHaveLength(1);

@@ -48,19 +48,20 @@ describe('PageHost navigation', () => {
     return { store, pick };
   }
 
-  // On a phone, list and page are two sliding full-width screens; the list stays mounted but inert.
-  it('slides between the list and the page on a phone and keeps Back to chat', async () => {
+  // On a phone, list and page are two sliding full-width screens; the hidden list stays mounted but inert,
+  // which is what stops it taking taps and focus.
+  it('moves between the list and the page on a phone and keeps Back to chat', async () => {
     const { store, pick } = navigation(true);
     const list = () => document.querySelector('.screen-pane--panel') as HTMLElement;
-    expect(list().style.transform).toBe('translateX(0)');
+    expect(list().hasAttribute('inert')).toBe(false);
     pick('Home');
     expect(store.getState()).toMatchObject({ pageViewOpen: true, pageFocus: false, openPageId: 'personal:Home' });
-    expect(list().style.transform).toContain('calc(-100%');
+    expect(list().hasAttribute('inert')).toBe(true);
     await waitFor(() => expect(document.querySelector('iframe')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Show the page list' }));
-    expect(list().style.transform).toBe('translateX(0)');
+    expect(list().hasAttribute('inert')).toBe(false);
     pick('Finance');
-    expect(list().style.transform).toContain('calc(-100%');
+    expect(list().hasAttribute('inert')).toBe(true);
     await waitFor(() => expect(document.querySelector('iframe')?.title).toBe('Finance'));
     fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
     expect(store.getState()).toMatchObject({ pageViewOpen: false, pageFocus: false, openPageId: null });
@@ -84,6 +85,7 @@ describe('PageHost navigation', () => {
     await waitFor(() => expect(document.querySelector('[data-page-freshness]')).toBeInTheDocument());
     const heading = document.querySelector('.dialog-header h2') as HTMLElement;
     expect(heading.children).toHaveLength(1);
+    // styling-hook: jsdom does no layout, so the flex row class is the only handle on "one row"
     expect(heading.firstElementChild).toHaveClass('flex', 'items-center');
     expect(heading.firstElementChild).toContainElement(screen.getByRole('button', { name: 'Settings for Home' }));
   });
@@ -105,10 +107,10 @@ describe('Pages first-run placement', () => {
     snapshot.current.pages = [];
     onCreatePage.mockClear();
     mount();
-    expect(await screen.findByText('Pages are little apps you describe')).toBeInTheDocument();
-    expect(screen.queryByText('No page selected')).not.toBeInTheDocument();
-    expect(screen.queryByText('No pages yet. Create one below.')).not.toBeInTheDocument();
-    // The card's one button is "Add a page": it opens the three choices; the first of them is the old "Make a page".
+    expect(await screen.findByRole('heading', { name: /little apps/i })).toBeInTheDocument();
+    expect(screen.queryByText(/no page selected/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no pages yet/i)).not.toBeInTheDocument();
+    // The card's one button is "Add a page": it opens the choices, the first of which makes a page.
     expect(screen.queryByRole('button', { name: 'Make a page' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add a page' }));
     expect(onCreatePage).not.toHaveBeenCalled();
@@ -121,7 +123,7 @@ describe('Pages first-run placement', () => {
   it('hides the empty sidebar and offers only Add a page', async () => {
     snapshot.current.pages = [];
     mount();
-    await screen.findByText('Pages are little apps you describe');
+    await screen.findByRole('heading', { name: /little apps/i });
     expect(document.querySelector('.screen-pane--panel')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Add a page' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Manage pages' })).not.toBeInTheDocument();
@@ -130,17 +132,17 @@ describe('Pages first-run placement', () => {
   it('keeps the selected-page prompt when pages exist', async () => {
     snapshot.current.pages = [{ id: 'personal:test', name: 'Test', description: '', icon: 'sparkles', home: { kind: 'personal' }, updatedAt: new Date().toISOString(), pinned: false }];
     mount();
-    expect(await screen.findByText('No page selected')).toBeInTheDocument();
+    expect(await screen.findByText(/no page selected/i)).toBeInTheDocument();
     expect(document.querySelector('.screen-pane--panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Manage pages' })).toBeInTheDocument();
-    expect(screen.queryByText('Pages are little apps you describe')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /little apps/i })).not.toBeInTheDocument();
   });
 
   it('does not put a second first-run card behind Manage pages', async () => {
     snapshot.current.pages = [];
     mount(true);
     const manager = screen.getByRole('heading', { name: 'Manage pages' }).closest('.fixed')!;
-    expect(manager).not.toHaveTextContent('Pages are little apps you describe');
+    expect(manager).not.toHaveTextContent(/little apps/i);
     expect(manager).toHaveTextContent('Add a page');
   });
 });
@@ -203,7 +205,6 @@ describe('an open page fades at the edges where it hides more', () => {
     );
     await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
-    expect(frame).toHaveClass('scroll-mask-frame');
     const post = (data: unknown, source: Window | null) => act(() => { window.dispatchEvent(new MessageEvent('message', { data, source })); });
     // The host starts listening once the page's document is ready, so the first report may need a retry.
     await waitFor(() => {

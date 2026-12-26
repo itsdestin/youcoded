@@ -27,7 +27,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
-import { REMOTE_REFRESH_EVENT } from '../src/renderer/remote-events';
+import { REMOTE_REFRESH_EVENT, REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
@@ -298,7 +298,8 @@ describe('App: each chat keeps its own values', () => {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
     });
     await app.wait(1000);
-    expect(document.body.textContent).toContain('Couldn\'t resume this conversation: This conversation could not be resumed — its saved data is missing.');
+    expect(document.body.textContent).toContain("Couldn't resume this conversation");
+    expect(document.body.textContent).toContain('saved data is missing'); // the computer's own reason
   });
 
   it('a resumed chat whose messages cannot be read says so instead of looking new, and Try again reads them', async () => {
@@ -316,7 +317,7 @@ describe('App: each chat keeps its own values', () => {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
     });
     await app.wait(5000); // past the two automatic tries
-    expect(document.body.textContent).toContain('Couldn\'t load this conversation\'s messages.');
+    expect(document.body.textContent).toContain("Couldn't load this conversation's");
     const asks = opens;
     await click(button('Try again'), 'Try again');
     expect(opens).toBe(asks + 1);
@@ -666,7 +667,8 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await openStrip();
     await click(button('+New session'), 'New session');
     await click(button('Create session'), 'Create session');
-    expect(document.body.textContent).toContain("Couldn't start the session: the folder is gone");
+    expect(document.body.textContent).toContain('start the session: the');
+    expect(document.body.textContent).toContain('the folder is gone'); // the computer's own reason
     await click(button('Try again'), 'try again');
     expect(tries).toHaveLength(2);
     expect(tries[1]).toEqual(tries[0]);
@@ -827,6 +829,7 @@ describe('App: a window that opens onto chats already running', () => {
 describe('App: screens open, close and take Escape one at a time', () => {
   it('a shell chat that arrives closes Settings, so its terminal is seen', async () => {
     await mount(1);
+    // styling-hook: the drawer stays mounted; this class is what puts it on screen
     const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
     await click(button('Settings'), 'settings');
     expect(settingsOpen()).toBe(true);
@@ -837,6 +840,7 @@ describe('App: screens open, close and take Escape one at a time', () => {
 
   it('Build new theme closes Settings, so the chat it was sent to is seen', async () => {
     await mount(1);
+    // styling-hook: the drawer stays mounted; this class is what puts it on screen
     const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
     await click(button('Settings'), 'settings');
     await click(button(/^Appearance/), 'appearance row');
@@ -849,6 +853,7 @@ describe('App: screens open, close and take Escape one at a time', () => {
       const list = claude.theme.list;
       claude.theme = new Proxy(claude.theme, { get: (t: any, k: string) => (k === 'list' ? list : t[k]) });
     });
+    // styling-hook: the drawer stays mounted; this class is what puts it on screen
     const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
     await click(button('Settings'), 'settings');
     await click(button(/^Appearance/), 'appearance row');
@@ -881,6 +886,7 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(inMarket()).toBe(false);
 
     // The drawer stays mounted when shut; it is on screen only while slid in.
+    // styling-hook: the drawer stays mounted; this class is what puts it on screen
     const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
     await click(button('Settings'), 'settings');
     expect(settingsOpen()).toBe(true);
@@ -1087,5 +1093,24 @@ describe('App: an ended chat the computer says is gone', () => {
     await act(async () => { answer!(); });
     await app.wait(500);
     expect(await openIds()).toContain('broken-1');
+  });
+
+  // Announcements only add chats, so a reconnect has to ask which ones are still there.
+  it('takes away the pill of a chat that closed while the connection was down', async () => {
+    let gone: string | undefined;
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list'
+          ? async () => (await session.list()).filter((s: any) => s.id !== gone)
+          : session[k]),
+      });
+    });
+    const [a, b, c] = app.sessionIds;
+    expect(await openIds()).toEqual([a, b, c]);
+    gone = b;
+    await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
+    await app.wait(1000);
+    expect(await openIds()).toEqual([a, c]);
   });
 });

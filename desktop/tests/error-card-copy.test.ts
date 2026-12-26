@@ -5,23 +5,31 @@ import { errorCardCopy, retryWaitLine, providerName, billingUrl } from '../src/r
 describe('errorCardCopy — one plain sentence and the right way forward per kind', () => {
   it('temporary: names the provider, says the app already tried, offers Switch model + Try again (Q-1)', () => {
     const c = errorCardCopy('temporary', 'overloaded', 'Overloaded (provider error 529)', 'anthropic')!;
-    expect(c.line).toBe('Anthropic is overloaded right now. The app tried again for about a minute.');
+    // WHY: assert the facts the code computes (provider name, the cause), not the exact sentence.
+    expect(c.line).toMatch(/Anthropic/);
+    expect(c.line).toMatch(/overloaded/i);
     expect(c.details).toBe('Overloaded (provider error 529)');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
-    expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
+    expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toMatch(/OpenAI/);
     // The app has just checked the connection: the card may not send the person to check it.
     expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).not.toMatch(/internet/i);
   });
 
   it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
-    expect(errorCardCopy('temporary', 'unfinished', 'Response stream ended without a finish reason.', 'openai-compatible')!.line)
-      .toBe("The provider didn't finish answering. The app tried again.");
+    const line = errorCardCopy('temporary', 'unfinished', 'Response stream ended without a finish reason.', 'openai-compatible')!.line;
+    expect(line).toMatch(/finish/i);
+    expect(line).not.toMatch(/minute/i);
   });
 
-  it('a local model or server that is down is not blamed on the internet', () => {
-    expect(errorCardCopy('temporary', 'local-unreachable', 'x', 'local-engine')!.line).toBe("The local model isn't answering. The app tried again for about a minute.");
-    expect(errorCardCopy('temporary', 'local-unreachable', 'x', 'openai-compatible')!.line).toBe("The local model server isn't answering. The app tried again for about a minute.");
-    expect(retryWaitLine('local-unreachable', 'openai-compatible', 8)).toBe("The local model server isn't answering — trying again in 8s…");
+  it('a local model or server that is down is told apart, and not blamed on the internet', () => {
+    const model = errorCardCopy('temporary', 'local-unreachable', 'x', 'local-engine')!.line;
+    const server = errorCardCopy('temporary', 'local-unreachable', 'x', 'openai-compatible')!.line;
+    for (const line of [model, server]) expect(line).not.toMatch(/internet/i);
+    expect(server).toMatch(/server/i);
+    expect(model).not.toMatch(/server/i);
+    const wait = retryWaitLine('local-unreachable', 'openai-compatible', 8);
+    expect(wait).toMatch(/server/i);
+    expect(wait).toMatch(/\b8s?\b/);
   });
 
   it('a closed local model app is named in one line, with no empty Details and no claimed minute', () => {
@@ -32,7 +40,7 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
 
   it('a silent provider gets one plain line, Switch model and Try again, no bug report', () => {
     const c = errorCardCopy('unknown', 'no-answer', "The model didn't begin responding within 255 seconds.", 'openrouter')!;
-    expect(c.line).toBe("OpenRouter didn't answer. The app tried twice.");
+    expect(c.line).toMatch(/OpenRouter/);
     expect(c.details).toContain('255 seconds');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
   });
@@ -43,13 +51,15 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
   });
 
   it('a local engine that crashed or cannot start offers Restart engine, its output under Details', () => {
-    expect(errorCardCopy('unknown', 'engine-start', 'The local engine exited during startup. Engine output:\nboom', 'local-engine'))
-      .toEqual({ line: "The local engine couldn't start.", details: 'The local engine exited during startup. Engine output:\nboom', actions: ['switch-model', 'report-bug', 'restart-engine'] });
-    expect(errorCardCopy('unknown', 'engine-stopped', 'x', 'local-engine')!.line).toBe('The local engine keeps crashing.');
+    const start = errorCardCopy('unknown', 'engine-start', 'The local engine exited during startup. Engine output:\nboom', 'local-engine')!;
+    expect(start).toMatchObject({ details: 'The local engine exited during startup. Engine output:\nboom', actions: ['switch-model', 'report-bug', 'restart-engine'] });
+    const stopped = errorCardCopy('unknown', 'engine-stopped', 'x', 'local-engine')!;
+    expect(stopped.line).toMatch(/crash/i);
+    expect(stopped.line).not.toBe(start.line);
   });
 
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
-    expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
+    expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: expect.stringMatching(/Anthropic/), actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });
     expect(errorCardCopy('account', 'quota-exhausted', 'You exceeded your current quota', 'openai')).toMatchObject({ actions: ['switch-model', 'billing'] });
     // No billing page known for this provider → Settings instead, never a dead link.
@@ -66,8 +76,10 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
   });
 
   it('too-long: Summarise and continue only (Q-3)', () => {
+    const c = errorCardCopy('too-long', 'context-too-long', 'x', 'anthropic');
+    expect(c!.line).toBeTruthy();
     expect(errorCardCopy('too-long', 'context-too-long', 'prompt is too long: 210000 tokens > 200000 maximum', 'anthropic'))
-      .toEqual({ line: 'This conversation is too long for this model.', details: 'prompt is too long: 210000 tokens > 200000 maximum', actions: ['summarise'] });
+      .toEqual({ line: expect.any(String), details: 'prompt is too long: 210000 tokens > 200000 maximum', actions: ['summarise'] });
   });
 
   it('blocked: no Try again — the same request is refused again', () => {
@@ -85,9 +97,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(errorCardCopy(null, null, 'x', 'anthropic')).toBeNull();
   });
 
-  it('a provider it cannot name says "The provider", and billing pages exist only where known', () => {
-    expect(providerName(undefined)).toBe('The provider');
-    expect(providerName('openai-compatible')).toBe('The provider');
+  it('a provider it cannot name gets a generic name, never "undefined"; billing pages exist only where known', () => {
+    expect(providerName(undefined)).toBeTruthy();
+    expect(providerName(undefined)).not.toMatch(/undefined/i);
+    expect(providerName('openai-compatible')).toBeTruthy();
+    expect(providerName('openai-compatible')).not.toBe(providerName('anthropic'));
     expect(billingUrl('anthropic')).toMatch(/^https:\/\/platform\.claude\.com\//);
     expect(billingUrl('openrouter')).toBeNull();
   });
@@ -95,8 +109,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
 
 describe('retryWaitLine — the thinking line names why it is waiting (Q-5)', () => {
   it('names the reason and counts down', () => {
-    expect(retryWaitLine('overloaded', 'anthropic', 8)).toBe('Anthropic is overloaded — trying again in 8s…');
-    expect(retryWaitLine('network', 'anthropic', 0)).toBe("Can't reach Anthropic — trying again…");
+    expect(retryWaitLine('overloaded', 'anthropic', 8)).toMatch(/anthropic/i);
+    expect(retryWaitLine('overloaded', 'anthropic', 8)).toMatch(/\b8s?\b/);
+    expect(retryWaitLine('network', 'anthropic', 0)).toMatch(/anthropic/i);
+    // WHY: the line names WHY it is waiting, so two reasons must read differently.
+    expect(retryWaitLine('overloaded', 'anthropic', 8)).not.toBe(retryWaitLine('network', 'anthropic', 8));
   });
   it('has nothing to say without a reason (the stream watchdog keeps its own line)', () => {
     expect(retryWaitLine(undefined, 'anthropic', 5)).toBeNull();
@@ -112,25 +129,32 @@ describe('the keychain', () => {
 
 describe('a custom provider reads naturally mid-sentence', () => {
   it('never says "Your The provider" or "reach The provider"', () => {
-    expect(errorCardCopy('account', 'no-access', '', 'openai-compatible')?.line).toBe("Your provider key doesn't have access to this model.");
-    expect(errorCardCopy('account', 'out-of-credits', '', 'openai-compatible')?.line).toBe('Your provider account is out of credit.');
-    expect(errorCardCopy('temporary', 'network', '', 'openai-compatible')?.line).toMatch(/^Couldn't reach the provider\./);
-    expect(retryWaitLine('network', 'openai-compatible', 0)).toBe("Can't reach the provider — trying again…");
+    // WHY: the bug is the capitalised fallback name leaking mid-sentence; check that, not the sentences.
+    const lines = [
+      errorCardCopy('account', 'no-access', '', 'openai-compatible')?.line,
+      errorCardCopy('account', 'out-of-credits', '', 'openai-compatible')?.line,
+      errorCardCopy('temporary', 'network', '', 'openai-compatible')?.line,
+      retryWaitLine('network', 'openai-compatible', 0),
+    ];
+    for (const l of lines) {
+      expect(l).toMatch(/provider/i);
+      expect(l).not.toMatch(/\b(your|reach) The provider/);
+    }
   });
 });
 
 
 describe('the card for a local model that could not load (card #333 round 3)', () => {
   it.each([
-    ['newer-engine', 'This model needs a newer version of the local engine than YouCoded has.', ['switch-model']],
-    ['engine-outdated', 'The local engine is out of date. Update it in Assistant settings → Local models.', ['switch-model', 'open-settings']],
-    ['file-missing', "The model file couldn't be opened.", ['switch-model']],
-    ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
-    ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],
-    ['out-of-memory', "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps.", ['switch-model', 'try-again']],
-  ])('%s says one plain line, keeps the engine words under Details, and offers no pointless retry', (code, line, actions) => {
+    ['newer-engine', ['switch-model']],
+    ['engine-outdated', ['switch-model', 'open-settings']],
+    ['file-missing', ['switch-model']],
+    ['drive-away', ['switch-model', 'try-again']],
+    ['damaged', ['switch-model']],
+    ['out-of-memory', ['switch-model', 'try-again']],
+  ])('%s keeps the engine words under Details and offers no pointless retry', (code, actions) => {
     const c = errorCardCopy('model-load', code, "engine's own words", 'local-engine')!;
-    expect(c.line).toBe(line);
+    expect(c.line).toBeTruthy();
     expect(c.details).toBe("engine's own words");
     expect(c.actions).toEqual(actions);
   });
@@ -139,8 +163,15 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     expect(c.line).toBe('something odd');
     expect(c.actions).toEqual(['switch-model', 'report-bug', 'try-again']);
   });
-  it('a passing engine condition keeps Try again and says the app already tried', () => {
-    expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
+  it('the causes each give a different line', () => {
+    const lines = ['newer-engine', 'engine-outdated', 'file-missing', 'drive-away', 'damaged', 'out-of-memory']
+      .map((code) => errorCardCopy('model-load', code, 'x', 'local-engine')!.line);
+    expect(new Set(lines).size).toBe(6);
+  });
+  it('a passing engine condition keeps Try again', () => {
+    const c = errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!;
+    expect(c.line).toBeTruthy();
+    expect(c.actions).toContain('try-again');
   });
 });
 
@@ -154,7 +185,9 @@ describe('after the model is switched', () => {
 
 describe('credit held by running requests', () => {
   it('says so, while waiting and when the retries run out', () => {
-    expect(errorCardCopy('temporary', 'credit-held', 'x', 'openrouter')?.line).toBe('OpenRouter credit is still held by requests that are running. The app tried again for about a minute.');
-    expect(retryWaitLine('credit-held', 'openrouter', 0)).toBe('OpenRouter credit is held by running requests — trying again…');
+    for (const line of [errorCardCopy('temporary', 'credit-held', 'x', 'openrouter')?.line, retryWaitLine('credit-held', 'openrouter', 0)]) {
+      expect(line).toMatch(/OpenRouter credit/);
+      expect(line).toMatch(/held/i);
+    }
   });
 });

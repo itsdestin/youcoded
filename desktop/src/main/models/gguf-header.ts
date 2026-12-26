@@ -61,7 +61,7 @@ const WANTED = new Set([
 ]);
 
 /** `set_swa_pattern` dense_first architectures (llama.cpp src/models). Pinned in
- *  gguf-header.test.ts. */
+ *  will-a-model-fit.test.ts. */
 export const DENSE_FIRST_ARCHITECTURES = new Set(['cohere2moe', 'smallthinker', 'modern-bert']);
 
 /** llama.cpp's default period when a file has a window but no pattern. An

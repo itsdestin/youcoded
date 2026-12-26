@@ -77,7 +77,7 @@ describe('first-run local model', () => {
   it('says before the download that it is slower and less accurate than paid assistants', async () => {
     (window as any).claude = { firstRun: { localSetup: () => new Promise(() => {}) } };
     render(<LocalModelSetup onBack={() => {}} />);
-    expect(screen.getByText(/slower and makes more mistakes than paid assistants/)).toBeInTheDocument();
+    expect(screen.getByText(/makes more mistakes/)).toBeInTheDocument();
   });
 
   // App cannot be mounted in a unit test.

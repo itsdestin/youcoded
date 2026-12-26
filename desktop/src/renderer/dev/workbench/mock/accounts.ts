@@ -105,6 +105,8 @@ export function createAccountMocks(ctx: MockContext) {
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
   // `?signIn=failed`: the login process exited early; same words as main's SIGN_IN_ENDED_MESSAGE.
   let claudeSignInFailed: string | null = null;
+  const installListeners = new Set<(p: any) => void>();
+  let lastInstallFrame: any = null;
   const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
     // The first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
@@ -118,11 +120,29 @@ export function createAccountMocks(ctx: MockContext) {
       return true;
     },
     cancelSignIn: async () => { if (claudeSignInTimer) clearTimeout(claudeSignInTimer); claudeSignInTimer = null; return true; },
-    // A short wait, then installed but signed out, as a real install leaves it.
+    // A short wait, then installed but signed out, as a real install leaves it. `?ccInstall=fail` is refused;
+    // the wait states never finish, with progress frozen so pictures are deterministic (`wait` = known total,
+    // `wait-unknown` = no total, `wait-blind` = nothing seen yet).
     install: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ccInstall') : null;
+      if (pin === 'wait' || pin === 'wait-unknown' || pin === 'wait-blind') {
+        const frame = pin === 'wait' ? { running: true, receivedBytes: 84_000_000, totalBytes: 212_000_000 }
+          : pin === 'wait-unknown' ? { running: true, receivedBytes: 84_000_000, totalBytes: null }
+          : { running: true, receivedBytes: null, totalBytes: null };
+        lastInstallFrame = frame;
+        for (const l of installListeners) l(frame);
+        await new Promise(() => {});
+      }
+      await new Promise((resolve) => setTimeout(resolve, pin === 'fail' ? 0 : 2500));
+      if (pin === 'fail') return { success: false, error: 'The download did not finish. Check your internet connection.' };
       claudeCodeStatus = { state: 'signed-out' };
-      return true;
+      return { success: true };
+    },
+    onInstallProgress: (cb: (p: any) => void) => {
+      installListeners.add(cb);
+      // A screen that mounts after the install began still sees where it stands.
+      if (lastInstallFrame) cb(lastInstallFrame);
+      return () => { installListeners.delete(cb); };
     },
   };
   // Antigravity's Google sign-in: `?antigravity=signed-out

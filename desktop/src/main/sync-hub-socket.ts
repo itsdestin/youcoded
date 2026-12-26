@@ -3,7 +3,6 @@
 // hello.replay entries become ordinary signal events (a duplicate signal is free).
 import {
   createReconnectingWs,
-  type ReconnectingWebSocketLike,
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
@@ -11,7 +10,6 @@ import {
 const SYNC_HUB_URL = 'wss://api.youcoded.ai/sync/hub';
 
 // Injectable for tests.
-export type SyncHubWebSocketLike = ReconnectingWebSocketLike;
 type WebSocketCtor = ReconnectingWebSocketCtor;
 
 // Current owner of a session lease; expiresAt is epoch ms.

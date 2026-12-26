@@ -1326,8 +1326,8 @@ export class EngineSupervisor extends EventEmitter {
   }
 }
 
-/** Sum of `sizeBytes` over `loaded` rows (not sleeping). Pure, for tests. */
-export function sumLoadedModelBytes(models: EngineModel[]): number {
+/** Sum of `sizeBytes` over `loaded` rows (not sleeping). */
+function sumLoadedModelBytes(models: EngineModel[]): number {
   let total = 0;
   for (const m of models) {
     if (m.state !== 'loaded') continue;

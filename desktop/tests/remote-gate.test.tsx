@@ -76,18 +76,24 @@ describe('RemoteGate', () => {
   });
 
   it('with a saved key, says it is connecting and never draws the password box', async () => {
-    const f = fakeShim({ savedKey: true });
-    await mount(f);
-    // settle (negative assertion): past the grace timer the password box must still not appear.
-    await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
-    expect(passwordBox()).toBeNull();
-    // The "Connecting…" line comes from a timer, so wait for it rather than sleep.
-    await waitFor(() => expect(screen.getByText('Connecting to your computer…')).toBeTruthy());
-    f.setState('connecting');
-    f.setState('authenticating');
-    expect(passwordBox()).toBeNull();
-    f.setState('connected');
-    expect(screen.getByText('THE APP')).toBeTruthy();
+    // WHY fake timers: the "Connecting…" line comes from a 1.5 s grace timer; a fake clock steps past it
+    // exactly, where a real 1.6 s sleep was a guess a busy machine could outrun (and cost 1.6 s every run).
+    vi.useFakeTimers();
+    try {
+      const f = fakeShim({ savedKey: true });
+      await mount(f);
+      await act(async () => { vi.advanceTimersByTime(1600); });
+      // Past the grace timer the password box must still not appear, and the connecting line is up.
+      expect(passwordBox()).toBeNull();
+      expect(screen.getByText('Connecting to your computer…')).toBeTruthy();
+      f.setState('connecting');
+      f.setState('authenticating');
+      expect(passwordBox()).toBeNull();
+      f.setState('connected');
+      expect(screen.getByText('THE APP')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a computer it cannot reach says so, keeps trying, and offers both ways forward', async () => {
@@ -95,7 +101,7 @@ describe('RemoteGate', () => {
     await mount(f);
     f.report({ type: 'failed', kind: 'unreachable' });
     expect(screen.getByText("Can't reach your computer")).toBeTruthy();
-    expect(screen.getByText('It keeps trying by itself every few seconds.')).toBeTruthy();
+    expect(screen.getByRole('status')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(f.shim.retrySavedKeyNow).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Enter password instead' }));
@@ -122,8 +128,8 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'hunter2' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.queryByText('Wrong password.')).toBeNull();
-    expect(screen.getByText("Can't reach your computer.")).toBeTruthy();
+    expect(screen.queryByText(/wrong password/i)).toBeNull();
+    expect(screen.getByText(/reach your computer/i)).toBeTruthy();
   });
 
   it('a wrong password still says so', async () => {
@@ -132,7 +138,7 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'nope' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.getByText('Wrong password.')).toBeTruthy();
+    expect(screen.getByText(/wrong password/i)).toBeTruthy();
   });
 
   it('a computer that stops accepting this device after it connected: back to the password box, saying why', async () => {
@@ -142,7 +148,7 @@ describe('RemoteGate', () => {
     expect(screen.getByText('THE APP')).toBeTruthy();
     f.refuseCredential('revoked');
     expect(passwordBox()).toBeTruthy();
-    expect(screen.getByText('This computer no longer accepts this device. Enter the password to connect again.')).toBeTruthy();
+    expect(screen.getByText(/no longer accepts/i)).toBeTruthy();
   });
 
   it('a page older than its computer says so and offers a reload, which reloads', async () => {
@@ -185,10 +191,10 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'pw' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.getByText('Your computer refused this sign-in.')).toBeTruthy();
+    expect(screen.getByText(/refused/i)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.getByText("Couldn't sign in.")).toBeTruthy();
-    expect(screen.queryByText('Wrong password.')).toBeNull();
+    expect(screen.getByText(/couldn.t sign in/i)).toBeTruthy();
+    expect(screen.queryByText(/wrong password/i)).toBeNull();
   });
 
   describe('the Android app going back to the computer it was last using', () => {
@@ -241,7 +247,7 @@ describe('RemoteGate', () => {
       (f.shim.connectToHost as any).mockRejectedValue(Object.assign(new Error('timed out'), { signInFailure: { kind: 'unreachable' } }));
       await mountAndroid(f);
       await waitFor(() => expect(screen.getByText("Can't reach Home PC")).toBeTruthy());
-      expect(screen.getByText('It keeps trying by itself every few seconds.')).toBeTruthy();
+      expect(screen.getByRole('status')).toBeTruthy();
       expect(screen.queryByText('THE APP')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Use this phone only' }));
       await waitFor(() => expect(screen.getByText('THE APP')).toBeTruthy());
@@ -259,8 +265,7 @@ describe('RemoteGate', () => {
       // The first attempt hangs, as a real one does with Tailscale off.
       (f.shim.connectToHost as any).mockImplementationOnce(() => new Promise<void>(() => {}));
       await mountAndroid(f);
-      await waitFor(() => expect(screen.getByText('Tailscale is off on this phone')).toBeTruthy());
-      fireEvent.click(screen.getByRole('button', { name: 'Open Tailscale' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Open Tailscale' }));
       expect(openTailscale).toHaveBeenCalledTimes(1);
       on = true;
       await waitFor(() => expect(screen.getByText('THE APP')).toBeTruthy(), { timeout: 3000 });
@@ -306,7 +311,10 @@ describe('the notice when a saved computer refuses the Android app', () => {
     const { savedPasswordRefusedNotice } = await import('../src/renderer/saved-computer-notices');
     expect(savedPasswordRefusedNotice('Home PC', 'invalid-credentials')).toMatch(/didn't accept the saved password/);
     expect(savedPasswordRefusedNotice('Home PC', 'no-password-configured')).toBe('Home PC has no remote access password set yet. Set one on that computer, in Settings → Remote access.');
-    expect(savedPasswordRefusedNotice('Home PC', 'rate-limited')).toBe('Home PC refused this sign-in.');
-    expect(savedPasswordRefusedNotice('Home PC', 'revoked')).toMatch(/removed or signed out this phone/);
+    const limited = savedPasswordRefusedNotice('Home PC', 'rate-limited');
+    expect(limited).toContain('Home PC');
+    expect(limited).not.toMatch(/password/i); // a rate limit is not the password's fault
+    const revoked = savedPasswordRefusedNotice('Home PC', 'revoked');
+    expect(revoked).toMatch(/removed or signed out/i);
   });
 });

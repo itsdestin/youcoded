@@ -68,7 +68,7 @@ describe('toast clearance', () => {
     expect(bottom()).toBe('508px');
     return Promise.resolve().then(async () => {
       container.firstElementChild!.setAttribute('inert', '');
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // settle: the observer must have run
       expect(bottom()).toBe('4rem');
       unmount(); restore();
     });

@@ -30,11 +30,25 @@ const FEATURE_NAMES: Array<[string, string]> = [
   ['transcript:', 'Older messages'],
   ['office:', 'Office'],
   ['account:', 'Changing your account'],
+  // Only part of each of these is refused, so the name says which part.
+  ['specialists:', 'Changing specialists'],
+  ['assistants:', 'Changing your assistants'],
+  ['linked-agents:', 'Other agents'],
+  ['antigravity:', 'Setting up Antigravity'],
+  ['mcp:', 'Signing in to a connection'],
+  ['fs:', 'Finding files on the computer'],
+  ['media:', 'Opening or saving pictures, videos and sounds'],
+  ['recording:', 'Saving recordings'],
+  ['tts:', 'Downloading read-aloud voices'],
+  ['alerts:', 'Notification settings'],
+  ['chat-import:', 'Importing chats'],
+  ['usage:', 'Usage history'],
 ];
 
 // Plural names take "work" instead of "works".
 const PLURAL_NAMES = new Set([
   'Friends and challenges', 'Integrations', 'Project files', 'Project details', 'File pickers', 'Skills', 'Developer tools', 'Older messages',
+  'Other agents', 'Notification settings',
 ]);
 /** "work" rather than "works". */
 export function remoteFeatureIsPlural(name: string): boolean { return PLURAL_NAMES.has(name); }
@@ -60,7 +74,8 @@ export function remoteFeatureName(channel: string): string {
 
 export function remoteUnsupportedMessage(channel: string, host: UnsupportedHost = 'remote'): string {
   const where = host === 'phone' ? 'on the phone' : 'via remote access';
-  return `${remoteFeatureName(channel)} isn't available ${where} yet.`;
+  const name = remoteFeatureName(channel);
+  return `${name} ${remoteFeatureIsPlural(name) ? "aren't" : "isn't"} available ${where} yet.`;
 }
 
 /** False when the raw id would be shown. */

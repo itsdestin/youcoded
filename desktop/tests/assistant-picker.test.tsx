@@ -54,7 +54,7 @@ describe('choosing an assistant for a new chat', () => {
     await screen.findByRole('button', { name: /^Recipe editor/ });
     choose('Recipe editor');
     expect(picked).toEqual(usual);
-    expect(screen.getByText(/usual model isn’t set up here/)).toBeTruthy();
+    expect(screen.getByText(/usual model isn’t set/)).toBeTruthy();
   });
 
   it('offers an assistant saved while the form is already on screen', async () => {

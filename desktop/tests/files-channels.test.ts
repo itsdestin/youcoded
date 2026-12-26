@@ -1,7 +1,7 @@
 // The files group in the channel table (artifacts, project, git, chatsearch, pages, fs:read-head,
 // file:upload): which a phone may call, that the rest are refused without running, one handler for both doors,
 // what only one door does, and that changes reach the same screens. Folder gates, size ceilings and symlinks:
-// remote-files.test.ts and remote-download.test.ts.
+// files-from-a-phone.test.ts and remote-file-download.test.ts.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';

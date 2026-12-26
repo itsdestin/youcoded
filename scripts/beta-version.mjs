@@ -42,16 +42,16 @@ export async function resolveBetaVersion({ github, context, base = '' }) {
   const { data: history } = await github.rest.actions.listWorkflowRuns({
     ...context.repo, workflow_id: run.workflow_id, created: `<${lineStart.published_at}`, per_page: 1,
   });
-  // Deleted runs would shift the baseline and hand out a version twice, so require intact history,
-  // checked after reading the baseline.
-  const { data: allRuns } = await github.rest.actions.listWorkflowRuns({
-    ...context.repo, workflow_id: run.workflow_id, per_page: 1,
-  });
-  if (allRuns.total_count !== allRuns.workflow_runs[0]?.run_number) {
-    throw new Error('Cannot safely number this beta: workflow history has been deleted.');
-  }
   // WHY: a workflow created after the release legitimately has no preceding run.
   const baseline = history.workflow_runs[0]?.run_number ?? 0;
+  // A missing run at or after the baseline would hand out a version twice, so those must all be there.
+  // Only those: GitHub drops run records by age, so a lifetime count can never stay complete.
+  const { data: since } = await github.rest.actions.listWorkflowRuns({
+    ...context.repo, workflow_id: run.workflow_id, created: `>=${lineStart.published_at}`, per_page: 1,
+  });
+  if (since.total_count !== (since.workflow_runs[0]?.run_number ?? baseline) - baseline) {
+    throw new Error('Cannot safely number this beta: workflow history since the last release is incomplete.');
+  }
   const number = run.run_number - baseline;
   if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid beta run baseline.');
   return `${prefix}.${number}`;

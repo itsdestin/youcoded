@@ -267,7 +267,7 @@ describe('a new chat without a Claude sign-in', () => {
 describe('a saved project folder that is gone', () => {
   const gone = [{ path: '/p', nickname: 'p', exists: false }];
   const refused = async () => {
-    await screen.findByText('This folder is missing. Pick another folder.');
+    await screen.findByText(/This folder is missing/);
     expect((create() as HTMLButtonElement).disabled).toBe(true);
   };
 

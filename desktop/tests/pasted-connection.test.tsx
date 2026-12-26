@@ -63,7 +63,7 @@ describe('nothing in a pasted setup is lost without a word', () => {
 describe('a change to the connections file', () => {
   it('does not read as only an addition when others are kept and may change', () => {
     const next = JSON.stringify({ servers: [{ id: 'a', label: 'GitHub' }, { id: 'b', label: 'Weather' }] });
-    expect(connectionChange([{ id: 'a', label: 'GitHub' }], next)).toBe('Adds Weather. The settings of the others may change.');
+    expect(connectionChange([{ id: 'a', label: 'GitHub' }], next)).toContain('Adds Weather. The settings');
     expect(connectionChange([], next)).toBe('Adds GitHub, Weather.');
   });
 });

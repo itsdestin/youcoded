@@ -42,7 +42,7 @@ describe('a new chat while Claude cannot answer', () => {
   it('signed out with no other model set up: Create is off, with why and a Sign in button', async () => {
     bridge({ others: false });
     await open();
-    expect(await screen.findByText("Claude Code isn't signed in. Sign in, or choose another model.")).toBeTruthy();
+    expect(await screen.findByText(/Claude Code isn't signed/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
     expect(createButton().disabled).toBe(true);
   });
