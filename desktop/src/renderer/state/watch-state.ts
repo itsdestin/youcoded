@@ -29,6 +29,8 @@ export interface WatchState {
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's own numbers as the device RUNNING it reads them; absent until the first set arrives and while that device is unreachable. */
   status?: WatchStatus;
+  /** Why the running device could not start the chat (with state 'gone'). */
+  didNotStart?: string;
   /** True for a chat this device cannot run (an Antigravity chat on a phone): no "Continue here". */
   stays?: true;
 }
@@ -72,7 +74,7 @@ export function applyWatchState(incoming: WatchState): void {
   // (kept through 'connecting': asking again is not an answer)
   if (e.state === 'live' || e.state === 'closed') setQuiet(e.sessionId, false); else if (e.state === 'host-offline' || e.state === 'gone' || e.state === 'not-hosted') setQuiet(e.sessionId, true);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
-  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && had.chatId === e.chatId && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
+  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && had.chatId === e.chatId && had.didNotStart === e.didNotStart && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
   by.set(e.sessionId, e);
   emit();
 }
