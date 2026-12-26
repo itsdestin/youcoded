@@ -33,16 +33,16 @@ const MAX_PROJECT_ID = 64;
 const SHA1_HEX = /^[0-9a-f]{40}$/;
 
 /** "My head is `tip`, which holds `count` commits." `ack`: this is an answer; answers are never answered (so two devices exchange one pair and never loop). */
-export interface TipBody { project: string; tip: string; count: number; ack: boolean; /** this device rebuilt its history after losing it and has not yet taken another device's in (project.ts: rejoin) */ rejoin?: boolean; /** the recipient's tip this device is not joining by itself (waiting, or asking its person) */ waits?: string }
+export interface TipBody { project: string; tip: string; count: number; ack: boolean; /** this device rebuilt its history after losing it and has not yet taken another device's in (project.ts: rejoin) */ rejoin?: boolean; /** the tree this device held at its last Stop of this project; left out when it was never stopped */ stopped?: string }
 // WHY the flag is left out unless true: the usual frame is unchanged
-export const tipBody = (b: TipBody): CborValue => ({ project: b.project, tip: b.tip, count: b.count, ack: b.ack, ...(b.rejoin ? { rejoin: true } : {}), ...(b.waits ? { waits: b.waits } : {}) });
+export const tipBody = (b: TipBody): CborValue => ({ project: b.project, tip: b.tip, count: b.count, ack: b.ack, ...(b.rejoin ? { rejoin: true } : {}), ...(b.stopped ? { stopped: b.stopped } : {}) });
 export function parseTipBody(body: unknown): TipBody {
   return guard(() => {
     const m = asMap(body, 'tip body'); 
     if (typeof m.ack !== 'boolean') throw new RangeError('ack flag');
     if (m.rejoin !== undefined && m.rejoin !== true) throw new RangeError('rejoin flag');
     const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
-    return { project: projectId(m.project), tip, count: asUint(m.count, 'count', 1 << 28), ack: m.ack, ...(m.rejoin ? { rejoin: true } : {}), ...(typeof m.waits === 'string' && SHA1_HEX.test(m.waits) ? { waits: m.waits } : {}) };
+    return { project: projectId(m.project), tip, count: asUint(m.count, 'count', 1 << 28), ack: m.ack, ...(m.rejoin ? { rejoin: true } : {}), ...(typeof m.stopped === 'string' && SHA1_HEX.test(m.stopped) ? { stopped: m.stopped } : {}) };
   });
 }
 
