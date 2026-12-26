@@ -420,10 +420,15 @@ describe('a slow or hung service never blocks the others or the deadline', () =>
     await advanceParked(6_000);
     expect(calls).toBe(1);
     expect(charges.get('ch_1')!.state).toBe('sent'); // still waiting on the stalled download
-    await advanceParked(40_000, 10_000);
+    // Each stall check reads the disk, then sets its next timer: wait for that before moving the clock again.
+    const armed = vi.getTimerCount();
+    const nextCheck = async () => {
+      await advanceParked(10_000, 10_000);
+      for (let w = 0; w < 1000 && vi.getTimerCount() < armed && charges.get('ch_1')!.state === 'sent'; w++) await realSleep(2);
+    };
+    for (let i = 0; i < 4; i++) await nextCheck();
     expect(calls).toBe(1); // under a minute of silence is not a stall
-    // One stall check per step; each check reads the disk, so a busy machine may need a few more steps.
-    for (let i = 0; i < 40 && charges.get('ch_1')!.state === 'sent'; i++) await advanceParked(10_000, 10_000);
+    for (let i = 0; i < 40 && charges.get('ch_1')!.state === 'sent'; i++) await nextCheck();
     expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
     expect(calls).toBe(2);
   });
