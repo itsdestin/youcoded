@@ -19,7 +19,7 @@ import { LegacyDirectory } from './legacy-directory';
 import { Replicator } from '../../src/main/mesh/replicator';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import type { Clock } from '../../src/main/mesh/replicator';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
 
 export const CHAT = 'synthetic:chat-1';
@@ -94,7 +94,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
-    const roster = new RosterStore(dirs[n]);
+    const roster = rosterIn(dirs[n]);
     await roster.load();
     if (roster.size === 0) for (const e of entries) await roster.append(e);
     const carrier = hub.members.get(n) ?? hub.carrier(n);

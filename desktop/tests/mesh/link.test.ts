@@ -11,7 +11,7 @@ import { Link } from '../../src/main/mesh/link';
 import { StoreError } from '../../src/main/mesh/store/errors';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 const secret = newSetSecret();
 interface Dev { id: DeviceIdentity; dir: string; carrier: MemoryCarrier; roster: RosterStore; got: string[]; saves: { n: number }; link: Link; events: string[]; failHandler: { on: boolean } }
@@ -27,7 +27,7 @@ async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<st
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`link-${n}-`)]));
   const make = async (n: string): Promise<Dev> => {
-    const roster = new RosterStore(dirs[n]);
+    const roster = rosterIn(dirs[n]);
     await roster.load();
     if (roster.size === 0) for (const e of entries) await roster.append(e);
     const carrier = hub.members.get(n) ?? hub.carrier(n);
@@ -280,7 +280,7 @@ describe('link: frames that cannot be checked yet or fail', () => {
     await aRoster.append(addC);
     const hubC = w.hub.carrier('C');
     const cDir = tmp('link-C-');
-    const cRoster = new RosterStore(cDir);
+    const cRoster = rosterIn(cDir);
     await cRoster.load();
     for (const e of aRoster.entries) await cRoster.append(e);
     const cLink = new Link({ identity: c, setId: w.setId, carrier: hubC, meshDir: cDir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => cRoster.signKeyFor(d), counter: { get: () => 0, set: async () => {} }, onFrame: () => {} });
@@ -315,8 +315,8 @@ describe('link: a frame can never freeze a group', () => {
     const setId = setIdFor(A.signKey);
     const entries = [makeGenesisEntry(A, 'A', 'linux', 1)];
     entries.push(makeAddEntry(A, { name: 'B', platform: 'linux', signKey: B.signKey, agreeKey: B.agreeKey }, seenForNextEntry(entries, A.deviceId), 2));
-    const rosterB = new RosterStore(tmp('rej-B-')); await rosterB.load(); for (const e of entries) await rosterB.append(e);
-    const rosterA = new RosterStore(tmp('rej-A-')); await rosterA.load(); for (const e of entries) await rosterA.append(e);
+    const rosterB = rosterIn(tmp('rej-B-')); await rosterB.load(); for (const e of entries) await rosterB.append(e);
+    const rosterA = rosterIn(tmp('rej-A-')); await rosterA.load(); for (const e of entries) await rosterA.append(e);
     const got: string[] = [];
     const dirB = tmp('rej-Bdir-');
     const mkLink = async (id: DeviceIdentity, roster: RosterStore, dir: string, onFrame: (f: { body: unknown }) => void) => {
@@ -350,7 +350,7 @@ describe('link: a frame can never freeze a group', () => {
     const entries = [makeGenesisEntry(A, 'A', 'linux', 1)];
     entries.push(makeAddEntry(A, { name: 'B', platform: 'linux', signKey: B.signKey, agreeKey: B.agreeKey }, seenForNextEntry(entries, A.deviceId), 2));
     const rosters = [tmp('w-A-'), tmp('w-B-')];
-    const rA = new RosterStore(rosters[0]); await rA.load(); const rB = new RosterStore(rosters[1]); await rB.load();
+    const rA = rosterIn(rosters[0]); await rA.load(); const rB = rosterIn(rosters[1]); await rB.load();
     for (const e of entries) { await rA.append(e); await rB.append(e); }
     const got: string[] = [];
     let ready = false;
@@ -516,7 +516,7 @@ describe('link: a lying relay cannot set the read position', () => {
     const setId = setIdFor(A.signKey);
     const entries = [makeGenesisEntry(A, 'A', 'linux', 1)];
     entries.push(makeAddEntry(A, { name: 'B', platform: 'linux', signKey: B.signKey, agreeKey: B.agreeKey }, seenForNextEntry(entries, A.deviceId), 2));
-    const rA = new RosterStore(tmp('p-A-')); await rA.load(); const rB = new RosterStore(tmp('p-B-')); await rB.load();
+    const rA = rosterIn(tmp('p-A-')); await rA.load(); const rB = rosterIn(tmp('p-B-')); await rB.load();
     for (const e of entries) { await rA.append(e); await rB.append(e); }
     const mode: { v: 'honest' | 'gap-huge' | 'seq-huge' | 'junk-tail' } = { v: 'honest' };
     const got: string[] = [];

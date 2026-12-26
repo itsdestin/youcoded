@@ -11,7 +11,7 @@ import { RosterStore } from '../../src/main/mesh/roster-store';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
 import { FakeRelay, putRoster } from './fake-relay';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -31,12 +31,12 @@ describe('S1: a removed device stays removed (removals only add up, no clock inv
   it('its removal of the remover, signed without seeing its own, counts whenever and after whatever restart it arrives, and it never returns', async () => {
     const { A, B, C, log } = threeDevices();
     const dir = tmp('s1-');
-    const s = new RosterStore(dir);
+    const s = rosterIn(dir);
     await s.load();
     for (const e of log) await s.append(e);
     const forged = makeRemoveEntry(B, A.deviceId, seenForNextEntry(log, B.deviceId), 5);
     await s.append(makeRemoveEntry(A, B.deviceId, seenForNextEntry(log, A.deviceId), 10));
-    const again = new RosterStore(dir);
+    const again = rosterIn(dir);
     await again.load();
     await again.append(forged, { remote: true, from: C.deviceId.toString('hex') });
     expect(activeHex(again)).toEqual([C.deviceId.toString('hex')]);
@@ -55,7 +55,7 @@ describe('S2: a stored frame fetched from one group must have been sealed for th
     const seen: Array<{ group: string; text: string }> = [];
     const mk = async (n: 'A' | 'B', follow: string[]) => {
       const dir = tmp('s2-');
-      const roster = new RosterStore(dir); await roster.load();
+      const roster = rosterIn(dir); await roster.load();
       for (const e of entries) await roster.append(e);
       const link = new Link({
         identity: ids[n], setId, carrier: hub.carrier(n), meshDir: dir, secrets: () => new Map([[1, secret]]),
@@ -149,7 +149,7 @@ describe('F-4: genuine frames are never refused for good during a catch-up over 
     const hub = new MemoryHub();
     const mk = async (n: 'A' | 'B', follow: string[], extra: object = {}) => {
       const dir = tmp('f4-');
-      const roster = new RosterStore(dir); await roster.load();
+      const roster = rosterIn(dir); await roster.load();
       for (const e of entries) await roster.append(e);
       const link = new Link({ identity: ids[n], setId, carrier: hub.carrier(n), meshDir: dir, secrets: () => new Map([[1, secret]]),
         signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d), counter: { get: () => 0, set: async () => {} }, onFrame: () => undefined, ...extra });

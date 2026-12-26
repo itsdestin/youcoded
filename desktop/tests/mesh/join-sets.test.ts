@@ -2,9 +2,9 @@
 // The rules of the join are in src/main/mesh/join-sets.ts; the crypto-level refusals (device counts, known devices, a lying host) are in join-sets-crypto.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from './support/store/fixtures';
-import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
+import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-flow';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -40,9 +40,6 @@ describe('two sets of one join', () => {
     await until(() => W.get('B').status().relay === 'ready', 'B on the new room');
     const live = [...W.relay.conns].filter((c) => c.dev !== null).map((c) => c.room);
     expect(live.every((r) => r === aSet)).toBe(true);
-    // the old roster log is kept (public data), under its old id
-    expect(fs.existsSync(path.join(W.devs.get('B')!.dir, 'mesh', 'sets', bSet, 'roster.log'))).toBe(true);
-    expect(fs.existsSync(path.join(W.devs.get('B')!.dir, 'mesh', 'next'))).toBe(false);
 
     await W.note('A', 'from A'); await W.note('B', 'from B');
     await W.allHeard(['A', 'B'], { A: 'from A', B: 'from B' });
@@ -160,7 +157,6 @@ describe('cancelling and refusing', () => {
     await sleep(500); // settle: nothing may happen after a no
     expect(await W.setIdOf('B')).toBe(bSet); expect(await W.setIdOf('A')).toBe(aSet);
     expect(W.get('B').status().rosterIds).toEqual(rosterB); expect(W.get('A').status().rosterIds).toEqual(rosterA);
-    expect(fs.existsSync(path.join(W.devs.get('B')!.dir, 'mesh', 'next'))).toBe(false);
     // the second try, both yes, works (the host was never changed, so it can add B now)
     await W.pair('A', 'B');
     await W.settle(['A', 'B', 'C']);
@@ -194,21 +190,16 @@ describe('cancelling and refusing', () => {
 
 // ---------------------------------------------------------------- a kill at every durable step: merged or not merged, never half
 describe('a kill at every durable step', () => {
-  // The two files that say which set a device is in (the key file on disk, the roster in memory) must always be of ONE set.
-  // WHY two ways to look: after a kill at or after "keys-committed", the restart FINISHES the switch inside start() (join-flow recoverFiles, before the roster is read), so the very first look after start() must
-  // already agree: no waiting, or a window where the keys are the new set's and the roster the old one's would pass unnoticed. A kill BEFORE the commit leaves a prepared switch that start() finishes in the
-  // background (resumePrepared, then restartLive swaps the key file first and reloads the roster a moment later); that short window is not a half state, so there the test waits (up to 15 s) for the two to agree
-  // and fails, with both ids, only if they never do.
-  const consistent = async (n: string, how: 'at-once' | 'wait'): Promise<'x' | 'y'> => {
-    const look = async (): Promise<{ keys?: string; roster?: string }> => ({ keys: (await W.get(n).keys.load())?.setId?.toString('hex'), roster: W.get(n).roster.verified?.setId.toString('hex') });
-    if (how === 'at-once') { const l = await look(); expect(l.keys, 'the key file and the roster are of ONE set on the first look after the restart').toBe(l.roster); }
-    else await vi.waitFor(async () => { const l = await look(); expect(l.keys).toBe(l.roster); }, { timeout: 15_000, interval: 25 });
-    const rosterSet = (await look()).roster;
-    return rosterSet === (await W.setIdOf('A')) ? 'x' : 'y';
+  // The secrets and the device list of one group file are of ONE set on the very first look after a restart: nothing is repaired.
+  const setOf = async (n: string): Promise<'x' | 'y'> => {
+    const keys = (await W.get(n).keys.load())?.setId?.toString('hex');
+    expect(W.get(n).roster.verified?.setId.toString('hex'), 'the secrets and the device list are of one set').toBe(keys);
+    return keys === (await W.setIdOf('A')) ? 'x' : 'y';
   };
   for (const who of ['joiner', 'companion'] as const) {
-    for (const step of SWITCH_STEPS) {
-      it(`${who} killed at "${step}": it restarts into one set and ends merged or (before its preparation was complete) can merge again`, async () => {
+    // (a companion writes no note here: it only does when it has a device to pass on)
+    for (const step of SWITCH_STEPS.filter((s) => who === 'joiner' || s === 'before-switch' || s === 'switched')) {
+      it(`${who} killed at "${step}": it restarts into one set and ends merged, or (before the note was saved) can merge again`, async () => {
         W = await new JoinWorld().init();
         let dead = false; let hit = false;
         const crash = (s: SwitchStep): void => { if (dead || s === step) { dead = true; hit = true; throw new Error(`injected kill at ${s}`); } };
@@ -216,7 +207,6 @@ describe('a kill at every durable step', () => {
         await W.boot('B', who === 'joiner' ? { joinCrash: crash } : {}); await W.boot('C', who === 'companion' ? { joinCrash: crash } : {});
         await W.makeSet('B', 'C');
         const victim = who === 'joiner' ? 'B' : 'C';
-        const other = who === 'joiner' ? 'C' : 'B';
         const aSet = await W.setIdOf('A');
         const joined = W.pair('A', 'B', { waitDone: false }).catch(() => undefined);
         await until(() => hit, `the kill point ${step} was reached`, 40_000);
@@ -224,31 +214,16 @@ describe('a kill at every durable step', () => {
         await W.stop(victim); // the process is gone; its files stay as the kill left them
         dead = false;
         await W.boot(victim, { joinCrash: undefined });
-        const finishedAtStart = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('keys-committed');
-        await consistent(victim, finishedAtStart ? 'at-once' : 'wait');
-        // after every kill the device is in ONE set, and the sets' other members agree: it either completes the merge by itself, or (a kill before the merge was decided) merges when told again
-        const preparedBefore = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('next-keys-written');
-        if (preparedBefore || who === 'companion') {
-          // WHY 240 s of REAL time (full-suite run at load ~130: the wait timed out at 60 s, then the same file passed alone): the restart resumes the merge by itself and on a timer
-          // (service.ts activate -> afterChange -> join-flow maybeMove at start, again on every heads tick, plus the 3 s retry), and it logs nothing when it
-          // succeeds, so a slow merge and a stuck one look the same in the log. Alone it merges in ~1 s; this is a bound on a starved machine, not a pause the merge needs.
-          try { await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 240_000); }
-          catch (e) {
-            // WHY the failure carries the evidence: what the restarted device holds on disk and what it logged says which retry never came (diagnostic only)
-            const d = W.devs.get(victim)!.dir; const ls = (x: string): string => { try { return fs.readdirSync(x).join(','); } catch { return '-'; } };
-            throw new Error(`${(e as Error).message}\nDIAG dir=${ls(path.join(d, 'mesh'))} next=${ls(path.join(d, 'mesh', 'next'))} kinds=${W.get(victim).status().rosterIds.length}\nLOG\n${W.logs.filter((l) => l.startsWith(`${victim} `)).slice(-40).join('\n')}`);
-          }
-          await W.settle(['A', 'B', 'C'], 240_000);
-          await sameRoster(W, ['A', 'B', 'C']);
-          await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 240_000);
-          void other;
-        } else {
-          expect(await consistent(victim, 'wait')).toBe('y'); // not merged: still in its own set, whole
-          expect(fs.existsSync(path.join(W.devs.get(victim)!.dir, 'mesh', 'next'))).toBe(false);
+        await setOf(victim);
+        if (step === 'before-note') {
+          expect(await setOf(victim)).toBe('y');
           await W.pair('A', 'B'); // the join can simply be done again
-          await W.settle(['A', 'B', 'C'], 60_000);
-          expect(await W.setIdOf('C')).toBe(aSet);
         }
+        // WHY 240 s of REAL time: under a full-suite load a merge that takes a second alone has taken over a minute
+        await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 240_000);
+        await W.settle(['A', 'B', 'C'], 240_000);
+        await sameRoster(W, ['A', 'B', 'C']);
+        await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 240_000);
       }, 600_000);
     }
   }
@@ -256,7 +231,7 @@ describe('a kill at every durable step', () => {
 
 // ---------------------------------------------------------------- a failure that is NOT a kill: nobody restarts the device, so the retry must come from the device itself
 describe('a device whose own follow fails once, without a restart', () => {
-  for (const step of ['next-roster-written', 'next-keys-written', 'keys-committed', 'roster-in-place'] as const) {
+  for (const step of ['before-switch', 'switched'] as const) {
     it(`still ends merged by itself when one attempt fails at "${step}" (the device is not restarted)`, async () => {
       W = await new JoinWorld().init();
       let failed = false;
@@ -273,6 +248,29 @@ describe('a device whose own follow fails once, without a restart', () => {
       await sameRoster(W, ['A', 'B', 'C']);
     }, 240_000);
   }
+});
+
+// ---------------------------------------------------------------- the move is saved, and going live on it again goes wrong once
+describe('the chat side cannot start on the new set, once', () => {
+  it('the device is still connected there, the join is said to be done, and a message for the chat side is refused rather than taken as read', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A'); await W.makeSet('A');
+    await W.boot('B'); await W.makeSet('B');
+    const chats = (W.get('B') as unknown as { chatOwner: { start: (...a: unknown[]) => Promise<void> } }).chatOwner;
+    const real = chats.start.bind(chats);
+    let failed = false;
+    chats.start = async (...a) => { if (!failed) { failed = true; throw new Error('the chat store cannot be opened'); } return real(...a); };
+    const aSet = await W.setIdOf('A');
+    await W.pair('A', 'B', { waitDone: false });
+    await until(() => failed, 'the restart on the new set', 40_000);
+    await until(() => W.get('B').status().relay === 'ready', 'B connected to the server of its new set', 20_000);
+    await until(() => W.get('B').joinStatus().done, 'the join is said to be done', 20_000);
+    expect(await W.setIdOf('B')).toBe(aSet);
+    await W.note('A', 'while the chat side is down');
+    await until(() => W.inboxTexts('B').includes('while the chat side is down'), 'the device side works', 20_000);
+    const forChats = { group: 'chat', header: { kind: 'rep.any', from: Buffer.from(W.deviceId('A'), 'hex') }, body: null };
+    await expect((W.get('B') as unknown as { onFrame(f: unknown): Promise<void> }).onFrame(forChats)).rejects.toThrow('not running');
+  }, 120_000);
 });
 
 // ---------------------------------------------------------------- the old room, and removals around the time of the merge

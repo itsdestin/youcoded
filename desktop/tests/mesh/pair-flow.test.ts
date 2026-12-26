@@ -6,13 +6,12 @@ import { makeGenesisEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { insecureTestSealer, MeshKeyStore } from '../../src/main/mesh/keystore';
 import { adoptPairing, PairingHost, PairingJoiner } from '../../src/main/mesh/pair-flow';
-import { RosterStore } from '../../src/main/mesh/roster-store';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 async function hostSetup() {
   const id = generateIdentity();
   const dir = tmp('host-');
-  const roster = new RosterStore(dir);
+  const roster = rosterIn(dir);
   await roster.load();
   await roster.append(makeGenesisEntry(id, 'Desktop', 'linux', 1));
   const secrets = new Map([[1, newSetSecret()]]);
@@ -52,7 +51,7 @@ describe('pairing over a pipe', () => {
     expect(j.sas).toBeDefined();
     expect(h.host.events).toContain('welcome-sent');
     expect(h.roster.size).toBe(2); // genesis + add
-    const reloaded = new RosterStore(h.dir);
+    const reloaded = rosterIn(h.dir);
     await reloaded.load();
     expect(reloaded.size).toBe(2);
     expect(h.admitted).toEqual([joinerId.signKey.toString('hex')]);
@@ -88,7 +87,7 @@ describe('pairing over a pipe', () => {
   it('if the host cannot record the add durably, the welcome is NOT released', async () => {
     const id = generateIdentity();
     const dir = tmp('host-');
-    const roster = new RosterStore(dir);
+    const roster = rosterIn(dir);
     await roster.load();
     await roster.append(makeGenesisEntry(id, 'Desktop', 'linux', 1));
     const host = new PairingHost({ identity: id, setId: setIdFor(id.signKey), secrets: () => new Map([[1, newSetSecret()]]), roster, admitAtRelay: async () => { throw new Error('relay down'); } });
@@ -117,15 +116,13 @@ describe('adopting a pairing on the joiner', () => {
     await run(h, j, true);
     const ok = j.result as Exclude<typeof j.result, null | { ok: false; why: string }>;
     const dir = tmp('joiner-');
-    const keys = new MeshKeyStore(path.join(dir, 'mesh'), insecureTestSealer({ testMode: true }));
-    await keys.update(() => {}); // identity placeholder; replaced below by the real joiner identity
-    const roster = new RosterStore(path.join(dir, 'mesh'));
+    const roster = rosterIn(path.join(dir, 'mesh'));
     await roster.load();
-    await adoptPairing(ok, keys, roster);
+    await adoptPairing(ok, roster);
     const k = (await new MeshKeyStore(path.join(dir, 'mesh'), insecureTestSealer({ testMode: true })).load())!;
     expect(k.setId!.equals(setIdFor(h.id.signKey))).toBe(true);
     expect([...k.secrets.keys()]).toEqual([1]);
-    const re = new RosterStore(path.join(dir, 'mesh'));
+    const re = rosterIn(path.join(dir, 'mesh'));
     await re.load();
     expect(re.size).toBe(2);
     expect(re.verified!.devices.has(jid.deviceId.toString('hex'))).toBe(true);
