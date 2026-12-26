@@ -30,6 +30,8 @@ const PANEL_ICON_PATHS: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
   // "Add a picture of this page" (Browser panel).
   camera: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  // The phone's keyboard (Browser panel).
+  keyboard: 'M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8',
   // Play / pause (chat sound box).
   play: 'M7 4.5v15a.5.5 0 0 0 .76.43l12-7.5a.5.5 0 0 0 0-.86l-12-7.5A.5.5 0 0 0 7 4.5Z',
   pause: 'M8 5v14M16 5v14',

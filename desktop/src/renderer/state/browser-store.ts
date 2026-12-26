@@ -2,7 +2,8 @@
 // store with selectors, not Context: a busy browser pushes several times a second.
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BrowserSessionState } from '../../shared/browser-types';
-import { getCapabilities } from '../platform';
+import { getCapabilities, isRemoteMode } from '../platform';
+import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
 
 type Listener = () => void;
 
@@ -21,7 +22,7 @@ function bridge(): any {
   return (globalThis as any).window?.claude?.browser ?? null;
 }
 
-/** Whether this screen shows the Browser at all (the computer's own window). */
+/** Whether this screen shows the Browser at all. */
 export function browserSupported(): boolean {
   return getCapabilities().assistantBrowser && !!bridge();
 }
@@ -31,6 +32,8 @@ export function ensureBrowserStore(): void {
   if (started || !browserSupported()) return;
   started = true;
   bridge().onState((s: BrowserSessionState) => setBrowserState(s));
+  // A phone is told only about the chats it asked about, on that connection: ask again on a new one.
+  if (isRemoteMode()) window.addEventListener(REMOTE_RECONNECTED_EVENT, () => { for (const id of primed) askState(id, true); });
   // Drop an ended conversation's state.
   (globalThis as any).window?.claude?.on?.sessionDestroyed?.((id: string) => forgetBrowserSession(id));
 }
@@ -88,6 +91,7 @@ export function toggleBrowserPane(sessionId: string): void {
 
 /** Forget a conversation that ended. */
 export function forgetBrowserSession(sessionId: string): void {
+  primed.delete(sessionId);
   const had = states.delete(sessionId) || paneOpen.delete(sessionId) || attention.delete(sessionId);
   paneOpen.delete(sessionId); attention.delete(sessionId); expanded.delete(sessionId);
   if (had) emit();
@@ -121,11 +125,15 @@ const primed = new Set<string>();
 
 /** Ask once for current state: a reloaded or later window only learns from pushes. */
 function primeBrowserState(sessionId: string | null | undefined): void {
-  if (!sessionId || primed.has(sessionId) || states.has(sessionId) || !browserSupported()) return;
+  if (!sessionId || primed.has(sessionId) || (states.has(sessionId) && !isRemoteMode()) || !browserSupported()) return;
   primed.add(sessionId);
   ensureBrowserStore();
+  askState(sessionId, false);
+}
+
+function askState(sessionId: string, replace: boolean): void {
   void bridge().state(sessionId).then((s: BrowserSessionState | null) => {
-    if (s && !states.has(sessionId)) setBrowserState(s);
+    if (s && (replace || !states.has(sessionId))) setBrowserState(s);
   }).catch(() => { primed.delete(sessionId); });
 }
 

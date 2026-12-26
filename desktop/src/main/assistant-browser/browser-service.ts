@@ -9,6 +9,7 @@
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pasteDir } from '../upload-store';
 import type { Browser, BrowserContext, CDPSession, Frame, Page, chromium as ChromiumType } from 'playwright-core';
 import { pickerAt, type PagePicker } from './browser-select';
 import type { FoundBrowser } from '../../shared/browser-types';
@@ -46,6 +47,11 @@ const PICTURE_MAX = 2560;
 const MAX_DOWNLOADS = 20;
 /** Frame gap while the person only watches. */
 const MIN_FRAME_GAP_MS = 100;
+/** Every quarter second: five seconds for a slow page to take over its tab. */
+const PICTURE_TRIES = 20;
+const PICTURE_RETRY_MS = 250;
+/** personPagePicture's names, in the folder it shares with pasted pictures. */
+const PAGE_PICTURE = /^page-.*-\d{13}\.jpg$/;
 /** For this long after the person's input, frames go as fast as the screen acks (a 100 ms gap made the
  *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
@@ -153,7 +159,9 @@ interface SessionEntry {
   queue: Promise<unknown>;
   idleTimer: NodeJS.Timeout | null;
   /** The Browser panel's picture area (CSS px), when a panel has reported one. */
-  viewSize: { width: number; height: number } | null;
+  viewSize: { width: number; height: number; phone?: boolean } | null;
+  /** The person's last press on a phone that landed in a box to type in. */
+  typing: number | null;
   /** The page zoom someone picked (0.25–1), or null for the default (zoomOf). */
   zoom: number | null;
   /** The person's clicks and keys, run in order. */
@@ -171,6 +179,7 @@ let promptSeq = 0;
 let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
 let dialogSeq = 0;
 let pickerSeq = Date.now(); // as downloadSeq
+let typingSeq = 0;
 interface PageQuestion {
   id: number; message: string; kind: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string;
   inPanel: boolean; page: Page; repeated: boolean; settle(ok: boolean, text?: string): void;
@@ -227,6 +236,8 @@ export class BrowserService extends EventEmitter {
   private readonly asked = new WeakMap<Page, { times: number; answeredAt: number }>();
   /** The newest typed address per tab: only its failure ends the spinner. */
   private readonly opening = new WeakMap<Page, object>();
+  /** The size each page was last asked to take. */
+  private readonly wanted = new WeakMap<Page, object>();
   /** Tabs the app itself is closing (a tool, a chat ending) — not lost ones. */
   private readonly closingPages = new WeakSet<Page>();
   private shotSeq = 0;
@@ -248,7 +259,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, swallowUp: false, blocked: null, stranded: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, typing: null, swallowUp: false, blocked: null, stranded: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -283,6 +294,7 @@ export class BrowserService extends EventEmitter {
       errorCode: !stranded && this.run === 'error' && this.noBrowser ? 'no-browser' : null,
       download: e?.download ?? null,
       dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message, kind: e.dialog.kind, value: e.dialog.value, repeated: e.dialog.repeated } : null,
+      typing: e?.typing ?? null,
       picker: e?.picker ? { id: e.picker.id, x: e.picker.x, y: e.picker.y, options: e.picker.options } : null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
@@ -867,22 +879,36 @@ export class BrowserService extends EventEmitter {
 
   /** The panel's picture area changed. A hidden browser lays pages out to it; a shown window or My Chrome
    *  keeps its own size. */
-  setViewSize(sessionId: string, width: number, height: number): void {
+  setViewSize(sessionId: string, width: number, height: number, phone = false): void {
     const e = this.entry(sessionId);
     const w = Math.round(Math.max(1, width));
     const h = Math.round(Math.max(1, height));
     // Ignore jitter: a few pixels would relayout the page for nothing.
-    if (e.viewSize && Math.abs(e.viewSize.width - w) < 8 && Math.abs(e.viewSize.height - h) < 8) return;
+    if (e.viewSize && !!e.viewSize.phone === phone && Math.abs(e.viewSize.width - w) < 8 && Math.abs(e.viewSize.height - h) < 8) return;
     const autoBefore = this.zoomOf(e);
-    e.viewSize = { width: w, height: h };
-    for (const p of e.pages) this.fitToPanel(e, p);
+    e.viewSize = { width: w, height: h, ...(phone ? { phone } : {}) };
+    // After presses already on their way: their points are places on the layout as it was.
+    e.inputChain = e.inputChain.then(() => {
+      for (const p of e.pages) this.fitToPanel(e, p);
+      if (e.typing !== null && e.active) void this.showTypingBox(e.active);
+    }).catch(() => undefined); // benign: applySize reports its own failures
     // The default zoom follows the panel's width — the panel's % must too.
     if (this.zoomOf(e) !== autoBefore) this.emitState(sessionId);
+  }
+
+  resetViewSize(sessionId: string): void {
+    const e = this.sessions.get(sessionId);
+    if (!e?.viewSize) return;
+    e.viewSize = null;
+    e.typing = null;
+    for (const p of e.pages) this.fitToPanel(e, p);
+    this.emitState(sessionId);
   }
 
   /** The person's or assistant's zoom, else one that shows a desktop-width page in the panel. */
   private zoomOf(e: SessionEntry): number {
     if (e.zoom !== null) return e.zoom;
+    if (e.viewSize?.phone) return 1; // sites have a layout for a phone's width; a shrunk desktop page is unreadable there
     return e.viewSize ? Math.max(ZOOM_MIN, Math.min(1, e.viewSize.width / AUTO_PAGE_WIDTH)) : 1;
   }
 
@@ -908,7 +934,31 @@ export class BrowserService extends EventEmitter {
       width: Math.round(Math.min(VIEW_MAX_W, Math.max(VIEW_MIN, area.width / z))),
       height: Math.round(Math.min(VIEW_MAX_H, Math.max(VIEW_MIN, area.height / z))),
     };
-    void page.setViewportSize(size).catch(() => undefined);
+    this.wanted.set(page, size);
+    void this.applySize(page, size, 0);
+  }
+
+  private async applySize(page: Page, size: { width: number; height: number }, tries: number): Promise<void> {
+    try {
+      await page.setViewportSize(size);
+      void this.pictureOf(page, size);
+    } catch (err) {
+      // Refused while the tab changes from one page to the next, like the live picture.
+      if (page.isClosed()) return;
+      if (tries >= PICTURE_TRIES) { this.log('WARN', 'Browser: the page could not take the panel\'s size', { error: firstLine(err) }); return; }
+      await new Promise((r) => { setTimeout(r, PICTURE_RETRY_MS); });
+      if (this.wanted.get(page) === size) await this.applySize(page, size, tries + 1);
+    }
+  }
+
+  /** Chrome sometimes draws a still page at its new size and sends no picture of it: the old shape stayed up. */
+  private async pictureOf(page: Page, size: { width: number; height: number }): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => { setTimeout(r, PICTURE_RETRY_MS); });
+      const view = [...this.watchers.values()].find((v) => v.shows(page));
+      if (!view || !this.context || this.wanted.get(page) !== size || view.isOf(size)) return;
+      await view.restart(this.context, page);
+    }
   }
 
   private byPerson(sessionId: string): void {
@@ -1036,7 +1086,24 @@ export class BrowserService extends EventEmitter {
         if (await this.openPicker(sessionId, page, ev.x, ev.y)) { e.swallowUp = ev.type === 'mouse'; return; }
       }
       await runPersonInput(page, ev);
+      if (ev.type === 'click' && e.viewSize?.phone) void this.noteTyping(sessionId, page);
     }).catch(() => undefined);
+  }
+
+  /** The on-screen keyboard made the page shorter: the box being typed in must not be what went out of sight. */
+  private async showTypingBox(page: Page): Promise<void> {
+    await new Promise((r) => { setTimeout(r, 150); });
+    // benign: a page that cannot answer keeps its scroll position
+    await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(() => { document.activeElement?.scrollIntoView({ block: 'nearest' }); }))).catch(() => undefined);
+  }
+
+  /** A phone's keyboard comes up for a press on a box to type in, and goes for a press elsewhere. */
+  private async noteTyping(sessionId: string, page: Page): Promise<void> {
+    const e = this.entry(sessionId);
+    const typing = await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(isTypingBoxFocused))).catch(() => false); // benign: a page that cannot say leaves the keyboard down; its button raises it
+    if (!typing && e.typing === null) return;
+    e.typing = typing ? ++typingSeq : null;
+    this.emitState(sessionId);
   }
 
   /** A hidden browser draws a drop-down's list nowhere (no popup window, nothing in the picture), so a
@@ -1106,7 +1173,8 @@ export class BrowserService extends EventEmitter {
   /** The camera: what the page shows right now, saved with the browser's other pictures (pruned after 7 days). */
   async personPagePicture(sessionId: string): Promise<BrowserCapture> {
     const page = await this.shownPage(sessionId);
-    const dir = path.join(this.opts.rootDir, 'shots');
+    // With pasted pictures: a phone may show its message box's pictures from there, never from the app's data folder.
+    const dir = pasteDir();
     await fs.promises.mkdir(dir, { recursive: true });
     const buf = await page.screenshot({ type: 'jpeg', quality: 80, scale: 'css', timeout: CAPTURE_MS });
     // Named for the site, since the name is what the message box shows.
@@ -1327,10 +1395,11 @@ export class BrowserService extends EventEmitter {
   /** Delete old screenshots and downloads: screenshots can show signed-in pages. */
   async pruneOld(maxAgeMs: number): Promise<void> {
     const cutoff = Date.now() - maxAgeMs;
-    const sweep = async (dir: string): Promise<void> => {
+    const sweep = async (dir: string, only?: RegExp): Promise<void> => {
       let names: fs.Dirent[];
       try { names = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
       for (const d of names) {
+        if (only && !only.test(d.name)) continue;
         const p = path.join(dir, d.name);
         if (d.isDirectory()) { await sweep(p); continue; }
         try { if ((await fs.promises.stat(p)).mtimeMs < cutoff) await fs.promises.rm(p, { force: true }); } catch { /* raced */ }
@@ -1338,6 +1407,7 @@ export class BrowserService extends EventEmitter {
     };
     await sweep(path.join(this.opts.rootDir, 'shots'));
     await sweep(path.join(this.opts.rootDir, 'downloads'));
+    await sweep(pasteDir(), PAGE_PICTURE);
   }
 
   /** At most MAX_DOWNLOADS files per conversation; the oldest go first. */
@@ -1511,11 +1581,14 @@ class LiveView {
   private screenReady = true;
   private lastSent = 0;
   private gapTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
   private generation = 0;
   private latest: { data: string; w: number; h: number; sx: number; sy: number } | null = null;
   /** Until this time, frames are acked with no gap (the person is using the page). */
   private fastUntil = 0;
   private askedSize = '';
+  /** The page size of the newest picture. */
+  private size: { width: number; height: number } | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -1523,7 +1596,14 @@ class LiveView {
     private readonly warn: (msg: string, err: unknown) => void,
   ) {}
 
-  async attach(ctx: BrowserContext, page: Page): Promise<void> {
+  shows(page: Page): boolean { return this.page === page; }
+  isOf(size: { width: number; height: number }): boolean { return this.size?.width === size.width && this.size.height === size.height; }
+  async restart(ctx: BrowserContext, page: Page): Promise<void> {
+    this.page = null;
+    await this.attach(ctx, page);
+  }
+
+  async attach(ctx: BrowserContext, page: Page, tries = 0): Promise<void> {
     if (this.page === page && this.cdp) return;
     await this.detach();
     const gen = ++this.generation;
@@ -1536,6 +1616,7 @@ class LiveView {
         // WHY: CDP can deliver a queued event after unwatch/retarget detached this view.
         if (gen !== this.generation || this.cdp !== cdp) return;
         this.pendingAck = f.sessionId;
+        this.size = { width: f.metadata.deviceWidth, height: f.metadata.deviceHeight };
         this.fitWindow(cdp, page, f.metadata.deviceWidth, f.metadata.deviceHeight);
         const l = { data: f.data, w: f.metadata.deviceWidth, h: f.metadata.deviceHeight, sx: f.metadata.scrollOffsetX ?? 0, sy: f.metadata.scrollOffsetY ?? 0 };
         if (this.screenReady) this.flush(l);
@@ -1543,8 +1624,14 @@ class LiveView {
       });
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: PICTURE_MAX, maxHeight: PICTURE_MAX, everyNthFrame: 1 });
     } catch (err) {
-      this.warn('Browser: the live picture could not start', err);
-      if (gen === this.generation) await this.detach(); // or the next attach takes this one for a working picture
+      if (gen !== this.generation) return;
+      const ended = this.detach(); // or the next attach takes this one for a working picture
+      const mine = this.generation;
+      await ended;
+      if (mine !== this.generation) return; // another tab, or nobody watching, since
+      // Chrome refuses while a tab changes from one page to the next ("Not attached to an active page").
+      if (tries < PICTURE_TRIES && !page.isClosed()) this.retryTimer = setTimeout(() => { void this.attach(ctx, page, tries + 1); }, PICTURE_RETRY_MS);
+      else this.warn('Browser: the live picture could not start', err);
     }
   }
 
@@ -1605,6 +1692,7 @@ class LiveView {
 
   async detach(): Promise<void> {
     this.generation++;
+    if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     if (this.gapTimer) { clearTimeout(this.gapTimer); this.gapTimer = null; }
     const cdp = this.cdp;
     this.cdp = null;
@@ -1630,6 +1718,15 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
     const timer = setTimeout(() => reject(new Error('The page took too long to answer.')), ms);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
+}
+
+/** Runs in the page. */
+function isTypingBoxFocused(): boolean {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  if (el instanceof HTMLInputElement) return !el.readOnly && !el.disabled && !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(el.type);
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
+  return el instanceof HTMLElement && el.isContentEditable;
 }
 
 /** The frame the person's keys go to, following the focused element down through embedded frames. */

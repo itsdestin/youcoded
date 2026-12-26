@@ -63,6 +63,8 @@ export interface BrowserSessionState {
     repeated?: boolean } | null;
   /** A drop-down the person pressed on a hidden page, whose list the panel draws. */
   picker?: BrowserPicker | null;
+  /** Phones: the latest press that landed in a box to type in (a new number each time), or null. */
+  typing?: number | null;
   download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the
@@ -193,12 +195,12 @@ export interface BrowserChannelTypes {
   'browser:check-my-chrome': { request: void; response: MyChromeCheck };
   'browser:open': { request: BrowserOpenRequest; response: { ok: boolean; error?: string } };
   'browser:input': { request: { sessionId: string; event: BrowserInputEvent }; response: void };
-  'browser:view-size': { request: { sessionId: string; width: number; height: number }; response: void };
+  'browser:view-size': { request: { sessionId: string; width: number; height: number; phone?: boolean }; response: void };
   'browser:selection': { request: { sessionId: string }; response: string };
   'browser:capture': { request: { sessionId: string; picture: boolean }; response: BrowserCapture };
 }
 
-/** window.claude.browser — the computer's own window only (capabilities.assistantBrowser); remote-shim's methods reject. */
+/** window.claude.browser (capabilities.assistantBrowser). On a paired phone its window, sign-ins and settings reject. */
 export interface BrowserBridge {
   state: (sessionId: string) => Promise<BrowserSessionState | null>;
   info: () => Promise<BrowserInfo>;
@@ -221,7 +223,7 @@ export interface BrowserBridge {
   /** A click, scroll or key on the panel's picture, sent on to the page. */
   input: (sessionId: string, event: BrowserInputEvent) => void;
   /** The panel's picture area, so a hidden browser lays its pages out to fit. */
-  viewSize: (sessionId: string, width: number, height: number) => void;
+  viewSize: (sessionId: string, width: number, height: number, phone?: boolean) => void;
   /** The text highlighted on the page right now ('' for none), for Copy. */
   selection: (sessionId: string) => Promise<string>;
   /** Read-only: what is highlighted (never a password box), or a picture of what the page shows. */

@@ -264,6 +264,17 @@ describe('on the Android app\'s own bridge', () => {
     });
 });
 
+describe('the assistant\'s Browser with the connection down', () => {
+  it('a button says so at once and is not replayed later', async () => {
+    const page = await openPage({ protocol: 'http:', host: 'localhost:5173' });
+    const ws = await page.signIn({ platform: 'desktop' });
+    const sent = ws.sent.length;
+    ws.readyState = 3;
+    await expect(claude().browser.open('s', { nav: 'back' })).rejects.toThrow(/connection is unavailable/);
+    expect(ws.sent).toHaveLength(sent);
+  });
+});
+
 describe('voice typing exists only on the Android app\'s own bridge', () => {
   it('the Android page gets the whole voice shape (minus the phone-only members); a plain browser tab gets none', async () => {
     await openPage({ protocol: 'file:', host: 'localhost:5173' });
@@ -278,9 +289,8 @@ describe('voice typing exists only on the Android app\'s own bridge', () => {
     expect(claude().session).toBeDefined();
   });
 
-  it('after pairing to a desktop mid-session every call refuses locally and sends nothing', async () => {
-    // WHY: pairing flips a variable without rebuilding window.claude, so the namespace the composer captured at mount
-    // would otherwise keep a live microphone pointed at a host with no voice handlers.
+  it('after pairing to a desktop mid-session the phone\'s own engine still listens, and the computer is sent nothing', async () => {
+    // WHY: pairing does not rebuild window.claude, so the composer keeps the object it captured at mount.
     const page = await openPage({ protocol: 'file:', host: 'localhost:5173' });
     const voice = claude().voice;
     const pairing = page.shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
@@ -289,30 +299,24 @@ describe('voice typing exists only on the Android app\'s own bridge', () => {
     ws.open();
     ws.receive({ type: 'auth:ok', token: 'tok', platform: 'desktop' });
     await pairing;
-    expect(claude().voice).toBe(voice); // the same object: that IS the hazard
+    expect(claude().voice).toBe(voice);
     const sent = ws.sent.length;
-
-    const readiness = await voice.status();
-    expect(readiness.state).toBe('unavailable');
-    expect(readiness.reason.length).toBeGreaterThan(0); // tells the person what to do; its wording is not pinned
-    const refusals = await Promise.all([voice.start(), voice.download()].map(settle));
-    // Each refuses with the same sentence the status card shows (compared, not pinned), never by trying the host object.
-    expect(refusals.map((r) => r.error?.message)).toEqual([readiness.reason, readiness.reason]);
-    // Stop and cancel still reach the phone, so a mic left open by pairing can be closed.
     const calls: string[] = [];
     (window as any).YouCodedHost = { invoke: (_id: string, type: string) => { calls.push(type); } };
     try {
-      void voice.stop();
-      void voice.cancel();
-      expect(calls).toEqual(['voice:stop', 'voice:cancel']);
+      void voice.status(); void voice.start(); void voice.stop(); void voice.cancel();
+      expect(calls).toEqual(['voice:status', 'voice:start', 'voice:stop', 'voice:cancel']);
     } finally { delete (window as any).YouCodedHost; }
 
+    // The words come from the phone; the computer cannot put any in the message box.
     const seen: unknown[] = [];
     const off = voice.onEvent((e: unknown) => seen.push(e));
     ws.receive({ type: 'voice:event', payload: { type: 'final', text: 'hello' } });
     expect(seen).toEqual([]);
-    expect(() => off()).not.toThrow();
-    expect(ws.sent).toHaveLength(sent); // a desktop with no voice handlers is never asked
+    (window as any).__youcodedHost.event('voice:event', JSON.stringify({ type: 'final', text: 'hello' }));
+    expect(seen).toEqual([{ type: 'final', text: 'hello' }]);
+    off();
+    expect(ws.sent).toHaveLength(sent);
   });
 
   it('on the phone the calls reach the Android app through its host object, never the socket', async () => {

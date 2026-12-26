@@ -95,11 +95,14 @@ describe('a call that takes arguments sends them as one object, on the computer 
   });
 });
 
-describe('the phone never sends the Browser\'s picture traffic', () => {
-  // WHY: the Browser's pictures and clicks never reach a phone, so these three one-way calls must stay silent there
-  // rather than send messages the host refuses.
-  it.each([['browser.ackFrame', ['s1']], ['browser.input', ['s1', { type: 'click' }]], ['browser.viewSize', ['s1', 100, 100]]] as const)(
-    '%s sends nothing', (call, args) => { expect(onPhone(call, ...args)).toBeUndefined(); });
+describe('the phone uses the Browser\'s page', () => {
+  it.each([
+    ['browser.ackFrame', ['s1'], 'browser:frame-ack', { sessionId: 's1' }],
+    ['browser.input', ['s1', { type: 'click', x: 1, y: 2 }], 'browser:input', { sessionId: 's1', event: { type: 'click', x: 1, y: 2 } }],
+    ['browser.viewSize', ['s1', 390, 600], 'browser:view-size', { sessionId: 's1', width: 390, height: 600 }],
+  ] as const)('%s reaches the computer with what it was given', (call, args, type, payload) => {
+    expect(onPhone(call, ...args)).toMatchObject({ type, payload });
+  });
 });
 
 describe('the phone never sends terminal flow control', () => {

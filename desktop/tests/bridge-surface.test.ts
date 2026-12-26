@@ -91,7 +91,7 @@ const PHONE_HOUSEKEEPING: Record<string, string> = {
 // Calls that ask the app something on the computer and send nothing on the phone. Most are things a phone has no
 // part in (extra windows, the buddy, first-run setup, app updates, zoom); a few may be real gaps. Unexamined; may only shrink.
 const PHONE_SILENT: Record<string, string> = Object.fromEntries([
-  'attention.getSummary', 'attention.report', 'browser.ackFrame', 'browser.input', 'browser.viewSize', 'buddy.dismiss',
+  'attention.getSummary', 'attention.report', 'buddy.dismiss',
   'buddy.dragEnded', 'buddy.getStatus', 'buddy.getViewedSession', 'buddy.helperStatus', 'buddy.hide', 'buddy.installHelper',
   'buddy.mascotHit', 'buddy.moveMascot', 'buddy.openMain', 'buddy.removeHelper', 'buddy.setSession', 'buddy.show',
   'buddy.toggleChat', 'buddy.toggleChatSize', 'detach.claimPending', 'detach.detachStart', 'detach.dragAdopt',
@@ -125,7 +125,7 @@ const DIFFERENT_CHANNEL: Record<string, string> = {
 // things a phone has no part in (extra windows, the buddy, the built-in browser, app updates); some may be real gaps
 // or need a particular payload. Same rule as above: unexamined, and the list may only shrink.
 const PHONE_NOT_PUSHED: Record<string, string> = Object.fromEntries([
-  'browser.onFrame', 'browser.onInfoChanged', 'browser.onState', 'buddy.onAttentionSummary', 'buddy.onBarState', 'buddy.onChatSize',
+  'buddy.onAttentionSummary', 'buddy.onBarState', 'buddy.onChatSize',
   'buddy.onChatState', 'buddy.onFocusSession', 'buddy.onMascotState', 'buddy.onSeenInBuddy', 'buddy.onStatusChanged',
   'detach.onCrossWindowCursor', 'detach.onDirectoryUpdated', 'detach.onLeaderChanged', 'detach.onOwnershipAcquired', 'detach.onOwnershipLost',
   'firstRun.onStateChanged', 'pages.onSocketEvent', 'remote.onStatus', 'update.onInstallProgress', 'update.onProgress',

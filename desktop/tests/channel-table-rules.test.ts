@@ -420,11 +420,14 @@ describe('office, dev, update, account, skills, marketplace, first-run, browser:
     for (const d of family.filter((e) => !phoneOpen(e))) expect((d as any).refusal?.kind, d.name).toBe('reply');
   });
 
-  it('the assistant\'s Browser is computer-only except answering its question card', () => {
+  it('a phone may use the assistant\'s Browser but not its window, sign-ins, saved permissions or shutdown', () => {
     const browser = CHANNEL_TABLE.filter((d) => d.name.startsWith('browser:'));
     // Non-vacuity: a rename of the family or a table that stopped loading it would otherwise leave nothing to check.
     expect(browser.length).toBeGreaterThanOrEqual(20);
-    expect(browser.filter(phoneOpen).map((d) => d.name)).toEqual(['browser:answer']);
+    const { BROWSER_OPEN_WINDOW_FOR_HANDOFF, BROWSER_SET_SHOW_WINDOW, BROWSER_REMOVE_SITE, BROWSER_CLEAR_SIGNINS, BROWSER_STOP, BROWSER_CLOSE_SESSION, BROWSER_CHECK_MY_CHROME } = IPC;
+    expect(browser.filter((d) => !phoneOpen(d)).map((d) => d.name).sort()).toEqual([
+      BROWSER_OPEN_WINDOW_FOR_HANDOFF, BROWSER_SET_SHOW_WINDOW, BROWSER_REMOVE_SITE, BROWSER_CLEAR_SIGNINS, BROWSER_STOP, BROWSER_CLOSE_SESSION, BROWSER_CHECK_MY_CHROME,
+    ].sort());
   });
 });
 
