@@ -45,6 +45,18 @@ describe('the store lock', () => {
     expect(fs.statSync(file).size, 'the lock file stays empty').toBe(0);
   }, 30_000);
 
+  // a lock file that cannot be locked is a store that cannot start, said like every other store failure
+  it('a damaged, read-only or unopenable lock file gives a store error, not the database one', async () => {
+    const file = path.join(root, 'LOCK.db');
+    const refused = () => expect(acquireLock(root)).rejects.toMatchObject({ name: 'StoreError', code: 'corrupt', message: expect.stringContaining('LOCK.db') });
+    fs.writeFileSync(file, 'this is not a database, '.repeat(40)); await refused();
+    fs.writeFileSync(file, ''); fs.chmodSync(file, 0o444);
+    if (process.getuid?.() !== 0) await refused();   // (root writes a read-only file all the same)
+    fs.rmSync(file, { force: true }); fs.mkdirSync(file); await refused();
+    fs.rmdirSync(file);
+    await (await acquireLock(root)).release();
+  });
+
   it('a second open in the same process is refused, and is allowed after release', async () => {
     const a = await acquireLock(root);
     await expect(acquireLock(root)).rejects.toMatchObject({ code: 'store-locked' });
