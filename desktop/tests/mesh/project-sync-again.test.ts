@@ -9,6 +9,8 @@ import { readProjectRegistry } from '../../src/main/sync-spaces/project-registry
 import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStatus, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
 import { serviceWorld } from './service-world';
 import { MeshProject } from '../../src/main/mesh/files/project';
+import { MeshFilesTransport } from '../../src/main/mesh/files/transport';
+import { KIND_TIP } from '../../src/main/mesh/files/wire';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -108,6 +110,30 @@ describe('a stopped project synced again', () => {
     await shared(A, B, ra, rb);
     const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) && (await asked(B)); }, 'both ask', 90_000, 1000);
+  }, 600_000);
+
+  // nothing that is said only once may be needed: a live message can be lost, and nothing says it again
+  it('the two differed at the Stop, and nothing more of where A stands reaches B after A first says what it has: both still ask', async () => {
+    const { A, ra, rb, reboot } = await pair();
+    await W.stop('B');
+    write(ra, 'app.py', 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
+    await A.svc.stopFolder(ra, true);
+    const B = await reboot('B');
+    await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);
+    const proto = MeshFilesTransport.prototype;
+    const real = proto.handleFrame;
+    let arrived = false; let lost = 0;
+    vi.spyOn(proto, 'handleFrame').mockImplementation(async function (this: MeshFilesTransport, f) {
+      const toB = (this as unknown as { o: { selfId: string } }).o.selfId === B.svc.status().deviceId;
+      if (toB && f.header.kind === KIND_TIP && arrived) { lost++; return; }
+      if (toB && f.header.kind === KIND_TIP && (f.body as { count: number }).count > 0) arrived = true;
+      return real.call(this, f);
+    });
+    await A.svc.syncAgain(ra);
+    await shared(A, B, ra, rb);
+    const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) && (await asked(B)); }, 'both ask', 90_000, 1000);
+    expect(lost).toBeGreaterThan(0);
   }, 600_000);
 
   it('a device that changed nothing never asks while the other, still on, is slow to join', async () => {
