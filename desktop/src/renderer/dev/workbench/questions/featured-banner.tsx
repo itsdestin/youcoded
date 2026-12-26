@@ -16,7 +16,7 @@ const PICKS = [
 ];
 const [first] = PICKS;
 
-const Arrow = () => <span aria-hidden="true" className="shrink-0 inline-flex w-9 h-9 items-center justify-center rounded-full bg-inset text-fg-2"><ChevronIcon className="w-4 h-4 -rotate-90" /></span>;
+const Arrow = () => <span aria-hidden="true" className="shrink-0 inline-flex w-7 h-7 items-center justify-center rounded-full bg-inset text-fg-2"><ChevronIcon className="w-4 h-4 -rotate-90" /></span>;
 const Name = () => <h2 className="text-base sm:text-2xl font-semibold text-fg">{first.name}</h2>;
 const Words = () => <p className="text-sm text-fg-2 text-pretty">{first.text}</p>;
 const Dots = ({ className = '' }: { className?: string }) => (
@@ -28,9 +28,10 @@ const label = <p className="text-xs text-fg-dim">Featured</p>;
 
 const BANNERS: Record<BannerLook, ReactNode> = {
   'whole-banner': <>
-    <button type="button" className="w-full flex items-center gap-4 text-left">
-      <span className="flex-1 min-w-0 space-y-1">{label}<Name /><Words /></span>
-      <Arrow />
+    <button type="button" className="w-full space-y-1 text-left">
+      {label}
+      <span className="flex items-center justify-between gap-3"><Name /><Arrow /></span>
+      <Words />
     </button>
     <Dots className="justify-center" />
   </>,
@@ -56,9 +57,9 @@ const BANNERS: Record<BannerLook, ReactNode> = {
     {label}
     <div className="scroll-mask-x flex gap-3 overflow-x-auto">
       {PICKS.map((p) => (
-        <button key={p.name} type="button" className="shrink-0 w-64 sm:w-auto sm:flex-1 min-w-0 rounded-lg bg-inset/50 border border-edge-card p-4 flex items-center gap-3 text-left">
-          <span className="flex-1 min-w-0 space-y-1"><span className="block text-base font-semibold text-fg">{p.name}</span><span className="block text-xs text-fg-2 line-clamp-2">{p.text}</span></span>
-          <Arrow />
+        <button key={p.name} type="button" className="shrink-0 w-64 sm:w-auto sm:flex-1 min-w-0 rounded-lg bg-inset/50 border border-edge-card p-4 flex flex-col gap-1 text-left">
+          <span className="w-full flex items-center justify-between gap-3"><span className="min-w-0 truncate text-base font-semibold text-fg">{p.name}</span><Arrow /></span>
+          <span className="text-xs text-fg-2 line-clamp-3 sm:line-clamp-2">{p.text}</span>
         </button>
       ))}
     </div>
