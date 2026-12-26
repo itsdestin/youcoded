@@ -40,7 +40,7 @@
 // FILE KINDS (restructure: 36 kinds, down from 38; gone: tails/*.tail, *.begun, *.done, aside.intent, aside.intent.bad-N and the quarantine half of marks.bin; new: retired.json and forks/<childhex>/):
 //   per version folder  meta.json meta.copy | index.bin | body-<offset>.bin | checkpoint.bin | summary.json scrub.json | marks.bin (the partial marker only) | retired.json (only once retired) |
 //                       torn/ healed/ replaced-index/ (kept raw bytes) | *.bad-N *.tmp-* (kept / scratch)
-//   per store           FORMAT LOCK | highwater/<vhex>.hw | retired/<vhex>.ret (a retired id) | aside/<vhex>-<n>/ (+COMPLETE) | forks/<childhex>/ (an INVISIBLE half-built fork, cleared at open) | control/<chathash>/
+//   per store           FORMAT LOCK.db | highwater/<vhex>.hw | retired/<vhex>.ret (a retired id) | aside/<vhex>-<n>/ (+COMPLETE) | forks/<childhex>/ (an INVISIBLE half-built fork, cleared at open) | control/<chathash>/
 //
 // HONEST LIMITS (the only places where a single fault costs something, and what is guaranteed anyway):
 //   (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log) destroys them; it is always REPORTED and never served wrong;
@@ -131,7 +131,7 @@ const versionAlt = VERSION_ROWS.map((r) => r.pattern.source.slice(1, -1)).join('
 export const ROOT_ROWS: InventoryRow[] = [
   { id: 'FORMAT', pattern: /^FORMAT$/, protection: 'one line with a CRC', answers: A('kept as FORMAT.bad-N and rewritten (a different format number with a good CRC still refuses to open)', 'a constant: the same bytes', 'another store\'s FORMAT with a good CRC and another number refuses to open; the same number is identical', 'rewritten', 'fails its CRC: as rotted') },
   { id: 'FORMAT.bad', pattern: /^FORMAT\.bad-\d+$/, protection: 'none (kept raw copy)', answers: KEPT },
-  { id: 'LOCK', pattern: /^LOCK(\.takeover|\.new-\d+-[0-9a-f]+)?$/, protection: 'JSON with a token, written whole through a hard link', answers: A('unreadable: treated as stale after 30 s; never data', 'a lock from before: its holder is checked, then stale', 'as older', 'no lock held', 'as rotted') },
+  { id: 'LOCK', pattern: /^LOCK\.db$/, protection: 'nothing is ever written in it: the operating system lock on it is all there is', answers: A('empty, never data', 'empty', 'empty', 'made again at open', 'empty') },
   { id: 'highwater', pattern: /^highwater\/[0-9a-f]{2,128}\.hw$/, protection: 'a two-slot file written in place (slotfile.ts) inside the envelope: role, version key, sequence; per version the highest line count the store ever stated and the chain value at a few earlier counts; kept OUTSIDE the chat folders so a folder put back cannot take it along',
     answers: A('one bad slot: the other is used; none: no evidence (the record can only under-report)', 'an older record names a lower count: it can only under-report', 'another version\'s record is `foreign`: no evidence', 'no evidence: a rolled-back folder is then NOT reported (documented limit)', 'a cut slot is bad: no evidence') },
   { id: 'versions', pattern: new RegExp(`^versions/[0-9a-f]{2,128}/(${versionAlt})$`), protection: 'see the version rows', answers: A('see the version rows', 'see the version rows', 'see the version rows', 'see the version rows', 'see the version rows') },

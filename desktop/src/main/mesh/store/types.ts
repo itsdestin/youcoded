@@ -27,8 +27,6 @@ export interface StoreOptions {
   maxParkedControl?: number;
   /** Bytes of the rolling integrity scrub run when a version is first loaded; 0 turns it off (H3). */
   scrubOnOpenBytes?: number;
-  /** From a `store-locked-stale?` error's `evidence.breakLockToken`: take over exactly that lock (N9). */
-  breakLockToken?: string | null;
   replyEnd?: ReplyEndOptions;
 }
 

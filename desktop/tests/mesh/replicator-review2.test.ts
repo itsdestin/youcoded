@@ -2,6 +2,7 @@
 // (The tests of the NEW API surface, such as expected-head appends and rooted ids, are added further down this file with the fixes.)
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 
@@ -14,7 +15,7 @@ const headOf = async (world: World, n: string, v: Buffer) => world.devs[n].store
 const snap = (world: World, n: string, ks: string[], to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of ks) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
 const restore = (world: World, n: string, ks: string[], from: string): void => {
   for (const k of ks) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
-  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store'));
 };
 const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 

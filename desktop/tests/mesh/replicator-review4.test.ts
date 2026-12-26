@@ -10,6 +10,7 @@ import { GROUP_LIVE, headMessage, headsBodyOf, KIND_HEADS, KIND_LINES, KIND_NAK,
 import { chainStep, defaultChainSeeds } from '../../src/main/mesh/store';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { signWith } from '../../src/main/mesh/crypto/identity';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -19,7 +20,7 @@ const KS = ['store', 'replicator', 'witness'];
 const snap = (world: World, n: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
 const restore = (world: World, n: string, from: string): void => {
   for (const k of KS) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
-  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store'));
 };
 const seed = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 /** Every version a device knows, as `lines` of text. */

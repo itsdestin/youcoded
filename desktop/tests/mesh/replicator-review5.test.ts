@@ -13,6 +13,7 @@ import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -22,8 +23,7 @@ const KS = ['store', 'replicator', 'witness'];
 const snap = (world: World, n: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
 const restore = (world: World, n: string, from: string, parts: string[] = KS): void => {
   for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
-  // (a put-back store carries the lock of the process that was running when it was copied: make it a dead one's, as a real restore after a crash would)
-  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store'));
 };
 export const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 

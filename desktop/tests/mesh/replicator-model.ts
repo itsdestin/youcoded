@@ -24,6 +24,7 @@ import { signWith } from '../../src/main/mesh/crypto/identity';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
 import { realFs } from '../../src/main/mesh/store/fsio';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 /** Documented store limits (inventory.ts) that may leave a device in a named non-in-sync state at the end of a run. Key = the status reason or state. */
 export const EXCUSE_LIMITS: Record<string, string> = {
@@ -88,7 +89,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
     await stopDevice(wr);
     ops['replicator-folder-put-back'] = (ops['replicator-folder-put-back'] ?? 0) + 1;
     for (const k of ['store', 'replicator', 'witness']) { fs.rmSync(nodePath.join(world.dirs[wr], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(s2.dir, k))) fs.cpSync(nodePath.join(s2.dir, k), nodePath.join(world.dirs[wr], k), { recursive: true }); }
-    const lp = nodePath.join(world.dirs[wr], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs[wr], 'store'));
     await world.restart(wr, { graceful: false });
   };
   const lostIntro = new Set<string>(); // devices whose replicator folder (with the announcements in it) was put back
@@ -282,7 +283,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
             const parts = kind === 'restore-store' ? ['store'] : kind === 'restore-replicator' ? ['replicator'] : kind === 'restore-both' ? ['store', 'replicator'] : ['store', 'replicator', 'witness'];
             const dd = e.dev; await world.devs[dd].rep.idle(); world.devs[dd].rep.stop(); await world.devs[dd].link.stop(); await world.devs[dd].store.close();
             for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[dd], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(e.dir, k))) fs.cpSync(nodePath.join(e.dir, k), nodePath.join(world.dirs[dd], k), { recursive: true }); }
-            const lp = nodePath.join(world.dirs[dd], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+            dropLockAsIfProcessDied(nodePath.join(world.dirs[dd], 'store'));
             fs.rmSync(e.dir, { recursive: true, force: true });
             await world.restart(dd, { graceful: false }); if (!online.has(dd)) world.devs[dd].carrier.setOnline(false);
             if (kind !== 'restore-store') lostIntro.add(dd);

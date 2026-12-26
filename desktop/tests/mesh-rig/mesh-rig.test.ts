@@ -436,7 +436,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     const meshFiles = (d: Device): string[] => inventory(path.join(d.userData, 'mesh')).filter((f) => f !== path.join('switchover', 'import.json')).map((f) => f.replace(/[0-9a-f]{64}/, '<id>')).sort();
     const control = ['anchor.copy', 'anchor.json', 'log.bin'].flatMap((f) => Array<string>(3).fill(`store/control/<id>/${f}`));
     const every = ['devices-seen.json', 'feed/base-set-id', 'files/seen/personal-files', 'files/seen/personal-pages', 'keys.bin', 'link-state.bin', 'roster.log',
-      ...control, 'store/FORMAT', 'store/LOCK', 'switchover/state.copy.json', 'switchover/state.json'];
+      ...control, 'store/FORMAT', 'store/LOCK.db', 'switchover/state.copy.json', 'switchover/state.json'];
     expect(meshFiles(devs.A)).toEqual([...every, 'relay-sync.json'].sort());
     // removal.json: B was removed earlier in this run and checked the relay's statement of it, so it keeps the note of what it learned (C was not removed)
     expect(meshFiles(devs.B)).toEqual([...every, 'join-attempted', 'removal.json'].sort());

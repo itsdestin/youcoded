@@ -12,7 +12,7 @@ import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fau
 import { readCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
 import { readMarksState } from './marks';
 import { realFs } from './fsio';
-import { acquireLock } from './lock';
+import { dropLockAsIfProcessDied } from './lock';
 
 // WHY 300_000 (measured 2026-11-25): the two loops below take about 2 s and 5 s alone, but over 30 s when the machine runs at load 50
 // on 32 threads (the verify run that failed). Same size as the store's other disk-heavy tests (restructure.test.ts); only a hang reaches it.
@@ -46,7 +46,7 @@ async function expectWhole(root: string, L: Buffer[], from = 0): Promise<ChatSto
   expect((await s.verify(V(1))).ok).toBe(true);
   return s;
 }
-const deadLock = (root: string) => { const lp = path.join(root, 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
+const deadLock = (root: string) => dropLockAsIfProcessDied(root);
 
 describe('side files: any one fault leaves every acknowledged line served', () => {
   const L = rows(60);
@@ -403,12 +403,6 @@ describe('close and the lock', () => {
     const again = await ChatStore.open(root);                                // used to answer store-locked until the process restarted
     expect((await again.head(V(1))).lines).toBe(40);
     await again.close();
-  });
-  it('a takeover that finds the lock already changed hands refuses instead of stealing it', async () => {
-    const lp = path.join(t.dir, 'LOCK');
-    fs.writeFileSync(lp, JSON.stringify({ pid: 2147483646, start: 'dead', host: require('node:os').hostname(), token: 'old', boot: null, pidns: null }));
-    await rejects(acquireLock(t.dir, { hooks: { beforeRecheck: async () => { fs.writeFileSync(lp, JSON.stringify({ pid: process.pid, start: null, host: 'h', token: 'someone-else', boot: null, pidns: null })); } } }), 'store-locked');
-    expect(JSON.parse(fs.readFileSync(lp, 'utf8')).token).toBe('someone-else');
   });
 });
 

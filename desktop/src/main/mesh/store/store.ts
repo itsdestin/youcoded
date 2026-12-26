@@ -108,7 +108,7 @@ export class ChatStore {
     const s = new ChatStore(root, o);
     const fs = s.fs;
     await mkdirDurable(fs, root);
-    s.lock = await acquireLock(root, { breakLockToken: o.breakLockToken });
+    s.lock = await acquireLock(root);
     try {
       const fmt = nodePath.join(root, 'FORMAT');
       const cur = await fs.readFile(fmt);
@@ -127,7 +127,7 @@ export class ChatStore {
       await sweepTemps(fs, nodePath.join(root, 'retired'));   // the store-root retirement records are written like any small file
       // WHY (fork crash table, step 1-2): a fork that stopped leaves an invisible work folder; its files are copies of lines the parent still holds, so they are cleared here (the empty folder stays)
       for (const n of await fs.readdir(nodePath.join(root, 'forks'))) await clearForkFiles(fs, nodePath.join(root, 'forks', n));
-    } catch (e) { await s.lock.release().catch(() => undefined /* benign: open failed with its own error, rethrown just below; a lock file left behind is judged stale by the next opener */); s.lock = null; throw isDiskFull(e) ? new StoreError('disk-full', String((e as Error).message)) : e; }   // WHY (restructure fuzz): a full disk at open is one typed refusal like everywhere else
+    } catch (e) { await s.lock.release().catch(() => undefined /* benign: open failed with its own error, rethrown just below; the lock ends with this process */); s.lock = null; throw isDiskFull(e) ? new StoreError('disk-full', String((e as Error).message)) : e; }   // WHY (restructure fuzz): a full disk at open is one typed refusal like everywhere else
     return s;
   }
 

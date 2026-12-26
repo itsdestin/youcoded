@@ -29,6 +29,7 @@ import { nl } from '../../../../tests/mesh/support/store/fixtures';
 import { inventoryRow, inventoryKind } from '../../../../tests/mesh/support/store/inventory';
 import { readHw } from './highwater';
 import { realFs } from './fsio';
+import { dropLockAsIfProcessDied } from './lock';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const CHAT2 = 'synthetic:chat-2';
@@ -113,12 +114,6 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
       try { return await open(); }
       catch (e: any) {
         if (e instanceof InjectedCrash) throw e;
-        // a rotted LOCK file reads as "unreadable and recent": the store refuses for 30 s and then takes it over. Model the wait.
-        if ((e?.code === 'store-locked' || e?.code === 'store-locked-stale?') && fs.existsSync(path.join(root, 'LOCK')) && attempt === 0) {
-          const old = new Date(Date.now() - 120_000); fs.utimesSync(path.join(root, 'LOCK'), old, old);
-          if (e?.code === 'store-locked-stale?') { try { await ChatStore.open(root, { breakLockToken: e.evidence?.breakLockToken }).then((s) => s.close()); } catch { /* retry below reports it */ } }
-          ev('lock-wait'); continue;
-        }
         bad('open-failed', { code: e?.code, msg: String(e?.message).slice(0, 200) });
         return null;
       }
@@ -306,19 +301,18 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
       }
     } catch (e: any) {
       if (e instanceof InjectedCrash) crashed = true;
-      else { ev('episode-throw-' + e?.code); log.push(`episode threw ${e?.code}`); if (!allowedOpCodes.includes(e?.code) && !['store-locked', 'store-locked-stale?'].includes(e?.code)) bad('episode-threw-untyped', { code: e?.code, msg: String(e?.message).slice(0, 200) }); }
+      else { ev('episode-throw-' + e?.code); log.push(`episode threw ${e?.code}`); if (!allowedOpCodes.includes(e?.code) && e?.code !== 'store-locked') bad('episode-threw-untyped', { code: e?.code, msg: String(e?.message).slice(0, 200) }); }
     }
     let closedOk = false;
     if (!crashed && s) { try { await s.close(); s = null; closedOk = true; } catch (e: any) { if (e instanceof InjectedCrash) crashed = true; else { ev('episode-close-failed-' + e?.code); if (!full || e?.code !== 'disk-full') bad('close-threw', { code: e?.code, msg: String(e?.message).slice(0, 160) }); } } }
     if (crashed && ffs) {
       await ffs.applyPowerLoss();
-      const lp = path.join(root, 'LOCK');
-      if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+      dropLockAsIfProcessDied(root);
       ev('crash');
     }
     if (shadow) await shadow.cleanup();
     // A snapshot of the whole folder as it is NOW, only after a clean close (the high-water record is raised there): the source of every "older copy" fault in later episodes
-    const takeSnap = (): Map<string, Buffer> => { const m = new Map<string, Buffer>(); for (const p of walk(root)) { const rel = path.relative(root, p); if (!/^LOCK/.test(rel)) m.set(rel, fs.readFileSync(p)); } return m; };
+    const takeSnap = (): Map<string, Buffer> => { const m = new Map<string, Buffer>(); for (const p of walk(root)) { const rel = path.relative(root, p); if (rel !== 'LOCK.db') m.set(rel, fs.readFileSync(p)); } return m; };
     const cleanClose = closedOk && !full;
     if (!crashOnly) dealFaults(n, cleanClose);
     if (!crashOnly && cleanClose && r() < 0.6) { snaps.push(takeSnap()); if (snaps.length > 3) snaps.shift(); }
@@ -365,7 +359,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
     if (r() >= 0.4) return;
     // (the last witness of an id whose other two were removed is never faulted: deleting ALL THREE is the stated limit 5, not a fault the store promises anything about)
     const lastWitness = vers.filter((v) => v.retentionDone).map((v) => path.join(root, 'retired', `${v.hex}.ret`));
-    const pool = walk(root).filter((p) => !p.endsWith('LOCK') && !lastWitness.includes(p));
+    const pool = walk(root).filter((p) => !p.endsWith('LOCK.db') && !lastWitness.includes(p));
     if (!pool.length) return;
     const crit = pool.filter((p) => /index\.bin$|body-|checkpoint\.bin|log\.bin|anchor\.json|retired\.json|marks\.bin|parked\/|highwater\//.test(p));
     const from = r() < 0.7 && crit.length ? crit : pool;

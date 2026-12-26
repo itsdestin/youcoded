@@ -1,5 +1,5 @@
 // One super-host per data folder. WHY its own lock at all: setup starts a copy of its own and the service starts another, and a slow start answers on no socket for
-// minutes, so the socket cannot say whether one is there. This is the app's own lock (mesh/store/lock.ts): a holder that died or a reboot never leaves it stuck.
+// minutes, so the socket cannot say whether one is there. This is the store's own lock (mesh/store/lock.ts): it ends with the process that holds it.
 import fs from 'fs';
 import path from 'path';
 import { acquireLock, type StoreLock } from '../mesh/store/lock';
@@ -10,7 +10,7 @@ export async function holdDataFolder(userData: string): Promise<StoreLock | null
   const dir = path.join(userData, 'superhost');
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   try { return await acquireLock(dir); } catch (e) {
-    if (e instanceof StoreError && (e.code === 'store-locked' || e.code === 'store-locked-stale?')) return null;
+    if (e instanceof StoreError && e.code === 'store-locked') return null;
     throw e;
   }
 }

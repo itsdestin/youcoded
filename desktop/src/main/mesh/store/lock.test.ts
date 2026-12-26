@@ -1,0 +1,46 @@
+// The store lock belongs to the operating system: it ends when its process does, however that happens.
+import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import ts from 'typescript';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { acquireLock } from './lock';
+
+let dir: string; let root: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-lock-')); root = path.join(dir, 'store'); fs.mkdirSync(root); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** A second real process that takes the lock and stays alive. */
+async function holder(): Promise<{ kill: () => Promise<void> }> {
+  const out = path.join(dir, 'js');
+  for (const [from, to] of [['lock.ts', 'mesh/store/lock.js'], ['errors.ts', 'mesh/store/errors.js'], ['../../headless/host-os.ts', 'headless/host-os.js']]) {
+    fs.mkdirSync(path.dirname(path.join(out, to)), { recursive: true });
+    fs.writeFileSync(path.join(out, to), ts.transpileModule(fs.readFileSync(path.join(__dirname, from), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText);
+  }
+  const child = spawn(process.execPath, ['-e', `require(${JSON.stringify(path.join(out, 'mesh/store/lock.js'))}).acquireLock(${JSON.stringify(root)}).then(() => { console.log('held'); setInterval(() => {}, 1000); })`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const gone = new Promise<void>((r) => child.once('exit', () => r()));
+  await new Promise<void>((res, rej) => { child.stdout!.once('data', () => res()); child.once('exit', (c) => rej(new Error(`holder exited ${c}`))); });
+  return { kill: async () => { child.kill('SIGKILL'); await gone; } };
+}
+
+describe('the store lock', () => {
+  it('refuses while another process holds it, and is free as soon as that process is killed', async () => {
+    const h = await holder();
+    await expect(acquireLock(root)).rejects.toMatchObject({ code: 'store-locked' });
+    await h.kill();
+    await (await acquireLock(root)).release();
+  }, 30_000);
+
+  it('whatever a dead holder leaves behind, even naming a number that now belongs to a running program, the store opens', async () => {
+    fs.writeFileSync(path.join(root, 'LOCK'), JSON.stringify({ pid: process.ppid, start: null, boot: null, pidns: null, host: 'another-name', token: 'old' }));
+    await (await acquireLock(root)).release();
+  });
+
+  it('a second open in the same process is refused, and is allowed after release', async () => {
+    const a = await acquireLock(root);
+    await expect(acquireLock(root)).rejects.toMatchObject({ code: 'store-locked' });
+    await a.release();
+    await (await acquireLock(root)).release();
+  });
+});

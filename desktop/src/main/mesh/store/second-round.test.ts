@@ -3,7 +3,6 @@
 // Synthetic data only, temp folders only.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
@@ -244,49 +243,8 @@ describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version
 });
 
 // ---------------------------------------------------------------------------------------------- N6
-describe('N9/N14: the lock never locks the user out', () => {
-  const lockPath = () => path.join(t.dir, 'LOCK');
-  const bootId = () => (process.platform === 'linux' ? fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() : null);
-  const ns = () => (process.platform === 'linux' ? fs.readlinkSync('/proc/self/ns/pid') : null);
-  it.skipIf(process.platform !== 'linux')('a renamed machine does not lock anyone out: same boot, dead pid, different host name -> taken over', async () => {
-    const probe = await openWith(t.dir); await probe.close();
-    fs.writeFileSync(lockPath(), JSON.stringify({ pid: 2147483646, start: 'x', host: 'old-name', token: 'z', boot: bootId(), pidns: ns() }));
-    const b = await ChatStore.open(t.dir); await b.close();
-  });
-  it.skipIf(process.platform !== 'linux')('a different boot id (a reboot) is stale even when the pid now belongs to another process and the host name differs', async () => {
-    const probe = await openWith(t.dir); await probe.close();
-    fs.writeFileSync(lockPath(), JSON.stringify({ pid: 1, start: '1', host: 'whatever', token: 'z', boot: 'some-earlier-boot', pidns: ns() }));
-    const b = await ChatStore.open(t.dir); await b.close();
-  });
-  it.skipIf(process.platform !== 'linux')('a holder in another process namespace (a container sharing the folder) is offered as doubtful, not stolen', async () => {
-    const probe = await openWith(t.dir); await probe.close();
-    fs.writeFileSync(lockPath(), JSON.stringify({ pid: 2147483646, start: 'x', host: os.hostname(), token: 'ns-token', boot: bootId(), pidns: 'pid:[1]' }));
-    const err = await ChatStore.open(t.dir).then(() => null, (e) => e);
-    expect(err).toMatchObject({ code: 'store-locked-stale?' });
-    expect(err.evidence.why).toContain('namespace');
-    const b = await ChatStore.open(t.dir, { breakLockToken: err.evidence.breakLockToken }); await b.close();
-  });
-  it('a live pid with the right start time is plainly held (store-locked), not doubtful', async () => {
-    const a = await openWith(t.dir);
-    await rejects(ChatStore.open(t.dir), 'store-locked');
-    await a.close();
-  });
-  it('N14: old LOCK.new-* leftovers are swept, fresh ones (an opener in flight) are not', async () => {
-    fs.mkdirSync(t.dir, { recursive: true });
-    const old = path.join(t.dir, 'LOCK.new-1-aabb'); const fresh = path.join(t.dir, 'LOCK.new-2-ccdd');
-    fs.writeFileSync(old, 'x'); fs.writeFileSync(fresh, 'x');
-    const past = new Date(Date.now() - 3600_000); fs.utimesSync(old, past, past);
-    const s = await ChatStore.open(t.dir); await s.close();
-    expect(fs.existsSync(old)).toBe(false); expect(fs.existsSync(fresh)).toBe(true);
-  });
-  it('N14: an unreadable but RECENT takeover file (a hard-link-less file system mid-write) is respected, not unlinked', async () => {
-    const probe = await openWith(t.dir); await probe.close();
-    fs.writeFileSync(lockPath(), JSON.stringify({ pid: 2147483646, start: 'x', host: os.hostname(), token: 'dead', boot: bootId(), pidns: ns() }));
-    fs.writeFileSync(lockPath() + '.takeover', '');
-    await rejects(ChatStore.open(t.dir), 'store-locked');
-    const past = new Date(Date.now() - 3600_000); fs.utimesSync(lockPath() + '.takeover', past, past);
-    const b = await ChatStore.open(t.dir); await b.close();
-  });
+describe('N9d: a lock file that is gone', () => {
+  const lockPath = () => path.join(t.dir, 'LOCK.db');
   it('N9d: a LOCK file deleted under a live holder is detected before the next write', async () => {
     const a = await openWith(t.dir);
     fs.unlinkSync(lockPath());

@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { StoreError } from './errors';
@@ -15,6 +15,7 @@ import { FaultFs } from '../../../../tests/mesh/support/store/fault-fs';
 import { analyseLine, initialReplyState, replyEndStep } from './classify';
 import { defaultChainSeeds, hex } from './chain';
 import { initAdapterState, poll, isRewritten, type AdapterOptions, type PollBatch, type PollResult } from './adapter';
+import { dropLockAsIfProcessDied } from './lock';
 
 // WHY a named budget and not the 30 s default: honest work, a long chain of real disk operations with nothing to wait on (4 s and 10 s with the
 // computer at load 60), but past its old limit inside the full run (2026-12-22), which piles many test workers on top of that. Only a hang should reach it.
@@ -182,7 +183,8 @@ describe('C2: one writer per store root', () => {
 
   it('defence in depth: even with the lock file removed by hand, a stale writer refuses to overwrite a moved index', async () => {
     const A = await openWith(t.dir); await A.append(V(1), 0, 0, rows(10));
-    fs.unlinkSync(path.join(t.dir, 'LOCK'));
+    fs.unlinkSync(path.join(t.dir, 'LOCK.db'));
+    dropLockAsIfProcessDied(t.dir);          // B stands for another process, which knows nothing of A's hold
     const B = await ChatStore.open(t.dir); await B.head(V(1));
     expect(await B.append(V(1), 0, 10, rows(2, 'b'))).toBe('ok');
     // WHY store-locked and not corrupt (N9d): the write is now refused BEFORE it touches a file, because the lock is no longer ours
@@ -191,55 +193,6 @@ describe('C2: one writer per store root', () => {
     const C = await ChatStore.open(t.dir);
     expect((await C.head(V(1))).lines).toBe(12);
     await C.close();
-  });
-
-  it('a lock left by a dead process is taken over', async () => {
-    const a = await openWith(t.dir); await a.append(V(1), 0, 0, rows(3));
-    const lock = JSON.parse(fs.readFileSync(path.join(t.dir, 'LOCK'), 'utf8'));
-    await a.close();
-    fs.writeFileSync(path.join(t.dir, 'LOCK'), JSON.stringify({ ...lock, pid: 2147483646, start: 'x' }));
-    const b = await ChatStore.open(t.dir);
-    expect((await b.head(V(1))).lines).toBe(3);
-    await b.close();
-    expect(fs.existsSync(path.join(t.dir, 'LOCK'))).toBe(false);
-  });
-
-  it.skipIf(process.platform !== 'linux')('a reused pid (alive, but started at a different time) does not keep a stale lock alive', async () => {
-    const a = await openWith(t.dir);
-    const lock = JSON.parse(fs.readFileSync(path.join(t.dir, 'LOCK'), 'utf8'));
-    expect(typeof lock.start).toBe('string');
-    await a.close();
-    fs.writeFileSync(path.join(t.dir, 'LOCK'), JSON.stringify({ ...lock, start: String(Number(lock.start) + 12345) }));
-    const b = await ChatStore.open(t.dir);
-    await b.close();
-  });
-
-  it.skipIf(process.platform === 'win32')('a lock held by a live foreign process (real child) is respected, and released when it exits', async () => {
-    const child = spawn('sleep', ['30'], { stdio: 'ignore' });
-    try {
-      const probe = await openWith(t.dir); await probe.close();
-      const start = process.platform === 'linux' ? fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').slice(fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').lastIndexOf(')') + 2).split(' ')[19] : null;
-      const os = await import('node:os');
-      fs.writeFileSync(path.join(t.dir, 'LOCK'), JSON.stringify({ pid: child.pid, start, host: os.hostname(), token: 'child' }));
-      await rejects(ChatStore.open(t.dir), 'store-locked');
-      child.kill('SIGKILL');
-      await new Promise((r) => child.once('exit', r));
-      const b = await ChatStore.open(t.dir);
-      await b.close();
-    } finally { child.kill('SIGKILL'); }
-  });
-
-  it('a lock from another machine (shared folder) is never taken over by itself, but offers the evidence so the caller can decide (N9)', async () => {
-    const probe = await openWith(t.dir); await probe.close();
-    fs.writeFileSync(path.join(t.dir, 'LOCK'), JSON.stringify({ pid: 2147483646, start: 'x', host: 'some-other-computer', token: 'z' }));
-    const err = await ChatStore.open(t.dir).then(() => null, (e) => e);
-    expect(err).toMatchObject({ name: 'StoreError', code: 'store-locked-stale?' });
-    expect(err.evidence).toMatchObject({ pid: 2147483646, host: 'some-other-computer', token: 'z', breakLockToken: 'z' });
-    expect(err.evidence.why).toContain('some-other-computer');
-    // the caller says "yes, break it" with the token it was shown; a different token breaks nothing
-    await rejects(ChatStore.open(t.dir, { breakLockToken: 'not-that-one' }), 'store-locked-stale?');
-    const b = await ChatStore.open(t.dir, { breakLockToken: err.evidence.breakLockToken });
-    await b.close();
   });
 });
 
@@ -627,7 +580,7 @@ describe('durability of acknowledged results under power loss (new directories, 
         const f = new FaultFs(k, { tear: true, powerLoss: true }); const p: Record<string, boolean> = {};
         try { const s = await ChatStore.open(r.dir, { fs: f }); await run(s, p); } catch { /* the kill */ }
         await f.applyPowerLoss();
-        fs.rmSync(path.join(r.dir, 'LOCK'), { force: true });          // the killed process is gone
+        dropLockAsIfProcessDied(r.dir);                               // the killed process is gone
         const s2 = await ChatStore.open(r.dir);
         const where = `kill at ${k}/${total}`;
         if (p.reg) {

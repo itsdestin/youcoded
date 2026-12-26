@@ -55,6 +55,7 @@ import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { serviceWorld, Virtual, type SDev } from './service-world';
 import { hooks } from './sim-fs';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 const SESSION = 'a41c7d02-93be-4f15-8c6a-0d2e5b7f9a13';
 /** One line of a chat: Claude Code's raw line, or the built-in assistant's event (written through its real session store). */
@@ -534,8 +535,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     for (const d of [...dead]) {
       // (the old object is stopped while its writes are still dropped)
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
-      // (the lock files a killed app leaves are stale: its process is gone; here the process is this one, so they are removed by hand)
-      for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
+      // (a killed app's locks end with its process; here the process is this one)
+      for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK.db') dropLockAsIfProcessDied(path.join(W.dirs[d], path.dirname(f)));
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
   };

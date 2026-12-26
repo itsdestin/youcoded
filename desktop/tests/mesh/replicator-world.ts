@@ -21,6 +21,7 @@ import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import type { Clock } from '../../src/main/mesh/replicator';
 import { tmp } from './helpers';
 import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 export const CHAT = 'synthetic:chat-1';
 export const wireId = (n: number | string): Buffer => createHash('sha256').update(`replicator-test-version-${n}`).digest();
@@ -274,7 +275,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       await d.rep.idle();
       d.rep.stop(); await d.link.stop();
       if (opts.graceful !== false) await d.store.close();
-      else { const lp = path.join(dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); }
+      else dropLockAsIfProcessDied(path.join(dirs[n], 'store'));
       d.carrier.newConnection();                                                  // (a restarted process is a new connection: the relay counts it from zero)
       const fresh = await make(n, opts.fs ?? realFs, opts.start !== false);
       devs[n] = fresh;
