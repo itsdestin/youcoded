@@ -63,6 +63,27 @@ describe('a damaged history is repaired by the next round', () => {
     }, 120_000);
   }
 
+  // a power cut at any step of the repair itself: whatever it leaves behind must not stop the other device's changes arriving
+  it('a repair cut at every file operation in turn still lets the next change arrive', async () => {
+    for (let at = 1, cut = true; cut; at++) {
+      const w = await seeded(); DAMAGE['an empty branch file'](w); fs.rmSync(path.join(hist(w, 'B'), 'HEAD')); fs.writeFileSync(path.join(hist(w, 'B'), 'HEAD'), '');
+      const dir = hist(w, 'B'); let n = 0; let dead = false; cut = false;
+      const real = { open: fs.promises.open, rename: fs.promises.rename, rm: fs.promises.rm };
+      const step = (file: unknown): void => { if (!String(file).startsWith(dir + path.sep)) return; if (dead || ++n === at) { dead = cut = true; throw new Error('power cut'); } };
+      // (a file being opened for writing is left behind empty, as when its contents never reach the disk)
+      vi.spyOn(fs.promises, 'open').mockImplementation(async (f, flags, mode) => { try { step(f); } catch (e) { if (flags === 'wx') await (await real.open(f, flags, mode)).close(); throw e; } return real.open(f, flags, mode); });
+      vi.spyOn(fs.promises, 'rename').mockImplementation(async (a, b) => { step(b); return real.rename(a, b); });
+      vi.spyOn(fs.promises, 'rm').mockImplementation(async (f, o) => { step(f); return real.rm(f, o); });
+      await w.devs.get('B')!.project.pump().catch(() => undefined);
+      vi.restoreAllMocks();
+      await w.device('B');
+      w.write('A', 'later.txt', 'x\n');
+      expect(await w.quiesce({ cap: 200 }), `cut at operation ${at}`).not.toBeNull();
+      expect(w.read('B', 'later.txt'), `cut at operation ${at}`).toBe('x\n');
+      expect(w.events('B').filter((e) => e.type === 'diverged'), `cut at operation ${at}`).toEqual([]);
+    }
+  }, 600_000);
+
   it('a lock left in the hidden store by a crash is cleared once it is old, and syncing goes on', async () => {
     const w = await seeded();
     const locks = ['index.lock', 'HEAD.lock', path.join('refs', 'heads', 'main.lock')].map((n) => path.join(hist(w, 'B'), n));

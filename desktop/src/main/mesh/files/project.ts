@@ -2327,7 +2327,10 @@ export class MeshProject {
     for (const id of ids.slice(0, LOG_PLACES_TRIED)) {
       if ((await this.historyReadable(id)) !== 'readable') continue;
       // WHY one rename, never remove-then-write: a missing branch reads as "never saved" and starts a new history for good
-      await writeFileDurable(path.join(this.histDir, 'refs', 'heads', 'main'), Buffer.from(`${id}\n`), 0o600, true);
+      // WHY written beside refs/ first: a temporary file left empty inside refs/ by a power cut makes git refuse every update from other devices
+      const next = path.join(this.histDir, 'main.rewind');
+      await writeFileDurable(next, Buffer.from(`${id}\n`), 0o600, true);
+      await fs.promises.rename(next, path.join(this.histDir, 'refs', 'heads', 'main'));
       this.log(`the history goes back to ${id.slice(0, 8)}, the newest place in it that can be read`);
       return;
     }
