@@ -29,8 +29,8 @@ describe('the channels', () => {
   });
   it('the Devices layer reads the engine\'s lists (only projects with something to say), says "error" when the engine throws, and hands a set-up to the engine', async () => {
     const resetupProject = vi.fn(async () => undefined);
-    const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-over-limit', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], projectChats: async () => [{ id: 'a', folder: '/h/notes', chatIds: ['claude-code:c1'], recorded: [] }], resetupProject } as never);
-    expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-over-limit', at: 1 }], chatIds: ['claude-code:c1'] }] });
+    const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-kept-changing', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], projectChats: async () => [{ id: 'a', folder: '/h/notes', chatIds: ['claude-code:c1'], recorded: [] }], resetupProject } as never);
+    expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-kept-changing', at: 1 }], chatIds: ['claude-code:c1'] }] });
     expect(await has.resetupProject('a')).toEqual({ ok: true }); expect(resetupProject).toHaveBeenCalledWith('a');
     const bad = new MeshDevicesUi({ inSet: () => true, projectChats: async () => [], projectAttention: async () => { throw new Error('x'); }, resetupProject: async () => { throw new Error('x'); } } as never);
     expect(await bad.syncProblems()).toEqual({ ok: false, failure: { reason: 'error' } });
@@ -41,12 +41,12 @@ describe('the channels', () => {
 
 describe('the words', () => {
   it('one plain sentence per reason; an unknown code gets the general line and no invented cause; no banned words', () => {
-    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing', 'history-rebuilt', 'trash-failed', 'repair-postponed']) {
+    for (const r of ['file-kept-changing', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'file-kept-changing', 'history-rebuilt', 'trash-failed', 'repair-postponed']) {
       expect(problemLine(r)).not.toBe(problemWords.general);
       expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
     }
     expect(problemLine('something-new')).toBe(problemWords.general);
-    expect(problemLine('file-over-limit')).toBe('A file over 50 MB was not synced. It stays on the device it is on.');
+    expect(problemLine('windows-name', undefined, { path: 'What? notes.md', to: 'What notes.md' })).toBe('Windows can’t save “What? notes.md”. Rename it to “What notes.md” to sync it there.');
   });
 });
 
@@ -69,14 +69,14 @@ describe('the mark and the list', () => {
     warn.mockRestore();
   });
   it('the mark opens that project\'s list with its sentence; same reason for many files is said once', async () => {
-    install([{ ...proj('a', 'notes', 'file-over-limit', 'a.mov'), items: [{ reason: 'file-over-limit', path: 'a.mov', at: 1 }, { reason: 'file-over-limit', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
+    install([{ ...proj('a', 'notes', 'file-kept-changing', 'a.mov'), items: [{ reason: 'file-kept-changing', path: 'a.mov', at: 1 }, { reason: 'file-kept-changing', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
     render(<SyncProblemMark projectPath="/home/x/notes" />);
     fireEvent.click(await screen.findByText('Sync problem'));
-    expect(await screen.findAllByText('A file over 50 MB was not synced. It stays on the device it is on.')).toHaveLength(1);
+    expect(await screen.findAllByText('A file kept changing, so it was not synced yet. It will be tried again by itself.')).toHaveLength(1);
     expect(screen.queryByText('other')).toBeNull();
   });
   it('"Set up sync again" shows only for a stopped project, asks first, and asks the engine only after the yes', async () => {
-    const { mesh } = install([proj('c', 'finances', 'project-root-gone:history-gone'), proj('a', 'notes', 'file-over-limit')]);
+    const { mesh } = install([proj('c', 'finances', 'project-root-gone:history-gone'), proj('a', 'notes', 'file-kept-changing')]);
     render(<SyncProblemsDialogHost />);
     await screen.findByText('finances');
     const buttons = screen.getAllByRole('button', { name: 'Set up sync again' }); expect(buttons).toHaveLength(1);
@@ -110,7 +110,7 @@ describe('the mark and the list', () => {
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
   it('two projects with the same name: only the one with the problem is marked (the whole location is compared, slashes and a drive letter\'s case aside)', async () => {
-    install([proj('a', 'notes', 'file-over-limit')]); // its folder is /home/x/notes
+    install([proj('a', 'notes', 'file-kept-changing')]); // its folder is /home/x/notes
     render(<><div data-testid="same"><SyncProblemMark projectPath="/home/x/notes/" /></div><div data-testid="other"><SyncProblemMark projectPath="/home/y/notes" /></div></>);
     await screen.findByText('Sync problem');
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
@@ -118,7 +118,7 @@ describe('the mark and the list', () => {
     expect(screen.getByTestId('other')).not.toHaveTextContent('Sync problem');
   });
   it('a row from another device is marked by its chat id (exact), not by name; a same-named project without that chat is not marked', async () => {
-    install([proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1'])]);
+    install([proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1'])]);
     render(<>
       <div data-testid="mine"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c1" /></div>
       <div data-testid="samename"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" /></div>
@@ -128,7 +128,7 @@ describe('the mark and the list', () => {
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
     expect(screen.getByTestId('mine')).toHaveTextContent('Sync problem');
     fireEvent.click(screen.getByText('Sync problem'));
-    expect(await screen.findByText('A file over 50 MB was not synced. It stays on the device it is on.')).toBeInTheDocument();
+    expect(await screen.findByText('A file kept changing, so it was not synced yet. It will be tried again by itself.')).toBeInTheDocument();
   });
   it('an older, slower read never lands after a newer one', async () => {
     let release!: (v: unknown) => void;
@@ -136,7 +136,7 @@ describe('the mark and the list', () => {
     mesh.syncProblems.mockImplementationOnce(() => new Promise((res) => { release = res; }) as never);
     render(<SyncProblemMark projectPath="/home/x/notes" />);          // read 1 starts and waits
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
-    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-over-limit')], canResetup: true });
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-kept-changing')], canResetup: true });
     await refreshSyncProblems();                                       // read 2 finishes first: the mark shows
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
     // read 1 finishes last, with old (empty) data; act() flushes its continuation, so no fixed wait is needed
@@ -145,7 +145,7 @@ describe('the mark and the list', () => {
   });
   it('a good older read still lands when the newer read failed (a real "all clear" is not missed)', async () => {
     let releaseOld!: (v: unknown) => void;
-    const { mesh } = install([proj('a', 'notes', 'file-over-limit')]);
+    const { mesh } = install([proj('a', 'notes', 'file-kept-changing')]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     render(<SyncProblemMark projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
@@ -174,7 +174,7 @@ describe('the mark and the list', () => {
     } finally { vi.useRealTimers(); }
   });
   it('a failed or refused read keeps the last marks', async () => {
-    const { mesh } = install([proj('a', 'notes', 'file-over-limit')]);
+    const { mesh } = install([proj('a', 'notes', 'file-kept-changing')]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     render(<SyncProblemMark projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
@@ -185,11 +185,11 @@ describe('the mark and the list', () => {
     warn.mockRestore();
   });
   it('a chat newly attached to a project that already has a problem is marked after the chat list changes', async () => {
-    const { mesh, pokeChats } = install([proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1'])]);
+    const { mesh, pokeChats } = install([proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1'])]);
     render(<SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" />);
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('Sync problem')).toBeNull();
-    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1', 'claude-code:c2'])], canResetup: true });
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1', 'claude-code:c2'])], canResetup: true });
     pokeChats();
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
@@ -207,7 +207,7 @@ describe('the mark and the list', () => {
     expect(await screen.findByText(problemWords.setUpFailed)).toBeInTheDocument();
   });
   it('1,000 projects in: no more than one chunk is drawn, and "Show more" adds one more', async () => {
-    install(Array.from({ length: 1000 }, (_, i) => proj(`p${i}`, `project-${i}`, 'file-over-limit', `f${i}`)));
+    install(Array.from({ length: 1000 }, (_, i) => proj(`p${i}`, `project-${i}`, 'file-kept-changing', `f${i}`)));
     render(<SyncProblemsDialogHost />);
     await screen.findByText('project-0');
     expect(document.querySelectorAll('[data-sync-problem]').length).toBe(PROBLEM_CHUNK);

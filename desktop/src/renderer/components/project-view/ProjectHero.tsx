@@ -1,7 +1,10 @@
 // ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
-import { SyncProblemMark } from '../mesh/SyncProblems';
+import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
+import { SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
+import { problemWords, sameProjectWords } from '../mesh/mesh-words';
+import { useSyncProblems } from '../../state/sync-problems';
 import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
@@ -83,6 +86,8 @@ interface ProjectHeroProps {
   onOpenSwitcher: () => void;
   onNewConversation: (cwd: string) => void;
   sync: HeroSync | null;             // null → syncSpaces unavailable: render no sync line
+  /** A device that still has this project while its folder is gone here. */
+  elsewhere?: string | null;
   onTurnOnSync: () => void;
   onSyncNow: (spaceId: string) => void;
   onRenamed: () => void;             // parent refreshes the list after a rename / stop
@@ -134,6 +139,7 @@ export function ProjectHero({
   onOpenSwitcher,
   onNewConversation,
   sync,
+  elsewhere,
   onTurnOnSync,
   onSyncNow,
   onRenamed,
@@ -237,7 +243,13 @@ export function ProjectHero({
   const onStop = stopName && !sync?.stopped ? syncMenu.choose(() => setConfirmingStop(true)) : null;
   const spaceId = sync?.spaceId ?? null;
   const syncNow = spaceId ? syncMenu.choose(() => onSyncNow(spaceId)) : null;
-  const syncPill: { short: string; tone: string; box: SyncBoxState } | null = !sync ? null
+  const { projects: troubled, deviceNames, canResetup } = useSyncProblems();
+  const [setUpFor, setSetUpFor] = useState<MeshSyncProblemProject | null>(null);
+  // Stopped on purpose outranks anything the engine remembers.
+  const problems = sync?.stopped ? null : projectProblems(troubled, project.path, deviceNames);
+  // A missing folder another device still has is not a problem to act on: the label says where the files are.
+  const onlyThere = problems?.missing && elsewhere ? elsewhere : null;
+  const plainPill: { short: string; tone: string; box: SyncBoxState } | null = !sync ? null
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
       ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
@@ -260,6 +272,21 @@ export function ProjectHero({
       ? { short: ONLY_HERE, tone: 'text-fg-2', box: { kind: 'not-synced', onTurnOn: syncMenu.choose(onTurnOnSync) } }
       // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.
       : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
+  const red = !!problems?.red && !onlyThere;
+  const failedBox = plainPill?.box.kind === 'failed';
+  const syncPill: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
+    : red && !failedBox ? {
+        short: 'Sync problem', tone: 'text-fg-2',
+        box: {
+          kind: 'problem', message: problems!.lines.join(' '), onStop,
+          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) } : null,
+          onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
+        },
+      }
+    : plainPill;
+  // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
+  const notices = problems && !onlyThere && syncPill === plainPill ? problems.lines : [];
+  const dot = red ? 'red' : onlyThere ? 'gray' : sync?.dot.color;
 
   return (
         // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
@@ -395,9 +422,6 @@ export function ProjectHero({
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
 
-        {/* The Resume rows' mark and box: a project with no chats has no row to carry it. */}
-        <SyncProblemMark projectPath={project.path} inProjects />
-
         </div>
 
         {/* Narrow-only cog. */}
@@ -444,8 +468,8 @@ export function ProjectHero({
                 {/* Plain dot, as in ProjectSwitcher. */}
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
-                    sync!.dot.color === 'green' ? 'bg-green-400'
-                    : sync!.dot.color === 'red' ? 'bg-red-400'
+                    dot === 'green' ? 'bg-green-400'
+                    : dot === 'red' ? 'bg-red-400'
                     : 'bg-fg-faint'
                   }`}
                 />
@@ -517,13 +541,16 @@ export function ProjectHero({
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className={`overlay-no-drag fixed p-3 ${syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced' ? 'w-max' : 'w-80'}`}
+          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
+          {notices.map((line) => <p key={line} className="text-xs text-fg-2 leading-relaxed mb-2">{line}</p>)}
           <SyncBox state={syncPill.box} />
         </OverlayPanel>,
         document.body,
       )}
+
+      {setUpFor && <SetUpQuestion project={setUpFor} onClose={() => setSetUpFor(null)} />}
 
       {confirmingStop && (
         // No onEnter: a destructive action takes a click.

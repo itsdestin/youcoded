@@ -61,6 +61,20 @@ export function windowsCannotWrite(p: string): boolean {
   return p.split('/').some((c) => /[<>:"|?*\x00-\x1f]/.test(c) || /[. ]$/.test(c) || WINDOWS_DEVICE.test(c));
 }
 
+/** A name Windows can write, as close to `p` as can be and not taken by another of `all` (Windows compares names without capitals). */
+export function windowsName(p: string, all: Iterable<string>): string {
+  const clean = p.split('/').map((c) => {
+    let s = c.replace(/:/g, '-').replace(/"/g, "'").replace(/[<>|?*\x00-\x1f]/g, '').replace(/[. ]+$/, '') || 'file';
+    if (WINDOWS_DEVICE.test(s)) s = `_${s}`;
+    return s;
+  }).join('/');
+  const taken = new Set([...all].map((x) => x.toLowerCase()));
+  const dot = clean.lastIndexOf('.') > clean.lastIndexOf('/') + 1 ? clean.lastIndexOf('.') : clean.length;
+  let out = clean;
+  for (let n = 2; taken.has(out.toLowerCase()); n++) out = `${clean.slice(0, dot)} ${n}${clean.slice(dot)}`;
+  return out;
+}
+
 /** Why this path is unsafe to write, or null. */
 export function unsafeNameReason(p: string): string | null {
   if (p.length === 0) return 'empty path';

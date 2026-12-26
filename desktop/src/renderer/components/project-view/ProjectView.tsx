@@ -3,7 +3,8 @@
 // z-40, the SCREEN layer shared with Marketplace and Library: screens sit BELOW every L1-L4
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
 import { useMeshPaired } from '../mesh/use-mesh-paired';
-import { useAwayProjects } from '../../state/away-projects';
+import { useAwayProjects, awayDevice } from '../../state/away-projects';
+import { pathKey } from '../../state/sync-problems';
 import { dismissCopy, ensureCopyFeed, getCopy, useCopyVersion } from '../../state/project-copy';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
@@ -758,6 +759,7 @@ export function ProjectView(props: ProjectViewProps) {
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 onNewConversation={props.onNewConversation}
                 sync={heroSync}
+                elsewhere={(() => { const p = away?.find((a) => a.here && pathKey(a.here) === pathKey(activeProject.path)); return p ? awayDevice(p) : null; })()}
                 onTurnOnSync={() => setTurnOnSyncFor({ path: activeProject.path, name: activeProject.name })}
                 // The phone refuses sync-now; catch it. The dot already shows the outcome.
                 onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch(() => {}); }}

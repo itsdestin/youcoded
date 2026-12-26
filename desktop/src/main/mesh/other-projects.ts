@@ -18,6 +18,8 @@ export interface OtherProjectsPort {
   size(deviceHex: string, ref: string): Promise<number | null>;
   /** Not to be listed: already on this device, stopped or removed. */
   hidden(p: ListedProject): Promise<boolean>;
+  /** The folder on this device this project was synced at, when it is no longer there. */
+  goneFrom?(id: string): Promise<string | null>;
 }
 type Kept = Record<string, Array<ListedProject & { bytes?: number }>>;
 /** How long a listing waits for sizes; later ones are in the next listing. */
@@ -76,6 +78,7 @@ export class OtherProjects {
       if (x.used) row.usedAt = Math.max(row.usedAt ?? 0, x.used);
       out.set(x.id, row);
     }
+    for (const [id, row] of out) { const here = await this.p.goneFrom?.(id); if (here) row.here = here; }
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 }

@@ -17,11 +17,16 @@ export const PROJECTS: readonly ScreenEntry[] = [
   pr('projects/context', 'view'),
   pr('projects/context/editor', 'dialog'),
   pr('projects/context/how', 'dialog'),
-  // the "Sync problem" mark at a project here, and the box it opens (the same pieces as on a Resume row)
-  { ...pr('projects#sync-problem', 'view'), params: { problems: 'here' }, mark: 'projects', waitMs: 800 },
-  { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects', waitMs: 800 },
-  { ...pr('projects/sync-problems', 'dialog'), params: { problems: 'here' }, waitMs: 800 },
-  { ...pr('projects/sync-problems#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects/sync-problems', waitMs: 800 },
+  // the project's own label and box: red when the person must act or a file is not getting across, a small notice waits inside a "Synced" one
+  { ...pr('projects#sync-problem', 'view'), params: { sync: 'mesh', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-windows', 'view'), params: { sync: 'mesh', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-windows-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-notice', 'view'), params: { sync: 'mesh', problems: 'notice' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-notice-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'notice' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 800 },
+  // a project whose folder is gone here and is still on another device: one row in the list
+  { ...pr('projects/switcher#folder-gone', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone' }, mark: 'projects/switcher', waitMs: 800 },
+  { ...pr('projects/switcher#folder-gone-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { projects: 'many', mesh: 'flow', away: 'gone', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   // a project kept in step between paired devices (no GitHub sync): the same pill, box and confirmation
   { ...pr('projects#synced-devices', 'view'), params: { sync: 'mesh' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#synced-devices-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },

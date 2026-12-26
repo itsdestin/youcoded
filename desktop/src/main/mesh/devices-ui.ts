@@ -741,6 +741,8 @@ export class MeshDevicesUi {
     try {
       const rows = await svc.projectAttention();
       // WHY the chat ids from a second engine read, and only when something is wrong: a quiet app pays nothing. A failed read leaves the list without ids (this device's rows still match by location), never a wrong mark.
+      // WHY these two are not listed: a large file travels by its own path and a held deletion is sent by itself, so there is nothing to tell (owner)
+      for (const r of rows) r.attention = r.attention.filter((a) => a.reason !== 'file-over-limit' && !a.reason.startsWith('large-deletion'));
       const withProblem = rows.filter((r) => r.attention.length > 0);
       const chats = new Map<string, string[]>();
       if (withProblem.length > 0) { try { for (const c of await svc.projectChats()) chats.set(c.id, c.chatIds); } catch (cause) { reportFailure({ what: 'read which chats belong to the projects with sync problems', cause, where: 'mesh.syncProblems' }); } }
