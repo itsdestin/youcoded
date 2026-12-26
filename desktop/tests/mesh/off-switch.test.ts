@@ -6,7 +6,7 @@ import cp from 'child_process';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
-import { insecureTestSealer } from '../../src/main/mesh/keystore';
+import { insecureTestSealer, MeshKeyStore } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { FakeRelay } from './fake-relay';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
@@ -38,6 +38,8 @@ function spyEverything() {
   const st = vi.spyOn(globalThis, 'setInterval');
   return { calls, intervals: () => st.mock.calls.length, timeouts: () => timeouts.mock.calls.length };
 }
+
+const setMade = async (d: string): Promise<boolean> => !!(await new MeshKeyStore(path.join(d, 'mesh'), insecureTestSealer({ testMode: true })).load())?.setId;
 
 describe('mesh OFF (the default)', () => {
   it('does nothing: returns null, creates no file or folder in the profile, opens no socket, starts no timer', async () => {
@@ -140,13 +142,13 @@ describe('the set of one, "Continue here" and "Continue in a new chat" create no
     const d = tmp('profile-');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h).not.toBeNull();
-    expect(listFiles(d).some((f) => f.startsWith('mesh/roster'))).toBe(false);   // no set made
+    expect(await setMade(d)).toBe(false);
     await h!.stop();
     delete process.env.YOUCODED_MESH_SET_OF_ONE;
     const d2 = tmp('profile-');
     const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h2).not.toBeNull();
-    expect(listFiles(d2).some((f) => f.startsWith('mesh/roster'))).toBe(true);
+    expect(await setMade(d2)).toBe(true);
     for (const f of ['placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
     await h2!.stop();
   });
@@ -187,9 +189,7 @@ describe('what Phase 3 to 5 added still creates and opens nothing unless asked (
       await expect(closed.s.registerProject({ id: 'project:p', kind: 'project', root: tmp('w-') }, 'p')).rejects.toThrow('project files are not running');
       expect(listFiles(closed.d).filter((f) => /(^|\/)(feed|direct|files|project)/.test(f))).toEqual([]);
       // the settings and state files of the later phases exist only once the feature they belong to was used (a same-wifi choice, a fallback switched)
-      expect(listFiles(closed.d).filter((f) => /(^|\/)(mesh-settings|relay-fallback|removal)\.json$/.test(f))).toEqual([]);
-      // a believed removal's note and the put-away device list of a set left behind exist only after a removal was learned or a removed device re-paired
-      expect(listFiles(closed.d).filter((f) => /(^|\/)sets\//.test(f))).toEqual([]);
+      expect(listFiles(closed.d).filter((f) => /(^|\/)(mesh-settings|relay-fallback)\.json$/.test(f))).toEqual([]);
       // the same service with the variables set: the listener exists (so the check above can fail)
       const open = await mk({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] }, files: { env: { YOUCODED_MESH_FILES: '1' } } });
       expect(typeof open.s.directPort()).toBe('number');

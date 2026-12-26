@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
-import { makeGenesisEntry } from '../../src/main/mesh/crypto/roster';
-import { RosterStore } from '../../src/main/mesh/roster-store';
+import { encode } from '../../src/main/mesh/crypto/cbor';
 import { takeAudit } from './tool/audit';
 import { runAuditCli } from './tool/cli';
 import { diffAudits } from './tool/diff';
@@ -165,10 +164,10 @@ describe('mesh audit', () => {
     } finally { await a.store!.close(); }
   });
 
-  it('the relay room comes from the public roster and matches the set id', async () => {
+  it('the relay room comes from link-state.bin, without opening any key, and matches the set id', async () => {
     const a = await device({ 'claude-code:c1': 1 });
     const id = generateIdentity();
-    const r = new RosterStore(a.mesh); await r.load(); await r.append(makeGenesisEntry(id, 'A', 'linux', 1));
+    await fs.promises.writeFile(path.join(a.mesh, 'link-state.bin'), encode({ for: Buffer.concat([setIdFor(id.signKey), id.deviceId]) }));
     const x = await audit(a.mesh);
     expect(x.room).toBe(setIdFor(id.signKey).toString('hex'));
   });

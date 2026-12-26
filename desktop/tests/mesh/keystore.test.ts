@@ -53,8 +53,8 @@ describe('MeshKeyStore', () => {
     const a = await new MeshKeyStore(d, os()).loadOrCreate();
     const b = await new MeshKeyStore(d, os()).loadOrCreate();
     expect(b.identity.deviceId.equals(a.identity.deviceId)).toBe(true);
-    expect(listFiles(d)).toEqual(['keys.bin']);
-    if (process.platform !== 'win32') expect(fs.statSync(path.join(d, 'keys.bin')).mode & 0o777).toBe(0o600);
+    expect(listFiles(d)).toEqual(['group.bin']);
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(d, 'group.bin')).mode & 0o777).toBe(0o600);
   });
   // WHY: saving had no limit and loading stopped at 256 secrets, so the 257th made a key file this device could never open again.
   it('a set with more than 256 secrets still opens after a restart', async () => {
@@ -76,10 +76,10 @@ describe('MeshKeyStore', () => {
   it('the OS-sealed file does not contain the private seed in the clear; the insecure test file does (that is its name)', async () => {
     const d1 = tmp();
     const k1 = await new MeshKeyStore(d1, os()).loadOrCreate();
-    expect(fs.readFileSync(path.join(d1, 'keys.bin')).includes(k1.identity.signSeed)).toBe(false);
+    expect(fs.readFileSync(path.join(d1, 'group.bin')).includes(k1.identity.signSeed)).toBe(false);
     const d2 = tmp();
     const k2 = await new MeshKeyStore(d2, insecureTestSealer({ testMode: true })).loadOrCreate();
-    expect(fs.readFileSync(path.join(d2, 'keys.bin')).includes(k2.identity.signSeed)).toBe(true);
+    expect(fs.readFileSync(path.join(d2, 'group.bin')).includes(k2.identity.signSeed)).toBe(true);
   });
   it('a file written by the insecure sealer is refused by the real one (never silently read as if secure)', async () => {
     const d = tmp();
@@ -89,9 +89,9 @@ describe('MeshKeyStore', () => {
   it('garbage or a truncated file is refused as corrupt, never half-read', async () => {
     const d = tmp();
     await new MeshKeyStore(d, os()).loadOrCreate();
-    const full = fs.readFileSync(path.join(d, 'keys.bin'));
+    const full = fs.readFileSync(path.join(d, 'group.bin'));
     for (const bad of [Buffer.from('nonsense'), full.subarray(0, 10), full.subarray(0, full.length - 3)]) {
-      fs.writeFileSync(path.join(d, 'keys.bin'), bad);
+      fs.writeFileSync(path.join(d, 'group.bin'), bad);
       await expect(new MeshKeyStore(d, os()).load()).rejects.toMatchObject({ code: 'corrupt' });
     }
   });
@@ -110,24 +110,5 @@ describe('MeshKeyStore', () => {
     await s.update((x) => { x.secrets.set(1, Buffer.alloc(32, 1)); });
     for (const sp of spies) { expect(sp).not.toHaveBeenCalled(); sp.mockRestore(); }
     expect(String(k.identity)).not.toContain(k.identity.signSeed.toString('hex'));
-  });
-});
-
-describe('swapping in another key file', () => {
-  it('the copy taken just before the swap holds every update that was queued before it', async () => {
-    const d = tmp(); const side = tmp();
-    const sealer = insecureTestSealer({ testMode: true });
-    const live = new MeshKeyStore(d, sealer); const next = new MeshKeyStore(side, sealer);
-    await live.update((x) => { x.secrets.set(1, Buffer.alloc(32, 1)); });
-    await next.update((x) => { x.secrets.set(9, Buffer.alloc(32, 9)); });
-    let copied: Buffer | null = null;
-    const queued = live.update((x) => { x.secrets.set(2, Buffer.alloc(32, 2)); });   // queued, not yet finished
-    await live.adoptFile(path.join(side, 'keys.bin'), async (file) => { copied = fs.readFileSync(file); });
-    await queued;
-    // the copy was taken after the queued update was written, so a store opened on it sees both secrets
-    const keep = tmp(); fs.writeFileSync(path.join(keep, 'keys.bin'), copied!);
-    const seen = await new MeshKeyStore(keep, sealer).load();
-    expect([...seen!.secrets.keys()].sort()).toEqual([1, 2]);
-    expect([...(await live.load())!.secrets.keys()]).toEqual([9]);
   });
 });

@@ -15,7 +15,7 @@ const info = (d: DeviceIdentity) => ({ name: 'd', platform: 'linux', signKey: d.
 async function world(n: number): Promise<{ ids: DeviceIdentity[]; roster: RosterStore; core: DeviceCore; book: GenBook; setId: Buffer; log: SignedEntry[] }> {
   const ids = Array.from({ length: n }, () => generateIdentity());
   const setId = setIdFor(ids[0].signKey);
-  const roster = new RosterStore('/x', () => 1e6, { memory: true });
+  const roster = new RosterStore(null, () => 1e6);
   const book = new GenBook();
   // device 1 is the receiver ("me")
   const core = new DeviceCore({ identity: ids[1], setId, roster, book, takeoverMs: 100 });

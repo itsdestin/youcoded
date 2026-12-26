@@ -9,11 +9,10 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../../src/m
 import { newSetSecret } from '../../../src/main/mesh/crypto/keys';
 import { MemoryHub } from '../carrier-memory';
 import { Link } from '../../../src/main/mesh/link';
-import { RosterStore } from '../../../src/main/mesh/roster-store';
 import { MeshFilesTransport } from '../../../src/main/mesh/files/transport';
 import type { MeshProject } from '../../../src/main/mesh/files/project';
 import type { SyncSpace } from '../../../src/main/sync-spaces/types';
-import { tmp } from '../helpers';
+import { tmp, rosterIn } from '../helpers';
 
 const secret = newSetSecret();
 const until = async (f: () => boolean, ms = 60_000): Promise<void> => { const t0 = performance.now(); while (!f()) { if (performance.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 100)); } };
@@ -26,7 +25,7 @@ async function twoDevices() {
   entries.push(makeAddEntry(ids.A, { name: 'B', platform: 'linux', signKey: ids.B.signKey, agreeKey: ids.B.agreeKey }, seenForNextEntry(entries, ids.A.deviceId), 2));
   const out: Record<string, { transport: MeshFilesTransport; project: MeshProject; space: SyncSpace; root: string; link: Link }> = {};
   for (const n of ['A', 'B'] as const) {
-    const dir = tmp(`rl-${n}-`); const roster = new RosterStore(dir); await roster.load(); for (const e of entries) await roster.append(e);
+    const dir = tmp(`rl-${n}-`); const roster = rosterIn(dir); await roster.load(); for (const e of entries) await roster.append(e);
     const other = n === 'A' ? ids.B : ids.A; const self = ids[n];
     const root = path.join(dir, 'work'); fs.mkdirSync(root);
     const space: SyncSpace = { id: 'project:p1', kind: 'project', root };

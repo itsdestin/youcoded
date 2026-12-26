@@ -1,29 +1,20 @@
-// Durable, append-only roster log (design 5.1 "Roster", S2 "fsynced before any acknowledgement").
-//
-// FILE: `<userData>/mesh/roster.log`, never inside a synced folder. A flat run of records:
-//     u32 length | encoded signed entry | u32 check          (check = first 4 bytes of SHA-256(length || entry))
-// WHY a check on each record: a power cut can leave the last record half written, or written with garbage
-// bytes after the file grew. The check lets load tell "torn last record" (dropped and trimmed, the append was
-// never acknowledged) from "damaged record in the middle" (history is gone: refuse, never silently shorten).
+// The set's signed device list (design 5.1 "Roster", S2 "fsynced before any acknowledgement"). It is kept inside the one group file
+// (keystore.ts), so it can never belong to another set than the secrets beside it.
 //
 // GUARANTEES
-//  * append() resolves only after the record is on disk (write + fdatasync). An acknowledged entry survives a kill.
-//  * Every entry is verified incrementally (crypto RosterVerifier.prepare) BEFORE it is written, and the whole log is
-//    verified again on load. A bad entry is never persisted.
-//  * A kill at ANY byte of the last record leaves a log that loads clean (test: truncate at every offset).
-//  * Single writer: appends are queued, so two callers cannot interleave records.
-import fs from 'fs';
-import path from 'path';
-import { toHex, sha256, ctEqual, type Bytes } from './crypto/bytes';
+//  * append() resolves only after the entry is on disk. An acknowledged entry survives a kill.
+//  * Every entry is verified (crypto RosterVerifier.prepare) BEFORE it is written, and the whole list again on load.
+//  * Single writer: changes are queued, so two callers cannot interleave.
+import { toHex, type Bytes } from './crypto/bytes';
 import { MeshCryptoError } from './crypto/errors';
 import { deviceIdFor } from './crypto/identity';
 import { rosterView } from './control/roster-view';
 import type { DecideRoster } from './control/decide';
 import { RosterVerifier, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, MAX_ROSTER_ENTRIES, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
-import { ensureDir, readFileIfExists, syncDir } from './fs-durable';
+import type { MeshKeys, MeshKeyStore } from './keystore';
 
-export class MeshRosterCorrupt extends Error {
-  constructor(readonly why: 'record-damaged' | 'log-invalid') {
+class MeshRosterCorrupt extends Error {
+  constructor(readonly why: 'log-invalid') {
     super(`mesh roster log: ${why}`);
     this.name = 'MeshRosterCorrupt';
   }
@@ -45,17 +36,7 @@ const HOUR_MS = 3_600_000;
 // WHY there is no time window: whether a removal counts is decided by the verifier alone (crypto/roster.ts, removals only add up), a pure function of the
 // entries, so every device ends with the same answer whatever the delivery order.
 
-const MAX_RECORD = 1 << 20; // far above any entry; stops a damaged length field from allocating gigabytes
-const checkOf = (len: Buffer, body: Buffer): Buffer => sha256(len, body).subarray(0, 4);
-function frame(entry: SignedEntry): Buffer {
-  const body = encodeEntry(entry);
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(body.length);
-  return Buffer.concat([len, body, checkOf(len, body)]);
-}
-
 export class RosterStore {
-  readonly file: string;
   #entries: SignedEntry[] = [];
   #v: RosterVerifier | null = null;
   readonly #arrivals = new Map<string, number[]>();
@@ -63,84 +44,40 @@ export class RosterStore {
   readonly flagged = new Set<string>();
   #ids = new Set<string>();
   readonly #byId = new Map<string, SignedEntry>();
-  /** When THIS run first held each removal entry (hex id -> ms). Memory only: after a restart a removal's arrival time is unknown, which counts as long ago (strict). */
   #queue: Promise<unknown> = Promise.resolve();
   #opened = false;
-  /** Bytes of a torn last record trimmed at load (0 on a clean file). Diagnostic and test evidence only. */
-  repairedTailBytes = 0;
-  readonly #memory: boolean;
-  /** `opts.memory`: keep everything in memory, touch no file (the convergence fuzz and nothing else: it runs thousands of schedules). */
-  constructor(meshDir: string, private readonly now: () => number = Date.now, opts: { memory?: boolean } = {}) {
-    this.file = path.join(meshDir, 'roster.log');
-    this.#memory = opts.memory === true;
-    if (this.#memory) this.#opened = true;
+  /** `keys` null: keep everything in memory, touch no file (the convergence fuzz: it runs thousands of schedules). */
+  constructor(private readonly keys: MeshKeyStore | null, private readonly now: () => number = Date.now) {
+    this.#opened = keys === null;
   }
 
-  /** Read and verify the log. Creates nothing when the file is absent. Trims a torn last record. */
+  /** Read and verify the list. Creates nothing when there is none. */
   async load(): Promise<void> {
-    if (this.#memory) return;
-    const raw = await readFileIfExists(this.file);
-    const entries: SignedEntry[] = [];
-    let good = 0;
-    if (raw) {
-      let pos = 0;
-      while (pos < raw.length) {
-        const rest = raw.length - pos;
-        if (rest < 4) break; // torn inside the length
-        const len = raw.subarray(pos, pos + 4);
-        const n = len.readUInt32BE(0);
-        const end = pos + 4 + n + 4;
-        if (n === 0 || n > MAX_RECORD || end > raw.length) {
-          // A length that runs past the end of the file is a torn tail ONLY if nothing valid follows it.
-          // WHY (review finding 14): one flipped byte in the length of a MIDDLE record used to look like a torn tail and the rest of the
-          // log, removals included, was silently truncated away. Now: if any intact record can be found after this point, the length is
-          // damaged, history is at stake, and we refuse and leave the file exactly as it is.
-          if (validRecordFollows(raw, pos + 1)) throw new MeshRosterCorrupt('record-damaged');
-          break;
-        }
-        const body = raw.subarray(pos + 4, pos + 4 + n);
-        const check = raw.subarray(pos + 4 + n, end);
-        if (!ctEqual(check, checkOf(len, body))) {
-          if (end === raw.length) break; // the final record, written with garbage: torn tail
-          throw new MeshRosterCorrupt('record-damaged');
-        }
-        let e: SignedEntry;
-        try {
-          e = parseEntry(body);
-        } catch {
-          throw new MeshRosterCorrupt('record-damaged'); // passes its check yet is not an entry: not a torn write
-        }
-        entries.push(e);
-        pos = end;
-        good = pos;
-      }
-      this.repairedTailBytes = raw.length - good;
+    if (!this.keys) return;
+    const stored = (await this.keys.load())?.roster ?? [];
+    let entries: SignedEntry[];
+    let v: RosterVerifier | null;
+    try {
+      entries = stored.map((b) => parseEntry(b));
+      v = entries.length ? verifyRosterLog(entries) : null;
+    } catch (e) {
+      if (e instanceof MeshCryptoError) throw new MeshRosterCorrupt('log-invalid');
+      throw e;
     }
-    // (an empty or absent log means no roster: a store loaded again after its file was put away holds nothing)
-    if (entries.length === 0) this.#v = null;
-    if (entries.length > 0) {
-      try {
-        this.#v = verifyRosterLog(entries);
-      } catch (e) {
-        if (e instanceof MeshCryptoError) throw new MeshRosterCorrupt('log-invalid');
-        throw e;
-      }
-    }
+    this.#hold(entries, v);
+    this.#opened = true;
+  }
+  #hold(entries: SignedEntry[], v: RosterVerifier | null): void {
+    this.#v = v;
     this.#entries = entries;
     this.#ids = new Set(entries.map((e) => toHex(e.id)));
     this.#byId.clear();
     for (const e of entries) this.#byId.set(toHex(e.id), e);
-    if (raw && this.repairedTailBytes > 0) {
-      // Trim the torn record so the next append does not land after garbage. Durable before we carry on.
-      const h = await fs.promises.open(this.file, 'r+');
-      try {
-        await h.truncate(good);
-        await h.sync();
-      } finally {
-        await h.close();
-      }
-    }
-    this.#opened = true;
+  }
+  private serial<T>(run: () => Promise<T>): Promise<T> {
+    const p = this.#queue.then(run, run);
+    this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed write from blocking the queue */
+    return p;
   }
 
   get entries(): readonly SignedEntry[] {
@@ -241,43 +178,47 @@ export class RosterStore {
 
   /**
    * Verify then durably append. Throws MeshCryptoError (bad-roster / bad-entry) for an entry that does not fit
-   * the log; nothing is written in that case. Resolves 'duplicate' for an entry already held (idempotent).
+   * the list; nothing is written in that case. Resolves 'duplicate' for an entry already held (idempotent).
+   * `tellRelay`: the same save records that the relay is owed this entry, so one is never on disk without the other.
    */
-  append(entry: SignedEntry, opts: { remote?: boolean; from?: string } = {}): Promise<AppendResult> {
-    const run = async (): Promise<AppendResult> => {
+  append(entry: SignedEntry, opts: { remote?: boolean; from?: string; tellRelay?: boolean } = {}): Promise<AppendResult> {
+    return this.serial(async () => {
       if (!this.#opened) throw new Error('RosterStore.load() must run first');
       if (this.#ids.has(toHex(entry.id))) return 'duplicate';
       // prepare() checks one entry (its signature against the key of an `add` we hold, its place in the log); commit() adds it to the set
-      // after the record is on disk, so memory never gets ahead of the file. A throw leaves both untouched.
+      // after it is on disk, so memory never gets ahead of the file. A throw leaves both untouched.
       const v = this.#v ?? new RosterVerifier();
       const commit = v.prepare(entry);
       // WHY here, after the signature checked (review N2): the allowance belongs to the member that DELIVERED the entry and is spent only by
       // entries that are really signed by a member, so junk naming someone else's id costs that someone nothing.
       if (opts.remote && opts.from) this.chargeDeliverer(opts.from, entry);
-      if (!this.#memory) {
-        const bytes = frame(entry);
-        await ensureDir(path.dirname(this.file));
-        const fresh = this.#entries.length === 0 && !(await fs.promises.stat(this.file).then(() => true, () => false));
-        // WHY O_NOFOLLOW (review 15): the log is opened for append and would otherwise follow a symlink planted in the profile.
-        const h = await fs.promises.open(this.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
-        try {
-          await h.write(bytes);
-          await h.datasync(); // the acknowledgement below means "on disk"
-        } finally {
-          await h.close();
-        }
-        if (fresh) await syncDir(path.dirname(this.file)); // a brand-new file's directory entry must survive too
-      }
-      commit();
-      this.#v = v;
-      this.#entries = [...this.#entries, entry];
-      this.#ids.add(toHex(entry.id));
-      this.#byId.set(toHex(entry.id), entry);
+      const bytes = encodeEntry(entry);
+      const take = (): void => {
+        commit();
+        this.#v = v;
+        this.#entries = [...this.#entries, entry];
+        this.#ids.add(toHex(entry.id));
+        this.#byId.set(toHex(entry.id), entry);
+      };
+      // WHY taken inside the save: the relay queue must never show an id whose entry this list does not yet answer for
+      if (!this.keys) take();
+      else await this.keys.update((k) => {
+        k.roster.push(bytes);
+        if (opts.tellRelay) k.relay.pending.push(toHex(entry.id));
+      }, take);
       return 'appended';
-    };
-    const p = this.#queue.then(run, run);
-    this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed write from blocking the queue */
-    return p;
+    });
+  }
+
+  /** Replace the whole list (joining or leaving a set) and, in the SAME save, whatever else of the group state changes with it. */
+  switchTo(entries: SignedEntry[], alongside: (k: MeshKeys) => void): Promise<void> {
+    return this.serial(async () => {
+      const v = entries.length ? verifyRosterLog(entries) : null;
+      const bytes = entries.map((e) => encodeEntry(e));
+      await this.keys?.update((k) => { k.roster = bytes; alongside(k); });
+      this.#hold([...entries], v);
+      this.#opened = true;
+    });
   }
 
   /** WHY (third review, finding 5): the allowance used to be spent by every entry a member handed over, relayed ones included, and the flag it set
@@ -297,20 +238,4 @@ export class RosterStore {
     this.flagged.delete(from);
     list.push(t);
   }
-}
-
-/** Is there an intact record (length, a body that parses as an entry, matching check) anywhere in `raw` from `from` on? */
-function validRecordFollows(raw: Buffer, from: number): boolean {
-  for (let p = from; p + 8 < raw.length; p++) {
-    const n = raw.readUInt32BE(p);
-    if (n === 0 || n > MAX_RECORD || p + 8 + n > raw.length) continue;
-    const len = raw.subarray(p, p + 4);
-    const body = raw.subarray(p + 4, p + 4 + n);
-    if (!ctEqual(raw.subarray(p + 4 + n, p + 8 + n), checkOf(len, body))) continue;
-    try {
-      parseEntry(body);
-      return true;
-    } catch { /* benign: bytes that do not parse as a record are a coincidence, not a record (the scan goes on) */ }
-  }
-  return false;
 }
