@@ -1517,15 +1517,15 @@ export class MeshProject {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') { this.rootLookedAt = -Infinity; return false; }
         throw e;
       }
-      // WHY: an update that is arriving is not a missing one, however long it takes; it is neither asked for again nor called lost
-      for (const u of this.unheldTips.values()) if (u.sender === sender) { u.since = this.now(); u.asked = 0; u.told = false; }
-      this.clearAttention('update-never-arrived', sender.slice(0, 8));
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
         if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
+      // WHY: an update that is arriving is not a missing one, however long it takes; it is neither asked for again nor called lost
+      for (const u of this.unheldTips.values()) if (u.sender === sender) { u.since = this.now(); u.asked = 0; u.told = false; }
+      this.clearAttention('update-never-arrived', sender.slice(0, 8));
       // WHY at most one answer per quarter second per transfer, all copies together under the connection's own limit (RELAY_ACK_MAX per window), and a late one for the stragglers (review: an answer per piece is one relay message per piece, never refused, on top of the pieces themselves): see relay-limits.ts for the arithmetic.
       // The sender's window (SEND_WINDOW 6) still sees an answer several times a second; the timer covers a stream that stops between answers and one that found the shared limit used up.
       const key = `${sender}:${c.bundle.toString('hex')}`; const nowT = this.now();
