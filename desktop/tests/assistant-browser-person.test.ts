@@ -345,6 +345,23 @@ describe('the panel\'s live picture', () => {
 });
 
 describe('the page takes the panel\'s size', () => {
+  it('starts the picture again when none of the new size comes', async () => {
+    const { service, page } = setup();
+    const starts = vi.fn();
+    let frame: (f: unknown) => void = () => {};
+    (service as any).context = { close: async () => {}, newCDPSession: async () => ({
+      on: (_e: string, f: typeof frame) => { frame = f; }, detach: async () => {},
+      send: async (m: string) => { if (m === 'Page.startScreencast') starts(); return {}; },
+    }) };
+    (page as any).setViewportSize = async () => {};
+    service.watch('s');
+    await vi.waitFor(() => expect(starts).toHaveBeenCalledTimes(1));
+    frame({ data: '', sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } });
+    service.setViewSize('s', 390, 700, true);
+    await vi.waitFor(() => expect(starts).toHaveBeenCalledTimes(2));
+    frame({ data: '', sessionId: 1, metadata: { deviceWidth: 390, deviceHeight: 700 } });
+    expect((service as any).watchers.get('s').isOf({ width: 390, height: 700 })).toBe(true);
+  });
   it('asks again when refused while the page was changing', async () => {
     const { service, page } = setup();
     const asked = vi.fn().mockRejectedValueOnce(new Error('Not attached to an active page')).mockResolvedValue(undefined);

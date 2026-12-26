@@ -98,6 +98,15 @@ function layOutFor(sessionId: string, senderId: number): void {
   getBrowserClient().commandIfAlive({ cmd: 'view-size', sessionId, width: want.width, height: want.height, ...(want.phone ? { phone: true } : {}) });
 }
 
+/** A screen showing the page takes its shape, but the computer's panel, which opens by itself, never from a phone
+ *  watching: there a press takes it. */
+function showOn(sessionId: string, senderId: number): void {
+  const size = sizes.get(sessionId);
+  const now = size?.now ?? null;
+  if (now !== null && now !== senderId && size?.of.get(now)?.phone && watchers.get(sessionId)?.has(now) && !size.of.get(senderId)?.phone) return;
+  layOutFor(sessionId, senderId);
+}
+
 /** The screen that asks: a paired phone is a window of its own here. */
 const screenOf = (ctx: MainChannelCtx): Sender | undefined => ctx.remote?.browserScreen?.() ?? ctx.sender;
 
@@ -202,7 +211,7 @@ export const browserChannels: MainChannelDef[] = [
       ws.set(sender.id, { sender, drawing: !!shown, next: null });
       if (shown) sender.send?.(IPC.BROWSER_FRAME, shown);
       hookGone(sender);
-      layOutFor(sessionId, sender.id);
+      showOn(sessionId, sender.id);
       // Only start a picture for a browser that's already running — watching
       // must never launch a browser by itself.
       if (getBrowserClient().alive && getBrowserClient().cachedState(sessionId)?.run === 'running') startStream(sessionId);
@@ -389,7 +398,7 @@ export const browserChannels: MainChannelDef[] = [
       if (!sender) return;
       hookGone(sender);
       (sizes.get(sessionId) ?? sizes.set(sessionId, { of: new Map(), now: null }).get(sessionId)!).of.set(sender.id, want);
-      layOutFor(sessionId, sender.id);
+      showOn(sessionId, sender.id);
     },
   }),
 ];

@@ -45,6 +45,18 @@ describe('one page, two screens', () => {
     expect(sent('ack')).toHaveLength(3);
   });
 
+  it('the computer\'s panel opening by itself does not take the page\'s shape from a phone; a click there does', async () => {
+    const pc = screen(false), phone = screen(true);
+    await phone.call('watch', { sessionId: 'k' });
+    await phone.call('view-size', { sessionId: 'k', width: 390, height: 600, phone: true });
+    await pc.call('watch', { sessionId: 'k' });
+    await pc.call('view-size', { sessionId: 'k', width: 700, height: 600 });
+    expect(sent('view-size').at(-1)).toMatchObject({ width: 390, phone: true });
+    await pc.call('input', { sessionId: 'k', event: { type: 'click', x: 1, y: 1 } });
+    expect(sent('view-size').at(-1)).toMatchObject({ width: 700 });
+    phone.gone(); pc.gone();
+  });
+
   it('a screen that joins a still page gets the picture, and the stream outlives the one that was drawing', async () => {
     const pc = screen(false), phone = screen(true);
     await phone.call('watch', { sessionId: 'j' });

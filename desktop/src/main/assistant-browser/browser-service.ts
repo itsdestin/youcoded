@@ -939,12 +939,25 @@ export class BrowserService extends EventEmitter {
   }
 
   private async applySize(page: Page, size: { width: number; height: number }, tries: number): Promise<void> {
-    try { await page.setViewportSize(size); } catch (err) {
+    try {
+      await page.setViewportSize(size);
+      void this.pictureOf(page, size);
+    } catch (err) {
       // Refused while the tab changes from one page to the next, like the live picture.
       if (page.isClosed()) return;
       if (tries >= PICTURE_TRIES) { this.log('WARN', 'Browser: the page could not take the panel\'s size', { error: firstLine(err) }); return; }
       await new Promise((r) => { setTimeout(r, PICTURE_RETRY_MS); });
       if (this.wanted.get(page) === size) await this.applySize(page, size, tries + 1);
+    }
+  }
+
+  /** Chrome sometimes draws a still page at its new size and sends no picture of it: the old shape stayed up. */
+  private async pictureOf(page: Page, size: { width: number; height: number }): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => { setTimeout(r, PICTURE_RETRY_MS); });
+      const view = [...this.watchers.values()].find((v) => v.shows(page));
+      if (!view || !this.context || this.wanted.get(page) !== size || view.isOf(size)) return;
+      await view.restart(this.context, page);
     }
   }
 
@@ -1574,12 +1587,21 @@ class LiveView {
   /** Until this time, frames are acked with no gap (the person is using the page). */
   private fastUntil = 0;
   private askedSize = '';
+  /** The page size of the newest picture. */
+  private size: { width: number; height: number } | null = null;
 
   constructor(
     private readonly sessionId: string,
     private readonly send: (f: FrameEvent) => void,
     private readonly warn: (msg: string, err: unknown) => void,
   ) {}
+
+  shows(page: Page): boolean { return this.page === page; }
+  isOf(size: { width: number; height: number }): boolean { return this.size?.width === size.width && this.size.height === size.height; }
+  async restart(ctx: BrowserContext, page: Page): Promise<void> {
+    this.page = null;
+    await this.attach(ctx, page);
+  }
 
   async attach(ctx: BrowserContext, page: Page, tries = 0): Promise<void> {
     if (this.page === page && this.cdp) return;
@@ -1594,6 +1616,7 @@ class LiveView {
         // WHY: CDP can deliver a queued event after unwatch/retarget detached this view.
         if (gen !== this.generation || this.cdp !== cdp) return;
         this.pendingAck = f.sessionId;
+        this.size = { width: f.metadata.deviceWidth, height: f.metadata.deviceHeight };
         this.fitWindow(cdp, page, f.metadata.deviceWidth, f.metadata.deviceHeight);
         const l = { data: f.data, w: f.metadata.deviceWidth, h: f.metadata.deviceHeight, sx: f.metadata.scrollOffsetX ?? 0, sy: f.metadata.scrollOffsetY ?? 0 };
         if (this.screenReady) this.flush(l);
