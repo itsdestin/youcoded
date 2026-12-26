@@ -42,7 +42,7 @@ import { loadKept, saveKept } from './kept-file';
 import type { MeshService } from './service';
 import { endOfService } from './service';
 
-/** How long the relay keeps device-list frames for a device that is off (the relay's own CONTROL_FRAME_TTL_MS). */
+/** A device that heard nobody for this long is asked to pair again (the server keeps less, 30 days). */
 const RELAY_KEEPS_MS = 90 * 24 * 3_600_000;
 /** The longest device name a person may type (characters, before cleaning). */
 export const MAX_RENAME_CHARS = 120;
