@@ -200,20 +200,28 @@ export class SideFiles {
   fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, { ...o, moving: true }); }
   /** Ahead of a move, while `from` still runs the chat: into our own copy only, so nothing is put in place and nothing is owed. */
   prefetchSideFiles(chat: string, from: string, signal?: AbortSignal): Promise<SideResult> { return this.#asked(chat, from, { signal, moving: true, ahead: true }); }
-  /** The fetches made because a chat was opened: one per chat, and all of them given up for a move. */
+  /** The fetches made because a chat was opened: one per chat, and all of them paused for a move. */
   readonly #opening = new Map<string, Promise<void>>();
   #looks = new AbortController();
   /** A chat was opened on this device. Never rejects. */
   opened(chat: string): Promise<void> {
     const running = this.#opening.get(chat); if (running) return running;
-    const looks = this.#looks.signal;
-    const done: Promise<void> = (async () => {
+    const done: Promise<void> = this.#resumedAfterMoves(async (looks) => {
       const note = await this.#note(chat); const [c] = await this.#o.chats([chat]); if (!c) return;
       const from = note?.owes?.[0] ?? (c.host !== this.#o.self ? c.host : null);
       if (from) await this.#asked(chat, from, { signal: looks }); else await this.placeHere(chat);
-    })().catch((e) => this.#failed('side-open-failed', e)).finally(() => { if (this.#opening.get(chat) === done) this.#opening.delete(chat); });
+    }).catch((e) => this.#failed('side-open-failed', e)).finally(() => { if (this.#opening.get(chat) === done) this.#opening.delete(chat); });
     this.#opening.set(chat, done);
     return done;
+  }
+  /** Run a fetch for a chat that was opened; a move cuts it off (`looks`), and it is run again. WHY not left cancelled: nothing else asks for a chat being read a second time.
+   *  The move's own work took its turn when it cut this off, so the next run queues behind it. What had arrived is not fetched again. */
+  async #resumedAfterMoves(run: (looks: AbortSignal) => Promise<void>): Promise<void> {
+    for (;;) {
+      const looks = this.#looks.signal;
+      await run(looks);
+      if (!looks.aborted || this.#stop.signal.aborted) return;
+    }
   }
   #failed(event: string, e: unknown): void { this.#o.log?.(event, { err: String((e as Error)?.message).slice(0, 80) }); }
   /** The chat's program is about to start here: from now, nothing but that start's own `placeHere` writes beside it. */
@@ -366,14 +374,14 @@ export class SideFiles {
     const running = this.#arriving.get(key); if (running) return running;
     // WHY the background work gives way: a person is reading this chat now
     this.#background?.abort(); this.#waiting++;
-    // WHY given up for a move like any opened chat's fetch: an unanswered request holds the turn for many seconds; a tapped file is left to finish
-    const looks = tapped ? this.#stop.signal : AbortSignal.any([this.#looks.signal, this.#stop.signal]);
-    const done = this.#inTurn(async () => {
+    // WHY paused for a move like any opened chat's fetch: an unanswered request holds the turn for many seconds; a tapped file is left to finish
+    const take = (cut: AbortSignal): Promise<void> => this.#inTurn(async () => {
       const [c] = await this.#o.chats([chat]); const id = splitChatId(chat); if (!c || !id) return;
       for (const from of new Set([c.host, this.#o.superHost(), ...(c.before ?? [])])) {
-        if (from && from !== this.#o.self && this.#o.online(from) && !looks.aborted) await this.#takeAttached(chat, id, from, looks, tapped);
+        if (from && from !== this.#o.self && this.#o.online(from) && !cut.aborted) await this.#takeAttached(chat, id, from, cut, tapped);
       }
-    }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(key); });
+    });
+    const done = (tapped ? take(this.#stop.signal) : this.#resumedAfterMoves((looks) => take(AbortSignal.any([looks, this.#stop.signal])))).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(key); });
     this.#arriving.set(key, done);
     return done;
   }
@@ -479,7 +487,7 @@ export class SideFiles {
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
     // WHY a move goes ahead of fetches for chats merely opened: they take turns, one request that gets no answer holds the turn for many seconds, and a row of them kept a move "still arriving"
-    if (o.moving) { this.#looks.abort(); this.#looks = new AbortController(); this.#opening.clear(); }
+    if (o.moving) { this.#looks.abort(); this.#looks = new AbortController(); }
     const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? await this.#pull(c, from, { level: 'files', asked: !o.ahead, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
       .catch((e): SideResult => { this.#failed('side-fetch-failed', e); return { ok: false, reason: 'error', missing: nothing }; })
       .finally(() => { this.#waiting--; });

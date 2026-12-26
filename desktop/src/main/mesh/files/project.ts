@@ -167,6 +167,8 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** The last few updates taken in ("<sender>:<transfer>"), newest last: a "done" answer that was lost is said again (onChunk). */
+  took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
   toTrash?: Record<string, string>;
   /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
@@ -186,6 +188,8 @@ const RESEND_EVERY_MS = 20_000;
 const IDLE_RESEND_MS = 20_000;
 /** How often an unanswered update is sent again by itself before it is left to the next round or hello. */
 const RESENDS_UNANSWERED = 6;
+/** Finished transfers remembered for a late "are you done": a few per other device is plenty, each sends one at a time. */
+const TOOK_KEPT = 32;
 /** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
@@ -1516,6 +1520,10 @@ export class MeshProject {
       if (!HEX32.test(sender)) return false;
       await this.checkMr();
       let done: Assembled | null = null;
+      // WHY said again, and kept across a restart: the link that carries the last piece often drops the "done". The sender asks by sending pieces again, and "I hold nothing"
+      // reads as a refusal (onHave): the whole project again, and after three the sync stops.
+      const transfer = `${sender}:${c.bundle.toString('hex')}`;
+      if (this.state.took?.includes(transfer)) { this.sendHave(sender, c.bundle, Buffer.alloc(0), true, false); return false; }
       // WHY a refusal, a finish and a failure answer at once and drop the pending progress answer: the sender must hear those without delay
       const reply = (have: Buffer, finished: boolean): void => {
         // WHY forgotten here: a finish or a refusal ends the transfer's answers; nothing about it is kept
@@ -1536,6 +1544,7 @@ export class MeshProject {
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
+        if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
       // WHY at most one answer per quarter second per transfer, all copies together under the connection's own limit (RELAY_ACK_MAX per window), and a late one for the stragglers (review: an answer per piece is one relay message per piece, never refused, on top of the pieces themselves): see relay-limits.ts for the arithmetic.
@@ -2017,7 +2026,8 @@ export class MeshProject {
         if (t.stopped) {
           if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
           await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
-        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
+        // (a round that sends again also starts the self-resend again, which gave up after RESENDS_UNANSWERED)
+        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
