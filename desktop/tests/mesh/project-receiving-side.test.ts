@@ -90,7 +90,7 @@ describe('a project kept at different paths on two computers', () => {
     await A.svc.chatFeedPoke();
     await W.until(async () => (await B.svc.chats()).find((x) => x.chatId === `claude-code:${session}`)?.lines === 3, 'B holds the chat', 60_000);
     await A.svc.shareFolder(onA);
-    await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, onB); await B.svc.shareFolder(onB);
+    await (B.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, onB); await B.svc.shareFolder(onB);
     await W.until(async () => (await B.svc.localProjectFolder(onA)) === fs.realpathSync(onB), 'B learns which project the chat is in', 60_000);
   });
 });

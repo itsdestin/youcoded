@@ -53,7 +53,7 @@ async function pair() {
   for (const n of ['A', 'B']) { ensureProjectEntry(personal[n], { name: 'projL', repoName: 'r-projl' }); createTagRegistry(path.join(personal[n], 'Tags')); }
   await bridge('A', A); await bridge('B', B);
   await A.svc.shareFolder(folder.A);
-  await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, folder.B); await B.svc.shareFolder(folder.B);
+  await (B.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, folder.B); await B.svc.shareFolder(folder.B);
   const together = async (x: SDev, y: SDev, cond: () => boolean): Promise<void> => {
     await W.until(async () => { await x.svc.sharedProject(folder.A)?.pump(); await y.svc.sharedProject(folder.B)?.pump(); return cond(); }, 'the two copies combine', 120_000, 500);
   };

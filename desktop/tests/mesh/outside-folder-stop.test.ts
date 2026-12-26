@@ -48,12 +48,12 @@ async function pair() {
     bridges.push(b.stop); await b.ready;
   }
   await A.svc.shareFolder(folder.A);
-  await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, folder.B); await B.svc.shareFolder(folder.B);
+  await (B.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, folder.B); await B.svc.shareFolder(folder.B);
   const together = async (cond: () => boolean): Promise<void> => {
     await W.until(async () => { await A.svc.sharedProject(folder.A)?.pump(); await B.svc.sharedProject(folder.B)?.pump(); return cond(); }, 'the two copies combine', 120_000, 500);
   };
   fs.writeFileSync(path.join(folder.A, 'first.txt'), 'from A\n'); await together(() => fs.existsSync(path.join(folder.B, 'first.txt')));
-  const svcJoin = (d: SDev, f: string): Promise<unknown> => (d.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, f);
+  const svcJoin = (d: SDev, f: string): Promise<unknown> => (d.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, f);
   return { A, B, folder, svcJoin, list, listed, inProjects, restartA: async () => W.boot('A', extra('A')) };
 }
 

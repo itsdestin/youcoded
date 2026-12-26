@@ -29,7 +29,7 @@ async function world() {
   // (what a move asks about the chat's project is not this test's business)
   vi.spyOn(B.svc, 'projectShared').mockReturnValue(true);
   vi.spyOn(B.svc, 'projectNeedsSync').mockResolvedValue(false);
-  vi.spyOn(B.svc, 'localProjectFolder').mockImplementation(async <T extends string | null>() => B.dir as T);
+  vi.spyOn(B.svc.projectOwner, 'localProjectFolder').mockImplementation(async <T extends string | null>() => B.dir as T);
   const move = () => W.during(A.svc.moveChatTo(to, CHAT, false, undefined, { press: 'p1', start: false }), 'the move answered');
   const runsOn = async () => (await A.svc.chats()).find((r) => r.chatId === CHAT)?.hostDevice;
   return { A, B, there, to, move, runsOn };

@@ -111,7 +111,7 @@ describe('a shared project folder that goes away and comes back', () => {
   });
   it('the minute-look is one run at a time: two callers share it', async () => {
     const { A } = await setup();
-    const svc = A.svc as unknown as { recheckAbsent: () => Promise<void> };
+    const svc = A.svc.projectOwner as unknown as { recheckAbsent: () => Promise<void> };
     const first = svc.recheckAbsent(); expect(svc.recheckAbsent()).toBe(first); await first;
   });
 });

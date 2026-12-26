@@ -117,7 +117,7 @@ describe('Continue here: the new host can carry the chat on', () => {
     const A = await W.boot('A'); const B = await W.boot('B');
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
-    vi.spyOn(B.svc, 'localProjectFolder').mockImplementation(async (r) => (r === '/synthetic/project' ? '/elsewhere/project' : r));
+    vi.spyOn(B.svc.projectOwner, 'localProjectFolder').mockImplementation(async (r) => (r === '/synthetic/project' ? '/elsewhere/project' : r));
     const lines = runtime === 'native' ? [Buffer.from(`${JSON.stringify({ v: 1, sessionId: id, cwd: '/synthetic/project', createdAt: 1 })}\n`), nativeFix.user('question'), nativeFix.complete()] : done(1);
     const root = (d: Dev): string => (runtime === 'native' ? d.nativeDir : d.claudeDir);
     fs.mkdirSync(path.join(root(A), '-synthetic-project'), { recursive: true });

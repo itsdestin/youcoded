@@ -144,8 +144,8 @@ describe('copy a chat\'s project through two real services', () => {
     let cTurn = (): void => {};
     if (how === 'while the other is still in line') {
       const gateC = new Promise<void>((r) => { cTurn = r; }); let looks = 0;
-      const see = C.svc.stopsSeen.bind(C.svc);
-      vi.spyOn(C.svc, 'stopsSeen').mockImplementation(async (...a) => { if (++looks === 2) await gateC; return see(...a); });
+      const see = C.svc.projectOwner.stopsSeen.bind(C.svc.projectOwner);
+      vi.spyOn(C.svc.projectOwner, 'stopsSeen').mockImplementation(async (...a) => { if (++looks === 2) await gateC; return see(...a); });
     }
     const cJob = await settle(C.svc.fetchProject(CHAT), 'C\'s press');
     if (!bJob.ok || !cJob.ok) throw new Error('not started');
@@ -214,7 +214,7 @@ describe('copy a chat\'s project through two real services', () => {
     // the folder that turned up is the project: no second copy lands on it
     if (how === 'stays gone') expect(end.type).toBe('done');
     else expect(end).toMatchObject({ type: 'failed' });
-    await B.svc.recheckAbsent();
+    await B.svc.projectOwner.recheckAbsent();
     const here = await B.svc.localProjectFolder(folderA);
     expect([here, B.svc.projectShared(here)]).toEqual([old, true]);
     expect(fs.readFileSync(path.join(folderA, 'a.txt'), 'utf8')).toBe('from A\n');

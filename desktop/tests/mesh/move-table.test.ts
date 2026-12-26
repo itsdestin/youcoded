@@ -123,7 +123,7 @@ async function world(names: string[] = ['A', 'B']): Promise<void> {
     vi.spyOn(dev[d].svc, 'projectShared').mockImplementation((f) => [...places].some(([a, p]) => (f === a || f === p.b) && p.synced));
     vi.spyOn(dev[d].svc, 'projectNeedsSync').mockImplementation(async (row) => !!row.project && !places.get(row.project)?.synced);
   }
-  vi.spyOn(dev.B.svc, 'localProjectFolder').mockImplementation(async <T extends string | null>(r: T) => (r && places.has(r) ? places.get(r)!.b : r) as T | string);
+  vi.spyOn(dev.B.svc.projectOwner, 'localProjectFolder').mockImplementation(async <T extends string | null>(r: T) => (r && places.has(r) ? places.get(r)!.b : r) as T | string);
 }
 afterEach(async () => { vi.restoreAllMocks(); bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
 

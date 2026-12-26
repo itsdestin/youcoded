@@ -30,7 +30,7 @@ async function pair() {
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const ra = marked(); const rb = marked();
   await A.svc.shareFolder(ra);
-  await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, rb); await B.svc.shareFolder(rb);
+  await (B.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, rb); await B.svc.shareFolder(rb);
   write(ra, 'first.txt', 'from A\n');
   await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return fs.existsSync(path.join(rb, 'first.txt')); }, 'combined', 120_000, 500);
   const reboot = async (n: 'A' | 'B') => { const d = await W.boot(n, extra(n)); await d.svc.reconcileSyncedProjects(); return d; };
@@ -177,7 +177,7 @@ describe('a stopped project synced again', () => {
   it('a press that fails to share leaves the project stopped', async () => {
     const { A, B, ra, rb } = await pair();
     await stopBoth(A, B, ra, rb);
-    const share = vi.spyOn(A.svc, 'shareFolder').mockRejectedValueOnce(new Error('disk full'));
+    const share = vi.spyOn(A.svc.projectOwner, 'shareFolder').mockRejectedValueOnce(new Error('disk full'));
     await expect(A.svc.syncAgain(ra)).rejects.toThrow('disk full');
     share.mockRestore();
     expect(await stopped(A)).toBe(true);

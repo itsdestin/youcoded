@@ -56,7 +56,7 @@ async function pair() {
   const ra = marked('start\n'); const rb = marked('start\n'); lists.A.all = [ra]; lists.B.all = [rb];
   await A.svc.shareFolder(ra);
   // B joins A's project (two marked folders have no history in common, which only this join combines), then lists it
-  await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, rb); await B.svc.shareFolder(rb);
+  await (B.svc.projectOwner as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, rb); await B.svc.shareFolder(rb);
   const list = path.join(B.dir, 'mesh', 'files', 'project-ids.json');
   const combine = async (a: typeof A, b: typeof A, cond: () => boolean): Promise<void> => {
     await W.until(async () => { await a.svc.sharedProject(ra)?.pump(); await b.svc.sharedProject(rb)?.pump(); return cond(); }, 'the two copies combine', 120_000, 500);

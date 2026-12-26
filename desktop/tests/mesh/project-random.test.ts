@@ -12,6 +12,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { MeshService } from '../../src/main/mesh/service';
+import { MeshProjects } from '../../src/main/mesh/service-projects';
 import { meshRootPaths } from '../../src/main/mesh/files/mesh-roots';
 import { addFolder, listPickerFolders, listSharedFolder, removeFolder } from '../../src/main/folders-service';
 import { projectKey } from '../../src/main/mesh/control/settings';
@@ -43,8 +44,8 @@ const WATCH = { debounceMs: 100, maxWaitMs: 400 };
 let W: ReturnType<typeof serviceWorld> | null = null;
 afterEach(async () => { await W?.stopAll(); W = null; vi.restoreAllMocks(); });
 
-type Restore = (this: MeshService & { o: { userData: string } }, ...a: unknown[]) => Promise<void>;
-const proto = MeshService.prototype as unknown as { restoreUnlisted: Restore };
+type Restore = (this: MeshProjects, ...a: unknown[]) => Promise<void>;
+const proto = MeshProjects.prototype as unknown as { restoreUnlisted: Restore };
 const restoreReal = proto.restoreUnlisted;   // (taken once: each run patches it again)
 
 interface Kept { home: string; folder: string | null; was: string | null; copying: boolean; stopped: string | null; away: boolean; online: boolean; removed: boolean; removedHere: boolean; movedIn: boolean; presses: number }
@@ -93,9 +94,9 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const base = j?.base ?? tmp('psim-');
   // WHY: one disk, so another computer's folder (named by its chats) would be found here; on real computers it is not. Patched on the class: a start calls it before there is an instance to patch
   vi.spyOn(proto, 'restoreUnlisted').mockImplementation(async function (this: ThisParameterType<Restore>, ...a: unknown[]) {
-    const n = NAMES.find((x) => world.dirs[x] === this.o.userData)!; const all = MeshService.prototype.chats;
-    this.chats = async () => Promise.all((await all.call(this)).map(async (c) => (c.project && !(await this.localProjectFolder(c.project)).startsWith(path.join(base, n) + path.sep) ? { ...c, project: null } : c)));
-    try { await restoreReal.apply(this, a); } finally { delete (this as { chats?: unknown }).chats; }
+    const n = NAMES.find((x) => world.dirs[x] === this.mesh.o.userData)!; const svc = this.mesh; const all = MeshService.prototype.chats;
+    svc.chats = async () => Promise.all((await all.call(svc)).map(async (c) => (c.project && !(await this.localProjectFolder(c.project)).startsWith(path.join(base, n) + path.sep) ? { ...c, project: null } : c)));
+    try { await restoreReal.apply(this, a); } finally { delete (svc as { chats?: unknown }).chats; }
   });
   const world = W;
   const s = {} as Record<N, State>;

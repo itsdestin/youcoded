@@ -175,9 +175,9 @@ describe('what a holder will never share on another device\'s say-so', () => {
     expect(await verdict(managed), 'two-way sync running').toEqual({ ok: false, why: 'old-sync' });
     twoWay = false;
     expect(await verdict(managed), 'two-way sync not running').toEqual({ ok: true, real: managed });
-    expect((await (A.svc as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a push-only backup history').toBe(false);
+    expect((await (A.svc.projectOwner as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a push-only backup history').toBe(false);
     twoWay = true;
-    expect((await (A.svc as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a two-way history').toBe(true);
+    expect((await (A.svc.projectOwner as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a two-way history').toBe(true);
   });
 
   // WHY (review must-fix): after the switch a GitHub user's project has .youcoded/sync.git with an `origin` and no mesh mark. Every way of registering a project must start the new system's OWN history, and the new
