@@ -652,13 +652,15 @@ export class Link {
     this.#unread.delete(group);
     const running = this.#syncing.get(group);
     if (running) { this.#again.add(group); return running; }
+    let answered = true;
     const p = (async () => {
       do {
         this.#again.delete(group);
-        try { await this.syncOnce(group); } catch { this.log('sync-error', { group }); }
-      } while (this.#again.has(group) && !this.#stopped);
+        try { await this.syncOnce(group); } catch { answered = false; this.log('sync-error', { group }); }
+      } while (answered && this.#again.has(group) && !this.#stopped);
     // WHY looked at once more: a call that lands after the last pass ended, but before this one is forgotten, was promised a fresh read
-    })().finally(() => { this.#syncing.delete(group); return this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; });
+    // WHY not waited for after a failed read: with a server that has gone quiet, each new ask would add another request limit, without end
+    })().finally(() => { this.#syncing.delete(group); const next = this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; return answered ? next : undefined; });
     this.#syncing.set(group, p);
     return p;
   }
