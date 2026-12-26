@@ -688,12 +688,14 @@ export class MeshDevices {
     if (this.mesh.switching || !this.#book.dirty) return;
     this.#book.dirty = false;
     const held = [...this.#book.held];
-    this.#k = await this.mesh.keys.update((k) => {
-      for (const [label, h] of held) {
-        k.secrets.set(label, h.secret);
-        if (h.stmt) (k.stmts ??= new Map()).set(label, encodeStatement(h.stmt));
-      }
-    });
+    try {
+      this.#k = await this.mesh.keys.update((k) => {
+        for (const [label, h] of held) {
+          k.secrets.set(label, h.secret);
+          if (h.stmt) (k.stmts ??= new Map()).set(label, encodeStatement(h.stmt));
+        }
+      });
+    } catch (e) { this.#book.dirty = true; throw e; }
   }
   async loadSettings(): Promise<void> {
     const got = await loadKept(path.join(this.mesh.dir, 'mesh-settings.json'), (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as { directEnabled?: unknown; directAskShown?: unknown } : undefined));

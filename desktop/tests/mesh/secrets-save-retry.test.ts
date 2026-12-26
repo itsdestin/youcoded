@@ -1,5 +1,4 @@
 // A set secret that arrives while the disk refuses must be saved by the retry, before the frame is acknowledged.
-// `it.fails`: MeshService.persistBook marks the secrets saved before it saves them. Make it `it` with that fix.
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
 
@@ -7,7 +6,7 @@ let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
 
 describe('mesh: saving a new set secret', () => {
-  it.fails('a failed save is tried again: the secret is still there after a restart', async () => {
+  it('a failed save is tried again: the secret is still there after a restart', async () => {
     W = serviceWorld(['A', 'B', 'C']);
     const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
     await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
