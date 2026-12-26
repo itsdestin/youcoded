@@ -1,12 +1,20 @@
 // Four faults an independent review found, each as it was shown, and the smaller ones beside them. Made-up homes, in-memory lane.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
 import { FetchClient } from '../../src/main/mesh/files/fetch';
 import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, put, type Home, stateOf } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
+
+/** Disk calls the code under test makes, by name. */
+const disk = vi.hoisted(() => ({} as Record<string, number>));
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<Record<string, unknown>>();
+  const counted = Object.fromEntries(['open', 'readFile', 'writeFile', 'copyFile', 'link', 'rename', 'stat', 'lstat', 'readdir', 'mkdir'].map((name) => [name, (...a: unknown[]) => { disk[name] = (disk[name] ?? 0) + 1; return (real[name] as (...x: unknown[]) => unknown)(...a); }]));
+  return { ...real, ...counted };
+});
 
 const C_HEX = Buffer.alloc(16, 3).toString('hex');
 const open: SideFiles[] = [];
@@ -216,14 +224,24 @@ describe('faults found in review', () => {
     expect(fs.readFileSync(task(a), 'utf8')).toContain('done on B');
   }, 90_000);
 
-  it('thousands of small results are copied in seconds, and a chat whose files are in place opens at once', async () => {
+  it('thousands of small results are copied without a disk wait for each, and a chat whose files are in place opens without copying any', async () => {
     const w = world(); const a = home(); claudeChat(a);
     for (let i = 0; i < 2000; i++) put(a.projects, `${PROJECT}/${CC_ID}/tool-results/r${i}.txt`, `x${i}`);
     const A = w.device(A_HEX, a);
-    const t = performance.now(); await A.s.sweep(); const copy = performance.now() - t;
-    const t2 = performance.now(); await A.s.placeHere(CC_CHAT); const opened = performance.now() - t2;
-    console.log(`2000 files: copied in ${Math.round(copy)} ms, opened again in ${Math.round(opened)} ms`);
-    // generous: the computer this runs on is often very busy; the old way took over a minute
-    expect([copy < 40_000, opened < 5_000]).toEqual([true, true]);
+    const durable = vi.spyOn(fs.promises, 'open');   // (a write that waits for the disk opens its file through here)
+    const count = async (run: () => Promise<unknown>): Promise<Record<string, number>> => {
+      for (const k of Object.keys(disk)) delete disk[k];
+      durable.mockClear(); await run();
+      return { ...disk, waited: durable.mock.calls.length };
+    };
+    const calls = (c: Record<string, number>): number => Object.entries(c).reduce((n, [k, v]) => (k === 'waited' ? n : n + v), 0);
+    // WHY counts and not a time limit: a busy computer is slow without the code doing more. What made this take over a minute was a disk wait after each file
+    const copied = await count(() => A.s.sweep());
+    expect(copied.waited).toBeLessThan(20);
+    expect(calls(copied)).toBeLessThan(12 * 2000);        // about ten small calls a file
+    const opened = await count(() => A.s.placeHere(CC_CHAT));
+    expect(opened.waited).toBeLessThan(20);
+    for (const k of ['open', 'readFile', 'copyFile', 'link']) expect([k, opened[k] ?? 0]).toEqual([k, 0]);
+    expect(calls(opened)).toBeLessThan(4 * 2000);         // looks at each file, three calls
   }, 120_000);
 });

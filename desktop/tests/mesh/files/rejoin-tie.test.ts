@@ -10,7 +10,7 @@ const settle = async (w: FilesWorld): Promise<void> => { expect(await w.quiesce(
 /** The device's hidden history is lost; it comes back, makes a new one from its folder and joins by the re-setup rules. */
 async function loseAndRebuild(w: FilesWorld, n: string): Promise<void> {
   fs.rmSync(path.join(hidden(w, n), 'sync.git'), { recursive: true, force: true });
-  await w.device(n, { tidyMinBytes: 0 }); await w.devs.get(n)!.project.rejoinWithoutBase();
+  await w.device(n); await w.devs.get(n)!.project.rejoinWithoutBase();
 }
 const noDiverged = (w: FilesWorld, names: string[]): void => { for (const n of names) expect(w.events(n).filter((e) => e.type === 'diverged'), n).toEqual([]); };
 

@@ -91,7 +91,7 @@ export interface EraseDeps {
   /** A helper's files in the runtime's folders, by its id: a device's own notes need not list one it was only given. */
   helperFiles(chat: string, ids: ReadonlySet<string>): Promise<Map<string, string>>;
   /** Forget what the side-file engine noted about these keys; false when it is not running (tried again). */
-  forgetSide(chat: string, keys: ReadonlySet<string>): Promise<boolean>;
+  forgetSide(chat: string, keys: ReadonlySet<string>, remove: () => Promise<void>): Promise<boolean>;
   /** The app's open session of the chat on this device, or null. */
   session(chat: string): Promise<OpenSession | null>;
   /** A file written this short a while ago may belong to a program the app did not start. */
@@ -343,13 +343,15 @@ export class Eraser {
       const at = await fsp.stat(f).catch(() => null /* benign: gone */);
       const is = !!at && recent(at.mtimeMs); waiting ||= is; return is;
     };
-    if (sideGone.length && !(await d.forgetSide(chat, new Set(sideGone)))) waiting = true;
-    for (const k of sideGone) {
-      // (the Mesh's own copy goes last: after a kill it is what says the runtime's copy must go too)
-      for (const f of [...sides.get(k) ?? []].reverse()) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
-      await removeAsideCopies(aside, k);
-      step('side-removed');
-    }
+    const removeSides = async (): Promise<void> => {
+      for (const k of sideGone) {
+        // (the Mesh's own copy goes last: after a kill it is what says the runtime's copy must go too)
+        for (const f of [...sides.get(k) ?? []].reverse()) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
+        await removeAsideCopies(aside, k);
+        step('side-removed');
+      }
+    };
+    if (sideGone.length && !(await d.forgetSide(chat, new Set(sideGone), removeSides))) { waiting = true; await removeSides(); }
     // a removed helper's entry (its description and report) goes from the notes files that stay, and from their set-aside copies
     const notes = [...sides].filter(([k]) => k.endsWith('delegations.json') && !sideGone.includes(k));
     this.#notes.set(chat, notes.flatMap(([, f]) => f));
@@ -359,8 +361,8 @@ export class Eraser {
       if (!(await dropHelpers(file, (id) => removedHelpers.has(mark(id))))) waiting = true;
       step('note-entry-removed');
     }
-    // prepared transfers are made again when asked for
-    await fsp.rm(path.join(d.sideDir, 'out'), { recursive: true, force: true }); // DESTRUCTIVE-OK(erase): temporary bundles
+    // this chat's prepared transfers are made again when asked for
+    await fsp.rm(path.join(d.sideDir, 'out', sideChatDir(chat)), { recursive: true, force: true }); // DESTRUCTIVE-OK(erase): temporary bundles
     await d.store.eraseAsides((l) => gone.has(mark(l)));
     // WHY before the copies go, and no further while the index is busy: they are where these words are read from again
     if (!(await d.forgetSearch(chat, new Set([...said.gone].filter((t) => !said.kept.has(t))), reread))) return;

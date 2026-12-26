@@ -56,7 +56,7 @@ function holdSendUntilForgotten(): { holding: Promise<void>; written: Promise<vo
     holding.done(); await forgotten.wait;
     const past = await observe.call(this, chat, key, version); written.done(); return past;
   });
-  vi.spyOn(SideFiles.prototype, 'forget').mockImplementation(async function (this: SideFiles, chat, keys) { await forget.call(this, chat, keys); forgotten.done(); });
+  vi.spyOn(SideFiles.prototype, 'forget').mockImplementation(async function (this: SideFiles, chat, keys, remove) { await forget.call(this, chat, keys, remove); forgotten.done(); });
   return { holding: holding.wait, written: written.wait };
 }
 

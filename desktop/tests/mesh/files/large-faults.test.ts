@@ -128,13 +128,14 @@ describe('a large file', () => {
     await until(w, () => holds(w, 'C', mine), 100);
   }, 600_000);
 
-  it('that no device has any more loses its row, is not recorded as deleted, and comes back with a holder', async () => {
+  it('that no device has any more stays listed as missing, is not recorded as deleted, and arrives when a holder returns', async () => {
     const w = await world(['A', 'B', 'C'], false); phone(w, 'B'); phone(w, 'C');
     const v = big(); const b = () => w.devs.get('B')!;
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await run(w, 10);
     w.links.set('B', new Set(['C']));   // A is removed: C only ever had the note
     await b().transport.large.get('p1', 'v.mp4'); phone(w, 'B', true);
-    await until(w, () => rows(w, 'B').length === 0, 60);
+    await until(w, () => b().transport.large.rows('p1')[0]?.state === 'cant-now', 60);
+    expect(rows(w, 'B')).toEqual(['v.mp4']);
     w.write('B', 'own.txt', 'b\n'); await run(w, 10);
     expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(true);
     expect((await b().project.largeWanted()).map((x) => x.path)).toEqual(['v.mp4']);
@@ -229,13 +230,13 @@ describe('a large file', () => {
     expect(names).toHaveLength(1); expect(holds(w, 'B', mine)).toBe(true);
   }, 600_000);
 
-  it('whose only holder was removed loses its row', async () => {
+  it('whose only holder was removed stays listed as missing', async () => {
     const w = await world(['A', 'B'], false); phone(w, 'B');
     fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
     w.links.set('B', new Set());
     await w.devs.get('B')!.transport.large.get('p1', 'v.mp4');
     await w.devs.get('B')!.transport.large.idle();
-    expect(rows(w, 'B')).toEqual([]);
+    expect(rows(w, 'B')).toEqual(['v.mp4']);
     expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
   }, 600_000);
 

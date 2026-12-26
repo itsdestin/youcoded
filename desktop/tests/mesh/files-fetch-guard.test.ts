@@ -309,13 +309,14 @@ describe('a copy in any state never changes the holder\'s own project', () => {
 });
 
 describe('a failed first share leaves nothing that blocks the next try, and a reset profile adopts its own history', () => {
-  const planted = (proj: string): string => { const d = path.join(proj, '.youcoded', 'mesh-remote.git'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'config'), '[core]\n\thooksPath = /elsewhere\n'); return d; };
+  /** The project start fails once sync.git exists, until the returned function is called. */
+  const failStart = (): (() => void) => { const spy = vi.spyOn(MeshProject.prototype as unknown as { tellArriving(): void }, 'tellArriving').mockImplementation(() => { throw new Error('the start failed'); }); return () => spy.mockRestore(); };
   const verdictOf = async (A: Dev, folder: string, chat: string) => A.svc.shareVerdict(folder, (await A.svc.chats()).find((r) => r.chatId === chat)!);
 
   it('a first share that fails after the history was made removes what the request made (and only that), so the retry works', async () => {
     const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
     fs.mkdirSync(path.join(proj, '.youcoded', 'comments'), { recursive: true }); fs.writeFileSync(path.join(proj, '.youcoded', 'comments', 'note.json'), '{}');   // something of the person's own app data
-    const bad = planted(proj);                                                                          // makes the start fail AFTER sync.git exists
+    const heal = failStart();
     const chat = await chatIn(A, B, proj);
     const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
     const started = await settle(B.svc.fetchProject(chat), 'the start'); expect(started.ok).toBe(true);
@@ -324,9 +325,8 @@ describe('a failed first share leaves nothing that blocks the next try, and a re
     expect(fs.existsSync(path.join(proj, '.youcoded', 'sync.git')) || fs.existsSync(path.join(proj, '.youcoded', 'mesh-files'))).toBe(false);   // what the failed request made is removed
     expect(A.svc.projectShared(proj)).toBe(false);
     expect(fs.existsSync(path.join(proj, '.youcoded', 'comments', 'note.json'))).toBe(true);          // nothing else in the hidden folder was touched
-    expect(fs.existsSync(bad)).toBe(true);                                                              // it was there before the request, so it stays too
     expect(await verdictOf(A, proj, chat)).toMatchObject({ ok: true });                                 // NOT "foreign history": the retry is not refused for ever
-    fs.rmSync(bad, { recursive: true, force: true });                                                   // the cause is gone
+    heal();                                                                                             // the cause is gone
     events.length = 0;
     const again = await settle(B.svc.fetchProject(chat), 'the second start'); expect(again, JSON.stringify(again)).toMatchObject({ ok: true });
     await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the retry ends', 120_000);
