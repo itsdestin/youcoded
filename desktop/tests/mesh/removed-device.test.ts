@@ -38,7 +38,7 @@ describe('a removed device learns it was removed (checked, never taken on the re
     const dir = path.join(W.devs.get('C')!.dir, 'mesh');
     // the statement arrives in the same moment the person's own "leave" starts (the leave marks itself before its first wait)
     const leaving = W.get('C').forgetRemovedSet();
-    await (W.get('C') as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
+    await (W.get('C').deviceOwner as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
     await leaving;
     expect(W.logs.some((l) => l.startsWith('C removal-statement-ignored-leaving'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false); // a fresh identity must never start up believing it was removed

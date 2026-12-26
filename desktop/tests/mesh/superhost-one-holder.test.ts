@@ -147,7 +147,7 @@ describe('a statement naming a device that never agreed', () => {
     const { A, B, C } = await threeDevices();
     // C signs "B is the super-host" without B ever turning the role on
     const before = A.svc.status().rosterCount;
-    await (C.svc as unknown as { writeRoleStatement(to: Buffer | null): Promise<void> }).writeRoleStatement(Buffer.from(idOf(B), 'hex'));
+    await (C.svc.deviceOwner as unknown as { writeRoleStatement(to: Buffer | null): Promise<void> }).writeRoleStatement(Buffer.from(idOf(B), 'hex'));
     await W.until(() => A.svc.status().rosterCount > before && B.svc.status().rosterCount > before, 'the statement reached everyone', 60_000);
     for (const d of [A, B, C]) { expect(d.svc.superHostId()).toBe(null); expect(d.svc.keepers()).toEqual([]); }
     expect(B.svc.holdsRole()).toBe(false);

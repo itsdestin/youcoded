@@ -22,7 +22,7 @@ describe('a removal only claimed through the relay', () => {
     B.svc.directDial('127.0.0.1', A.svc.directPort() as number);
     await W.until(() => A.svc.status().directPeers.length === 1 && B.svc.status().directPeers.length === 1, 'connected directly', 5_000);
     A.carrier.setOnline(false); B.carrier.setOnline(false);
-    await (B.svc as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
+    await (B.svc.deviceOwner as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
     expect(B.svc.removedHere()).toBe(true);
     const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${SESSION}.jsonl`);

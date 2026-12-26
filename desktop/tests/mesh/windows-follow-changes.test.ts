@@ -17,12 +17,12 @@ describe('windows follow mesh changes', () => {
     expect(read('renderer/components/mesh/DevicesFlow.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{ void refresh\(\); \}\)/);
   });
   it('a device told it was removed pokes its own windows too, so its Devices row stops saying it is paired', () => {
-    const src = read('main/mesh/service.ts');
-    expect(src).toMatch(/log\('removed-from-set'\); this\.o\.onRosterChange\?\.\(\)/);
-    expect(src).toMatch(/log\('removed-statement-verified'\);\s*\n\s*this\.o\.onRosterChange\?\.\(\)/);
+    const src = read('main/mesh/service-devices.ts');
+    expect(src).toMatch(/log\('removed-from-set'\); this\.mesh\.o\.onRosterChange\?\.\(\)/);
+    expect(src).toMatch(/log\('removed-statement-verified'\);\s*\n\s*this\.mesh\.o\.onRosterChange\?\.\(\)/);
   });
   it('a device coming on or going off pokes the open windows (Devices list, chip, Resume rows)', () => {
-    expect(read('main/mesh/service.ts')).toMatch(/this\.isMember\(p\.device\)\) this\.o\.onPresenceChange\?\.\(\)/);
+    expect(read('main/mesh/service-devices.ts')).toMatch(/this\.isMember\(p\.device\)\) this\.mesh\.o\.onPresenceChange\?\.\(\)/);
     expect(read('main/mesh/boot-hook.ts')).toMatch(/onPresenceChange: \(\) => tellPresence\?\.\(\)/);
   });
   it('the service says when a chat\'s host may have changed', () => {

@@ -210,7 +210,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
 
   // what a person does after "this device was removed": Join again with a code from a device they trust (the private calls are what joinWithCode does first)
   const pairAgain = async (n: N): Promise<void> => {
-    const x = s[n]; const svc = x.dev.svc as unknown as { removedHere(): boolean; inSet(): boolean; learnRemoval(ms: number): Promise<void>; forgetRemovedSet(): Promise<void>; freshIdentityForRetry(): Promise<void> };
+    const x = s[n]; const svc = x.dev.svc.deviceOwner as unknown as { removedHere(): boolean; inSet(): boolean; learnRemoval(ms: number): Promise<void>; forgetRemovedSet(): Promise<void>; freshIdentityForRetry(): Promise<void> };
     x.online = true; x.dev.carrier.setOnline(true); s.A.online = true; s.A.dev.carrier.setOnline(true);
     await settleSome(2);
     if (svc.inSet() && !svc.removedHere()) await answer(svc.learnRemoval(2000));
