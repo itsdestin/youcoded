@@ -10,7 +10,7 @@ import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import type { Clock } from '../../src/main/mesh/replicator';
-import { onTestFailed } from 'vitest';
+import { onTestFailed, vi } from 'vitest';
 import { tmp } from './helpers';
 
 /** A clock the test moves by hand. It starts at the real time of day so timestamps look real. */
@@ -176,6 +176,11 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   try { onTestFailed(() => { console.log('WORLDDIAG ' + JSON.stringify({ virtualNow: clock.now(), logs: logs.slice(-80) })); }); } catch { /* outside a test */ }
   return { hub, clock, devs, dirs, logs, boot, quiet, until, during, elapse, inSync, pair, stop, stopAll };
 }
+
+/** What was just written into this shared folder is in its history. WHY not one `pump()`: the folder watcher, on real time, holds a file it has just noticed out of the commit as
+ *  still being written, and on a busy machine it notices before the round looks. A Stop made then does not have the change. */
+export const saved = (d: { svc: MeshService }, root: string): Promise<void> =>
+  vi.waitFor(async () => { if ((await d.svc.sharedProject(root)!.pump()).held) throw new Error('a file is still held as being written'); }, { timeout: 60_000, interval: 100 });
 
 /** "Move this chat to `to`", asked on `by` as the screen does it: again while the answer is "still arriving" (30 virtual seconds of get-ready pass in under a real one), with time moving.
  *  WHY not awaited bare: see `during`. */
