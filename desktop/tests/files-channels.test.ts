@@ -131,8 +131,8 @@ describe('which of these a phone may call', () => {
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 76 channels of the group', () => {
-    expect(entries).toHaveLength(76); // 23 artifacts + 5 project + 3 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 5 singles (file:upload, fs:read-head and the picker's three)
+  it('the table holds all 77 channels of the group', () => {
+    expect(entries).toHaveLength(77); // 23 artifacts + 5 project + 3 chatsearch + 9 git + 32 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete + inbox) + 5 singles (file:upload, fs:read-head and the picker's three)
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
@@ -142,7 +142,7 @@ describe('which of these a phone may call', () => {
       'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
       'chatsearch:read', 'chatsearch:resolve', 'chatsearch:search', 'file:upload', 'fs:list', 'fs:places', 'fs:read-head', 'fs:search',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
-      'pages:approve', 'pages:assistant-chats', 'pages:delete', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
+      'pages:approve', 'pages:assistant-chats', 'pages:delete', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:inbox', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
       'pages:remove-connection', 'pages:restore-version', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
       // pages:delete: Destin, step 4 after-build deck, Q-phones (2026-12-02): a paired phone may do everything the computer can.

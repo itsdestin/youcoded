@@ -84,6 +84,8 @@ export function describeConnection(c: PageConnection): { what: string; limit: st
         ? { what: `See ${which}: names, dates, tags, notes, projects and models, and reopen one when you click.`, limit: 'Cannot see what was said in them, and cannot change anything.' }
         : { what: `See ${which}: names, dates, tags, notes, projects and models, reopen one when you click, and change their tags, notes and pinned or complete marks.`, limit: 'Cannot see what was said in them, rename them or delete them.' };
     }
+    case 'inbox':
+      return { what: 'See what is waiting in your Inbox: the questions your chats ask, the names of finished chats, their projects and how long each has waited.', limit: 'Cannot answer for you, and never sees the command or file behind a permission request.' };
     case 'program':
       return { what: `Run ${c.file} on this computer.`, limit: 'It can do anything your account on this computer can.' };
     // The person's files (pages-finish step 2). The sentence names the level and
@@ -152,6 +154,7 @@ const PROGRAM_MEANS = [
 function privateSource(c: PageConnection): { words: string; site?: string } | null {
   switch (c.kind) {
     case 'chats': return { words: 'your chat list' };
+    case 'inbox': return { words: 'what is waiting in your Inbox' };
     case 'key': return { words: `what it reads from ${c.service}`, site: splitAddress(c.address).site };
     case 'device': return c.needsKey ? { words: `what it reads from your ${c.service}`, site: c.address } : null;
     case 'github': return { words: 'what it reads from GitHub', site: 'github.com' };
@@ -634,7 +637,7 @@ export function PageApproval({ page, onNotNow, startAddresses }: { page: PageSum
   return shell(<>
     {/* "connect" only when something on the list is out on the network; a page that
         asks for files or app abilities alone "wants access" (pages-finish step 2). */}
-    {heading(isChange || changedPrograms.length > 0 ? 'This page changed' : 'Before this page opens', isChange && !onlyChanged ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
+    {heading(isChange || changedPrograms.length > 0 ? 'This page changed' : 'Before this page opens', isChange && !onlyChanged ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'inbox' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
 
     <div className="flex flex-col gap-2">
       {changedPrograms.map((file) => <div key={file} className="text-sm text-fg" data-program-changed>{file} changed since you allowed it.</div>)}

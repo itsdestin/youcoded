@@ -5,7 +5,7 @@
 import { PAGES_SOLID_ATTR } from '../../themes/look-overrides';
 import { PAGE_KIT_JS } from './page-kit';
 import { PAGE_AUTOMATION_MESSAGE, PAGE_AUTOMATION_RESULT_MESSAGE, PAGE_AUTOMATIONS_STATE_MESSAGE } from './page-automations-host';
-import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, PAGE_CHATS_REFUSED, PAGE_INBOX_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 
 const PAGE_THEME_TOKENS: readonly string[] = [
   'canvas', 'panel', 'inset', 'well',
@@ -73,6 +73,8 @@ export const PAGE_SESSION_START_RESULT_MESSAGE = 'youcoded:session:start:result'
 /** Chats: `{ id, request: { op, … } }` → `{ id, result: { ok, … } }`. */
 export const PAGE_CHATS_MESSAGE = 'youcoded:chats';
 export const PAGE_CHATS_RESULT_MESSAGE = 'youcoded:chats:result';
+export const PAGE_INBOX_MESSAGE = 'youcoded:inbox';
+export const PAGE_INBOX_RESULT_MESSAGE = 'youcoded:inbox:result';
 /** Programs: `{ id, file, input }` → `{ id, result }`. */
 export const PAGE_PROGRAM_MESSAGE = 'youcoded:program';
 export const PAGE_PROGRAM_RESULT_MESSAGE = 'youcoded:program:result';
@@ -120,7 +122,7 @@ export function readThemeCss(root: HTMLElement = document.documentElement, seeTh
 /** What a page's approved files lines allow, for its `youcoded.files`. */
 interface FilesAbility { levels: string[]; read: boolean; write: boolean }
 
-function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false, chatsAccess: 'none' | 'lookup' | 'full' = 'none', programFiles: readonly string[] = [], files: FilesAbility | null = null): string {
+function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false, chatsAccess: 'none' | 'lookup' | 'full' = 'none', programFiles: readonly string[] = [], files: FilesAbility | null = null, inboxAllowed = false): string {
   return `(function(){
   var ID = ${JSON.stringify(PAGE_THEME_STYLE_ID)};
   var THEME = ${JSON.stringify(PAGE_THEME_MESSAGE)};
@@ -167,6 +169,9 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var CHATS = ${JSON.stringify(PAGE_CHATS_MESSAGE)};
   var CHATS_RESULT = ${JSON.stringify(PAGE_CHATS_RESULT_MESSAGE)};
   var CHATS_REFUSED = ${JSON.stringify(PAGE_CHATS_REFUSED)};
+  var INBOX = ${JSON.stringify(PAGE_INBOX_MESSAGE)};
+  var INBOX_RESULT = ${JSON.stringify(PAGE_INBOX_RESULT_MESSAGE)};
+  var INBOX_REFUSED = ${JSON.stringify(PAGE_INBOX_REFUSED)};
   var PROGRAM = ${JSON.stringify(PAGE_PROGRAM_MESSAGE)};
   var PROGRAM_RESULT = ${JSON.stringify(PAGE_PROGRAM_RESULT_MESSAGE)};
   var PROGRAM_REFUSED = ${JSON.stringify(PAGE_PROGRAM_REFUSED)};
@@ -404,6 +409,19 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       window.youcoded.chats.setMark = function (chat, mark, on) { return chatCall({ op: 'setMark', chat: String(chat), mark: String(mark), on: !!on }, false); };
     }
   }
+  // What is waiting on the Inbox: read only, and only when approved, so a page can feature-detect it.
+  if (${inboxAllowed ? 'true' : 'false'}) {
+    window.youcoded.inbox = {
+      list: function () {
+        return new Promise(function (resolve) {
+          var id = 'i' + (++seq);
+          waiting[id] = { resolve: resolve, reject: resolve, inbox: true };
+          try { parent.postMessage({ type: INBOX, id: id }, '*'); }
+          catch (e) { delete waiting[id]; resolve({ ok: false, reason: INBOX_REFUSED.closed }); }
+        });
+      }
+    };
+  }
   // Automations linked to this page (pages-finish step 4). A page can start one (by its name or id), send an
   // event, and read their states. A button marked data-yc-automation="Name" does all of it by itself: a
   // press starts it, it shows a spinner while it runs and the orange dot while it waits for the person,
@@ -623,6 +641,13 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       cw.resolve(d.result && typeof d.result === 'object' && typeof d.result.ok === 'boolean' ? d.result : { ok: false, reason: CHATS_REFUSED.badRequest });
       return;
     }
+    if (d.type === INBOX_RESULT) {
+      var iw = waiting[d.id];
+      if (!iw || !iw.inbox) return;
+      delete waiting[d.id];
+      iw.resolve(d.result && typeof d.result === 'object' && typeof d.result.ok === 'boolean' ? d.result : { ok: false, reason: INBOX_REFUSED.unavailable });
+      return;
+    }
     if (d.type === FILES_RESULT) {
       var fw = waiting[d.id];
       if (!fw || !fw.files) return;
@@ -829,7 +854,7 @@ export function prepareHostedDocument(
     `<style id="youcoded-kit">${kitCss}</style>` +
     // Only an APPROVED session line gives the page startSession. A page waiting
     // for a yes is never framed anyway; this keeps the bootstrap honest alone.
-    `<script>${bootstrap(dataJson, devicesJson, connections.some((c) => c.kind === 'session' && c.approved), chatsAccess, programFiles, files)}</script>` +
+    `<script>${bootstrap(dataJson, devicesJson, connections.some((c) => c.kind === 'session' && c.approved), chatsAccess, programFiles, files, connections.some((c) => c.kind === 'inbox' && c.approved))}</script>` +
     // Before the author's head: the kit's dropdown must register its listeners first, so no
     // browser-native list appears.
     `<script id="youcoded-kit-js">${PAGE_KIT_JS}</script>`;

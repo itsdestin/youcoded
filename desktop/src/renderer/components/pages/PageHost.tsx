@@ -22,8 +22,8 @@ import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
-import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, INBOX_PAGE_ID, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageInboxAnswer, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, INBOX_PAGE_ID, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_INBOX_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
 /** The photo-only states of the automation popup (`?autoView=`, screens/pages.ts). */
@@ -72,7 +72,7 @@ import { CogIcon } from '../project-view/icons';
 import { usePaneGlass } from './use-pane-glass';
 import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
-  PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
+  PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_INBOX_MESSAGE, PAGE_INBOX_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
   PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_COPY_KEY, PAGE_REFRESH_MESSAGE, PAGE_LISTENS_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
@@ -521,6 +521,24 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             return !!ua?.isActive && document.activeElement === frameRef.current;
           },
         }).then(answer, () => answer({ ok: false, reason: PAGE_CHATS_REFUSED.unavailable }));
+        return;
+      }
+      if (d.type === PAGE_INBOX_MESSAGE) {
+        // Main checks the approval; this asks only for a page that shows one, and re-checks after the wait.
+        if (typeof d.id !== 'string') return;
+        const id = d.id;
+        const source = e.source as Window;
+        const answer = (result: PageInboxAnswer) => {
+          try { source.postMessage({ type: PAGE_INBOX_RESULT_MESSAGE, id, result }, '*'); } catch { /* benign: the frame went away */ }
+        };
+        const approved = (p: PageDocument | null) => !!p?.connections?.some((c) => c.kind === 'inbox' && c.approved);
+        const page = loadedPageRef.current;
+        if (!page || !approved(page)) { answer({ ok: false, reason: PAGE_INBOX_REFUSED.notAllowed }); return; }
+        const bridge = pagesBridge();
+        if (!bridge?.inbox) { answer({ ok: false, reason: PAGE_INBOX_REFUSED.unavailable }); return; }
+        bridge.inbox(pageId).then((r) => {
+          answer(loadedPageRef.current?.id === page.id && approved(loadedPageRef.current) ? r : { ok: false, reason: PAGE_INBOX_REFUSED.closed });
+        }, () => answer({ ok: false, reason: PAGE_INBOX_REFUSED.unavailable }));
         return;
       }
       if (d.type === PAGE_PROGRAM_MESSAGE) {

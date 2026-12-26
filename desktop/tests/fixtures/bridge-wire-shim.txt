@@ -852,6 +852,9 @@ pages.forgetOpenSite#2 | pages:forget-open-site {"id":{"sessionId":"s","id":"i",
 pages.get#0 | pages:get {} wait 30000 | = | = | reject unsupported
 pages.get#1 | pages:get {"id":"s0"} wait 30000 | = | = | reject unsupported
 pages.get#2 | pages:get {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pages.inbox#0 | pages:inbox {} wait 30000 | = | = | reject unsupported
+pages.inbox#1 | pages:inbox {"id":"s0"} wait 30000 | = | = | reject unsupported
+pages.inbox#2 | pages:inbox {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 pages.list | pages:list "<undefined>" wait 30000 | = | = | reject unsupported
 pages.listFolder#0 | pages:list-folder {} wait 30000 | = | = | reject unsupported
 pages.listFolder#1 | pages:list-folder {"id":"s0","ask":"s1","folder":"s2"} wait 30000 | = | = | reject unsupported

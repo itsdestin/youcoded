@@ -584,6 +584,7 @@ export const IPC = {
   PAGES_VIDEO_PING: 'pages:video-ping',
   // Delete a page with its versions and chat list; each linked automation is deleted or kept (pages-finish step 4).
   PAGES_DELETE: 'pages:delete',
+  PAGES_INBOX: 'pages:inbox', // read: what is waiting, for a page allowed to see it (main checks)
   // ---- Pages sharing (task 16) — shared/page-share-types.ts PageShareBridge; main/ipc/page-sharing.ts ----
   PAGESHARE_PREPARE: 'pageshare:prepare',
   PAGESHARE_DISCARD: 'pageshare:discard',

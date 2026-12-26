@@ -156,6 +156,9 @@ export type PageConnection =
    *  `full` also sets tags, notes and pinned/complete (widening re-asks). Never what was said in a chat.
    *  `scope` is what the card says: every chat, named projects, or one tag. */
   | { id: string; kind: 'chats'; access: PageAccess; scope: PageChatScope }
+  /** What is waiting on the Inbox, read only: title, kind, job, project and waiting since (main/inbox/page-view.ts).
+   *  A permission's command or file is never given, and a page cannot answer. */
+  | { id: string; kind: 'inbox' }
   /** A program kept in the page's own folder, run on this computer with the
    *  person's full account access (Pages scope §9, spec 2026-10-16). WHY its
    *  approval follows the program file, not page.html: what runs is the
@@ -280,6 +283,27 @@ export const PAGE_CHATS_REFUSED = {
   unavailable: 'The list of chats could not be read.',
   closed: 'The page was closed or changed before the request finished.',
   cannotResume: 'That chat cannot be opened on this computer.',
+} as const;
+
+/** One waiting thing as a page sees it. */
+export interface PageInboxItem {
+  /** The question itself, a finished chat's name, or a fixed phrase for everything else. */
+  title: string;
+  kind: 'question' | 'permission' | 'plan' | 'elsewhere' | 'stopped' | 'finished';
+  /** The bigger job it belongs to. Null when none is recorded. */
+  job: string | null;
+  /** The project folder, named as the app names it. */
+  project: string;
+  waitingSince: string;
+}
+
+/** What `youcoded.inbox.list()` answers. */
+export type PageInboxAnswer = { ok: true; items: PageInboxItem[] } | { ok: false; reason: string };
+
+export const PAGE_INBOX_REFUSED = {
+  notAllowed: 'This page has not been allowed to see your Inbox.',
+  unavailable: 'The Inbox could not be read.',
+  closed: 'The page was closed or changed before the request finished.',
 } as const;
 
 /** The most a page may hand a program on its input, in bytes. */
@@ -627,6 +651,8 @@ export interface PagesBridge {
   fetch?: (id: string, req: PageFetchRequest) => Promise<PageFetchResult>;
   /** Plaid on the page's behalf (main/pages/plaid.ts). Desktop only. */
   plaid?: (id: string, req: PlaidRequest) => Promise<PlaidResult>;
+  /** What is waiting on the Inbox. Main answers only for a page with an allowed `inbox` line. */
+  inbox?: (id: string) => Promise<PageInboxAnswer>;
   /** Run a program in the page's folder. Main checks an approved `program` line and that the file is the approved
    *  one. Desktop only. */
   runProgram?: (id: string, file: string, input: string) => Promise<PageProgramResult>;

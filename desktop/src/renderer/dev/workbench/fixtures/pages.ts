@@ -384,6 +384,13 @@ function connectedPages(): PageDocument[] {
       html: simplePage('youcoded', 'Project chats', [['Status bar names the repo', 'today'], ['Android rebuild wrap-up', 'yesterday']]),
       connections: [{ id: 'chats', kind: 'chats', access: 'lookup', scope: { projects: ['youcoded'] }, approved: false }],
     },
+    {
+      ...base, id: 'page-waiting', name: 'Waiting on me', icon: 'list',
+      description: 'The questions your chats are asking, oldest first.',
+      updatedAt: '2026-10-16T09:00:00.000Z', htmlStamp: 1792141200000,
+      html: simplePage('All projects', 'Waiting on me', [['Which photo goes on the club banner?', 'Garden planner']]),
+      connections: [{ id: 'inbox', kind: 'inbox', approved: false }],
+    },
   ];
 }
 

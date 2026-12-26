@@ -909,6 +909,9 @@ pages.forgetOpenSite#2 | invoke pages:forget-open-site {"id":{"sessionId":"s","i
 pages.get#0 | invoke pages:get {"id":"<undefined>"} | = | = | =
 pages.get#1 | invoke pages:get {"id":"s0"} | = | = | =
 pages.get#2 | invoke pages:get {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pages.inbox#0 | invoke pages:inbox {"id":"<undefined>"} | = | = | =
+pages.inbox#1 | invoke pages:inbox {"id":"s0"} | = | = | =
+pages.inbox#2 | invoke pages:inbox {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 pages.list | invoke pages:list  | = | = | =
 pages.listFolder#0 | invoke pages:list-folder {"id":"<undefined>","ask":"<undefined>","folder":"<undefined>"} | = | = | =
 pages.listFolder#1 | invoke pages:list-folder {"id":"s0","ask":"s1","folder":"s2"} | = | = | =

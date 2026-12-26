@@ -272,9 +272,9 @@ export class PagesStore {
     const allApproved = manifest.connections.length > 0 && manifest.connections.every((c) => isApproved.get(c.id));
     // Session and program lines are not about the page's code.
     const notCodeIds = new Set(manifest.connections.filter((c) => c.kind === 'session' || c.kind === 'program').map((c) => c.id));
-    // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
+    // Session, chats, inbox and program lines fetch nothing, so they alone give the page no "last updated" band.
     // Files lines (pages-finish step 2) fetch nothing either.
-    const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program' && c.kind !== 'files');
+    const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'inbox' && c.kind !== 'program' && c.kind !== 'files');
     // A program still waiting for its yes: find out whether this computer has anything to run it, so the card says
     // so before Allow rather than the page failing afterwards.
     const cannotRun = new Map<string, string>();

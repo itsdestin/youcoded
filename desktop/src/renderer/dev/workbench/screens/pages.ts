@@ -241,6 +241,7 @@ export const PAGES: readonly ScreenEntry[] = [
   pg('pages/page/page-weekly-briefing', 'view', 'approval'),
   pg('pages/page/page-work-board', 'view', 'approval'),
   pg('pages/page/page-project-chats', 'view', 'approval'),
+  { ...pg('pages/page/page-waiting', 'view', 'approval'), newIn: 'after' },
   pg('pages/page/page-home', 'view', 'approval'),
   { ...pg('pages/page/page-home#key', 'view', 'approval'), params: { pagesStep: 'keys' } },
   { ...pg('pages/page/page-home#refused', 'view', 'approval', 'error-state'), params: { pagesHome: 'refused' } },

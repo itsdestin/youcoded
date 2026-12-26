@@ -215,6 +215,7 @@
   "pages:forget-file",
   "pages:forget-open-site",
   "pages:get",
+  "pages:inbox",
   "pages:list",
   "pages:list-folder",
   "pages:open-website",

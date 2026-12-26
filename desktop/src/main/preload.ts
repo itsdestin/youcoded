@@ -1265,6 +1265,8 @@ contextBridge.exposeInMainWorld('claude', {
     // Both parts: a key is identified by service AND address.
     deleteSavedKey: (service: string, address: string) => ipcRenderer.invoke(IPC.PAGES_DELETE_SAVED_KEY, { service, address }),
     fetch: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_FETCH, { id, request: req }), plaid: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_PLAID, { id, request: req }),
+    // Security: main checks the page's approved `inbox` line.
+    inbox: (id: string) => ipcRenderer.invoke(IPC.PAGES_INBOX, { id }),
     // Security: main checks the page's approved `program` line AND the file's hash.
     runProgram: (id: string, file: string, input: string) => ipcRenderer.invoke(IPC.PAGES_RUN_PROGRAM, { id, file, input }),
     stopPrograms: (id: string) => ipcRenderer.invoke(IPC.PAGES_STOP_PROGRAMS, { id }),

@@ -5,6 +5,11 @@
 // Live sockets and video: owner tracking and clean-up are in pages/page-owner.ts.
 import { IPC } from '../../shared/backend-contract';
 import { getPagesService } from '../pages/pages-service';
+import path from 'node:path';
+import { getInboxService } from '../inbox/inbox-service';
+import { inboxForPage } from '../inbox/page-view';
+import { listPickerFolders } from '../folders-service';
+import { PAGE_INBOX_REFUSED } from '../../shared/pages-types';
 import type { SocketOwner } from '../pages/page-live-socket';
 import { windowOwner, windowOwnerKey, clientOwnerKey, type SenderLike } from '../pages/page-owner';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
@@ -187,6 +192,19 @@ export const pagesChannels: MainChannelDef[] = [
     handler: async (p) =>
       (await getPagesService()?.fetch(str(p?.id), p?.request ?? { url: '' }))
         ?? { ok: false as const, reason: 'network' as const, message: NOT_AVAILABLE },
+  }),
+  defineChannel({
+    name: IPC.PAGES_INBOX, kind: 'handle',
+    remoteOnError: () => ({ ok: false as const, reason: PAGE_INBOX_REFUSED.unavailable }),
+    handler: async (p) => {
+      // The project's name as the app shows it: the person's own for the folder, else the folder's.
+      const folders = listPickerFolders();
+      const named = (cwd: string) => folders.find((f) => f.path === cwd)?.nickname || path.basename(cwd) || cwd;
+      return (await getPagesService()?.inbox(str(p?.id), () => {
+        const inbox = getInboxService();
+        return inbox ? inboxForPage(inbox.snapshot().items, named) : null;
+      })) ?? { ok: false as const, reason: PAGE_INBOX_REFUSED.unavailable };
+    },
   }),
   // A bank sign-in opens a browser on this computer, so desktop only.
   defineChannel({

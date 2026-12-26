@@ -6,6 +6,7 @@ import {
   AUTOMATIONS_PAGE_SUMMARY,
   OFFICE_PAGE_SUMMARY,
   INBOX_PAGE_SUMMARY,
+  PAGE_INBOX_REFUSED,
   type PagesBridge,
   type PageDocument,
   type PageSummary,
@@ -104,6 +105,10 @@ export function createPagesMock(scenario: string): PagesBridge {
     plaid: async (_id, req) => (req?.op === 'connect' || req?.op === 'reconnect'
       ? { ok: false as const, op: req.op, code: 'UNSUPPORTED', message: 'The practice app cannot sign in to banks. Try this in YouCoded on your computer.' }
       : { ok: false as const, op: req?.op ?? 'status', code: 'NO_KEYS', message: 'No Plaid keys in the practice app.' }),
+    // A made-up waiting list, for a page allowed to see it.
+    inbox: async (id) => (pages.find((p) => p.id === id)?.connections?.some((c) => c.kind === 'inbox' && c.approved)
+      ? { ok: true as const, items: [{ title: 'Which photo goes on the club banner?', kind: 'question' as const, job: null, project: 'Garden planner', waitingSince: new Date(Date.now() - 3_600_000).toISOString() }] }
+      : { ok: false as const, reason: PAGE_INBOX_REFUSED.notAllowed }),
     // Programs run nowhere: a canned, labelled result.
     runProgram: async (_id, file, input) => ({ ok: true as const, output: JSON.stringify({ practice: true, file, inputBytes: input.length }), exitCode: 0 }),
     stopPrograms: async () => ({ ok: true as const }),

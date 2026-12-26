@@ -344,6 +344,15 @@ export const KINDS: { [K in Kind]: KindDef<K> } = {
     onePerPage: true,
   },
 
+  inbox: {
+    ...APP_ABILITY,
+    parse: (_o, id) => ({ id, kind: 'inbox' }),
+    fingerprint: () => 'inbox',
+    // Questions are private, like a chat list.
+    privateData: true,
+    onePerPage: true,
+  },
+
   // Computer programs (Pages scope §9). The file is a bare name inside the page's
   // own folder, so the card's "Run <file name>" names the only thing that can run.
   program: {

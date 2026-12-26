@@ -31,7 +31,7 @@ import type {
   PageProgramResult, PageRefreshState, PageSummary, PlaidResult, SavedPageKey,
   PageAssistantChat, PageVersionsAnswer,
 } from '../../shared/pages-types';
-import { MAX_PAGE_PROGRAM_INPUT, PLAID_SERVICE, plaidAddress } from '../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, PAGE_INBOX_REFUSED, type PageInboxAnswer, type PageInboxItem, PLAID_SERVICE, plaidAddress } from '../../shared/pages-types';
 import { reportFailure } from '../report-failure';
 
 const DEBOUNCE_MS = 300;
@@ -634,6 +634,20 @@ class PagesService {
     if (record.programHash !== hash) return { ok: false, reason: 'The program file has changed since it was allowed, so this page has to ask again before it can run it.' };
     // An imported page's program gets a trimmed environment (design 3.5); the person's own pages keep today's.
     return this.programs.run(id, owner, target.dir, file, input, { scrubEnv: (await this.store.trustOf(id)).foreign });
+  }
+
+  /** `pages:inbox`: only an allowed `inbox` line, read from disk, gets an answer. `read` runs after the check. */
+  async inbox(id: string, read: () => PageInboxItem[] | null): Promise<PageInboxAnswer> {
+    const refused: PageInboxAnswer = { ok: false, reason: PAGE_INBOX_REFUSED.notAllowed };
+    const info = this.deps.connections ? await this.store.connectionsOf(id) : null;
+    const pageKey = await this.store.approvalKeyFor(id);
+    const line = info?.connections.find((c) => c.kind === 'inbox');
+    if (!line || !pageKey) return refused;
+    let records: Record<string, PageApproval>;
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
+    if (records[line.id]?.fingerprint !== fingerprint(line)) return refused;
+    const items = read();
+    return items ? { ok: true, items } : { ok: false, reason: PAGE_INBOX_REFUSED.unavailable };
   }
 
   /** The page was closed or switched: stop what that window started for it. */
