@@ -30,7 +30,7 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
   let root = ''; let relay: Relay; const devs: Record<string, Device> = {}; const opts: Record<string, DeviceOptions> = {};
   let V = randomBytes(32).toString('hex'); // replaced by the DERIVED id the create call returns
   beforeAll(async () => {
-    root = fs.mkdtempSync(path.join(process.env.DIAG_ROOT || os.tmpdir(), 'mesh-rep-rig-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-rep-rig-'));
     const buildDir = process.env.MESH_RIG_BUILD || path.join(root, 'build');
     if (!process.env.MESH_RIG_BUILD) buildBackend(buildDir);
     relay = await startRelay(root);

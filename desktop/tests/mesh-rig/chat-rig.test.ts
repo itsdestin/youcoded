@@ -38,7 +38,7 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     return Buffer.concat((r.lines as string[]).map((b) => Buffer.from(b, 'base64')));
   };
   beforeAll(async () => {
-    root = fs.mkdtempSync(path.join(process.env.DIAG_ROOT || os.tmpdir(), 'mesh-chat-rig-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-chat-rig-'));
     const buildDir = process.env.MESH_RIG_BUILD || path.join(root, 'build');
     if (!process.env.MESH_RIG_BUILD) buildBackend(buildDir);
     relay = await startRelay(root);

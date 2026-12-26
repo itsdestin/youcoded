@@ -63,7 +63,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   const notes = ['rig-note-alpha-7f3a', 'rig-note-bravo-91c2', 'rig-note-charlie-5d08', 'rig-note-delta-ee14'];
 
   beforeAll(async () => {
-    root = fs.mkdtempSync(path.join(process.env.DIAG_ROOT || os.tmpdir(), 'mesh-rig-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-rig-'));
     buildDir = process.env.MESH_RIG_BUILD || path.join(root, 'build');
     if (!process.env.MESH_RIG_BUILD) buildBackend(buildDir);
     relay = await startRelay(root);
