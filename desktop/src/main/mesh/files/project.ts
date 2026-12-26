@@ -619,11 +619,6 @@ export class MeshProject {
     const fh = await fs.promises.open(file, 'r');
     try { const buf = Buffer.alloc(length); const { bytesRead } = await fh.read(buf, 0, length, offset); return buf.subarray(0, bytesRead); } finally { await fh.close(); }
   }
-  /** Is `sha` a file this device has (not one it waits for itself), whether or not it can be read just now? */
-  async largeKept(sha: string): Promise<boolean> {
-    for (const [rel, n] of await this.headNotes()) if (n.note.sha === sha && this.state.held?.[rel] === undefined) return true;
-    return false;
-  }
   /** The bytes missing on a second drive, when every name waiting for `sha` is on one without room; null when at least one can take it (names on the project's own disk are checked with the download). */
   largeRoomShort(sha: string): Promise<{ need: number; free: number } | null> {
     return this.serial(async () => {
