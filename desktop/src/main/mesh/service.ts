@@ -35,6 +35,8 @@ import { doneFlag, doneLines, stillListed } from './version-done';
 import { StoreError } from './store/errors';
 import { holdsSame } from './side-files/place';
 import path from 'path';
+import { NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
+import { ownNoFolder } from '../no-folder';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
 import { initAdapterState } from './store/adapter';
@@ -1411,7 +1413,13 @@ export class MeshService {
   }
   /** What a summary says about the project a folder of this device is in (nothing when it is in none). */
   private async projectOfDir(dir: string | null): Promise<{ projectId?: string; projectDir?: string; projectRel?: string }> {
-    const ids = this.#projectIds; if (!ids || !dir || !path.isAbsolute(dir)) return {};
+    if (!dir || !path.isAbsolute(dir)) return {};
+    // WHY named like a project: the other devices learn that this path, whatever it looks like on them, means their own No folder
+    const own = path.join(this.o.userData, NO_FOLDER_DIR_NAME);
+    if (this.isNoFolder(dir) || await realOrResolved(dir).catch(() => dir /* benign: compared as recorded */) === await realOrResolved(own).catch(() => own /* benign: not made yet */)) {
+      return { projectId: NO_FOLDER_PROJECT_ID, projectDir: dir, projectRel: '' };
+    }
+    const ids = this.#projectIds; if (!ids) return {};
     const listed = await ids.all().catch(() => [] as Array<[string, string]>); // benign: an unreadable list is reported at start
     const real = await realOrResolved(dir).catch(() => path.resolve(dir)); // benign: a folder that is gone is compared as recorded
     let best: { id: string; rel: string; depth: number } | null = null;
@@ -2026,7 +2034,9 @@ export class MeshService {
       fresh: async (chat) => {
         // (a built-in chat's file has a first line from the start, so it is never "nothing said"; the other two can be started new under the same id)
         if (chat.startsWith('native:') || !(await this.nothingSaid(chat))) return null;
-        const facts = (await moveHost()?.freshFacts?.(chat)) ?? this.#fresh.get(chat) ?? null;
+        let facts = (await moveHost()?.freshFacts?.(chat)) ?? this.#fresh.get(chat) ?? null;
+        // WHY: nothing is written yet, so this is the only word on the folder, and No folder travels as "none", never as this device's path
+        if (facts?.cwd && this.isNoFolder(facts.cwd)) facts = { ...facts, cwd: null };
         if (facts) this.#fresh.set(chat, facts);
         return facts;
       },
@@ -3611,7 +3621,14 @@ export class MeshService {
   sharedProject(folder: string): MeshProject | null { return this.heldAt(folder)?.project ?? null; }
   /** The folder on THIS device a chat's recorded folder means (the copy of a project goes to this device's own place for it, which can be another path). The recorded folder itself when nothing was copied. */
   // WHY the alias applies on every start of a chat here: after a copy to another path the chat still records the other device's path, and a start there would find no folder
-  async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> { return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded; }
+  async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> {
+    if (recorded && this.isNoFolder(recorded)) return ownNoFolder(this.o.userData);
+    return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded;
+  }
+  /** Is `recorded` No folder, here or as the device that wrote it named it? Never a project to ask about or copy. */
+  private isNoFolder(recorded: string): boolean {
+    return path.resolve(recorded) === path.join(this.o.userData, NO_FOLDER_DIR_NAME) || this.#projectRefs.of(recorded).some((r) => r.id === NO_FOLDER_PROJECT_ID);
+  }
   /** Is the folder this chat's project lives in whole and on this device? (a copy still being made is NOT here) */
   // WHY removed counts as not here: a chat moved back must ask "Enable sync for this project?" instead of quietly using, or syncing, a folder the person took off this device
   async projectIsHereFor(recorded: string): Promise<boolean> {
@@ -3851,7 +3868,7 @@ export class MeshService {
     return set(on);
   }
   // ---------------------------------------------------------------- the two switches on the Devices screen
-  /** "Enable cloud caching": the set's value, else what this device's own switch says (on). */
+  /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
   async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
   /** WHY written to the records log first: the switch is one for every device, and it must hold even when the relay is not connected right now. */
   async setCloudCaching(on: boolean): Promise<void> { await this.setSetting(SET_PREFS_KEY, 'cloudCaching', on); await this.applyCloudCaching(); }
@@ -3868,15 +3885,15 @@ export class MeshService {
     if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
     if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
   }
-  /** What this computer stores now for chats that only "Save old chats in full" keeps. Reads many files: never wait for it on a screen. */
+  /** What this computer stores now for chats that only "Keep specialists’ work from old chats" keeps. Reads many files: never wait for it on a screen. */
   async oldChatsBytes(): Promise<number> {
     return oldChatsBytes(path.join(this.dir, 'side'), (await this.chats()).map((r) => ({ chat: r.chatId, lastMs: r.lastMessageMs ?? null })), this.#clock.now());
   }
-  /** "Save old chats in full" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
+  /** "Keep specialists’ work from old chats" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
   async keepsOldChatsInFull(): Promise<boolean> {
     const raw = await readFileIfExists(path.join(this.dir, 'keep-old-chats.json'));
     if (raw) {
-      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Save old chats in full" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
+      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Keep specialists’ work from old chats" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
     }
     return this.holdsRole();
   }

@@ -1,5 +1,5 @@
 // The two Devices switches and the followed-join notice against real services (mesh deck rounds 3 to 5): the cloud-caching switch reads the same on every
-// device and really stops and restarts the relay holding; "Save old chats in full" is this computer's own.
+// device and really stops and restarts the relay holding; "Keep specialists’ work from old chats" is this computer's own.
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
 

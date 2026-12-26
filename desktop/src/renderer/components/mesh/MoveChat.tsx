@@ -5,16 +5,16 @@
 // WHAT THE POPUP SAYS comes only from things that are true for THIS chat NOW (mesh-words.ts `moveLines`): the reply running, the commands and helpers running (read from the window's own
 // chat state) and whether the project's files are shared. Nothing else is ever listed.
 // A REPLY STILL BEING WRITTEN does not block (owner: "The switch waits for a running reply to end"): the button works and the move happens by itself when the reply ends (pending-move.ts). Reopening the popup
-// shows the wait with OK (leave it waiting) and Cancel (drop it).
+// shows the wait with OK (leave it waiting) and Cancel (drop it), in place of any question (MoveWaits.tsx).
 // THE OTHER DEVICE LACKS THE CHAT'S MODEL: for a Claude Code chat the app's own model picker is offered and the pick travels with the move; for an assistant chat it stays a plain refusal (see report).
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
 import { SendAwayOffer } from './SendAwayOffer';
 import { followCopyThere } from './copy-there';
-import { setSwitching } from '../../state/project-copy';
+import { getCopy, setSwitching } from '../../state/project-copy';
 import { deviceNoun } from '../../platform';
-import { continueHereAsking } from './model-ask';
+import { continueHereAsking, holdPick } from './model-ask';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { StatusStrip } from '../ui/StatusStrip';
@@ -33,8 +33,9 @@ import { resumeModelArg } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
-import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation, stuckWords } from './mesh-words';
-import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
+import { failureWords, moveLines, moveWords as M, type MoveSituation, stuckWords } from './mesh-words';
+import { cancelPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
+import { MoveWaits } from './MoveWaits';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import { openAfterMove } from './open-after-move';
@@ -113,6 +114,18 @@ export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }):
   // (an already-shown tab is swapped in by the app's own hand-over notice)
   if (!opened.alreadyShown && !(opened.sessionId && opened.sessionId === d.oldSessionId)) d.destroyOld();
   if (d.shown()) d.onDone();
+}
+
+/** The files are on the other device: move the chat. Its strip keeps saying the switch waits until the move ends, and dismissing the strip gives it up. */
+async function moveWhenCopied(chat: string, sessionId: string, move: PendingAttempt, giveUp: () => void): Promise<void> {
+  const over = (): void => setSwitching(chat, undefined);
+  if (await move() !== 'retry') return over();
+  startPending(sessionId, async () => {
+    if (getCopy(chat)?.switching !== 'waiting-move') return 'finished';
+    const r = await move();
+    if (r === 'finished') over();
+    return r;
+  }, undefined, () => { giveUp(); over(); });
 }
 
 type Step =
@@ -288,11 +301,13 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     }
     go();
   };
+  // Cancel on the wait reaches a try already out, and drops a model picked for it
+  const giveUp = (): void => { stopWaiting.current.stopped = true; cancelFollow(sessionId); if (watch) holdPick(watch.version, null); };
   const go = (): void => {
     const attempted = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap
-    if (waitingNow) { startPending(sessionId, attempted); return; }
-    void attempted().then((r) => { if (r === 'retry') startPending(sessionId, attempted); });
+    if (waitingNow) { startPending(sessionId, attempted, undefined, giveUp); return; }
+    void attempted().then((r) => { if (r === 'retry') startPending(sessionId, attempted, undefined, giveUp); });
   };
   const retry = (): void => {
     if (step.kind !== 'failed') return;
@@ -328,6 +343,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     onClose();
   }, [agyHere]); // eslint-disable-line react-hooks/exhaustive-deps -- once per answer; onClose is new on every render
   if (agyHere || overtaken) return null;
+  // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
+  const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
+  // WHY before every question below: a popup opened again must show the wait, not ask the same thing a second time.
+  // Not over the two "Continue here" project windows: they draw the same sign themselves, and close this popup when the chat arrives.
+  if (pending && step.kind !== 'busy' && !offer && !(needsProject && toHere && watch)) return <MoveWaits chatKey={sessionId} title={toHere ? M.here : M.to(target.name)} onOk={onClose} />;
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}
@@ -349,33 +369,25 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       setChosen(true);
     }} />;
   }
-  // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
-  const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
   if (needsProject && toHere && watch) return <TalkOnlyOfferFlow target={{ version: watch.version }} onClose={onClose} sessionId={sessionId} hostName={fromName}
     onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   if (needsProject && !toHere && step.kind === 'ask' && step.facts) {
     const chat = step.facts.chatId;
     return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} selfName={devices.find((d) => d.isThis)?.name} onClose={onClose}
       onWithoutFiles={() => { without.current = true; setChosen(true); confirm(); }}
-      onCopying={({ name }) => { picked.current = binding ?? undefined; const go = attempt(model ?? undefined); onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void go().then((r) => { if (r === 'retry') startPending(sessionId, go); setSwitching(chat, undefined); }); }); }} />;
+      onCopying={({ name }) => { picked.current = binding ?? undefined; const move = attempt(model ?? undefined); onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void moveWhenCopied(chat, sessionId, move, giveUp); }); }} />;
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (
     <Dialog open onClose={() => { stopWaiting.current.stopped = true; onClose(); }} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
-      <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
-        {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
-        <Button variant="primary" onClick={onClose}>{M.ok}</Button>
-        <Button variant="secondary" onClick={() => { stopWaiting.current.stopped = true; cancelPending(sessionId); cancelFollow(sessionId); onClose(); }}>{M.cancel}</Button>
-      </>) : refuses && !pickModel ? (
+      <OneJobCard actions={refuses && !pickModel ? (
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>
         {/* WHY no main button while the error shows: its own Try again does the same thing, and two buttons for one action read as two choices. */}
         {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || step.kind === 'arriving' || (pickModel && !model)}>{step.kind === 'busy' || step.kind === 'arriving' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
         <Button variant="secondary" onClick={() => { stopWaiting.current.stopped = true; onClose(); }} disabled={step.kind === 'busy' && tooLate}>{M.cancel}</Button>
       </>)}>
-        {pending && step.kind !== 'busy' ? (
-          <OneJobText><p>{MOVE_WAITS_LINE}</p></OneJobText>
-        ) : step.kind === 'failed' ? (
+        {step.kind === 'failed' ? (
           <>
             <FailureNotice failure={step.failure} deviceName={toHere ? undefined : target.name} onRetry={retry} onReport={() => setReport(true)} />
             <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Move chat to another device', ...(step.failure.reason === 'cannot-start' && typeof step.failure.detail === 'string' ? { error: step.failure.detail } : {}) }} />
@@ -434,9 +446,8 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
   );
 }
 
-/** The running device is not idle yet: a wait, not a failure. */
+/** Answers that are asked again by themselves while the popup is open. */
 const NOT_YET: readonly string[] = ['chat-checking', 'target-busy'];
-const isWait = (f: MeshFailure): boolean => f.reason === 'reply-running' || f.reason === 'message-waiting';
 
 /** A named refusal as one plain sentence (no invented cause: the words come from `failureWords`). */
 function FailureLine({ failure, deviceName }: { failure: MeshFailure; deviceName?: string }) {

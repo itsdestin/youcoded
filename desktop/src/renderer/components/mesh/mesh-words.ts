@@ -379,7 +379,7 @@ export function moveLines(m: MoveSituation): string[] {
   const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
   if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));
-  if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 helper still working${on} will stop.`, `# helpers still working${on} will stop.`));
+  if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 specialist still working${on} will stop.`, `# specialists still working${on} will stop.`));
   return out;
 }
 
@@ -553,10 +553,10 @@ export const pairedWords = { title: 'New devices paired', lead: (noun: string) =
 /** The two switches on the Devices screen. */
 export const switchWords = {
   allDevices: 'All your devices',
-  cacheTitle: 'Enable cloud caching',
+  cacheTitle: 'Enable cloud caching?',
   cacheBody: 'Temporarily hold your encrypted messages on YouCoded’s server if any of your devices are offline, so they can catch up later. All content is deleted immediately upon confirmation of delivery to all devices.',
-  oldTitle: 'Save old chats in full',
-  oldBody: (figure?: string) => `Lets you open what helpers did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
+  oldTitle: 'Keep specialists’ work from old chats',
+  oldBody: (figure?: string) => `Lets you open what specialists did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
 };
 /** A chat's second version, on its Resume card. */
 export const versionWords = {

@@ -2326,6 +2326,9 @@ export class HarnessSession extends EventEmitter {
     }
   }
 
+  /** Is a turn (or a summary) running right now? */
+  get turnRunning(): boolean { return this.abort !== null; }
+
   interrupt(): void {
     this.interrupted = true;
     this.abort?.abort();

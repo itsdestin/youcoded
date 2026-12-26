@@ -555,3 +555,28 @@ describe('held message from another session', () => {
     expect(menu === null || cardTitleFor(menu, false, quoted) === null).toBe(true);
   });
 });
+
+describe("Claude Code's one-time card with a wrapped slash command", () => {
+  // The terminal's own text (CC 2.1.358), as captured: the sentence ends on a row of its own, "/autocompact."
+  const screen = `
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra
+ ▝▝   ▝▝   ~/YouCoded/Projects/projL
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+────────────────────────────────────────────────────────────────────────────────
+  Autocompact now defaults to 400k tokens
+  Auto will now compact near 400k tokens instead of 1M. Quality should stay
+  the same for most tasks at lower usage and cost, especially on long
+  sessions. You can change your model's compaction threshold at any time with
+  /autocompact.
+  ❯ Apply (all models)
+    Apply (Haiku 5.5 only)
+    Keep 1M
+  enter to confirm · esc to close`;
+  it('keeps the whole sentence, and takes its name from the heading', () => {
+    const menu = parseInkSelect(screen)!;
+    expect(menu.title).toBe('Autocompact now defaults to 400k tokens');
+    expect(menu.description).toMatch(/at any time with \/autocompact\.$/);
+    expect(menu.options).toEqual(['Apply (all models)', 'Apply (Haiku 5.5 only)', 'Keep 1M']);
+  });
+});

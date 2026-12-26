@@ -147,6 +147,23 @@ describe('starting a new chat on another device', () => {
     expect(noFileOn(B.claudeDir)).toBe(true);
   }, 120_000);
 
+  // WHY: nothing is written yet, so the folder travels with the move; this device's path for No folder means nothing over there
+  it('a chat with nothing said in No folder starts in the other device\'s own No folder', async () => {
+    const { A, B, app, a } = await setup();
+    const b = B.svc.status().deviceId;
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    app.open(path.join(A.dir, 'No folder'));
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: true });
+    expect(app.resumed[0].opts.cwd).toBe(NO_FOLDER_CWD);
+  }, 120_000);
+
+  it('Runs on with "No folder" asks that device to start in its own No folder', async () => {
+    const { B, app, a } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
+    expect(app.started[0].opts).toMatchObject({ name: 'No folder', cwd: NO_FOLDER_CWD });
+  }, 120_000);
+
   it.each([1, 2, 3, 4])('moved %i time(s) with nothing said, it takes messages where it runs, and the first words are one copy on both', async (moves) => {
     const { A, B, app, a, folder } = await setup();
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
