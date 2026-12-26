@@ -11,6 +11,7 @@
 // keeps the pieces that arrived and, when the holder is back, asks again and pulls only the missing pieces (fetcher.ts).
 //
 // NOTHING IS STORED BY THE RELAY: every frame here is live (link.sendLive); see fetch-wire.ts. The downloader's own SHA-256 check of the whole file is what makes continuing safe: a wrong guess can only waste time.
+import { sideChatDir } from '../old-chats-size';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -360,10 +361,12 @@ export class FetchHolder {
     // WHY one bundle per asking device: each is up to 256 MB of this disk, and an asker only ever wants one at a time
     if (this.#running.size >= 4 || [...this.#running.keys()].some((r) => r.startsWith(`${sender}:`))) return refuse('busy');
     this.#running.set(k, ctl);
-    const file = path.join(this.#o.side!.dir, `fetch-${b.id}.bundle`);
+    // WHY a folder per chat: deleting from one chat removes what was prepared for it, and nothing of another chat's
+    const dir = path.join(this.#o.side!.dir, sideChatDir(b.chat));
+    const file = path.join(dir, `fetch-${b.id}.bundle`);
     try {
       for (const [other, t] of [...this.#transfers]) if (t.sender === sender) await this.drop(other);
-      await fs.promises.mkdir(this.#o.side!.dir, { recursive: true, mode: 0o700 });
+      await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
       const no = await this.#o.side!.pack(b, file, ctl.signal, sender);
       if (no) { await fs.promises.rm(file, { force: true }); return refuse(no); }
       const total = (await fs.promises.stat(file)).size;
