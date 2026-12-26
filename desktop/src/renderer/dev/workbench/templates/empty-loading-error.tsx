@@ -6,13 +6,13 @@
  * @instead A small error box at the top of an empty screen, a button on the nothing-picked line, or a blank screen while loading
  * @surfaces pages#empty, library#empty, library#load-failed
  * @dont dont/empty-loading-error
- * @question Destin has not said whether a plain empty list (template/empty-list) should look like the first-time card.
+ * @question Does a plain empty list show a quiet line, or the first-time card? (question/empty-list-line, question/empty-list-card)
  */
 import { Button, EmptyState, LoadingState, ScreenError } from '../../../components/ui';
 import { NoteIcon } from '../../../components/Icons';
 
 /** The first time someone opens something. */
-export function FirstTimeCard({ onStart }: { onStart: () => void }) {
+export function FirstTimeCard({ title, text, action, onStart }: { title: string; text: string; action: string; onStart: () => void }) {
   return (
     <div className="flex-1 flex items-center justify-center max-sm:items-start px-2 py-8 min-h-0">
       <div className="w-full max-w-xl bg-panel border border-edge rounded-lg p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:flex-row sm:items-start sm:text-left">
@@ -20,16 +20,30 @@ export function FirstTimeCard({ onStart }: { onStart: () => void }) {
           <NoteIcon className="w-8 h-8" />
         </span>
         <div className="min-w-0 flex-1 flex flex-col gap-3 items-center sm:items-start">
-          <h3 className="text-base font-semibold text-fg leading-snug">Keep your notes in one place</h3>
-          <p className="text-sm text-fg-2 leading-relaxed">Write notes here, or ask the assistant to save one from any conversation.</p>
-          <Button className="w-full" onClick={onStart}>Write a note</Button>
+          <h3 className="text-base font-semibold text-fg leading-snug">{title}</h3>
+          <p className="text-sm text-fg-2 leading-relaxed">{text}</p>
+          <Button className="w-full" onClick={onStart}>{action}</Button>
         </div>
       </div>
     </div>
   );
 }
 
-/** A preview with nothing chosen beside it. */
+/** The list at the left of a screen; `current` is lit. */
+export function NotesList({ notes, current, onPick }: { notes: string[]; current?: string; onPick: (note: string) => void }) {
+  return (
+    <div role="listbox" aria-label="Notes" className="flex flex-col gap-0.5">
+      {notes.map((note) => (
+        <button key={note} type="button" role="option" aria-selected={note === current} onClick={() => onPick(note)}
+          className={`w-full text-left text-sm rounded-md px-2.5 py-2 truncate transition-colors ${note === current ? 'bg-inset text-fg' : 'text-fg-2 hover:bg-inset hover:text-fg'}`}>
+          {note}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The pane beside that list when nothing in it is picked. */
 export function NothingPicked() {
   return <div className="flex-1 flex items-center justify-center"><EmptyState message="Pick a note to read it here." /></div>;
 }

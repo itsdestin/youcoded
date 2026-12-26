@@ -1,40 +1,54 @@
 /**
  * @name Button rows
  * @kind surface template
- * @job Where the buttons go: one, two or three, side by side or stacked, deleting, costing money.
+ * @job Where the buttons go: one, two or three, beside their words or stacked, deleting, costing money.
  * @picture template/button-rows
- * @instead A filled button alone at the bottom left, or two outlined buttons with no main one
+ * @instead Buttons pushed to the right under the words, a filled button alone at the bottom left, or two outlined buttons with no main one
  * @surfaces chat/rename-session, projects/remove, chat/model-picker/fast-mode, settings/sync
  * @dont dont/button-rows
+ * @question Is this a component or a surface template?
+ * @question The Marketplace’s Featured banner has its button at the bottom left. Move it right? (marketplace, marketplace#featured-button-right)
  */
+import type { ReactNode } from 'react';
 import { Button } from '../../../components/ui';
 
-/** One button that fits on the line with its words. */
-export function ButtonBesideText({ onAction }: { onAction: () => void }) {
+/** Words and buttons in one box: one line, or on a phone the buttons share the full width under the words. */
+function WordsAndButtons({ words, children }: { words: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3">
-      <p className="flex-1 min-w-0 text-xs text-fg-2">Sync is off for this project.</p>
-      <Button size="sm" onClick={onAction}>Enable sync</Button>
+    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      <p className="flex-1 min-w-0 text-xs text-fg-2 leading-relaxed">{words}</p>
+      <div className="shrink-0 flex gap-2 max-sm:[&>*]:flex-1" data-parts-agree="buttons beside words">{children}</div>
     </div>
   );
 }
 
-/** One button on its own line, for something extra under a group. */
-export function FollowUpButton({ onAction }: { onAction: () => void }) {
-  return <Button variant="secondary" className="w-full" onClick={onAction}>Back up all now</Button>;
+export function OneButton({ onAction }: { onAction: () => void }) {
+  return (
+    <WordsAndButtons words="Sync is off for this project.">
+      <Button onClick={onAction}>Enable sync</Button>
+    </WordsAndButtons>
+  );
 }
 
-/** Two buttons in a wide space. They stack at phone width with the filled one on top. */
 export function TwoButtons({ onMain, onOther }: { onMain: () => void; onOther: () => void }) {
   return (
-    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2" data-parts-agree="two buttons">
+    <WordsAndButtons words="YouCoded 1.4 is ready to install.">
       <Button variant="secondary" onClick={onOther}>Not now</Button>
       <Button onClick={onMain}>Install update</Button>
-    </div>
+    </WordsAndButtons>
   );
 }
 
-/** An edit page: delete at the far left, balanced by Cancel and Save. */
+export function RedConfirm({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <WordsAndButtons words="“For school” will be deleted. The plugins in it stay installed.">
+      <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+      <Button variant="danger" onClick={onConfirm}>Delete list</Button>
+    </WordsAndButtons>
+  );
+}
+
+/** The bottom line of an edit page: delete at the far left, balanced by Cancel and Save. */
 export function ThreeButtons({ onSave, onCancel, onDelete }: { onSave: () => void; onCancel: () => void; onDelete: () => void }) {
   return (
     <div className="flex flex-col-reverse sm:flex-row gap-2" data-parts-agree="three buttons">
@@ -45,14 +59,9 @@ export function ThreeButtons({ onSave, onCancel, onDelete }: { onSave: () => voi
   );
 }
 
-/** Deleting, in a wide space. */
-export function RedConfirm({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
-  return (
-    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2" data-parts-agree="red confirm">
-      <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-      <Button variant="danger" onClick={onConfirm}>Delete list</Button>
-    </div>
-  );
+/** Something extra under a group. */
+export function FollowUpButton({ onAction }: { onAction: () => void }) {
+  return <Button variant="secondary" className="w-full" onClick={onAction}>Back up all now</Button>;
 }
 
 /** Two buttons in a narrow popup or column, at every window size. */

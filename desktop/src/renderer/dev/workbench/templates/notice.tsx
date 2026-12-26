@@ -6,6 +6,8 @@
  * @instead A hand-made tinted box, red words, or buttons outside the box
  * @surfaces settings/sync#auth-error, marketplace/detail/install#failed, settings/performance
  * @dont dont/notice
+ * @question Is this a component or a surface template?
+ * @question On a phone, does a lone button stay at the right or fill the width? (question/notice-button-right, question/notice-button-full)
  */
 import { Button, Callout, ErrorState } from '../../../components/ui';
 
@@ -42,7 +44,7 @@ export function UnknownErrorNotice({ onReportBug, onDiagnose }: { onReportBug: (
   );
 }
 
-/** The slim box, inside the card or menu it is about. */
+/** The slim box, across the foot of the item it is about. */
 export function SlimNotice({ onFix }: { onFix: () => void }) {
   return (
     <Callout compact tone="warning" actions={<Button size="sm" onClick={onFix}>Choose folder</Button>}>

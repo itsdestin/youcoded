@@ -96,8 +96,22 @@ const appContentSecurityPolicy = {
   },
 };
 
+// Tailwind makes a style for every class it finds in the source, used or not, so without this the design templates'
+// classes ship. The app drops the whole workbench; the landing page's demo draws some of it, so only the photo-only
+// parts go. The dev server and the photo-only build keep everything. Guard: tests/shoot-build-guard.test.ts.
+const leaveOutWorkbenchStyles = {
+  name: 'youcoded-leave-out-workbench-styles',
+  enforce: 'pre' as const,
+  apply: (_config: unknown, env: { command: string }) => env.command === 'build' && process.env.VITE_SHOOT !== '1',
+  transform(css: string, id: string) {
+    if (!/[\\/]styles[\\/]globals\.css$/.test(id)) return null;
+    const out = process.env.VITE_WORKBENCH === '1' ? ['workbench/templates', 'workbench/donts', 'workbench/questions'] : ['workbench'];
+    return css.replace('@import "tailwindcss";', `$&\n${out.map((d) => `@source not "../dev/${d}";`).join('\n')}`);
+  },
+};
+
 export default defineConfig({
-  plugins: [shareMascotPictures, react(), preloadConnectionCode, appContentSecurityPolicy],
+  plugins: [leaveOutWorkbenchStyles, shareMascotPictures, react(), preloadConnectionCode, appContentSecurityPolicy],
   // WHY: Vite resolves --outDir from this root, not the shell directory. build:site
   // therefore needs ../../../docs/site; ../docs/site silently left the public embed stale.
   root: 'src/renderer',

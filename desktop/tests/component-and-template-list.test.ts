@@ -1,12 +1,13 @@
 // The list agents design from must name only things that exist, and match the files it is made from.
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { SCREENS } from '../src/renderer/dev/workbench/screens';
-import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from '../src/renderer/dev/workbench/templates/names';
+import { COMPONENT_NAMES, DONT_NAMES, QUESTION_NAMES, TEMPLATE_NAMES } from '../src/renderer/dev/workbench/templates/names';
 // @ts-expect-error plain .mjs script, no types
 import * as list from '../scripts/component-and-template-list.mjs';
 
-type Header = Record<string, string>;
+type Header = Record<string, string> & { questions: string[] };
 const screens = new Set(SCREENS.map((s) => s.name));
 const words = (s = '') => s.split(',').map((w) => w.trim()).filter(Boolean);
 const templates: Header[] = list.templates();
@@ -47,6 +48,41 @@ describe('component and template list', () => {
       expect(c.file && existsSync(c.file), `${c.name} is no longer exported from components/ui`).toBe(true);
       for (const s of [...c.surfaces, ...c.pictures]) expect(screens.has(s), `${c.name}: no screen "${s}"`).toBe(true);
     }
+  });
+
+  it('every shared component is listed, or skipped with a reason', () => {
+    expect(list.unlistedComponents(), 'add it to templates/shared-components.json').toEqual([]);
+  });
+
+  it('a component counts for the popup that draws it, not for whatever else the file imports', () => {
+    const found: Map<string, Set<string>> = list.componentsByScreen(`
+      import { Button, Chip, Dialog, Pill, Toggle } from "../ui";
+      function Foot() { return <Button />; }
+      const Other = () => <Dialog screen="b"><Pill /></Dialog>;
+      export const A = () => <><Chip /><Dialog screen="a" footer={<Foot />}><Toggle /></Dialog></>;`);
+    expect([...found.get('a')!].sort()).toEqual(['Button', 'Dialog', 'Toggle']);
+    expect([...found.get('b')!].sort()).toEqual(['Dialog', 'Pill']);
+  });
+
+  it('every open question names two pictures that exist, and every question picture is asked about', () => {
+    const asked = [...templates].flatMap((t) => t.questions).flatMap((q) => [...q.matchAll(/\bquestion\/[\w-]+|\bmarketplace(?:#[\w-]+)?/g)].map((m) => m[0]));
+    for (const s of asked) expect(screens.has(s), `no screen "${s}"`).toBe(true);
+    expect([...new Set(asked.filter((s) => s.startsWith('question/')))].sort()).toEqual(QUESTION_NAMES.map((n) => `question/${n}`).sort());
+  });
+
+  it('no shipped file uses a template, component, mistake or question screen name', () => {
+    const used: string[] = [];
+    const root = resolve(__dirname, '../src');
+    const walk = (dir: string) => readdirSync(dir, { withFileTypes: true }).forEach((e) => {
+      const p = join(dir, e.name);
+      if (p === join(root, 'renderer/dev/workbench')) return;
+      if (e.isDirectory()) return walk(p);
+      if (!/\.tsx?$/.test(e.name)) return;
+      const hit = readFileSync(p, 'utf8').match(/\bscreen=\{?["'`](?:template|component|dont|question)\/|(?:useScreenOpen\(|<ScreenMark name=)["'`](?:template|component|dont|question)\b/);
+      if (hit) used.push(`${p}: ${hit[0]}`);
+    });
+    walk(root);
+    expect(used, 'copied from a template: give the popup its own screen name').toEqual([]);
   });
 
   it('nothing copied imports from the mistakes or the workbench around it', () => {

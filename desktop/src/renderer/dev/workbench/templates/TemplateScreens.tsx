@@ -1,30 +1,32 @@
 // Every template and component on this list, opened by its picture name (`shoot 'template/*'`), and the
 // mistakes in donts/ (`shoot 'dont/*'`). Photo-only build (index.tsx).
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useScreenOpen, ScreenMark } from '../../../shoot-mode';
 import { EscCloseProvider } from '../../../hooks/use-esc-close';
 import { ArtifactProvider, createArtifactStore } from '../../../state/ArtifactContext';
 import { GameProvider } from '../../../state/game-context';
-import { CARD_LEVEL_1, SectionLabel, SettingRow } from '../../../components/ui';
+import { CARD_LEVEL_1, CARD_LEVEL_2, OneJobLabel, SectionLabel, SettingRow, TextInput } from '../../../components/ui';
 import { MicIcon, NoteIcon } from '../../../components/Icons';
 import { FolderIcon } from '../../../components/project-view/icons';
-import { ChatFrame, PopupSurface, Sheet } from './frames';
-import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from './names';
+import { ChatFrame, OverChat, PopupSurface, Sheet } from './frames';
+import { COMPONENT_NAMES, DONT_NAMES, QUESTION_NAMES, TEMPLATE_NAMES } from './names';
 import { DeletePagePopup, RenamePagePopup } from './one-job-popup';
 import { ErrorNotice, ErrorWithDetailsNotice, InfoNotice, SlimNotice, UnknownErrorNotice, WarningNotice } from './notice';
 import { DownloadAction, ReviewEmailPopup } from './failed-action';
-import { ButtonBesideText, FollowUpButton, RedConfirm, StackedButtons, StackedCostsMoney, StackedRedConfirm, ThreeButtons, TwoButtons } from './button-rows';
+import { FollowUpButton, OneButton, RedConfirm, StackedButtons, StackedCostsMoney, StackedRedConfirm, ThreeButtons, TwoButtons } from './button-rows';
 import { RemindersGroup } from './settings-group';
-import { RemindersPlainGroup } from './settings-group-plain-rows';
 import { NewBackupPopup } from './multi-group-popup';
 import { VoiceDetailPage } from './detail-page';
 import { VoiceGrid, type Voice } from './card-grid';
 import { LanguageDropdown, NotebookPicker, StatusMenu } from './menus-and-lists';
-import { VoiceList } from './pick-list-left-manage-row';
-import { EmptyNotesList, FirstTimeCard, LoadingNotes, NotesScreenError, NothingPicked } from './empty-loading-error';
-import { ProjectCard, SearchWithFilters } from './chips-pills-tags';
+import { EmptyNotesList, FirstTimeCard, LoadingNotes, NotesScreenError, NotesList, NothingPicked } from './empty-loading-error';
+import { ProjectCard, SearchableProjects, type Project } from './chips-pills-tags';
 import { RemindersPanel } from './side-panel';
 import { FullScreen } from './full-screen';
+import { DownloadsChip } from './status-chip-popup';
+import { MoveConversations, ProfileForm } from './form-controls';
+import { DownloadCard, SavedToast } from './progress-and-hints';
+import { QUESTION_SCENES } from '../questions/QuestionScenes';
 import { DontOneJobPopup } from '../donts/one-job-popup';
 import { DontNotice } from '../donts/notice';
 import { DontFailedAction } from '../donts/failed-action';
@@ -57,6 +59,16 @@ const NOTEBOOKS = [
   { id: 'reading', name: 'Reading list', description: 'Books people told me to read', notes: 31 },
   { id: 'garden', name: 'Garden', description: 'What was planted where', notes: 1 },
 ];
+const PROJECTS: Project[] = [
+  { name: 'Kitchen plans', status: 'Synced', tone: 'ok', facts: ['9 files', '4 chats', 'Changed today'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'urgent', color: 'tag-red' }] },
+  { name: 'Garden', status: 'Sync problem', tone: 'danger', facts: ['212 files', '31 chats', 'Changed yesterday', 'Shared with Theo'], tags: [{ label: 'home', color: 'tag-green' }] },
+  { name: 'House photos', status: 'Folder missing', tone: 'warning', facts: ['814 files', '2 chats'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'family', color: 'tag-purple' }] },
+  { name: 'Recipes', status: 'Not synced', tone: 'neutral', facts: ['58 files', '1 chat'], tags: [{ label: 'home', color: 'tag-green' }] },
+  { name: 'Thesis', status: 'Synced', tone: 'ok', facts: ['96 files', '12 chats'], tags: [{ label: 'school', color: 'tag-blue' }] },
+  { name: 'Trip to Lisbon', status: 'Synced', tone: 'ok', facts: ['14 files', '2 chats'], tags: [{ label: 'travel', color: 'tag-purple' }] },
+];
+const NOTES = ['Meeting on Tuesday', 'Packing list', 'Gift ideas', 'Paint colors', 'Books to read'];
+const DOWNLOADS = [{ name: 'Amber', doneMb: 48, totalMb: 82 }, { name: 'Juniper', doneMb: 12, totalMb: 96 }];
 const RAW_ERROR = 'connect ETIMEDOUT 203.0.113.7:587';
 
 type Scene = (close: () => void, name: string) => ReactNode;
@@ -67,22 +79,23 @@ const PLACES = {
   Projects: { active: 'projects', icon: <FolderIcon size={16} /> },
 } as const;
 /** A template inside the full screen, with the mark `shoot` looks for. */
-const inScreen = (inner: ReactNode, title: keyof typeof PLACES = 'Notes'): Scene => (close, name) => (
+const inScreen = (inner: ReactNode, title: keyof typeof PLACES = 'Notes', side?: ReactNode): Scene => (close, name) => (
   <div data-template-scene>
-    <FullScreen {...PLACES[title]} title={title} onBack={close} onSettings={noop}>
-      <ScreenMark name={name} />
+    <FullScreen {...PLACES[title]} title={title} side={side && <><ScreenMark name={name} />{side}</>} onBack={close} onSettings={noop}>
+      {!side && <ScreenMark name={name} />}
       {inner}
     </FullScreen>
   </div>
 );
 const sheet = (inner: ReactNode): Scene => (close, name) => <Sheet screen={name} onClose={close}>{inner}</Sheet>;
 const panel = (inner: ReactNode) => sheet(<PopupSurface>{inner}</PopupSurface>);
+const overChat = (popup: (close: () => void) => ReactNode): Scene => () => <OverChat popup={popup} />;
 const card = (inner: ReactNode) => <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>{inner}</div>;
 const words = (text: string) => <p className="text-xs text-fg-2 leading-relaxed">{text}</p>;
 
 const SCENES: Record<string, Scene> = {
-  'template/one-job-popup': (close) => <RenamePagePopup name="Trip budget" onSave={close} onClose={close} />,
-  'template/one-job-popup-delete': (close) => <DeletePagePopup name="Trip budget" onDelete={close} onClose={close} />,
+  'template/one-job-popup': overChat((close) => <RenamePagePopup name="Trip budget" onSave={close} onClose={close} />),
+  'template/one-job-popup-delete': overChat((close) => <DeletePagePopup name="Trip budget" onDelete={close} onClose={close} />),
   'template/notice': sheet(<>
     <PopupSurface wide>
       <InfoNotice onRestart={noop} />
@@ -94,11 +107,11 @@ const SCENES: Record<string, Scene> = {
     <PopupSurface>
       <section>
         <SectionLabel className="mb-2">Projects</SectionLabel>
-        {card(<><SettingRow variant="item" title="Kitchen plans" description="Backed up yesterday." /><SettingRow variant="item" title="Trip to Lisbon" description="Documents › Lisbon" /><SlimNotice onFix={noop} /></>)}
+        {card(<><SettingRow variant="item" title="Kitchen plans" description="Backed up yesterday." /><div className={`${CARD_LEVEL_2} px-3 py-2.5 space-y-2`}><SettingRow header variant="item" title="Trip to Lisbon" description="Documents › Lisbon" /><SlimNotice onFix={noop} /></div></>)}
       </section>
     </PopupSurface>
   </>),
-  'component/failed-action': (close) => <ReviewEmailPopup failed details={RAW_ERROR} onSend={noop} onEdit={noop} onClose={close} />,
+  'component/failed-action': overChat((close) => <ReviewEmailPopup failed details={RAW_ERROR} onSend={noop} onEdit={noop} onClose={close} />),
   'component/failed-action-download': panel(<>
     <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
       <div className="text-sm font-medium text-fg">Amber</div>
@@ -108,77 +121,82 @@ const SCENES: Record<string, Scene> = {
   </>),
   'template/button-rows': sheet(<>
     <PopupSurface wide>
-      {card(<ButtonBesideText onAction={noop} />)}
-      {card(<>{words('YouCoded 1.4 is ready to install.')}<TwoButtons onMain={noop} onOther={noop} /></>)}
-      {card(<>{words('“Weekly summary” writes a short summary of the week’s conversations.')}<ThreeButtons onSave={noop} onCancel={noop} onDelete={noop} /></>)}
-      {card(<>{words('“For school” will be deleted. The plugins in it stay installed.')}<RedConfirm onConfirm={noop} onCancel={noop} /></>)}
-      {card(<>{words('Google Drive was backed up 5 minutes ago.')}<FollowUpButton onAction={noop} /></>)}
+      {card(<OneButton onAction={noop} />)}
+      {card(<TwoButtons onMain={noop} onOther={noop} />)}
+      {card(<RedConfirm onConfirm={noop} onCancel={noop} />)}
+      {card(<><div><OneJobLabel htmlFor="chip-name">Chip name</OneJobLabel><TextInput id="chip-name" defaultValue="Weekly summary" className="w-full" /></div><ThreeButtons onSave={noop} onCancel={noop} onDelete={noop} /></>)}
+      {card(<>{words('Your files were backed up to Google Drive 5 minutes ago.')}<FollowUpButton onAction={noop} /></>)}
     </PopupSurface>
     <PopupSurface>
-      {card(<>{words('This chat will be called “Kitchen plans”.')}<StackedButtons onMain={noop} onOther={noop} /></>)}
+      {card(<>{words('This conversation will be called “Kitchen plans”.')}<StackedButtons onMain={noop} onOther={noop} /></>)}
       {card(<>{words('“Kitchen plans” leaves your project list. The folder and its files stay where they are.')}<StackedRedConfirm onConfirm={noop} onCancel={noop} /></>)}
       {card(<>{words('Fast mode gives faster replies from the same model. It costs extra money on top of your plan.')}<StackedCostsMoney onAccept={noop} onCancel={noop} /></>)}
     </PopupSurface>
   </>),
   'template/settings-group': panel(<RemindersGroup onTest={noop} />),
-  'template/settings-group-plain-rows': panel(<RemindersPlainGroup onTest={noop} />),
-  'template/multi-group-popup': (close) => <NewBackupPopup onCreate={close} onClose={close} />,
-  'template/detail-page': (close) => <VoiceDetailPage onUse={noop} onRemove={noop} onShare={noop} onClose={close} />,
-  'template/card-grid': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="Installed" voices={VOICES} onOpen={noop} /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} /></div>, 'Voices'),
-  'template/card-grid-green-status': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="Installed" voices={VOICES} onOpen={noop} statusTone="ok" /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} statusTone="ok" /></div>, 'Voices'),
+  'template/multi-group-popup': overChat((close) => <NewBackupPopup onCreate={close} onClose={close} />),
+  'template/detail-page': overChat((close) => <VoiceDetailPage onUse={noop} onRemove={noop} onShare={noop} onClose={close} />),
+  'template/card-grid': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="On this computer" voices={VOICES} onOpen={noop} /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} /></div>, 'Voices'),
   'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
   'template/dropdown': panel(card(<div className="min-h-56"><LanguageDropdown /></div>)),
-  'template/quick-picker': (close, name) => <><NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} /><Mark name={name} /></>,
-  'template/pick-list-left-manage-row': sheet(<VoiceList onManage={noop} />),
-  'template/first-time': inScreen(<FirstTimeCard onStart={noop} />),
-  'template/nothing-picked': inScreen(<NothingPicked />),
+  'template/quick-picker': (_close, name) => <><OverChat popup={(close) => <NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} />} /><ScreenMark name={name} /></>,
+  'template/first-time': inScreen(<FirstTimeCard title="Keep your notes in one place" text="Write notes here, or ask the assistant to save one from any conversation." action="Write a note" onStart={noop} />),
+  'template/nothing-picked': inScreen(<NothingPicked />, 'Notes', <NotesList notes={NOTES} onPick={noop} />),
   'template/loading': inScreen(<LoadingNotes />),
   'template/screen-error': inScreen(<NotesScreenError details={RAW_ERROR} onRetry={noop} />),
   'template/empty-list': inScreen(<div className="p-4"><EmptyNotesList onStart={noop} /></div>),
-  'template/chips-pills-tags': inScreen(
-    <div className="w-full max-w-4xl mx-auto p-4 space-y-4">
-      <SearchWithFilters />
-      <div className="grid sm:grid-cols-2 gap-3">
-        <ProjectCard name="Kitchen plans" status="Synced" tone="ok" facts={['9 files', '4 chats', 'Changed today']} tags={[{ label: 'home', color: 'tag-green' }, { label: 'urgent', color: 'tag-red' }]} onOpen={noop} />
-        <ProjectCard name="Thesis" status="Sync problem" tone="danger" facts={['212 files', '31 chats', 'Changed yesterday', 'Shared with Theo']} tags={[{ label: 'school', color: 'tag-blue' }]} onOpen={noop} />
-        <ProjectCard name="Trip to Lisbon" status="Folder missing" tone="warning" facts={['14 files', '2 chats']} tags={[{ label: 'travel', color: 'tag-purple' }]} onOpen={noop} />
-        <ProjectCard name="Recipes" status="Not synced" tone="neutral" facts={['58 files', '1 chat']} tags={[{ label: 'home', color: 'tag-green' }]} onOpen={noop} />
-      </div>
-    </div>, 'Projects'),
-  'template/side-panel': (close, name) => <ChatFrame screen={name} onClose={close} panel={<RemindersPanel onAdd={noop} onOpen={noop} onClose={close} />} />,
-  'template/full-screen': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="Installed" voices={VOICES} onOpen={noop} /></div>, 'Voices'),
-  'dont/one-job-popup': (close) => <DontOneJobPopup onClose={close} />,
+  'template/chips-pills-tags': inScreen(<div className="w-full max-w-4xl mx-auto p-4"><SearchableProjects projects={PROJECTS} filters={['home', 'school', 'travel']} startWith="home" onOpen={noop} /></div>, 'Projects'),
+  'template/side-panel': (close, name) => <ChatFrame screen={name} panel={<RemindersPanel onAdd={noop} onOpen={noop} onClose={close} />} />,
+  'template/side-panel-button': (_close, name) => <><ChatFrame onReminders={noop} /><ScreenMark name={name} /></>,
+  'template/status-chip-popup': (_close, name) => <><ChatFrame chip={<DownloadsChip downloads={DOWNLOADS} />} /><ScreenMark name={name} /></>,
+  'template/full-screen': inScreen(<div className="p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{PROJECTS.map((p) => <ProjectCard key={p.name} project={p} onOpen={noop} />)}</div>, 'Projects'),
+  'component/form-controls': panel(<><section><SectionLabel className="mb-2">Your profile</SectionLabel><ProfileForm handle="maya" onSaveHandle={noop} /></section><section className="pb-28"><SectionLabel className="mb-2">Move conversations</SectionLabel><MoveConversations names={['Trip to Lisbon', 'Kitchen plans']} /></section></>),
+  'component/progress-and-hints': sheet(<><PopupSurface><section><SectionLabel className="mb-2">Voice</SectionLabel><DownloadCard onDelete={noop} /></section></PopupSurface><LastingToast /></>),
+  ...QUESTION_SCENES,
+  'dont/one-job-popup': overChat((close) => <DontOneJobPopup onClose={close} />),
   'dont/notice': panel(<DontNotice />),
-  'dont/failed-action': (close) => <DontFailedAction onClose={close} />,
+  'dont/failed-action': overChat((close) => <DontFailedAction onClose={close} />),
   'dont/button-rows': panel(<DontButtonRows />),
   'dont/settings-group': panel(<DontSettingsGroup />),
-  'dont/multi-group-popup': (close) => <DontMultiGroupPopup onClose={close} />,
-  'dont/detail-page': (close) => <DontDetailPage onClose={close} />,
+  'dont/multi-group-popup': overChat((close) => <DontMultiGroupPopup onClose={close} />),
+  'dont/detail-page': overChat((close) => <DontDetailPage onClose={close} />),
   'dont/card-grid': inScreen(<div className="p-4"><DontCardGrid voices={VOICES} /></div>, 'Voices'),
   'dont/menus-and-lists': sheet(<DontMenusAndLists />),
   'dont/empty-loading-error': inScreen(<DontScreenError />),
   'dont/chips-pills-tags': inScreen(<div className="w-full max-w-4xl mx-auto p-4"><DontSearchWithFilters /></div>, 'Projects'),
-  'dont/side-panel-and-full-screen': (close) => <PopupOverChat onClose={close} />,
+  'dont/side-panel-and-full-screen': () => <PopupFromTopBar />,
 };
 
-/** Escape takes the popup away and leaves the chat. */
-function PopupOverChat({ onClose }: { onClose: () => void }) {
+function PopupFromTopBar() {
   const [open, setOpen] = useState(true);
-  return <><ChatFrame onClose={onClose} />{open && <DontPopupFromTopBar onClose={() => setOpen(false)} />}</>;
+  return <><ChatFrame reminders />{open && <DontPopupFromTopBar onClose={() => setOpen(false)} />}</>;
 }
 
-const Mark = ({ name }: { name: string }) => <ScreenMark name={name} />;
+/** Comes back each time it goes, so the picture always has it. */
+function LastingToast() {
+  const [n, setN] = useState(0);
+  return <SavedToast key={n} onDismiss={() => setN(n + 1)} />;
+}
+
+const FEATURED_RIGHT = `[aria-label="Featured"] > div:first-child { display: flex; flex-direction: column; }
+[aria-label="Featured"] > div:first-child > button { align-self: flex-end; }
+[aria-label="Featured"] > div:last-child:not(:first-child) { right: auto; left: 1.5rem; }`;
 
 export default function TemplateScreens() {
-  const [name, setName] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ name: string; n: number } | null>(null);
+  // A new number each time, so opening the same name again starts it afresh.
+  const setName = (name: string | null) => setShown((was) => (name ? { name, n: (was?.n ?? 0) + 1 } : null));
   const [store] = useState(() => createArtifactStore());
   useScreenOpen('template', (sub) => { if (sub) setName(`template/${sub}`); }, TEMPLATE_NAMES);
   useScreenOpen('component', (sub) => { if (sub) setName(`component/${sub}`); }, COMPONENT_NAMES);
+  useScreenOpen('question', (sub) => { if (sub) setName(`question/${sub}`); }, QUESTION_NAMES);
   useScreenOpen('dont', (sub) => { if (sub) setName(`dont/${sub}`); }, DONT_NAMES);
-  if (!name) return null;
+  if (new URLSearchParams(location.search).get('featuredButton') === 'right') return <style>{FEATURED_RIGHT}</style>;
+  if (!shown) return null;
+  const { name, n } = shown;
   return (
     <EscCloseProvider><ArtifactProvider store={store}><GameProvider>
-      {SCENES[name]?.(() => setName(null), name)}
+      <Fragment key={n}>{SCENES[name]?.(() => setName(null), name)}</Fragment>
     </GameProvider></ArtifactProvider></EscCloseProvider>
   );
 }

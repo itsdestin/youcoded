@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = join(DESKTOP, '..');
@@ -23,7 +24,8 @@ const rel = (p) => relative(REPO, p).split('\\').join('/');
 function header(file) {
   const src = read(file);
   const comment = src.match(/^\/\*\*[\s\S]*?\*\//)?.[0] ?? '';
-  return { file, src, ...Object.fromEntries([...comment.matchAll(/^ \* @(\w+) (.+)$/gm)].map((m) => [m[1], m[2].trim()])) };
+  const tags = [...comment.matchAll(/^ \* @(\w+) (.+)$/gm)].map((m) => [m[1], m[2].trim()]);
+  return { file, src, ...Object.fromEntries(tags), questions: tags.filter(([t]) => t === 'question').map(([, q]) => q) };
 }
 
 function headers(folder) {
@@ -33,14 +35,49 @@ function headers(folder) {
 
 /** The names a file takes from the shared components. */
 export function importedComponents(src) {
-  return [...src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+'[./]*(?:components\/)?ui(?:\/\w+)?'/g)]
+  return [...src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"][./]*(?:components\/)?ui(?:\/\w+)?['"]/g)]
     .flatMap((m) => m[1].split(',')).map((n) => n.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter(Boolean);
 }
 
 export const templates = () => headers('templates').filter((t) => t.name);
 export const donts = () => headers('donts');
 
-/** Popups whose own file draws with a component: `<Dialog screen="…">` beside the import. */
+/**
+ * The shared components drawn inside each `<X screen="name">`, read from the code: what sits between its tags, and
+ * what the file's own functions named there draw. Not what else the file imports. A popup inside it counts for itself.
+ */
+export function componentsByScreen(src, file = 'x.tsx') {
+  const shared = new Set(importedComponents(src));
+  const tree = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const local = new Map();
+  const roots = [];
+  const opening = (n) => (ts.isJsxElement(n) ? n.openingElement : ts.isJsxSelfClosingElement(n) ? n : null);
+  const screenOf = (n) => opening(n)?.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText() === 'screen' && p.initializer && ts.isStringLiteral(p.initializer))?.initializer.text;
+  const collect = (n) => {
+    if (ts.isFunctionDeclaration(n) && n.name) local.set(n.name.text, n);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) local.set(n.name.text, n.initializer);
+    if (screenOf(n)) roots.push(n);
+    ts.forEachChild(n, collect);
+  };
+  collect(tree);
+  const result = new Map();
+  for (const root of roots) {
+    const found = result.get(screenOf(root)) ?? new Set();
+    const seen = new Set();
+    const walk = (n) => {
+      if (n !== root && screenOf(n)) return;
+      if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !ts.isJsxAttribute(n.parent)) {
+        if (shared.has(n.text)) found.add(n.text);
+        else if (local.has(n.text) && !seen.has(n.text)) { seen.add(n.text); walk(local.get(n.text)); }
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(root);
+    result.set(screenOf(root), found);
+  }
+  return result;
+}
+
 function surfacesByComponent() {
   const found = new Map();
   const listed = readdirSync(join(WORKBENCH, 'screens')).map((f) => read(join(WORKBENCH, 'screens', f))).join('\n');
@@ -49,19 +86,30 @@ function surfacesByComponent() {
     if (e.isDirectory()) return walk(p);
     if (!e.name.endsWith('.tsx') || e.name.endsWith('.test.tsx')) return;
     const src = read(p);
-    const screen = src.match(/\bscreen="([^"]+)"/)?.[1];
-    if (!screen || NOT_MODELS.has(screen) || !listed.includes(`'${screen}'`)) return;
-    for (const name of new Set(importedComponents(src))) found.set(name, [...(found.get(name) ?? []), screen]);
+    if (!src.includes('screen="')) return;
+    for (const [screen, names] of componentsByScreen(src, p)) {
+      if (NOT_MODELS.has(screen) || !listed.includes(`'${screen}'`)) continue;
+      for (const name of names) found.set(name, [...new Set([...(found.get(name) ?? []), screen])]);
+    }
   });
   walk(join(RENDERER, 'components'));
   return found;
+}
+
+const sharedData = () => JSON.parse(read(join(WORKBENCH, 'templates/shared-components.json')));
+/** Exported from components/ui and neither listed nor skipped with a reason. */
+export function unlistedComponents() {
+  const { listed, skipped } = sharedData();
+  const known = new Set([...listed.map((c) => c.name), ...Object.keys(skipped)]);
+  return [...read(join(RENDERER, 'components/ui/index.ts')).matchAll(/export \{([^}]*)\} from/g)]
+    .flatMap((m) => m[1].split(',')).map((n) => n.trim()).filter((n) => n && !known.has(n));
 }
 
 export function components() {
   const uiIndex = read(join(RENDERER, 'components/ui/index.ts'));
   const surfaces = surfacesByComponent();
   const all = templates();
-  return JSON.parse(read(join(WORKBENCH, 'templates/shared-components.json'))).map((c) => {
+  return sharedData().listed.map((c) => {
     const from = [...uiIndex.matchAll(/export \{([^}]*)\} from '\.\/(\w+)'/g)].find((m) => m[1].split(',').some((n) => n.trim() === c.name))?.[2];
     const file = from && ['tsx', 'ts'].map((x) => join(RENDERER, 'components/ui', `${from}.${x}`)).find(existsSync);
     return {
@@ -78,7 +126,7 @@ export function buildList() {
   const entry = (t) => line([
     `**${t.name}**: ${t.job}`, `Picture: ${code(words(t.picture))}`, `Copy: \`${rel(t.file)}\``,
     `Use instead of: ${t.instead}`, `Real surfaces: ${code(words(t.surfaces))}`, `Mistake: \`${t.dont}\``,
-    t.approved === 'yes' ? '' : 'Not approved yet', t.question ? `Open question: ${t.question}` : '',
+    t.approved === 'yes' ? '' : 'Not approved yet', ...t.questions.map((q) => `Open question: ${q}`),
   ]);
   const all = templates();
   return `# Components and surface templates

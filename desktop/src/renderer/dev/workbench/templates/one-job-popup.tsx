@@ -23,7 +23,7 @@ export function RenamePagePopup({ name, onSave, onClose }: { name: string; onSav
           <div>
             <OneJobLabel htmlFor="page-name">Page name</OneJobLabel>
             <TextInput id="page-name" value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus className="w-full" />
-            <OneJobHint>The page keeps everything saved in it.</OneJobHint>
+            <OneJobHint>People you shared this page with will see the new name.</OneJobHint>
           </div>
         </OneJobCard>
       </form>

@@ -50,7 +50,7 @@ const MOCK = 'installMock';
 
 // The developer practice pages (`?view=`) are for the workbench and photo-only build only; each marker is a
 // string only that page's code carries.
-const DEV_PAGE_MARKERS = ['buddy-session', 'data-template-scene'];
+const DEV_PAGE_MARKERS = ['buddy-session', 'data-template-scene', '--template-scene'];
 
 describe('photo-only build stays out of the app and the landing page', () => {
   let root = '';

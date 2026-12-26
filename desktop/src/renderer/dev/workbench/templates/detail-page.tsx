@@ -8,7 +8,7 @@
  * @dont dont/detail-page
  */
 import { useState } from 'react';
-import { Button, Chip, Pill, SettingRow } from '../../../components/ui';
+import { Button, Chip, Pill } from '../../../components/ui';
 import { DetailActions, DetailIdentity, DetailPage } from '../../../components/marketplace/DetailPage';
 import { CountChip } from '../../../components/marketplace/FactChips';
 import { ShareIcon, StarIcon } from '../../../components/marketplace/MarketplaceDetailOverlay';
@@ -46,16 +46,16 @@ export function VoiceDetailPage({ onUse, onRemove, onShare, onClose }: { onUse: 
           </div>
         ) },
         { id: 'use', label: 'Where it is used', side: true, node: (
-          <div className="space-y-2">
-            <SettingRow variant="item" title="Read aloud" />
-            <SettingRow variant="item" title="Voice chat" />
-          </div>
+          <ul className="text-sm text-fg-2 space-y-1.5">
+            <li>Read aloud</li>
+            <li>Voice typing</li>
+          </ul>
         ) },
         { id: 'source', label: 'Source', side: true, node: (
-          <div className="space-y-2">
-            <SettingRow variant="item" title="License" value="MIT" />
-            <SettingRow variant="item" title="Version" value="1.4" />
-          </div>
+          <dl className="text-sm text-fg-2 space-y-1.5">
+            <div className="flex justify-between gap-3"><dt>License</dt><dd className="text-fg-muted">MIT</dd></div>
+            <div className="flex justify-between gap-3"><dt>Version</dt><dd className="text-fg-muted">1.4</dd></div>
+          </dl>
         ) },
       ]}
     />

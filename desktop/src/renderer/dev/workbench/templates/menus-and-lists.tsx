@@ -3,7 +3,7 @@
  * @kind surface template
  * @job Picking one thing: a small menu under a button, a dropdown, a quick picker you type in with an add row at its foot.
  * @picture template/small-menu, template/dropdown, template/quick-picker
- * @instead The browser’s own dropdown, a hand-made popover, a tick beside the current item, or a titled popup around a picker
+ * @instead The browser’s own dropdown, a hand-made popover, an icon on the last row, or a titled popup around a picker
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
  */
@@ -11,7 +11,7 @@ import '../../../components/ui/Dialog.css';
 import { useEffect, useRef, useState } from 'react';
 import { Button, CloseButton, Menu, MenuRadioItem, PillButton, SectionLabel, Select } from '../../../components/ui';
 import { OverlayPanel, Scrim } from '../../../components/overlays/Overlay';
-import { PlusIcon, SearchIcon, TrashIcon } from '../../../components/project-view/icons';
+import { SearchIcon, TrashIcon } from '../../../components/project-view/icons';
 import { useEscClose } from '../../../hooks/use-esc-close';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { prefersTouchInput } from '../../../utils/touch-input';
@@ -21,7 +21,7 @@ export function StatusMenu() {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<'Online' | 'Away'>('Online');
   return (
-    <Menu open={open} onOpenChange={setOpen} label="Your status" className="w-56"
+    <Menu open={open} onOpenChange={setOpen} label="Your status" className="w-56 [&_[aria-checked=true]]:bg-inset [&_[aria-checked=true]]:ring-1 [&_[aria-checked=true]]:ring-edge"
       trigger={<PillButton tone={status === 'Online' ? 'ok' : 'neutral'} dot open={open} onClick={() => setOpen(!open)} aria-label={`Your status: ${status}`}>{status}</PillButton>}>
       <MenuRadioItem checked={status === 'Online'} onSelect={() => setStatus('Online')} hint="Friends can invite you to a game.">Online</MenuRadioItem>
       <MenuRadioItem checked={status === 'Away'} onSelect={() => setStatus('Away')} hint="Friends see you, but can’t invite you.">Away</MenuRadioItem>
@@ -57,6 +57,10 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
   const rest = query.trim() ? 0 : Math.max(0, shown.findIndex((n) => n.id === currentId));
   const [moved, setMoved] = useState<number | null>(null);
   const lit = Math.min(moved ?? rest, shown.length - 1);
+  const move = (to: number) => {
+    setMoved(to);
+    listRef.current?.children[to]?.scrollIntoView?.({ block: 'nearest' });
+  };
 
   return (
     <>
@@ -68,8 +72,8 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
           <input ref={inputRef} type="text" value={query} placeholder="Jump to notebook…" aria-label="Jump to notebook"
             onChange={(e) => { setQuery(e.target.value); setMoved(null); }}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') { e.preventDefault(); setMoved(Math.min(lit + 1, shown.length - 1)); }
-              if (e.key === 'ArrowUp') { e.preventDefault(); setMoved(Math.max(lit - 1, 0)); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); move(Math.min(lit + 1, shown.length - 1)); }
+              if (e.key === 'ArrowUp') { e.preventDefault(); move(Math.max(lit - 1, 0)); }
               if (e.key === 'Enter' && shown[lit]) { e.preventDefault(); onPick(shown[lit].id); }
             }}
             className="flex-1 min-w-0 bg-transparent outline-none text-base text-fg placeholder:text-fg-muted" />
@@ -95,9 +99,8 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
           ))}
         </div>
         <button type="button" onClick={onAdd}
-          className="relative flex items-center justify-center gap-2 px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]">
+          className="relative flex items-center justify-center px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]">
           <span aria-hidden className="absolute inset-x-4 top-0 h-px" style={{ background: 'linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent)' }} />
-          <PlusIcon size={15} />
           Add a notebook
         </button>
       </OverlayPanel>
