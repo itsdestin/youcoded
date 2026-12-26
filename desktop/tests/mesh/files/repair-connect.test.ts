@@ -73,6 +73,36 @@ describe('a damaged history is repaired by the next round', () => {
     expect(locks.filter((l) => fs.existsSync(l))).toEqual([]);
   }, 120_000);
 
+  // a full disk or a power cut in the middle of the repair must not leave "never saved", which starts a new history for good
+  it('a repair cut off half way through putting the history back does not start a new one', async () => {
+    const w = await seeded(); DAMAGE['an empty branch file'](w); editB(w);
+    const p = w.devs.get('B')!.project as unknown as { sgit: { run(a: string[], o?: object): Promise<unknown> } };
+    const run = p.sgit.run.bind(p.sgit); const branch = path.join(hist(w, 'B'), 'refs', 'heads', 'main');
+    vi.spyOn(p.sgit, 'run').mockImplementation(async (a, o) => { if (a[0] === 'update-ref' && a[1] === 'refs/heads/main' && !fs.existsSync(branch)) throw new Error('no room'); return run(a, o); });
+    await w.devs.get('B')!.project.pump().catch(() => undefined);
+    await w.device('B');
+    w.write('A', 'later.txt', 'x\n'); await healed(w, 'an empty branch file');
+  }, 120_000);
+
+  it('with git\'s log gone too, the history goes back to the last place this device sent', async () => {
+    const w = await seeded(); DAMAGE['an empty branch file'](w); fs.rmSync(path.join(hist(w, 'B'), 'logs'), { recursive: true, force: true }); editB(w);
+    await w.device('B');
+    w.write('A', 'later.txt', 'x\n'); await healed(w, 'an empty branch file');
+  }, 120_000);
+
+  // the app restarted at once after a crash, so the lock is still too new to remove, and the other device has a change waiting
+  for (const lock of ['index.lock', 'HEAD.lock', path.join('refs', 'heads', 'main.lock')]) {
+    it(`a new ${lock} with a change waiting: syncing goes on once the lock is old`, async () => {
+      const w = await seeded(); const file = path.join(hist(w, 'B'), lock);
+      fs.writeFileSync(file, ''); await w.device('B');
+      w.write('A', 'later.txt', 'x\n');
+      for (let i = 0; i < 12; i++) { w.tick++; await w.deliver(); await w.devs.get('A')!.project.pump(); await w.devs.get('B')!.project.pump().catch(() => undefined); }
+      const past = new Date(Date.now() - 3600_000); if (fs.existsSync(file)) fs.utimesSync(file, past, past);
+      expect(await w.quiesce({ cap: 200 })).not.toBeNull();
+      expect(w.read('B', 'later.txt')).toBe('x\n'); expect(fs.existsSync(file)).toBe(false);
+    }, 120_000);
+  }
+
   it('a failure that is not damage replaces nothing', async () => {
     const w = await seeded(); const B = w.devs.get('B')!;
     fs.writeFileSync(path.join(hist(w, 'B'), 'index.lock'), '');          // another program holds the history

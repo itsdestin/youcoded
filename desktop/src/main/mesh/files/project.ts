@@ -1399,6 +1399,8 @@ export class MeshProject {
 
   /** Finish an apply a crash interrupted: the journal names where it was going, and every step is safe to repeat. */
   private async recoverLocked(): Promise<boolean> {
+    // WHY here too: a half-done update is finished before anything is saved, so a lock left by a crash would otherwise never reach the save that removes old locks
+    this.inner.reapStaleLocks(this.o.space);
     const b = await readFileIfExists(this.journalFile());
     if (!b) return false;
     const { from, to } = JSON.parse(b.toString('utf8')) as { from: string | null; to: string };
@@ -2335,11 +2337,13 @@ export class MeshProject {
     if ((await this.historyReadable()) !== 'broken') return;
     // (git does not flush this log to the disk, so its last lines can be missing: an older place is as safe, only more is saved again)
     const log = await fs.promises.readFile(path.join(this.histDir, 'logs', 'refs', 'heads', 'main'), 'utf8').catch(() => '' /* benign: no log: nothing to go back to */);
-    const ids = [...new Set(log.split('\n').map((l) => l.split(' ')[1]).filter((id) => SHA.test(id ?? '')).reverse())];
+    // (the last head this device sent out is a second place, for when the log is gone too)
+    const sent = (await this.sgit.run(['rev-parse', '-q', '--verify', `refs/tips/${this.o.selfId}`], { ok: true })).out.trim();
+    const ids = [...new Set([...log.split('\n').map((l) => l.split(' ')[1]).reverse(), sent].filter((id) => SHA.test(id ?? '')))];
     for (const id of ids.slice(0, LOG_PLACES_TRIED)) {
       if ((await this.historyReadable(id)) !== 'readable') continue;
-      await fs.promises.rm(path.join(this.histDir, 'refs', 'heads', 'main'), { force: true });
-      await this.sgit.run(['update-ref', 'refs/heads/main', id]);
+      // WHY one rename, never remove-then-write: a missing branch reads as "never saved" and starts a new history for good
+      await writeFileDurable(path.join(this.histDir, 'refs', 'heads', 'main'), Buffer.from(`${id}\n`), 0o600, true);
       this.log(`the history goes back to ${id.slice(0, 8)}, the newest place in it that can be read`);
       return;
     }
