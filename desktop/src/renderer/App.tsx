@@ -1643,7 +1643,7 @@ function AppInner() {
       const elsewhere = elsewhereChat(err);
       // (a built-in model picked for this resume, in whichever picker, goes on to the questions there)
       if (elsewhere && nativeBinding) holdPick(elsewhere, { binding: nativeBinding });
-      if (elsewhere) { if (await openWhereItRuns(elsewhere, (c) => (window as any).claude.mesh?.openChat(c), () => setResumeRequested(true))) setResumeRequested(false); return null; }
+      if (elsewhere) { await openWhereItRuns(elsewhere, (c) => (window as any).claude.mesh?.openChat(c), () => setResumeRequested(true), () => setResumeRequested(false)); return null; }
       holdPick(`${meshKindOf(provider)}:${claudeSessionId}`, null);   // the press ended without the chat: its pick with it
       if (err instanceof AgyNoticeDeclined) return null; // the person's own Cancel: nothing opened, the words go back where they were (below)
       // WHY the coded copy first: an Antigravity resume failure names its code (not-installed, auth-required, no-saved-chat ...); the sentence says

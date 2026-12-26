@@ -418,19 +418,18 @@ describe('the wide list’s preview of a chat still arriving', () => {
   });
 });
 
-describe('a chat already answered "Continue here" on another screen', () => {
-  it('is continued and opened without asking a second time', async () => {
+describe('a resume sent to this list from another screen', () => {
+  it('is dropped when the list closes before its row is there', async () => {
     const r = row('a', 'first chat', { deviceOnline: false });
-    let answer!: () => void;
-    const m = mount([r], { chats: vi.fn().mockResolvedValue([r.mesh]) });
-    const { setElsewhereAsker } = await import('../src/renderer/components/mesh/resume-elsewhere');
-    setElsewhereAsker((q) => { answer = q.go; });
-    await screen.findByText('first chat');
+    let show!: (rows: unknown[]) => void;
+    const m = mount([], { chats: vi.fn().mockResolvedValue([r.mesh]) });
+    (window as any).claude.session.browse.mockImplementation(() => new Promise((res) => { show = res; }));
     await act(async () => { await openWhereItRuns(r.mesh!.chatId, undefined, () => undefined); });
-    await act(async () => { answer(); });
-    await waitFor(() => expect(m.mesh.continueHere).toHaveBeenCalledWith(expect.objectContaining({ chatId: r.mesh!.chatId })));
-    await waitFor(() => expect(m.onResume).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: 'Continue here' })).toBeNull();
-    setElsewhereAsker(null);
+    await act(async () => { m.setOpen(false); });
+    await act(async () => { m.setOpen(true); });
+    await act(async () => { show([r]); });
+    await screen.findByText('first chat');
+    expect(screen.queryByRole('dialog', { name: /is offline/ })).toBeNull();
+    expect(m.onResume).not.toHaveBeenCalled();
   });
 });

@@ -46,7 +46,8 @@ import { TalkOnlyOfferFlow, type OfferTarget } from './mesh/TalkOnlyOffer';
 import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
-import { onWanted, takeWanted } from './mesh/resume-elsewhere';
+import { dropWanted, onWanted, takeWanted } from './mesh/resume-elsewhere';
+import { refusedHere } from './mesh/refused-here';
 import { beginOpening } from './mesh/chat-opening';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { continueWhenArrived, stopFlag } from './mesh/continue-wait';
@@ -1056,33 +1057,29 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // WHY: a resume the start gate refused (from anywhere in the app) ends up here, on the same popup a click on the row would show (components/mesh/resume-elsewhere.ts)
   const [wantedTick, setWantedTick] = useState(0);
   useEffect(() => onWanted(() => setWantedTick((n) => n + 1)), []);
+  // closed before the row was there: that press is over, so a later opening resumes nothing by itself
+  useEffect(() => (open ? dropWanted : undefined), [open]);
   useEffect(() => {
     const row = open ? takeWanted(sessions) : null;
     if (!row) return;
-    if (row.confirmed && row.mesh) { void handleMeshContinue({ kind: 'offline', fact: row.mesh }); return; }
     // (a chat this device runs whose project is not here gets the offer a press of its Resume gives)
     if (row.mesh && row.missingProject && row.mesh.runtime !== 'antigravity' && resumeRoute(row.mesh) === 'normal') setOffer({ target: { chatId: row.mesh.chatId }, rowId: row.sessionId });
     else void handleMeshResume(row);
   }, [open, sessions, wantedTick]);
   // the press being waited on; closing its popup stops it
   const meshPress = useRef(stopFlag());
-  const handleMeshContinue = async (given?: MeshPrompt) => {
+  const handleMeshContinue = async () => {
     const mine = meshPress.current = stopFlag();
-    const p = given ?? meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
+    const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
     if (!s) { setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
     setMeshPrompt({ ...p, busy: true, failure: undefined });
     // WHY the sign-in stop before taking the chat over (DECISIONS §4; two-computer test: a device with no Claude sign-in took the chat and stalled at Claude's theme chooser). The same question the other "Continue here" asks.
-    try {
-      const mesh = (window as any).claude.mesh;
-      const here = (await mesh?.state?.())?.devices?.find((d: { isThis?: boolean }) => d.isThis);
-      const facts = here ? await mesh?.moveFacts?.({ chatId: p.fact.chatId, to: here.id }) : null;
-      const why = facts?.ok ? facts.facts?.targetRefuses : null;
-      // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
-      if (why === 'signed-out' || why === 'claude-missing') { holdPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
-      if (why?.startsWith('agy-')) { holdPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
-    } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
+    const why = await refusedHere(p.fact.chatId);
+    // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
+    if (why === 'signed-out' || why === 'claude-missing') { holdPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
+    if (why) { holdPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why as never }, 'ResumeBrowser.meshContinue'); return; }
     const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
       flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)

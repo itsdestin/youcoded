@@ -64,3 +64,5 @@ export function giveUpPending(chatKey: string): void {
 export function usePending(chatKey: string): boolean {
   return useSyncExternalStore((cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; }, () => jobs.has(chatKey), () => false);
 }
+
+export const isPending = (chatKey: string): boolean => jobs.has(chatKey);
