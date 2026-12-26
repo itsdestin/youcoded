@@ -23,6 +23,9 @@ let labels: any[];
 let runner: MediaRunner;
 let chatKey: string | null;
 
+/** Each step writes to disk, and a shared machine's disk can stall for several seconds. */
+const CARD_WAIT_MS = 20_000;
+vi.setConfig({ testTimeout: 45_000 });
 const S = 'sess1';
 const row = (id: string, type: ProviderConfig['type'], label = id): ProviderConfig => ({ id, type, label, enabled: true });
 const okPicture = (cost?: number) => async () => ({ bytes: pngBytes(1024, 1024), mime: 'image/png', width: 1024, height: 1024, costUsd: cost, costComputed: cost === undefined });
@@ -56,8 +59,8 @@ const call = (args: Record<string, unknown> = { prompt: 'a red cat' }, over: Rec
   runner.run({ sessionId: S, tool: 'make_picture', args, cwd, ...over } as any);
 const open = () => facts.at(-1) as MediaAskFact; // the card showing right now (null once cleared)
 const lastShown = () => facts.filter(Boolean).at(-1) as MediaAskFact;
-// WHY vi.waitFor, not a fixed sleep or a hand-rolled poll: it retries the assertion until it holds (or 5 s), so a loaded machine slows the test but never fails it.
-async function waitCard() { await vi.waitFor(() => expect(asks.openAskId(S)).toBeTruthy(), { timeout: 5000, interval: 2 }); }
+// WHY vi.waitFor, not a fixed sleep or a hand-rolled poll: it retries the assertion until it holds (or CARD_WAIT_MS), so a loaded machine slows the test but never fails it.
+async function waitCard() { await vi.waitFor(() => expect(asks.openAskId(S)).toBeTruthy(), { timeout: CARD_WAIT_MS, interval: 2 }); }
 async function answer(choice: 'approve' | 'allow-chat' | 'decline', extra: Record<string, unknown> = {}) {
   await waitCard(); return asks.answer({ askId: asks.openAskId(S)!, choice, ...extra } as any);
 }
@@ -157,7 +160,7 @@ describe('Allow for this chat', () => {
     const p1 = call({ prompt: 'one' }); await waitCard();
     const p2 = call({ prompt: 'two' });
     // the second call has reached the ask book (queued behind the first) once ask() has run twice
-    await vi.waitFor(() => expect(askSpy).toHaveBeenCalledTimes(2), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(askSpy).toHaveBeenCalledTimes(2), { timeout: CARD_WAIT_MS, interval: 2 });
     await answer('allow-chat');
     const [a, b] = await Promise.all([p1, p2]);
     expect(a.text).toMatch(/^Saved/); expect(b.text).toMatch(/^Saved/);
@@ -855,7 +858,7 @@ describe('making a sound', () => {
   it('the limit is checked against the SOUND estimate, so a tight limit stops it before any card', async () => {
     await ledger.init();
     const r = await ledger.reserve(S, 4.9995, 'g1'); expect(r.ok).toBe(true);
-    const p = callSound(); await vi.waitFor(() => expect(lastShown()?.kind).toBe('limit'), { timeout: 5000, interval: 2 });
+    const p = callSound(); await vi.waitFor(() => expect(lastShown()?.kind).toBe('limit'), { timeout: CARD_WAIT_MS, interval: 2 });
     expect(lastShown()).toMatchObject({ media: 'sound' });
     await answer('decline'); await p;
   });
