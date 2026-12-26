@@ -1,7 +1,6 @@
 // Three ways for an error to show that it belongs to its text box.
 import { useState } from 'react';
-import { Button, CARD_LEVEL_1, InputGroup, OneJobHint, OneJobLabel, Pill, SectionLabel, Textarea } from '../../../components/ui';
-import { Mark } from './notices';
+import { Button, CARD_LEVEL_1, FieldError, InputGroup, OneJobHint, OneJobLabel, Pill, SectionLabel, Textarea } from '../../../components/ui';
 
 export type BoxErrorLook = 'under' | 'joined' | 'inside';
 
@@ -29,7 +28,7 @@ export function BoxErrorForm({ look }: { look: BoxErrorLook }) {
               <p id="box-error" role="alert" className="px-3 py-1.5 text-2xs text-fg-2">{words}</p>
             </div>
           ) : <div className={taken ? '*:border-destructive' : ''}>{box}</div>}
-          {taken && look === 'under' && <p id="box-error" role="alert" className="mt-1 px-3 flex items-center gap-1.5 text-2xs text-fg-2"><Mark tone="danger" />{words}</p>}
+          {taken && look === 'under' && <div id="box-error" className="mt-1 w-fit"><FieldError size="2xs">{words}</FieldError></div>}
         </div>
         <div>
           <OneJobLabel htmlFor="box-about">About you</OneJobLabel>

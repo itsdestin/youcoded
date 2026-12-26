@@ -4,7 +4,6 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SCREENS } from '../src/renderer/dev/workbench/screens';
 import { COMPONENT_NAMES, DONT_NAMES, QUESTION_NAMES, TEMPLATE_NAMES } from '../src/renderer/dev/workbench/templates/names';
-// @ts-expect-error plain .mjs script, no types
 import * as list from '../scripts/component-and-template-list.mjs';
 
 type Header = Record<string, string> & { questions: string[] };

@@ -12,7 +12,7 @@ const CASES: Case[] = [
   { tone: 'info', text: 'Your backup finished.' },
   { tone: 'warning', text: 'This folder has moved.', main: 'Choose folder' },
   { tone: 'info', text: 'YouCoded 1.4 is ready to install.', main: 'Install update', other: 'Not now' },
-  { tone: 'info', text: 'Sync is paused while you are on a mobile hotspot. It starts again when you leave it.' },
+  { tone: 'info', text: 'Sync is paused while you are on a mobile hotspot. It starts again later.' },
   { tone: 'danger', text: 'Your calendar couldn’t be loaded because the server didn’t answer.', main: 'Try again' },
   { tone: 'warning', text: 'Three conversations are too big to sync, so they stay on this computer. You can still open and search them here, but they won’t show on your paired devices until you make them shorter.', main: 'Show conversations', other: 'Not now' },
   { tone: 'danger', text: 'The backup didn’t finish. Your last backup is still safe.', main: 'Try again', details: 'connect ETIMEDOUT 203.0.113.7:587' },
@@ -29,7 +29,7 @@ const MARK: Record<Tone, string> = {
   danger: 'bg-destructive/20 border-destructive/50',
 };
 
-export function Mark({ tone }: { tone: Tone }) {
+function Mark({ tone }: { tone: Tone }) {
   return (
     <span aria-hidden="true" className={`shrink-0 inline-flex w-4 h-4 items-center justify-center rounded-full border text-3xs font-semibold leading-none text-fg ${MARK[tone]}`}>
       {tone === 'info' ? 'i' : '!'}

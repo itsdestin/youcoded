@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The behaviour a new design copies from the templates (dev/workbench/templates/).
-import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';

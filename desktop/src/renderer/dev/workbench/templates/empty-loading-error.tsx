@@ -60,7 +60,7 @@ export function LoadingNotes() {
 export function NotesScreenError({ details, onRetry }: { details: string; onRetry: () => void }) {
   return (
     // In the middle on a phone; on a computer it keeps its own gap from the top.
-    <div data-whole-screen className="flex-1 flex max-sm:items-center">
+    <div data-whole-screen className="flex-1 flex items-start max-sm:items-center">
       <ScreenError title="Your notes couldn’t be loaded" message="Nothing was deleted." details={details} onRetry={onRetry} />
     </div>
   );
