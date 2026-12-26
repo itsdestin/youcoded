@@ -104,6 +104,33 @@ describe('host changes, through real services', () => {
     // the same press from a card on another device that is a moment behind opens the same chat, not a second one
     expect(await B.svc.resumeVersion(CHAT, version)).toMatchObject({ ok: true, chat });
   }, 300_000);
+  it('the rest of a part-copy that was resumed turns up later: it is listed again, resumes as a new numbered chat with every line, and the first one is untouched', async () => {
+    const { A, B, C } = await three([...done(1), ...done(2), ...unfinished(3)], { noSessions: true, projectIsHere: true });
+    await A.svc.renameChat(CHAT, 'Garden plan');
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    A.carrier.setOnline(true);
+    await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(B), 'A learns B took over', 30_000);
+    const listedOn = async (d: Dev) => (await new MeshDevicesUi(d.svc).chatFacts())?.find((f) => f.chatId === CHAT)?.secondVersions?.[0];
+    await W.until(async () => !!(await listedOn(B)), 'listed', 60_000, 250);
+    const version = (await listedOn(B))!.version;
+    // A goes away holding more of it than anyone else has
+    A.carrier.setOnline(false);
+    fs.appendFileSync(fileOf(A), Buffer.concat(done(4)));
+    await A.svc.chatFeedPoke(); await W.elapse(5_000, 500);
+    const fileIn = (chat: string): string => fs.readFileSync(path.join(B.claudeDir, fs.readdirSync(B.claudeDir, { recursive: true }).map(String).find((f) => f.endsWith(`${chat.split(':')[1]}.jsonl`))!), 'utf8');
+    const first = await B.svc.resumeVersion(CHAT, version) as { ok: true; chat: string };
+    expect(first.ok).toBe(true);
+    expect(fileIn(first.chat)).toContain('half 3'); expect(fileIn(first.chat)).not.toContain('question 4');
+    const before = fileIn(first.chat);
+    A.carrier.setOnline(true);
+    for (const d of [B, C]) await W.until(async () => (await seconds(d)).some((t) => t.includes('question 4') && t.includes('half 3')) && !!(await listedOn(d)), 'the rest is listed', 90_000, 500);
+    const second = await B.svc.resumeVersion(CHAT, version) as { ok: true; chat: string };
+    expect(second.ok).toBe(true); expect(second.chat).not.toBe(first.chat);
+    expect(fileIn(second.chat)).toContain('question 4'); expect(fileIn(second.chat)).toContain('half 3');
+    expect(fileIn(first.chat)).toBe(before);
+    expect((await B.svc.chats()).find((r) => r.chatId === second.chat)?.title).toBe('Garden plan (version 3)');
+  }, 300_000);
   it('two devices take over at once: pending, then one host plus a second version, identical on every device', async () => {
     const hist = [...done(1), ...done(2)];
     const { A, B, C } = await three(hist);
