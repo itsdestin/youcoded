@@ -78,10 +78,12 @@ export const CHALLENGE_TTL_MS = 30_000;
 export const DAY_MS = 86_400_000;
 /** A chat's group is dropped this long after its last line (design 5.6). */
 export const GROUP_TTL_MS = 30 * DAY_MS;
-/** A control group's frame (the roster group and every other group without chat lines) is dropped once EVERY roster device has acknowledged it, and
- *  otherwise after 30 days, like a chat's: the server is a waiting room, not a backup. A device that comes back later and fetches from below the group's
- *  released_through mark is answered with `gap`; the app then asks for the device list again and heals from its other devices. */
-export const CONTROL_FRAME_TTL_MS = 30 * DAY_MS;
+/** WHY (review 2, dead member): a control group's frame (the roster group) is dropped only when EVERY roster device has acknowledged it, so a device that
+ *  is on the roster but dead would pin those frames forever. They are therefore also released this long after they were written. SAFE BEHAVIOUR for a
+ *  device that comes back later: its fetch starts below the group's released_through mark, so it is answered with `gap`; the app treats a gap in the
+ *  roster group as "ask for everything again" and heals from its other devices. 90 days matches SET_IDLE_ERASE_MS: a set nobody touched that long is
+ *  erased anyway, and a phone that sat in a drawer for a season is the longest honest absence we plan for. */
+export const CONTROL_FRAME_TTL_MS = 90 * DAY_MS;
 /** A set nobody has connected to for this long is erased entirely (design 5.6). */
 export const SET_IDLE_ERASE_MS = 90 * DAY_MS;
 
