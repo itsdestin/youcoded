@@ -25,7 +25,6 @@ function cutter(r: Rig, from: number): { cutting: boolean } {
 const big = (r: { folderA: string }): void => fs.writeFileSync(path.join(r.folderA, 'big.bin'), randomBytes(1_200_000));
 const parentOf = (r: Rig): string => path.join(r.homeB, 'YouCoded Projects');
 const tempIn = (parent: string): string => path.join(parent, fs.readdirSync(parent).find((n) => n.includes('.yc-copying-'))!);
-const keptIndex = (r: Rig): string => path.join(r.world.devs.get('A')!.project.outDir, 'fetch-kept.json');
 const journalOf = (r: Rig): Array<Record<string, unknown>> => JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs;
 
 describe('sweepHeld only ever removes its own files', () => {
