@@ -3044,7 +3044,7 @@ export class MeshService {
       setMeshStopped(space.root, false);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.roster.activeDevices().some((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.id.deviceId)), ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       await p.init();
