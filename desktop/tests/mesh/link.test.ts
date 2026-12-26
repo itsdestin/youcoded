@@ -738,21 +738,6 @@ describe('link: nothing is read past that this device does not have', () => {
     expect(devs.B.got).toEqual(['first', 'second']);
   });
 
-  it('with no room left to keep a 17th message from one device, it is not acknowledged and is taken later', async () => {
-    const { devs, hub } = await world(['A', 'B']);
-    notYet(devs.B);
-    const acks = acked(devs.B);
-    const all = Array.from({ length: 17 }, (_, i) => `n${i + 1}`);
-    for (const t of all) await send(devs.A, t);
-    await settle(); await devs.B.link.syncAll(); await settle();
-    expect(devs.B.link.waitingCount).toBe(16);
-    expect(acks.at(-1)).toBe('g:16');
-    expect(await devs.B.link.receiveOffered('g', hub.stored[16], devs.A.id.deviceId.toString('hex'))).toBe(false);
-    await ready(devs.B);
-    expect([...devs.B.got].sort()).toEqual([...all].sort());
-    expect(acks.at(-1)).toBe('g:17');
-  });
-
   it('a stop while a message is being told to wait leaves it neither taken nor acknowledged', async () => {
     const { devs, hub } = await world(['A', 'B']);
     const stopping = (): void => { devs.B.failHandler.on = true; devs.B.failHandler.err = () => { void devs.B.link.stop(); return new FrameWait('not yet'); }; };

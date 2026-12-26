@@ -38,7 +38,7 @@
 // `CounterStore` below; today it is implemented by group.bin.
 //
 // ONE FRAME CAN NEVER FREEZE A GROUP (review finding 2). A frame that cannot be judged yet (unknown signer or generation, or a handler that says "not yet": FrameWait)
-// is kept, bounded PER SENDER (N4; over the bound it is refused, which holds its group until a place is free) and expiring, in link-state.bin, and the read position moves past it, so one that never becomes
+// is kept, bounded PER SENDER (one sender can only ever push out its own, N4) and expiring, in link-state.bin, and the read position moves past it, so one that never becomes
 // judgeable costs one slot for a day and blocks nothing. A handler that fails blocks only its own group and is retried; if it keeps failing, `stuck` says so.
 //
 // THE READ POSITION IS NOT THE RELAY'S TO SET (review finding 7). The relay supplies sequence numbers and the `gap` marker, and a
@@ -145,7 +145,7 @@ const MAX_POSITION_JUMP = 100_000;
 const MAX_WAITING = 64;
 const MAX_WAITING_BYTES = 8 * 1024 * 1024;
 /** WHY per sender (review N4): frames that cannot be judged yet are parked BEFORE anything is authenticated, so anyone could fill a shared
- *  list. Each claimed sender now has its own allowance; a frame over it is refused and offered again. */
+ *  list. Each claimed sender now has its own allowance and overflow only ever pushes out that sender's OWN oldest frame. */
 const MAX_WAITING_PER_SENDER = 16;
 const MAX_WAITING_BYTES_PER_SENDER = 1024 * 1024;
 const WAIT_EXPIRY_MS = 24 * 3_600_000;
@@ -774,20 +774,35 @@ export class Link {
   private senderOf(w: Waiting): string {
     return w.writer ? w.writer.slice(0, 8) : 'unstamped';
   }
-  /** Keep a frame to try again. False: there is no room, so it must not count as read. Nothing already kept is ever pushed out: it may have been acknowledged. */
-  private park(w: Waiting): boolean {
+  private park(w: Waiting): void {
     // the same frame by another path (wifi, then the server) takes one place
-    if (this.#waiting.some((x) => x.group === w.group && x.wire.equals(w.wire))) return true;
+    if (this.#waiting.some((x) => x.group === w.group && x.wire.equals(w.wire))) return;
+    this.#waiting.push(w);
+    this.#dirty = true;
     const who = this.senderOf(w);
-    const mine = this.#waiting.filter((x) => this.senderOf(x) === who);
-    const bytesWith = (kept: Waiting[]): number => kept.reduce((n, x) => n + x.wire.length, w.wire.length);
-    const room = mine.length < MAX_WAITING_PER_SENDER && bytesWith(mine) <= MAX_WAITING_BYTES_PER_SENDER && this.#waiting.length < MAX_WAITING && bytesWith(this.#waiting) <= MAX_WAITING_BYTES;
-    if (room) { this.#waiting.push(w); this.#dirty = true; this.log('frame-waiting', { group: w.group }); }
-    else this.reject(w.group, w.seq, who, 'wait-overflow');
+    const evict = (victim: Waiting): void => {
+      this.#waiting = this.#waiting.filter((x) => x !== victim);
+      this.reject(victim.group, victim.seq, this.senderOf(victim), 'wait-overflow');
+    };
+    // 1. one sender over ITS allowance loses its own oldest
+    for (;;) {
+      const mine = this.#waiting.filter((x) => this.senderOf(x) === who);
+      if (mine.length <= MAX_WAITING_PER_SENDER && mine.reduce((n, x) => n + x.wire.length, 0) <= MAX_WAITING_BYTES_PER_SENDER) break;
+      evict(mine[0]);
+    }
+    // 2. the whole list over its bound: the sender holding the most loses its oldest (a sender within a small share is never the victim)
+    for (;;) {
+      const bytes = this.#waiting.reduce((n, x) => n + x.wire.length, 0);
+      if (this.#waiting.length <= MAX_WAITING && bytes <= MAX_WAITING_BYTES) break;
+      const counts = new Map<string, number>();
+      for (const x of this.#waiting) counts.set(this.senderOf(x), (counts.get(this.senderOf(x)) ?? 0) + 1);
+      const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      evict(this.#waiting.find((x) => this.senderOf(x) === top) as Waiting);
+    }
+    this.log('frame-waiting', { group: w.group });
     // WHY (third review, finding 7): control frames are now sealed under the secret that excludes removed devices, so a device that is behind sees the
     // other members' frames as waiting (secret not held yet). It says so at once (the service answers with its heads) instead of waiting for its next periodic announcement.
     this.#o.onEvent?.('waiting', { group: w.group });
-    return room;
   }
   /** Judge every waiting frame of `group` again (each once). True when one of them failed to save. */
   private async drainWaiting(group: string): Promise<boolean> {
@@ -860,7 +875,7 @@ export class Link {
     if (a.keep === 'no') return AGAIN;
     // only a frame that still cannot be judged expires: never one a disk failure held back
     if (this.now() - a.since > WAIT_EXPIRY_MS) { this.reject(group, a.seq, from, 'wait-expired'); return ASIDE; }
-    if (a.keep === 'new' && !this.park({ group, seq: a.seq, since: a.since, wire, writer })) return AGAIN;
+    if (a.keep === 'new') this.park({ group, seq: a.seq, since: a.since, wire, writer });
     return PARKED;
   }
   private async hand(group: string, wire: Buffer, opened: OpenedFrame, a: { seq: number; since: number; keep: 'new' | 'kept' | 'no' }): Promise<Taken> {
