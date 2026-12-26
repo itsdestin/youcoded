@@ -173,6 +173,7 @@ function deviceEnv(d: Device, port: number, o: DeviceOptions): Record<string, st
     // Mesh test mode (config.ts): the insecure key file and the loopback control server exist only because of these.
     e.YOUCODED_MESH_TEST = '1';
     e.YOUCODED_MESH_TEST_TOKEN = d.meshToken;
+    e.YOUCODED_MESH_SET_OF_ONE = '0'; // the rig's steps start from devices in no set
     if (o.relayUrl) e.YOUCODED_MESH_RELAY_URL = o.relayUrl;
     e.YOUCODED_MESH_RELAY_BACKOFF_MS = '150'; // rig shrinks the reconnect delay (design 5.2: timers the rig must be able to shrink)
     if (o.keystore === 'os') e.YOUCODED_MESH_KEYSTORE = 'os';
