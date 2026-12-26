@@ -72,7 +72,7 @@ describe('r07: a kill before the switch was prepared', () => {
   it('the host shows the joiner as "has not joined yet" (pending), not as a joined device, and the join can be done again', async () => {
     W = await new JoinWorld().init();
     let hit = false;
-    const crash = (s: string): void => { if (!hit && s === 'feed-base') { hit = true; throw new Error('injected kill'); } };
+    const crash = (s: string): void => { if (!hit && s === 'before-note') { hit = true; throw new Error('injected kill'); } };
     await W.boot('A'); await W.makeSet('A');
     await W.boot('B', { joinCrash: crash as never }); await W.boot('C'); await W.makeSet('B', 'C');
     const aSet = await W.setIdOf('A');

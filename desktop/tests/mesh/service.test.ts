@@ -126,6 +126,6 @@ describe('device layer, end to end in one process', () => {
     expect(B2.status().inSet).toBe(true);
     expect(B2.status().rosterCount).toBeGreaterThanOrEqual(2);
     await until(() => B2.status().relay === 'ready', 'B2 ready');
-    expect(fs.existsSync(path.join(dirA, 'mesh', 'keys.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(dirA, 'mesh', 'group.bin'))).toBe(true);
   });
 });

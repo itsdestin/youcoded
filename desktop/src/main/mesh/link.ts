@@ -30,12 +30,12 @@
 //
 // RECEIVER STATE AND THE SAVE COUNTER (frames.ts contract). After a batch, the link writes the receiver's replay
 // state (exportState) and the group cursors to link-state.bin (durable), THEN records the state's save number in the
-// sealed key file (keys.bin), THEN tells the carrier "received". Why two files: if ONLY link-state.bin is restored
-// from an older backup, its save number is lower than the one in keys.bin and importState refuses it (stale-state),
+// sealed group file (group.bin), THEN tells the carrier "received". Why two files: if ONLY link-state.bin is restored
+// from an older backup, its save number is lower than the one in group.bin and importState refuses it (stale-state),
 // and the link says so ('rolled-back') and re-reads from the start; handlers must be idempotent. The counter is NOT
 // protected when BOTH files roll back together (a whole-profile restore): nothing inside the profile can detect that;
 // only a store outside the profile can (OS keychain entry, Android Keystore-side preference). That is the seam
-// `CounterStore` below; today it is implemented by keys.bin.
+// `CounterStore` below; today it is implemented by group.bin.
 //
 // ONE FRAME CAN NEVER FREEZE A GROUP (review finding 2). Every frame ends in exactly one of: applied; skipped as a repeat; REJECTED
 // (counted by reason with only the sender's 8-character id prefix, never content: `rejections()`); or WAITING. A waiting frame is
@@ -118,7 +118,7 @@ export interface Carrier {
   holding?(): boolean | null;
 }
 
-/** Where the receiver save number lives (see the header). keys.bin implements it today. */
+/** Where the receiver save number lives (see the header). group.bin implements it today. */
 interface CounterStore {
   get(): number;
   set(n: number): Promise<void>;
@@ -946,6 +946,9 @@ export class Link {
     return 'verified';
   }
 
+  /** Which set and identity link-state.bin belongs to. */
+  private get stateOwner(): Buffer { return Buffer.concat([this.#o.setId, this.#o.identity.deviceId]); }
+
   // ---------------------------------------------------------------- state
   private get stateFile(): string {
     return path.join(this.#o.meshDir, 'link-state.bin');
@@ -970,7 +973,7 @@ export class Link {
     const rej: { [k: string]: CborValue } = {};
     for (const [k, n] of this.#rejectCounts) rej[k] = n;
     this.#dirty = false;
-    await writeFileDurable(this.stateFile, encode({ v: STATE_VERSION, receiver: bytes, cursors, waiting, rej }));
+    await writeFileDurable(this.stateFile, encode({ v: STATE_VERSION, for: this.stateOwner, receiver: bytes, cursors, waiting, rej }));
     await this.#o.counter.set(this.#receiver.saveCounter); // second file, second place: see the header
   }
   private async loadState(): Promise<void> {
@@ -982,8 +985,9 @@ export class Link {
     let receiverBytes: Buffer;
     try {
       const m = asMap(decode(raw), 'link state');
-      onlyKeys(m, ['v', 'receiver', 'cursors', 'waiting', 'rej'], 'link state');
-      if (asUint(m.v, 'v') !== STATE_VERSION) return;
+      onlyKeys(m, ['v', 'for', 'receiver', 'cursors', 'waiting', 'rej'], 'link state');
+      // WHY: read positions and waiting frames of a set (or identity) this device has left would make it skip the new one's messages
+      if (asUint(m.v, 'v') !== STATE_VERSION || !asBytes(m.for, 'for').equals(this.stateOwner)) return;
       receiverBytes = asBytes(m.receiver, 'receiver');
       for (const [g, c] of Object.entries(asMap(m.cursors, 'cursors'))) this.#cursors.set(g, asUint(c, 'cursor'));
       if (m.waiting !== undefined) {

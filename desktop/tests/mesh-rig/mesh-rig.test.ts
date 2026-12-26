@@ -18,10 +18,10 @@ import path from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MeshKeyStore, insecureTestSealer, type MeshKeys, type SecretSealer } from '../../src/main/mesh/keystore';
 import { RelayClient } from '../../src/main/mesh/relay-client';
-import { RosterStore } from '../../src/main/mesh/roster-store';
 import { signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
 import { seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { DESKTOP, auditRows, buildBackend, decoyLeaks, findLeaks, inventory, killDevice, logFiles, pidsOf, planDevice, rigAvailable, runAttacker, sleep, startDevice, startRelay, stopDevice, type Device, type DeviceOptions, type Relay } from './rig';
+import { rosterIn } from '../mesh/helpers';
 
 const avail = rigAvailable();
 const enabled = process.env.MESH_RIG === '1';
@@ -152,7 +152,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect([...b.activeDevices].sort()).toEqual([...a.activeDevices].sort());
     expect(a.activeDevices.length).toBe(3);
     for (const n of ['A', 'B', 'C']) {
-      const re = new RosterStore(path.join(devs[n].userData, 'mesh'));
+      const re = rosterIn(path.join(devs[n].userData, 'mesh'));
       await re.load(); // verifyRosterLog over the whole file, written by the device itself
       expect(re.size).toBeGreaterThanOrEqual(3); // three devices, and the first entry each joiner signs of its own
       expect(re.verified!.devices.size).toBe(3);
@@ -236,7 +236,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     const bId = (await status(devs.B)).deviceId;
     const [aKeys, bKeys, cKeys] = await Promise.all([keysOf(devs.A), keysOf(devs.B), keysOf(devs.C)]);
     const setId = aKeys.setId as Buffer;
-    const aRoster = new RosterStore(path.join(devs.A.userData, 'mesh'));
+    const aRoster = rosterIn(path.join(devs.A.userData, 'mesh'));
     await aRoster.load();
     // C's own (still valid) connection carries everything below: the relay judges the SIGNER of each statement, not who relays it
     const carrier = new RelayClient({ url: relay.url, setId, identity: cKeys.identity, baseDelayMs: 50 });
@@ -284,7 +284,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     await until(async () => { seen = (await status(d)).rosterCount; return seen >= 20; }, 'some appends acknowledged');
     await killDevice(d);
     await long; // 'killed' when the kill landed mid-run (the point of the test); a number if the run had just finished, which the checks below handle the same way
-    const onDiskAtKill = new RosterStore(path.join(d.userData, 'mesh'));
+    const onDiskAtKill = rosterIn(path.join(d.userData, 'mesh'));
     await onDiskAtKill.load(); // the file a power cut left behind, loaded exactly as the next start would
     expect(onDiskAtKill.size).toBeGreaterThanOrEqual(seen);
     expect(onDiskAtKill.size).toBeLessThan(250); // under the 256-entry quota, so the +5 below can be written
@@ -295,10 +295,9 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect(s.rosterCount).toBeGreaterThanOrEqual(seen);
     await d.control!.post('/stress-append', { n: 5 });
     expect((await status(d)).rosterCount).toBe(s.rosterCount + 5);
-    const reread = new RosterStore(path.join(d.userData, 'mesh'));
+    const reread = rosterIn(path.join(d.userData, 'mesh'));
     await reread.load();
     expect(reread.size).toBe(s.rosterCount + 5);
-    expect(reread.repairedTailBytes).toBe(0);
     // the identity survived the kill (same key-derived id) and the sealed key file still opens
     expect((await keysOf(d, shimSealer(d.key))).identity.deviceId.toString('hex')).toBe(s.deviceId);
   }, 120_000);
@@ -378,7 +377,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect((await status(devs.V)).rosterCount).toBe(241);
     await pair(devs.V, devs.W);
     await until(async () => (await status(devs.W)).rosterCount >= 242, 'W holds the whole roster');
-    const re = new RosterStore(path.join(devs.W.userData, 'mesh'));
+    const re = rosterIn(path.join(devs.W.userData, 'mesh'));
     await re.load();
     expect(re.size).toBeGreaterThanOrEqual(242);
     await until(async () => (await status(devs.W)).relay === 'ready', 'W on the relay');
@@ -424,12 +423,8 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     }
     // each device's own files are where they should be
     // Every device now also receives the others' roster heads and first entries, so each saves a receive position.
-    // (relay-sync.json: the host's record of pairings it still has to confirm; join-attempted: a joiner's marker that a second try uses a new identity)
     // devices-seen.json: when this device first saw each other device listed and when it last saw it on (the Devices screens' "last seen" and the 30-day offer)
-    expect(inventory(path.join(devs.A.userData, 'mesh'))).toEqual(['devices-seen.json', 'keys.bin', 'link-state.bin', 'relay-sync.json', 'roster.log']);
-    // removal.json: B was removed earlier in this run and checked the relay's statement of it, so it keeps the note of what it learned (C was not removed)
-    expect(inventory(path.join(devs.B.userData, 'mesh'))).toEqual(['devices-seen.json', 'join-attempted', 'keys.bin', 'link-state.bin', 'removal.json', 'roster.log']);
-    expect(inventory(path.join(devs.C.userData, 'mesh'))).toEqual(['devices-seen.json', 'join-attempted', 'keys.bin', 'link-state.bin', 'roster.log']);
+    for (const d of [devs.A, devs.B, devs.C]) expect(inventory(path.join(d.userData, 'mesh'))).toEqual(['devices-seen.json', 'group.bin', 'link-state.bin']);
   }, 30_000);
 
   it('with the mesh OFF a profile gets exactly the files it got before this change (same set as the pre-change build, when it is available)', async () => {
