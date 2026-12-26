@@ -102,7 +102,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     const C = await mk('C');
     await pair(A, C); // used to fail: the relay could not walk from the newest entry (the rename) to A's introduction
     await until(() => C.status().relay === 'ready', 'C ready');
-    expect(A.status().unconfirmedJoins).toEqual([]);
+    await until(() => A.status().unconfirmedJoins.length === 0, 'the new device is confirmed');
     expect(relay.accepted.map((a) => a.kind)).toEqual(['add', 'rename', 'add']);
     expect(A.status().relayRefusals).toEqual({});
     // nothing the relay was told contains a device name
@@ -216,9 +216,10 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     const ghost = generateIdentity();
     const add = makeAddEntry(keys.identity, { name: 'ghost', platform: 'linux', signKey: ghost.signKey, agreeKey: ghost.agreeKey }, seenForNextEntry(A.roster.entries, keys.identity.deviceId), Date.now());
     await A.stop();
-    // the state a kill leaves: the intent is on disk, the add is not in the log
-    const sync = new RelaySyncState(path.join(dirA, 'mesh'));
-    await sync.load();
+    // the state a kill leaves: the intent is on disk, the add is not in the list
+    const store = new MeshKeyStore(path.join(dirA, 'mesh'), insecureTestSealer({ testMode: true }));
+    await store.load();
+    const sync = new RelaySyncState(store);
     await sync.addJoin({ dev: ghost.deviceId.toString('hex'), entry: Buffer.from(encodeEntry(add)).toString('base64'), at: Date.now() });
     const A2 = await mk('A', {}, dirA);
     await until(() => A2.status().rosterCount >= 2, 'the add was finished');

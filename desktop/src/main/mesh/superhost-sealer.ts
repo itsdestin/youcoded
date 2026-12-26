@@ -5,7 +5,7 @@
 // standard for such machines is exactly this (an SSH private key is a 0600 file the same way). Anyone who can read this user's files
 // already owns that user's whole account; the file is NOT a weaker door than the account itself.
 //
-// WHERE: `<userData>/mesh/super-host.key`, next to keys.bin. That folder is the Mesh's own private folder: it is not a chat folder, is
+// WHERE: `<userData>/mesh/super-host.key`, next to group.bin. That folder is the Mesh's own private folder: it is not a chat folder, is
 // not a synced space, is not in the cloud backup lane, and nothing here ever logs the key or its bytes (tests pin each of these).
 //
 // SWITCHING (the file is only a fallback, never a downgrade of something already better):

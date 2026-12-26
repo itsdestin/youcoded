@@ -14,9 +14,9 @@
 // CONVERGENCE (second-round review). The roster is a pure function of the set of signed entries a device holds (crypto/roster.ts) and the
 // shared secret follows it (crypto/generation.ts); every decision about entries and secrets lives in device-core.ts, which the convergence
 // fuzz (tests/mesh/convergence-fuzz.test.ts) drives unchanged. This file only connects it to files, the relay and the screen.
-//  * A device's roster entries are durable in roster.log the moment they are made. Nothing else has to survive a crash: the heads every device
+//  * A device's roster entries are durable in the group file (keystore.ts) the moment they are made. Nothing else has to survive a crash: the heads every device
 //    repeats let any member that holds an entry another lacks send it, and entries that arrive before what they rest on are parked and asked for.
-//  * A REMOVAL: the signed `remove` entry is written to the log, queued for the relay (relay-sync.json) and published. The next shared secret is
+//  * A REMOVAL: the signed `remove` entry is written to the list in the same save that queues it for the relay, then published. The next shared secret is
 //    made by whoever's turn it is (members ranked by id, the next rank takes over after genTakeoverMs without one), sealed to every member and
 //    sent in a bundle; any holder re-seals the same secret to a member that lacks it. removeDevice() answers 'done' when the relay accepted the
 //    entry AND this device holds the new secret; otherwise 'pending' and it finishes in the background. Until a secret for the removals this
@@ -32,7 +32,6 @@
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
 import path from 'path';
 import { toHex } from './crypto/bytes';
-import { type SwitchStep } from './join-sets';
 import { type HoldingCounts } from './crypto/pairing';
 import { type Discovery } from './direct/discovery';
 import { FrameReject, Link, type Carrier, type LinkFrame } from './link';
@@ -46,6 +45,7 @@ import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type SecretSealer } from './keystore';
 import { RosterStore } from './roster-store';
 import { ensureDir } from './fs-durable';
+import type { SwitchStep } from './join-flow';
 import type { MoveHostApp } from './move-bridge';
 import { KIND_WHERE } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE } from './wire';
@@ -198,7 +198,7 @@ export class MeshService {
   stopped = false;
   /** Set ONLY by stop() (never by a live restart, a quiesce or a set switch, which also set #stopped for a moment): this service is finished for good. */
   closedForGood = false;
-  /** A set switch is committing: nothing may write the old set's secrets into the key file any more. */
+  /** A set switch is committing: nothing may write the old set's secrets into the group file any more. */
   switching = false;
   /** stop() was called: nothing scheduled earlier may run any more. */
   halted = false;
@@ -213,7 +213,7 @@ export class MeshService {
     const o = this.o;
     this.dir = path.join(o.userData, 'mesh');
     this.keys = new MeshKeyStore(this.dir, o.sealer);
-    this.roster = new RosterStore(this.dir, o.now);
+    this.roster = new RosterStore(this.keys, o.now);
     this.projectOwner = new MeshProjects(this);
     this.deviceOwner = new MeshDevices(this);
     this.chatOwner = new MeshChats(this);
@@ -225,13 +225,12 @@ export class MeshService {
     // WHY only the chat store is asked for (phase 2): the app now turns the role on from a screen, in a normal build too; testMode used to be required only because no other way to be a keeper existed
     if (this.o.keeper && !this.o.replicator) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
-    const found = await this.deviceOwner.load();
+    await this.deviceOwner.load();
     // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
     // option is honoured only with test mode and the replicator flag, exactly like the store itself
     if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
     if (this.inSet()) await this.activate();
     this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
-    if (this.inSet() && found === 'prepared') this.deviceOwner.resumeJoin();
   }
   #setPrograms = false;
   quitting = false;
@@ -287,8 +286,6 @@ export class MeshService {
     this.deviceOwner.reset();
     this.chatOwner.reset();
     this.projectOwner.reset();
-    await this.deviceOwner.reload();
-    if (this.halted) return;
     this.switching = false;
     this.stopped = false;
     // (a device that left a set it was removed from is in no set now: nothing to start)
@@ -320,12 +317,32 @@ export class MeshService {
     if (!link) return;
     this.link = link;
     await this.link.start(this.o.testMode ? [GROUP_ROSTER, GROUP_TEST_NOTE] : [GROUP_ROSTER]);
-    if (this.o.replicator) await this.chatOwner.start(setId, this.link);
-    this.deviceOwner.run();
+    try {
+      if (this.o.replicator) await this.chatOwner.start(setId, this.link);
+    } catch (e) {
+      // WHY taken down whole: half a chat side would take some messages as read and not others (onFrame refuses all of them when there is none)
+      await this.dropChats();
+      throw e;
+    } finally {
+      // WHY whatever the chat side did: the server connection and the device list do not wait for it, or nothing would open them until the app restarts
+      if (!this.stopped) this.deviceOwner.run();
+    }
+  }
+  private async dropChats(): Promise<void> {
+    this.projectOwner.stopTimers();
+    await this.chatOwner.stop();
+    await this.projectOwner.stop();
+    await this.chatOwner.closeStore();
+    this.projectOwner.stopFiles();
+    this.projectOwner.release();
+    this.chatOwner.reset();
+    this.projectOwner.reset();
   }
   async onFrame(f: LinkFrame): Promise<void> {
     if (carriesData(f.body) && this.roster.signKeyFor(f.header.from)) this.deviceOwner.heardAt.set(toHex(f.header.from), Date.now());
     if (f.header.kind === KIND_WHERE) { this.requireMember(f); this.deviceOwner.onWhere(f.header.from, f.body); return; }
+    // WHY an error, not a silent skip: with the chat side down, a message for it is not saved yet and must be offered again
+    if (this.o.replicator && !this.chatOwner.repNow && f.group !== GROUP_ROSTER && f.group !== GROUP_TEST_NOTE) throw new Error('the chat side is not running');
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { this.requireMember(f); return this.chatOwner.repNow?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind

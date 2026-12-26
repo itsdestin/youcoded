@@ -54,7 +54,7 @@ describe('serious 1: a senior hostile device cannot make itself unremovable with
 // ---------------------------------------------------------------------------------------------------------------- serious 2
 async function ghostWorld(): Promise<{ A: DeviceIdentity; B: DeviceIdentity; X: DeviceIdentity; G: DeviceIdentity; roster: RosterStore; core: DeviceCore; entries: SignedEntry[] }> {
   const [A, B, X, G] = ids(4);
-  const roster = new RosterStore('/x', () => 1e6, { memory: true });
+  const roster = new RosterStore(null, () => 1e6);
   const core = new DeviceCore({ identity: A, setId: setIdFor(A.signKey), roster, book: new GenBook(), takeoverMs: 100 });
   core.genesis();
   const g = makeGenesisEntry(A, 'A', 'linux', 1); await roster.append(g);
@@ -121,7 +121,7 @@ describe('serious 2: devices a removed device admitted, and the hard set size', 
   });
   it('rotation succeeds at the maximum: 16 active members and 8 excluded keys still make a statement and a sealed list every device can parse', async () => {
     const devs = ids(MAX_SET_DEVICES + 8);
-    const roster = new RosterStore('/x', () => 1e6, { memory: true });
+    const roster = new RosterStore(null, () => 1e6);
     const core = new DeviceCore({ identity: devs[0], setId: setIdFor(devs[0].signKey), roster, book: new GenBook(), takeoverMs: 100 });
     core.genesis();
     const g = makeGenesisEntry(devs[0], 'a', 'linux', 1); await roster.append(g);
@@ -213,7 +213,7 @@ describe('medium: permanent silence after a catch-up', () => {
   it('a member that handed over 200 of its own entries is heard again after the hour, without a restart; a removal is never refused for rate', async () => {
     let t = 1_000_000;
     const [A, B] = ids(2);
-    const s = new RosterStore('/x', () => t, { memory: true });
+    const s = new RosterStore(null, () => t);
     const g = makeGenesisEntry(A, 'A', 'linux', 1); await s.append(g);
     const add = makeAddEntry(A, info(B), [g.id], 2); await s.append(add);
     const from = toHex(A.deviceId);
@@ -226,7 +226,7 @@ describe('medium: permanent silence after a catch-up', () => {
   });
   it('entries relayed for someone else (a catch-up) cost the helper nothing', async () => {
     const [A, B] = ids(2);
-    const s = new RosterStore('/x', () => 1, { memory: true });
+    const s = new RosterStore(null, () => 1);
     const g = makeGenesisEntry(A, 'A', 'linux', 1); await s.append(g);
     const add = makeAddEntry(A, info(B), [g.id], 2); await s.append(add);
     for (let i = 0; i < 200; i++) await s.append(makeRenameEntry(A, 'n' + i, [g.id, add.id], 3 + i), { remote: true, from: toHex(B.deviceId) });
@@ -261,7 +261,7 @@ describe('medium: the cost of one arriving entry stays bounded (invariant ix)', 
 async function pairOfCores(n = 240): Promise<{ A: DeviceIdentity; B: DeviceIdentity; X: DeviceIdentity; a: DeviceCore; ar: RosterStore; clock: { t: number } }> {
   const [A, B, X] = ids(3);
   const clock = { t: 1_000_000 };
-  const ar = new RosterStore('/x', () => clock.t, { memory: true });
+  const ar = new RosterStore(null, () => clock.t);
   const a = new DeviceCore({ identity: A, setId: setIdFor(A.signKey), roster: ar, book: new GenBook(), takeoverMs: 100 });
   a.genesis();
   const g = makeGenesisEntry(A, 'A', 'linux', 1); await ar.append(g);
@@ -323,7 +323,7 @@ describe('medium: a removed device is not answered with anything but the proof o
   it('a device that is BEHIND (has not heard of the removal) still catches up: it is answered with the removal proof under the first secret and then takes the bundle', async () => {
     const [A, B, X] = ids(3);
     const mk = async (id: DeviceIdentity): Promise<{ id: DeviceIdentity; r: RosterStore; core: DeviceCore; book: GenBook }> => {
-      const r = new RosterStore('/x', () => 1_000_000, { memory: true });
+      const r = new RosterStore(null, () => 1_000_000);
       const book = new GenBook();
       return { id, r, book, core: new DeviceCore({ identity: id, setId: setIdFor(A.signKey), roster: r, book, takeoverMs: 100 }) };
     };
@@ -401,7 +401,7 @@ describe('CAP INVARIANT: for every cap, a flood from one signer never displaces 
   });
   it('parked entries: hostile senders fill the TOTAL; an honest member\'s parked entry is not the victim', async () => {
     const [A, B] = ids(2);
-    const roster = new RosterStore('/x', () => 1, { memory: true });
+    const roster = new RosterStore(null, () => 1);
     const core = new DeviceCore({ identity: A, setId: setIdFor(A.signKey), roster, book: new GenBook(), takeoverMs: 100 });
     const g = makeGenesisEntry(A, 'A', 'linux', 1); await roster.append(g);
     const addB = makeAddEntry(A, info(B), [g.id], 2); await roster.append(addB);
@@ -454,7 +454,7 @@ describe('replies: frame budget, and a member that is behind', () => {
   it('a member that does not hold the current secret (admitted after it was made, not re-sealed yet) is answered under the FIRST secret (wide), with everything it lacks (it needs the whole set to judge the removal as we do)', async () => {
     const [A, B, X, C] = ids(4);
     const clock = { t: 1_000_000 };
-    const roster = new RosterStore('/x', () => clock.t, { memory: true });
+    const roster = new RosterStore(null, () => clock.t);
     const book = new GenBook();
     const core = new DeviceCore({ identity: A, setId: setIdFor(A.signKey), roster, book, takeoverMs: 100 });
     core.genesis();

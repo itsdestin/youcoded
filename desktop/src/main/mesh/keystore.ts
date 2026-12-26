@@ -1,5 +1,5 @@
-// Key storage for the mesh (design 5.1 "Keys"): one sealed file per device holding the identity, every set
-// secret generation, and the receiver's save counter.
+// The device's group state (design 5.1 "Keys"): ONE sealed file holding the identity, every set secret, the signed device list, what the
+// relay is still owed and the receiver's save counter. It is replaced whole, so a kill leaves the old state or the new one, never a mix.
 //
 // TWO LAYERS, so the OS part is a seam:
 //  * SecretSealer: turns bytes into bytes only this user's OS login can open. Implementations:
@@ -7,7 +7,7 @@
 //        OS offers no real secret store. NEVER falls back to plaintext: that choice belongs to the product
 //        owner (design 5.1, round-15 P-3) and the default answer is "refuse".
 //      - insecureTestSealer(): plaintext, usable ONLY in mesh test mode, named so nobody mistakes it.
-//  * MeshKeyStore: the file `<userData>/mesh/keys.bin` (written 0600 from its first byte, atomically, fsynced).
+//  * MeshKeyStore: the file `<userData>/mesh/group.bin` (written 0600 from its first byte, atomically, fsynced).
 //
 // ANDROID HOST CONTRACT (nothing is implemented in Kotlin here). The phone runs this same code through the headless
 // boot, whose `safeStorage` stand-in (headless/electron-headless.ts) is keyed by a secret the Kotlin app keeps in
@@ -23,13 +23,13 @@
 //
 // NOTHING IN THIS FILE LOGS. Identity, secrets and counters are returned to the caller and never printed
 // (an ast-grep/lint rule and tests/no-secret-logging pin the whole mesh folder).
-import fs from 'fs';
 import path from 'path';
-import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys } from './crypto/cbor';
+import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys, type CborValue } from './crypto/cbor';
+import { MAX_ROSTER_ENTRIES } from './crypto/roster';
 import { MAX_KEPT_SECRETS } from './crypto/keys';
 import { LABEL } from './crypto/bytes';
 import { generateIdentity, parseIdentity, serializeIdentity, type DeviceIdentity } from './crypto/identity';
-import { readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
+import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { OFFICIAL_BUILD } from '../official-build';
 
 // 'key-file' (super-host only, superhost-sealer.ts): the key sits in a file only this user's account can open, for an unattended box with no OS password keeper.
@@ -69,7 +69,7 @@ export function safeStorageSealer(ss: SafeStorageLike, platform: NodeJS.Platform
   if (!ss.isEncryptionAvailable()) throw new MeshKeyStoreRefused('unavailable');
   const backend = ss.getSelectedStorageBackend?.();
   // WHY before the other checks and a separate code: a lost Keystore key is not "this phone has no secret store", it is "this phone HAD an identity and
-  // lost the key to it". Refusing loudly (and creating nothing) keeps the old keys.bin for the pair-again flow instead of replacing the identity quietly.
+  // lost the key to it". Refusing loudly (and creating nothing) keeps the old group file for the pair-again flow instead of replacing the identity quietly.
   if (backend === 'key_lost') throw new MeshKeyStoreRefused('key-lost');
   // WHY: on Linux a missing answer is treated like 'unknown'. Electron falls back to a hard-coded password
   // (basic_text) there, which is plaintext in all but name.
@@ -103,14 +103,30 @@ export interface MeshKeys {
   receiverSaves: number;
   /** label -> the signed generation statement that says what the secret is for (crypto/generation.ts). Absent for a secret received without one. */
   stmts?: Map<number, Buffer>;
+  /** The set's signed device list, encoded entries in the order they were taken (roster-store.ts). Public data. */
+  roster: Buffer[];
+  relay: RelayOwed;
+  /** Ids (hex) of sets this device has left: no note sends it back into one. */
+  past: string[];
+  /** A pairing was already tried with this identity (a second try needs a new one). */
+  tried: boolean;
+  /** This device holds a checked statement that it was removed (`by`: hex id of who did it, when known). */
+  removed: { by: string | null } | null;
+  /** Whose note moved this device into its set, when it followed one (data for the "devices joined" notice). */
+  joined: { by: string } | null;
 }
+/** What this device still owes the relay (relay-sync.ts). Ids are hex ids of this device's own list entries. */
+export interface RelayOwed { pending: string[]; acked: string | null; joins: PendingJoin[] }
+export interface PendingJoin { dev: string; /** the signed `add` entry, base64 (public data) */ entry: string; at: number }
+export const nothingOwed = (): RelayOwed => ({ pending: [], acked: null, joins: [] });
+const emptyKeys = (identity: DeviceIdentity): MeshKeys => ({ identity, secrets: new Map(), setId: null, receiverSaves: 0, roster: [], relay: nothingOwed(), past: [], tried: false, removed: null, joined: null });
 
 const MAGIC = Buffer.from('YCMK');
 const KIND_BYTE: Record<KeyStoreKind, number> = { 'os-secret-store': 1, 'insecure-test-file': 0, 'key-file': 2 };
 
 /** Which kind of sealer wrote the key file in this folder, or null when there is no key file yet. Reads one byte; opens nothing. WHY: the super-host picks (and may switch) its sealer by what already protects its keys. */
 export async function storedKeyKind(meshDir: string): Promise<KeyStoreKind | null> {
-  const raw = await readFileIfExists(path.join(meshDir, 'keys.bin'));
+  const raw = await readFileIfExists(path.join(meshDir, 'group.bin'));
   if (!raw) return null;
   if (raw.length < MAGIC.length + 1 || !raw.subarray(0, MAGIC.length).equals(MAGIC)) throw new MeshKeyStoreRefused('corrupt');
   const kind = (Object.keys(KIND_BYTE) as KeyStoreKind[]).find((k) => KIND_BYTE[k] === raw[MAGIC.length]);
@@ -129,11 +145,17 @@ function encodeKeys(k: MeshKeys): Buffer {
     setId: k.setId,
     secrets: [...k.secrets.entries()].sort((a, b) => a[0] - b[0]).map(([g, s]) => ({ g, s, m: k.stmts?.get(g) ?? null })),
     saves: k.receiverSaves,
+    roster: k.roster,
+    relay: { pending: k.relay.pending, acked: k.relay.acked, joins: k.relay.joins as unknown as CborValue },
+    past: k.past,
+    tried: k.tried,
+    removed: k.removed,
+    joined: k.joined,
   });
 }
 function decodeKeys(plain: Buffer): MeshKeys {
   const m = asMap(decode(plain), 'keys');
-  onlyKeys(m, ['v', 'label', 'identity', 'setId', 'secrets', 'saves'], 'keys');
+  onlyKeys(m, ['v', 'label', 'identity', 'setId', 'secrets', 'saves', 'roster', 'relay', 'past', 'tried', 'removed', 'joined'], 'keys');
   if (asUint(m.v, 'v') !== 1 || asText(m.label, 'label') !== BLOB_LABEL) throw new MeshKeyStoreRefused('corrupt');
   const secrets = new Map<number, Buffer>();
   const stmts = new Map<number, Buffer>();
@@ -144,7 +166,14 @@ function decodeKeys(plain: Buffer): MeshKeys {
     secrets.set(g, asBytes(em.s, 's', 32));
     if (em.m !== null && em.m !== undefined) stmts.set(g, asBytes(em.m, 'm'));
   }
-  return { identity: parseIdentity(asBytes(m.identity, 'identity')), setId: m.setId === null ? null : asBytes(m.setId, 'setId', 32), secrets, stmts, receiverSaves: asUint(m.saves, 'saves') };
+  const relay = asMap(m.relay, 'relay');
+  return {
+    identity: parseIdentity(asBytes(m.identity, 'identity')), setId: m.setId === null ? null : asBytes(m.setId, 'setId', 32), secrets, stmts, receiverSaves: asUint(m.saves, 'saves'),
+    roster: asArray(m.roster, 'roster', MAX_ROSTER_ENTRIES).map((e) => asBytes(e, 'entry')),
+    // (the rest is only ever written by this class, under the seal)
+    relay: { pending: relay.pending as string[], acked: relay.acked as string | null, joins: relay.joins as unknown as PendingJoin[] },
+    past: m.past as string[], tried: m.tried === true, removed: m.removed as MeshKeys['removed'], joined: m.joined as MeshKeys['joined'],
+  };
 }
 
 export class MeshKeyStore {
@@ -152,10 +181,18 @@ export class MeshKeyStore {
   #queue: Promise<unknown> = Promise.resolve();
   #cache: MeshKeys | null = null;
   constructor(meshDir: string, private readonly sealer: SecretSealer) {
-    this.file = path.join(meshDir, 'keys.bin');
+    this.file = path.join(meshDir, 'group.bin');
   }
   get kind(): KeyStoreKind {
     return this.sealer.kind;
+  }
+  /** What is on disk, as of the last load or completed save; null before the first. */
+  get current(): MeshKeys | null {
+    return this.#cache;
+  }
+  /** Resolves when every save asked for so far has finished or failed (a failure went to its caller). */
+  idle(): Promise<void> {
+    return this.#queue.then(() => undefined);
   }
 
   /** The stored keys, or null when none exist yet (first enable). Never creates anything. */
@@ -174,26 +211,6 @@ export class MeshKeyStore {
     return this.#cache;
   }
 
-  /** Forget the cached copy so the next load() reads the file again. WHY: a set switch replaces keys.bin by an atomic rename outside this class (join-sets.ts), which this cache cannot see. */
-  forget(): void {
-    this.#cache = null;
-  }
-
-  /** Replace the key file by another file (an atomic rename) INSIDE this store's own write queue, then forget the cache. WHY (a set switch, join-sets.ts): a write that was already
-   *  queued against the old keys finishes first and is then replaced, and every later update reads the NEW file, so an old set's secrets can never be written over the new set's. */
-  adoptFile(source: string, beforeRename?: (liveFile: string) => Promise<void>): Promise<void> {
-    const run = async (): Promise<void> => {
-      // WHY inside the queue (review S6): a copy of the live key file taken outside it could miss an update that was queued meanwhile; here every earlier update has finished and none can start until the rename is done
-      if (beforeRename) await beforeRename(this.file);
-      await fs.promises.rename(source, this.file);
-      await syncDir(path.dirname(this.file));
-      this.#cache = null;
-    };
-    const p = this.#queue.then(run, run);
-    this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed rename from blocking the queue */
-    return p;
-  }
-
   /** Seal keys that were opened by ANOTHER sealer with this store's sealer (the super-host moving between the OS keeper and its key file). Queued like every write. */
   adopt(k: MeshKeys): Promise<void> {
     const run = (): Promise<void> => this.write(k);
@@ -206,18 +223,20 @@ export class MeshKeyStore {
   async loadOrCreate(): Promise<MeshKeys> {
     const have = await this.load();
     if (have) return have;
-    const fresh: MeshKeys = { identity: generateIdentity(), secrets: new Map(), setId: null, receiverSaves: 0 };
+    const fresh = emptyKeys(generateIdentity());
     await this.write(fresh);
     return fresh;
   }
 
   /** Change the stored keys. Writes are queued so two callers cannot interleave; the file is replaced durably. */
-  update(mutate: (k: MeshKeys) => void): Promise<MeshKeys> {
+  update(mutate: (k: MeshKeys) => void, saved?: () => void): Promise<MeshKeys> {
     const run = async (): Promise<MeshKeys> => {
       const cur = await this.loadOrCreate();
-      const next: MeshKeys = { ...cur, secrets: new Map(cur.secrets), stmts: new Map(cur.stmts ?? []) };
+      // WHY copies: a save that fails must leave what is in memory equal to what is on disk
+      const next: MeshKeys = { ...cur, secrets: new Map(cur.secrets), stmts: new Map(cur.stmts ?? []), roster: [...cur.roster], past: [...cur.past], relay: { ...cur.relay, pending: [...cur.relay.pending], joins: [...cur.relay.joins] } };
       mutate(next);
       await this.write(next);
+      saved?.(); // (before anything else can see the new state)
       return next;
     };
     const p = this.#queue.then(run, run);

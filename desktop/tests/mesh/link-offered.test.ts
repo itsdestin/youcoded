@@ -6,9 +6,8 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryHub } from './carrier-memory';
 import { Link } from '../../src/main/mesh/link';
-import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody } from '../../src/main/mesh/wire';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 const secret = newSetSecret();
 async function three() {
@@ -19,7 +18,7 @@ async function three() {
   for (const n of ['B', 'C']) entries.push(makeAddEntry(ids.A, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, ids.A.deviceId), 2));
   const links: Record<string, Link> = {}; const got: Record<string, number> = { A: 0, B: 0, C: 0 };
   for (const n of names) {
-    const dir = tmp(`offered-${n}-`); const roster = new RosterStore(dir); await roster.load(); for (const e of entries) await roster.append(e);
+    const dir = tmp(`offered-${n}-`); const roster = rosterIn(dir); await roster.load(); for (const e of entries) await roster.append(e);
     let saves = 0;
     links[n] = new Link({ identity: ids[n], setId, // WHY C has a relay of its own: these tests are about what a device takes when a frame is OFFERED to it, so C must not also be able to read A's frame from the shared relay
       carrier: (n === 'C' ? new MemoryHub() : hub).carrier(n), meshDir: dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),

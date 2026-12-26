@@ -17,7 +17,7 @@ import { Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_ROSTER, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from '../../src/main/mesh/wire';
 import { FakeRelay } from './fake-relay';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
@@ -139,7 +139,7 @@ describe('N7: a removed member\'s entries that its remover never saw are void, a
     const removeB = makeRemoveEntry(a, b.deviceId, seenForNextEntry([g, addB, bHello], a.deviceId), 4);
     const ghostAdd = makeAddEntry(b, { name: 'G', platform: 'linux', signKey: ghost.signKey, agreeKey: ghost.agreeKey }, [bHello.id], 5); // concurrent with removeB
     for (const order of [[g, addB, bHello, removeB, ghostAdd], [g, addB, bHello, ghostAdd, removeB]]) {
-      const s = new RosterStore(tmp('n7-'));
+      const s = rosterIn(tmp('n7-'));
       await s.load();
       for (const e of order) await s.append(e);
       expect(s.activeDevices().map((d) => d.name)).toEqual(['A']);
@@ -178,7 +178,7 @@ async function linkWorld(names: string[]): Promise<LinkSetup> {
   const setId = setIdFor(first.signKey);
   const entries = [makeGenesisEntry(first, names[0], 'linux', 1)];
   for (const n of names.slice(1)) entries.push(makeAddEntry(first, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, first.deviceId), 2));
-  const roster = new RosterStore(tmp('lw-'));
+  const roster = rosterIn(tmp('lw-'));
   await roster.load();
   for (const e of entries) await roster.append(e);
   const secrets = new Map<number, Buffer>([[1, newSetSecret()]]);

@@ -1,24 +1,20 @@
 // The Mesh audit (read only): what one device holds, as ids, counts and hashes, NEVER content, so two devices' audits can be compared line for line.
 // Purpose: prove, after a rehearsal on two computers, "no lost messages, no quiet wrong answers": every chat and every shared project is on both devices, equal.
 //
-// WHAT IT READS (nothing else): <meshDir>/store/** (the chat store's folders, copied to a temp snapshot, see below), <meshDir>/roster.log (its FIRST record only),
+// WHAT IT READS (nothing else): <meshDir>/store/** (the chat store's folders, copied to a temp snapshot, see below), <meshDir>/link-state.bin (the set id in it, only),
 //   <meshDir>/files/project-ids.json (through ProjectIds, which only reads), and for each project the working folder (through git `ls-files`, then each file's bytes) and
 //   <folder>/.youcoded/sync.git (one `rev-parse`). It OPENS NOTHING FOR WRITING anywhere under the given folders: all writes are to its own temp folder, removed at the end.
 // WHY a snapshot of the chat store and not ChatStore.open on the live folder: open() takes the store's exclusive lock (the running app holds it) and also repairs, creates folders and
 //   sweeps temp files. None of that may happen to the real data, and the app must keep running. So each version folder is COPIED (lock files left out) into a temp folder and the store's
 //   own read API (listVersions / head) runs on the copy: the numbers are the store's, never a hand-written parser's. A copy that raced the app (the folder changed while it was copied)
 //   is retried; if it never holds still it is reported with `unstable: true`, never as a quiet wrong number. COST: temp disk equal to the chat store's size.
-// WHY the private keys are never touched: keys.bin is not read. The room id comes from the public roster (the first record names the first device, and the set id is a hash of its public
-//   signing key). The device's OWN id lives only inside the sealed keys, so it is given with --device-id, else left null.
+// WHY the private keys are never touched: group.bin is not read. The room id comes from the unsealed owner tag of link-state.bin. The device's OWN id is given with --device-id, else left null.
 import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../../src/main/sync-spaces/guards';
-import { asBytes, asMap } from '../../../src/main/mesh/crypto/cbor';
-import { setIdFor } from '../../../src/main/mesh/crypto/identity';
-import { parseEntry } from '../../../src/main/mesh/crypto/roster';
-import { sha256 } from '../../../src/main/mesh/crypto/bytes';
+import { asBytes, asMap, decode } from '../../../src/main/mesh/crypto/cbor';
 import { CarrierGit } from '../../../src/main/mesh/files/git-run';
 import { neverSyncRule } from '../../../src/main/mesh/files/inbound';
 import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
@@ -183,22 +179,11 @@ async function auditChats(meshDir: string, tmp: string, attempts: number, notes:
   } finally { await store.close(); }
 }
 
-/** The relay room of this device's set: the hash of the FIRST roster entry's public signing key. Null when there is no roster or its first record cannot be read. */
-async function roomFromRoster(meshDir: string): Promise<string | null> {
-  let fh: import('node:fs/promises').FileHandle;
-  try { fh = await fsp.open(nodePath.join(meshDir, 'roster.log'), 'r'); } catch (e) { if (isGone(e)) return null; throw e; }
-  try {
-    const len = Buffer.alloc(4);
-    if ((await fh.read(len, 0, 4, 0)).bytesRead < 4) return null;
-    const n = len.readUInt32BE(0);
-    if (n === 0 || n > (1 << 20)) return null;
-    const rest = Buffer.alloc(n + 4);
-    if ((await fh.read(rest, 0, n + 4, 4)).bytesRead < n + 4) return null;
-    const body = rest.subarray(0, n);
-    if (!sha256(len, body).subarray(0, 4).equals(rest.subarray(n))) return null;   // same check the roster file writes
-    const e = parseEntry(body);
-    return setIdFor(asBytes(asMap(e.body, 'add body').signKey, 'signKey')).toString('hex');
-  } finally { await fh.close(); }
+/** The relay room of this device's set, from the first field of link-state.bin's owner tag. Null when there is no such file or it cannot be read. */
+async function roomFromLinkState(meshDir: string): Promise<string | null> {
+  let raw: Buffer;
+  try { raw = await fsp.readFile(nodePath.join(meshDir, 'link-state.bin')); } catch (e) { if (isGone(e)) return null; throw e; }
+  try { return asBytes(asMap(decode(raw), 'link state').for, 'for').subarray(0, 32).toString('hex'); } catch { return null; /* benign: the audit says the room is unknown */ }
 }
 
 /** Hash one file's bytes; null when it changed while being read (size or time before and after differ), so the caller can retry it. */
@@ -258,8 +243,8 @@ export async function takeAudit(o: AuditOptions): Promise<Audit> {
   try {
     const chats = await auditChats(o.meshDir, tmp, attempts, notes, !!o.chatRoots?.length);
     if (o.chatRoots?.length) await addDisk(o.meshDir, o.chatRoots, chats);
-    const room = await roomFromRoster(o.meshDir);
-    if (!room) notes.push('no relay room: the roster is missing or its first record is unreadable');
+    const room = await roomFromLinkState(o.meshDir);
+    if (!room) notes.push('no relay room: link-state.bin is missing or unreadable');
     const projects: AuditProject[] = [];
     const known = new Map<string, string>((await new ProjectIds(nodePath.join(o.meshDir, 'files', 'project-ids.json')).all()));
     for (const [id, folder] of Object.entries(o.projectFolders ?? {})) known.set(id, folder);

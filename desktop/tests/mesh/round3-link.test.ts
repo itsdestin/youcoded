@@ -7,9 +7,8 @@ import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { MemoryHub } from './carrier-memory';
 import { Link } from '../../src/main/mesh/link';
-import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody } from '../../src/main/mesh/wire';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 describe('waiting frames are charged to the relay-stamped writer', () => {
   it('junk frames that CLAIM to be from a victim (and are written by an attacker) cannot push the victim\'s genuine waiting frame out', async () => {
@@ -18,7 +17,7 @@ describe('waiting frames are charged to the relay-stamped writer', () => {
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     const log = [g];
     for (const d of [V, M]) log.push(makeAddEntry(A, { name: 'd', platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(log, A.deviceId), 2));
-    const roster = new RosterStore(tmp('r3l-'));
+    const roster = rosterIn(tmp('r3l-'));
     await roster.load();
     for (const e of log) await roster.append(e);
     const hub = new MemoryHub();

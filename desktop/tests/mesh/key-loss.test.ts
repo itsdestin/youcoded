@@ -5,14 +5,14 @@ import { clearNeedsRepair, readNeedsRepair, repairAfterKeyLoss } from '../../src
 import { clearNeedsRepairIfPaired, meshOffState, needsRepairNow, setNeedsRepair } from '../../src/main/mesh/active';
 import { tmp } from './helpers';
 
-const seed = (d: string): void => { fs.mkdirSync(path.join(d, 'mesh', 'store'), { recursive: true }); for (const f of ['keys.bin', 'link-state.bin', 'store/chat.bin']) fs.writeFileSync(path.join(d, 'mesh', f), 'x'); };
+const seed = (d: string): void => { fs.mkdirSync(path.join(d, 'mesh', 'store'), { recursive: true }); for (const f of ['group.bin', 'link-state.bin', 'store/chat.bin']) fs.writeFileSync(path.join(d, 'mesh', f), 'x'); };
 
 describe('key loss on the phone', () => {
   it('removes only the old identity files, marks needs-repair and tells the app', async () => {
     const d = tmp('keyloss-'); seed(d); let acked = 0;
     expect(await repairAfterKeyLoss({ userData: d, acknowledge: async () => { acked++; } })).toBe(true);
     expect(acked).toBe(1);
-    expect(fs.existsSync(path.join(d, 'mesh', 'keys.bin'))).toBe(false);
+    expect(fs.existsSync(path.join(d, 'mesh', 'group.bin'))).toBe(false);
     expect(fs.existsSync(path.join(d, 'mesh', 'link-state.bin'))).toBe(false);
     expect(fs.existsSync(path.join(d, 'mesh', 'store', 'chat.bin'))).toBe(true);   // chats stay
     expect(await readNeedsRepair(d)).toBe(true);

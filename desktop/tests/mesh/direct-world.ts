@@ -9,7 +9,7 @@ import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
 import { DirectCarrier, type DirectLimits } from '../../src/main/mesh/direct/peers';
 import { PathCarrier } from '../../src/main/mesh/direct/path-carrier';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 export const secret = newSetSecret();
 export interface Dev { name: string; id: DeviceIdentity; hex: string; dir: string; roster: RosterStore; direct: DirectCarrier; carrier: Carrier; relay: MemoryCarrier | null; link: Link; got: string[]; saves: { n: number } }
@@ -24,7 +24,7 @@ export async function world(names: string[], o: { hub?: MemoryHub; limits?: Part
   const hexOf = (n: string): string => ids[n].deviceId.toString('hex');
   for (const n of names) {
     const dir = tmp(`direct-${n}-`);
-    const roster = new RosterStore(dir); await roster.load();
+    const roster = rosterIn(dir); await roster.load();
     for (const e of entries) await roster.append(e);
     const direct = new DirectCarrier({ identity: ids[n], secrets: () => new Map([[1, secret], ...(o.oldSecrets?.(n) ?? [])]), currentLabel: () => 1, signKeyFor: (d) => roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, limits: o.limits, discovery: o.discovery?.(n), now: o.clock?.(n), log: o.log ? (e, f) => o.log?.(n, e, f) : undefined });
     const relay = o.hub ? o.hub.carrier(n) : null;

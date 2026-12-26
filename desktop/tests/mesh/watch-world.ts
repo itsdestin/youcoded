@@ -8,7 +8,7 @@ import { Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_WATCH, startWatching, type HostSessionPort, type WatchClock } from '../../src/main/mesh/watch';
 import type { PeerContext } from '../../src/main/mesh/watch';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 export class ManualClock implements WatchClock {
   t = 1_000;
@@ -79,7 +79,7 @@ export async function watchWorld(names: string[], o: { stranger?: boolean; beatM
   const hexOf = (n: string): string => ids[n].deviceId.toString('hex');
   for (const n of names) {
     const dir = tmp(`watch-${n}-`);
-    const roster = new RosterStore(dir); await roster.load();
+    const roster = rosterIn(dir); await roster.load();
     for (const e of entries) await roster.append(e);
     const carrier = hub.carrier(n); carrier.deviceHex = hexOf(n);
     const chat = new FakeChatHost();

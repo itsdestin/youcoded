@@ -24,7 +24,6 @@ import { MeshCryptoError } from './crypto/errors';
 import { encode } from './crypto/cbor';
 import type { DeviceIdentity } from './crypto/identity';
 import type { SignedEntry } from './crypto/roster';
-import type { MeshKeyStore } from './keystore';
 import type { RosterStore } from './roster-store';
 
 export interface PendingPrompt { conn: string; info: AddPromptInfo }
@@ -166,16 +165,14 @@ export class PairingJoiner {
   }
 }
 
-/** Joiner side: make a successful pairing durable. Throws (storing nothing further) if any entry fails verification. */
-export async function adoptPairing(success: PairingSuccess, keys: MeshKeyStore, roster: RosterStore): Promise<void> {
-  // Keys first, roster second: a kill between them leaves secrets with no roster, which the service reads as "not in a
-  // set yet" (it needs both), never a roster whose secrets are missing.
-  await keys.update((k) => {
+/** Joiner side, for a device in no set: make a successful pairing durable. The set, its secrets and its list are saved together, or (if any entry fails verification) nothing is. */
+export async function adoptPairing(success: PairingSuccess, roster: RosterStore): Promise<void> {
+  await roster.switchTo(success.roster, (k) => {
     k.setId = success.setId;
     k.secrets = new Map(success.secrets);
     k.stmts = new Map(success.stmts);
+    k.joined = null;
   });
-  for (const e of success.roster) await roster.append(e);
 }
 
 // ---- The typed code a person reads off one screen and types on the other (design 5.1, T5 C10, threat model P-3).

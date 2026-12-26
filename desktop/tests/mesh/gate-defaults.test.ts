@@ -4,13 +4,14 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import os from 'os';
+import { MeshKeyStore, safeStorageSealer } from '../../src/main/mesh/keystore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
 import { setOldChatSyncOff } from '../../src/main/conversations/old-sync-flag';
 import { setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { MeshService } from '../../src/main/mesh/service';
-import { fakeSafeStorage, listFiles, tmp } from './helpers';
+import { fakeSafeStorage, tmp } from './helpers';
 
 const VARS = ['YOUCODED_MESH_KEEPER', 'YOUCODED_MESH_KEEPER_PATH', 'YOUCODED_SUPERHOST_SOCKET', 'YOUCODED_MESH', 'YOUCODED_MESH_TEST', 'YOUCODED_MESH_REPLICATOR', 'YOUCODED_MESH_CHAT_FEED', 'YOUCODED_MESH_FILES', 'YOUCODED_MESH_SET_OF_ONE', 'YOUCODED_MESH_DIRECT', 'YOUCODED_MESH_RELAY_URL'];
 // WHY a home of its own for every test: the feed reads the chat folders under the home folder. These tests point it at an empty temp folder and check they did, so a test can never read a real person's chats.
@@ -31,8 +32,7 @@ describe('one gate turns the product on', () => {
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
     try {
       expect(h).not.toBeNull();
-      const files = listFiles(d);
-      expect(files.some((f) => f.startsWith('mesh/roster'))).toBe(true);        // the set of one exists
+      expect((await new MeshKeyStore(path.join(d, 'mesh'), safeStorageSealer(fakeSafeStorage('gnome_libsecret'))).load())?.setId).toBeTruthy(); // the set of one exists
       expect(dirs(d)).toEqual(expect.arrayContaining(['store', 'feed']));       // chat store and chat feed
       // project files: a folder can be shared (the service refuses with "not running" otherwise)
       expect(activeMeshUi()).not.toBeNull(); expect(seen).toHaveLength(2); // a trial start, then the real one (the switch-over)

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MeshKeyStore, insecureTestSealer } from '../../src/main/mesh/keystore';
 import { JoinWorld, until, sleep } from './join-world';
 import { randomBytes } from 'node:crypto';
 import { signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
@@ -29,19 +30,18 @@ describe('a removed device learns it was removed (checked, never taken on the re
     expect(W.get('C').status().relayRefusesListedDevice).toBe(false); // known, not a retry loop
   }, 90_000);
 
-  it('a statement of the removal that reaches a device while it is leaving the set is ignored and leaves no removal note behind', async () => {
+  it('a statement of the removal that reaches a device while it is leaving the set is ignored and leaves no removal mark behind', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C']) await W.boot(n);
     await W.makeSet('A', 'B', 'C');
     await W.get('A').removeDevice(W.deviceId('C'));
     await until(() => learned('C'), 'C knows it was removed', 30_000);
-    const dir = path.join(W.devs.get('C')!.dir, 'mesh');
     // the statement arrives in the same moment the person's own "leave" starts (the leave marks itself before its first wait)
     const leaving = W.get('C').forgetRemovedSet();
     await (W.get('C').deviceOwner as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
     await leaving;
     expect(W.logs.some((l) => l.startsWith('C removal-statement-ignored-leaving'))).toBe(true);
-    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false); // a fresh identity must never start up believing it was removed
+    expect((await W.get('C').keys.load())!.removed).toBeNull(); // a fresh identity must never start up believing it was removed
     expect(learned('C')).toBe(false);
   }, 90_000);
 
@@ -338,23 +338,22 @@ describe('a believed removal never destroys anything and heals when the relay ac
     const hx = (b: Uint8Array): string => Buffer.from(b).toString('hex');
     W.relay.forcedChains.set(W.deviceId('C'), [{ kind: 'remove', signer: hx(bId.deviceId), target: hx(cId.deviceId), entry: hx(entry), seen: seen.map(hx), at: 1, sig: hx(sig) }]);
     const dir = path.join(W.devs.get('C')!.dir, 'mesh');
-    const keysBefore = fs.readFileSync(path.join(dir, 'keys.bin')); const rosterBefore = fs.readFileSync(path.join(dir, 'roster.log'));
+    const saved = async () => (await new MeshKeyStore(dir, insecureTestSealer({ testMode: true })).load())!;
+    const kept = async (): Promise<string> => { const k = await saved(); return JSON.stringify([k.identity.deviceId, k.setId, [...k.secrets], k.roster, k.past]); };
+    const before = await kept();
     await W.boot('C', { removedRetryMs: 300 });
     // WHY both: the service marks itself removed before the note reaches the disk (it stops its link in between), so on a busy machine the file was not there yet
-    await until(() => learned('C') && fs.existsSync(path.join(dir, 'removal.json')), 'C believes it (it cannot tell the chain is incomplete) and has noted it', 30_000);
+    await until(async () => learned('C') && !!(await saved()).removed, 'C believes it (it cannot tell the chain is incomplete) and has noted it', 30_000);
     expect((await W.get('C').deviceNotices()).map((n) => n.kind)).toEqual(['removed-here']);
-    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(true);
-    // believing it destroyed nothing: same identity, same keys file, same device list, nothing archived or dropped
+    // believing it destroyed nothing: same identity, same secrets, same device list
     expect(W.deviceId('C')).toBe(W.deviceId('C').length ? hx(cId.deviceId) : '');
-    expect(fs.readFileSync(path.join(dir, 'keys.bin')).equals(keysBefore)).toBe(true);
-    expect(fs.readFileSync(path.join(dir, 'roster.log')).equals(rosterBefore)).toBe(true);
-    expect(fs.existsSync(path.join(dir, 'sets'))).toBe(false);
-    // the relay is honest again and accepts the device: the mark, the note on disk and the notice go; it carries on as a member
+    expect(await kept()).toBe(before);
+    // the relay is honest again and accepts the device: the saved mark and the notice go; it carries on as a member
     W.relay.forcedChains.clear();
-    // WHY the device's own "healed" line: healing clears the mark in memory, removes the note file and only then rebuilds the link (an await each). "Not removed and connected" is true before the link is
+    // WHY the device's own "healed" line: healing clears the mark in memory, saves that and only then rebuilds the link (an await each). "Not removed and connected" is true before the link is
     // rebuilt, so a look or a note sent right then hit a link being replaced ("stopped"). The device is whole again when it says so.
     await until(() => W.logs.some((l) => l.startsWith('C removal-healed')) && !learned('C') && W.get('C').status().relay === 'ready', 'C is a member again', 30_000);
-    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false);
+    expect((await saved()).removed).toBeNull();
     expect((await W.get('C').deviceNotices()).filter((n) => n.kind === 'removed-here')).toEqual([]); // (it may still be told that B was removed: that is true)
     expect(W.get('C').status().relayRefusesListedDevice).toBe(false);
     expect(W.get('C').status().removalNotBelieved).toBeNull();
@@ -362,7 +361,7 @@ describe('a believed removal never destroys anything and heals when the relay ac
     await W.allHeard(['A', 'C'], { C: 'still here', A: 'welcome back' });
   }, 240_000);
 
-  it('only the person\'s Join leaves the set: the old identity and device list are then PUT AWAY as public parts only (no secret of the old set is kept)', async () => {
+  it('only the person\'s Join leaves the set: no secret of the old set or old identity is kept anywhere', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
     await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
@@ -371,13 +370,12 @@ describe('a believed removal never destroys anything and heals when the relay ac
     await W.get('A').removeDevice(oldId);
     await until(() => learned('C'), 'C knows', 30_000);
     await W.pair('Z', 'C');
-    const arch = path.join(W.devs.get('C')!.dir, 'mesh', 'sets', oldSet);
-    expect(fs.existsSync(path.join(arch, 'roster.log'))).toBe(true);
-    const pub = JSON.parse(fs.readFileSync(path.join(arch, 'old-identity.json'), 'utf8')) as Record<string, string>;
-    expect(pub).toEqual({ deviceId: oldId, signKey: Buffer.from(idC.signKey).toString('hex'), agreeKey: Buffer.from(idC.agreeKey).toString('hex') });
+    const now = (await W.get('C').keys.load())!;
+    expect(now.past).toEqual([oldSet]);
+    expect(Buffer.from(now.identity.deviceId).toString('hex')).not.toBe(oldId);
     const found: string[] = [];
     const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else { const b = fs.readFileSync(f); if (b.includes(secret) || b.includes(idC.signSeed) || b.includes(idC.agreeSecret)) found.push(f); } } };
-    walk(path.join(W.devs.get('C')!.dir, 'mesh', 'sets'));
+    walk(path.join(W.devs.get('C')!.dir, 'mesh'));
     expect(found).toEqual([]);
   }, 240_000);
 

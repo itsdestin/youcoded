@@ -14,10 +14,9 @@ import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { FrameSender } from '../../src/main/mesh/crypto/frames';
 import { MemoryHub } from './carrier-memory';
 import { HoldRefused, Link } from '../../src/main/mesh/link';
-import { RosterStore } from '../../src/main/mesh/roster-store';
 import { CHUNK_BYTES } from '../../src/main/mesh/files/wire';
 import { FETCH_CHUNK_MAX } from '../../src/main/mesh/files/fetch-wire';
-import { tmp } from './helpers';
+import { tmp, rosterIn } from './helpers';
 
 const secret = newSetSecret();
 const GROUP = 'ctl.bigstuff'; const CHAT = 'chat.room1';
@@ -34,7 +33,7 @@ async function rig() {
   const got = { A: [] as string[], B: [] as string[] };
   const links = {} as Record<'A' | 'B', Link>; const carriers = {} as Record<'A' | 'B', ReturnType<MemoryHub['carrier']>>;
   for (const n of ['A', 'B'] as const) {
-    const dir = tmp(`lq-${n}-`); const roster = new RosterStore(dir); await roster.load(); for (const e of entries) await roster.append(e);
+    const dir = tmp(`lq-${n}-`); const roster = rosterIn(dir); await roster.load(); for (const e of entries) await roster.append(e);
     const self = ids[n]; const mine = hub.carrier(n); mine.deviceHex = self.deviceId.toString('hex'); carriers[n] = mine;
     let saved = 0;
     links[n] = new Link({

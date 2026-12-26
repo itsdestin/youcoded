@@ -3,6 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach } from 'vitest';
+import { MeshKeyStore, insecureTestSealer } from '../../src/main/mesh/keystore';
+import { RosterStore } from '../../src/main/mesh/roster-store';
 
 const made: string[] = [];
 /** A throwaway folder, removed after each test. (vitest already points HOME and TMPDIR at a sandbox.) */
@@ -48,3 +50,6 @@ export function fakeSafeStorage(backend: string | undefined, available = true) {
     ...(backend === undefined ? {} : { getSelectedStorageBackend: () => backend }),
   };
 }
+
+/** A device list kept in this folder's group file, as a freshly started process would open it. One per folder at a time: two would write over each other. */
+export const rosterIn = (dir: string, now?: () => number): RosterStore => new RosterStore(new MeshKeyStore(dir, insecureTestSealer({ testMode: true })), now);

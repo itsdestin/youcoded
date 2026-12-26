@@ -8,62 +8,23 @@ import { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'net';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
-import { MeshRosterCorrupt, MeshRosterRejected, REMOTE_OWN_ENTRIES_PER_HOUR, RosterStore } from '../../src/main/mesh/roster-store';
+import { MeshRosterRejected, REMOTE_OWN_ENTRIES_PER_HOUR } from '../../src/main/mesh/roster-store';
 import { RelayClient, assertSafeRelayUrl, MAX_FETCH_FRAMES } from '../../src/main/mesh/relay-client';
 import { MeetingClient } from '../../src/main/mesh/meeting-client';
 import { packMessage, unpackMessage } from '../../src/shared/mesh-protocol';
 import { safeStorageSealer } from '../../src/main/mesh/keystore';
 import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
-import { fakeSafeStorage, tmp } from './helpers';
+import { fakeSafeStorage, tmp, rosterIn } from './helpers';
 
 const A = generateIdentity();
 const B = generateIdentity();
 const info = (d: typeof A, name: string) => ({ name, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey });
 
-describe('one damaged length in the middle of roster.log must not silently delete the rest', () => {
-  async function sevenRecords(dir: string): Promise<{ store: RosterStore; entries: SignedEntry[] }> {
-    const store = new RosterStore(dir);
-    await store.load();
-    const g = makeGenesisEntry(A, 'A', 'linux', 1);
-    const entries = [g, makeAddEntry(A, info(B, 'B'), [g.id], 2)];
-    for (let i = 0; i < 5; i++) entries.push(makeRenameEntry(A, 'n' + i, [entries[entries.length - 1].id], 3 + i));
-    for (const e of entries) await store.append(e);
-    return { store, entries };
-  }
-  const recordStarts = (raw: Buffer): number[] => { const out: number[] = []; let p = 0; while (p < raw.length) { out.push(p); p += 4 + raw.readUInt32BE(p) + 4; } return out; };
-
-  it('a flipped length byte in record 4 is REFUSED and the file is left exactly as it was', async () => {
-    const d = tmp();
-    const { store } = await sevenRecords(d);
-    const raw = fs.readFileSync(store.file);
-    const starts = recordStarts(raw);
-    const damaged = Buffer.from(raw);
-    damaged[starts[3]] ^= 0x40; // the high byte of record 4's length: it now claims to run far past the end
-    fs.writeFileSync(store.file, damaged);
-    const again = new RosterStore(d);
-    await expect(again.load()).rejects.toBeInstanceOf(MeshRosterCorrupt);
-    expect(fs.readFileSync(store.file).equals(damaged)).toBe(true); // not shortened
-  });
-  it('a genuinely torn LAST record is still trimmed, as before (every offset)', async () => {
-    const d = tmp();
-    const { store, entries } = await sevenRecords(d);
-    const raw = fs.readFileSync(store.file);
-    const last = recordStarts(raw).at(-1)!;
-    for (const cut of [last + 1, last + 3, last + 4, last + 20, raw.length - 1]) {
-      fs.writeFileSync(store.file, raw.subarray(0, cut));
-      const s = new RosterStore(d);
-      await s.load();
-      expect(s.size).toBe(entries.length - 1);
-      expect(s.repairedTailBytes).toBe(cut - last);
-    }
-  });
-});
-
 describe('limits on entries that arrive from the network', () => {
   it('the hourly allowance belongs to the member that DELIVERS entries and is spent only by entries really signed by members: junk naming someone else costs them nothing', async () => {
     let t = 1_000_000;
     const d = tmp();
-    const s = new RosterStore(d, () => t);
+    const s = rosterIn(d, () => t);
     await s.load();
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     await s.append(g);
@@ -94,7 +55,7 @@ describe('limits on entries that arrive from the network', () => {
 
   it('removedIds, signKeyFor and activeDevices stay correct without rebuilding from the log (and the removed device\'s key is refused)', async () => {
     const d = tmp();
-    const s = new RosterStore(d);
+    const s = rosterIn(d);
     await s.load();
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     await s.append(g);

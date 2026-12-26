@@ -5,7 +5,7 @@
 //
 // WHAT THIS DOES (in this order, each step safe to repeat after a kill):
 //   1. writes a marker `<userData>/mesh-needs-repair.json` (so the screens keep saying "pair again" across restarts, until a pairing succeeds);
-//   2. deletes the old Mesh key file and the receiver state that belonged to the old identity (keys.bin, link-state.bin);
+//   2. deletes the old Mesh key file and the receiver state that belonged to the old identity (group.bin, link-state.bin);
 //   3. tells the phone app the loss is dealt with (SecretKeyStore.acknowledgeLoss), after which the app stops saying `key_lost`.
 // The Mesh then starts as a fresh, UNPAIRED device (never silently joined to the old set): the person pairs it again like any new device.
 import fs from 'fs';
@@ -14,7 +14,7 @@ import { writeFileDurable } from './fs-durable';
 
 const MARKER = 'mesh-needs-repair.json';
 // WHY these two only: they are sealed under, or counted against, the lost key. The chat store, project history and everything else in the folder are data the phone keeps.
-const OLD_IDENTITY_FILES = ['keys.bin', 'link-state.bin'];
+const OLD_IDENTITY_FILES = ['group.bin', 'link-state.bin'];
 
 export async function readNeedsRepair(userData: string): Promise<boolean> {
   try { return (JSON.parse(await fs.promises.readFile(path.join(userData, MARKER), 'utf8')) as { needsRepair?: unknown })?.needsRepair === true; }

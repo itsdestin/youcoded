@@ -9,7 +9,6 @@ import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { clampAt } from './control/clock';
 import { makeGenesisEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
-import { asMap } from './crypto/cbor';
 import { JoinFlow } from './join-flow';
 import { JoinRefused } from './join-sets';
 import { summarize, type HoldingCounts, type MergeOffer, type JoiningInfo } from './crypto/pairing';
@@ -27,14 +26,14 @@ import { SET_PREFS_KEY } from './control/settings';
 import { type Clock } from './replicator/ctx';
 import { type MeshKeys } from './keystore';
 import { RelaySyncState } from './relay-sync';
+import { nothingOwed } from './keystore';
 import { MeetingClient } from './meeting-client';
 import { generateCode } from './crypto/pairing';
 import { adoptPairing, MEETING_PART_LENGTH, newTypedCode, PairingHost, PairingJoiner, parseTypedCode } from './pair-flow';
 import { RelayClient } from './relay-client';
-import { RosterStore } from './roster-store';
 import { DeviceSeen } from './device-seen';
 import fs from 'fs';
-import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
+import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { generateIdentity } from './crypto/identity';
 import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
@@ -78,7 +77,6 @@ export interface MeshStatus {
   pendingDevices: string[];
   parkedEntries: number;
   inbox: number;
-  repairedTailBytes: number;
   parkedRoster: number;
   /** Frames this device refused, by reason (never content), and the latest few with the sender's 8-character id prefix. */
   rejections: { counts: Record<string, number>; recent: Array<{ group: string; seq: number; from: string; reason: string }> };
@@ -157,7 +155,8 @@ export class MeshDevices {
   #presenceOkSince: number | null = null;
   #downtimeSuspect = false;
   #presenceTimer: ReturnType<typeof setInterval> | null = null;
-  #k!: MeshKeys;
+  /** The group state as saved (keystore.ts); set by load(). */
+  get #k(): MeshKeys { return this.mesh.keys.current as MeshKeys; }
   #relay: RelayClient | null = null;
   #host: PairingHost | null = null;
   #joiner: { j: PairingJoiner; identity: DeviceIdentity } | null = null;
@@ -174,11 +173,8 @@ export class MeshDevices {
   /** The joiner's own merge declaration was sent: this pairing is a join of two sets. */
   #merging = false;
   /** This join is by a device whose own set is only itself: it joins the other set without being asked (design 2.4); the host's person is still asked "Add this device?". */
-  /** The roster this device sent in its hello when it began a join: exactly what the host's person approved (the companions are these devices and no others). */
-  #sync: RelaySyncState;
+  readonly #sync: RelaySyncState;
   #draining = false;
-  /** Roster changes between "queued for the relay" and "written to the log" (see drainRelay). */
-  #queueingEntry = 0;
   #drainAgain = false;
   #retryTimer: NodeJS.Timeout | null = null;
   #retryAttempt = 0;
@@ -222,34 +218,24 @@ export class MeshDevices {
   #holdWake: { cancel(): void } | null = null;
   /** Super-host phase 2: does THIS device act as the super-host right now? Starts from the `keeper` option (the saved setting) and changes at run time with makeSuperHost / stopSuperHost / a newer statement naming someone else. */
   #keeperOn = false;
-  /** Keys, roster and the notes this device keeps about itself. Returns how a half-finished set switch was settled. */
-  async load(): Promise<Awaited<ReturnType<JoinFlow['recoverFiles']>>> {
-    this.#k = await this.mesh.keys.loadOrCreate();
-    // WHY before the roster is read: a set switch (join-sets.ts) that a kill stopped half way is finished (committed) or removed (not committed) here, so the roster and the
-    // keys can never be read from two different sets.
-    const found = await this.#join.recoverFiles(this.#k.setId);
-    if (found === 'finished') { this.mesh.keys.forget(); this.#k = await this.mesh.keys.loadOrCreate(); }
-    // WHY: a device that left a set it was removed from (forgetRemovedSet) and was killed after its key file changed finishes putting the old device list away, so a new set can never be written after it
-    if (!this.#k.setId) await this.finishForget(null);
+  /** Keys, device list and the notes this device keeps about itself. */
+  async load(): Promise<void> {
+    await this.mesh.keys.loadOrCreate();
+    if (!this.#k.setId) await this.forgetChatState(); // (a kill right after leaving a set)
     await this.mesh.roster.load();
     // a removal this device had already checked is remembered across restarts (the relay may be unreachable)
-    const rmRaw = this.#k.setId ? await readFileIfExists(path.join(this.mesh.dir, 'removal.json')) : undefined;
-    if (rmRaw) { try { const j = JSON.parse(rmRaw.toString('utf8')) as { by?: unknown }; this.#removed = true; this.#removedBelieved = true; this.#removedBy = typeof j.by === 'string' ? j.by : null; } catch (cause) { reportFailure({ what: 'read the note that this device was removed (it asks the relay again)', cause, where: 'mesh.service' }); } }
+    if (this.#k.removed) { this.#removed = true; this.#removedBelieved = true; this.#removedBy = this.#k.removed.by; }
     await this.seen.load();
     // WHY here (review F4b): was this device itself off for a day or more, or did its clock go back? Then it cannot know how long the OTHER devices have been away, and the 30-day offer waits longer.
     const up = this.seen.ownUp;
     this.#downtimeSuspect = up !== null && (this.mesh.now() - up >= 24 * 3600_000 || this.mesh.now() < up - 3600_000);
     this.seen.prune(new Set(this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId))));
-    await this.#sync.load();
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.mesh.dir, 'relay-fallback.json'));
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
     const sd = await readFileIfExists(path.join(this.mesh.dir, 'stood-down.json'));
     if (sd) { try { const to = (JSON.parse(sd.toString('utf8')) as { to?: unknown }).to; this.#stoodDown = typeof to === 'string' ? to : null; } catch (cause) { reportFailure({ what: 'read why this device stopped being the super-host (it is not said)', cause, where: 'mesh.service' }); } }
-    return found;
   }
-  /** A merge this device had decided but not yet delivered to its companions is finished; removals to repeat after a move are repeated. */
-  resumeJoin(): void { this.mesh.bg('finish joining two device sets (it is tried again after a restart)', this.#join.resumePrepared()); }
   stopTimers(): void {
     if (this.#presenceTimer) { clearInterval(this.#presenceTimer); this.#presenceTimer = null; }
     this.#relayIdleTimer?.cancel(); this.#relayIdleTimer = null;
@@ -270,7 +256,7 @@ export class MeshDevices {
     this.#joinMeeting?.close();
     // WHY wait: a save already in flight must finish before stop() returns, so nothing writes into this folder after the caller moves on (a restart on the same folder, or a test removing it).
     await this.#afterChain;
-    await this.#sync.idle();
+    await this.mesh.keys.idle();
     await this.seen.flush().catch((cause) => reportFailure({ what: 'save when each device was last seen when the mesh stops', cause, where: 'mesh.devices' }));
   }
 
@@ -278,18 +264,8 @@ export class MeshDevices {
     this.#relay = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0;
-    this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
+    this.#settled.clear(); this.#waiters.clear(); this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.mesh.roster.flagged.clear();
-  }
-  /** Read the new set's keys, roster and relay queue from disk. A stop that arrives meanwhile ends it. */
-  async reload(): Promise<void> {
-    this.mesh.keys.forget();
-    this.#k = await this.mesh.keys.loadOrCreate();
-    if (this.mesh.halted) return;
-    await this.mesh.roster.load();
-    if (this.mesh.halted) return;
-    this.#sync = new RelaySyncState(this.mesh.dir);
-    await this.#sync.load();
   }
   /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier.
    *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
@@ -463,7 +439,7 @@ export class MeshDevices {
       // the budget and timers follow the one clock (a test's virtual one); with the real clock this is what the link made for itself anyway
       ...(this.mesh.o.clock ? { budget: new SendBudget(() => (this.mesh.o.clock as Clock).now()), timer: (fn: () => void, ms: number) => (this.mesh.o.clock as Clock).setTimeout(fn, ms) } : {}),
       // The receiver save number lives in the sealed key file (see link.ts for why and where it falls short).
-      counter: { get: () => this.#k.receiverSaves, set: async (n) => { this.#k = await this.mesh.keys.update((k) => { k.receiverSaves = Math.max(k.receiverSaves, n); }); } },
+      counter: { get: () => this.#k.receiverSaves, set: async (n) => { await this.mesh.keys.update((k) => { k.receiverSaves = Math.max(k.receiverSaves, n); }); } },
       onFrame: (f) => this.mesh.onFrame(f),
       onEvent: (e, info) => {
         if (e === 'gap' && info.group === GROUP_ROSTER) { this.#rosterGaps++; this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
@@ -600,10 +576,8 @@ export class MeshDevices {
     if (mine?.name === clean) return { ok: true, name: clean };
     await this.serial(async () => {
       const entry = makeRenameEntry(this.id, clean, seenForNextEntry(this.mesh.roster.entries, this.id.deviceId), this.mesh.now());
-      const id = toHex(entry.id);
-      // WHY queued for the relay (unlike the role): the relay vouches for names too (add, remove, rename), the same path the pairing name-clash rename takes
-      this.#queueingEntry++;
-      try { await this.#sync.enqueue(id); await this.mesh.roster.append(entry); } finally { this.#queueingEntry--; }
+      // WHY the relay is owed it (unlike the role): the relay vouches for names too (add, remove, rename), the same path the pairing name-clash rename takes
+      await this.mesh.roster.append(entry, { tellRelay: true });
       this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
       void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the new device name to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
       this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
@@ -687,7 +661,7 @@ export class MeshDevices {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
     if (this.mesh.switching || !this.#book.dirty) return;
     const held = [...this.#book.held];
-    this.#k = await this.mesh.keys.update((k) => {
+    await this.mesh.keys.update((k) => {
       for (const [label, h] of held) {
         k.secrets.set(label, h.secret);
         if (h.stmt) (k.stmts ??= new Map()).set(label, encodeStatement(h.stmt));
@@ -863,11 +837,10 @@ export class MeshDevices {
   async createSet(): Promise<void> {
     if (this.inSet()) throw new Error('already in a set');
     const genesis = makeGenesisEntry(this.id, this.mesh.o.deviceName, this.mesh.o.platform, this.mesh.now());
-    await this.mesh.roster.append(genesis);
     const setId = setIdFor(this.id.signKey);
     const secret = newSetSecret();
     const stmt = signStatement(this.id, { set: setId, removed: [], members: [this.id.deviceId], secret });
-    this.#k = await this.mesh.keys.update((k) => { k.setId = setId; k.secrets = new Map([[stmt.label, secret]]); k.stmts = new Map([[stmt.label, encodeStatement(stmt)]]); });
+    await this.mesh.roster.switchTo([genesis], (k) => { k.setId = setId; k.secrets = new Map([[stmt.label, secret]]); k.stmts = new Map([[stmt.label, encodeStatement(stmt)]]); });
     await this.mesh.activate();
   }
 
@@ -933,19 +906,15 @@ export class MeshDevices {
   // ---------------------------------------------------------------- the relay queue (finding 1)
   /** Work off the entries the relay still owes an answer on, in log order. Safe to call any time; calls overlap into one run. */
   private async drainRelay(): Promise<void> {
-    // WHY: a roster change is queued for the relay BEFORE its entry is written (crash order). A drain that ran in between found an id with no entry, took it for
-    // "never reached the log" and dropped it, so the removal was never told to the relay (seen under load). The writer calls drain itself right after the write.
-    if (this.#queueingEntry > 0) return;
     if (this.#draining) { this.#drainAgain = true; return; }
     this.#draining = true;
     try {
       for (;;) {
         const id = this.#sync.pending[0];
         if (!id) break;
-        if (this.#queueingEntry > 0) break; // a run already in progress must stop too: the id at the head may be one whose entry is still being written (the writer drains right after)
         if (!this.#relay || this.#relay.state !== 'ready' || this.mesh.stopped) break;
         const entry = this.mesh.roster.entryById(Buffer.from(id, 'hex'));
-        if (!entry) { await this.#sync.settle(id, false); this.settled(id, 'refused'); continue; } // never reached the log: nothing to tell
+        if (!entry) { await this.#sync.settle(id, false); this.settled(id, 'refused'); continue; } // no such entry: nothing to tell
         let r: string;
         try { r = await this.putAtRelay(entry); } catch { r = 'network'; }
         // WHY: nothing is saved after stop(). If the relay took the entry just now, the next start offers it again and the relay answers 'duplicate', which counts as accepted.
@@ -1180,20 +1149,18 @@ export class MeshDevices {
     this.#joinHostName = jn.j.hostName;
     if (res && res.ok) {
       if (this.#merging) {
-        // TWO SETS JOINING: nothing is adopted the ordinary way. The merge is made durable (prepared) here; delivering the news to the companions and committing follow in the background.
-        let handle: ReturnType<JoinFlow['adoptWelcome']>;
-        try { handle = this.#join.adoptWelcome(res); await handle.prepared; }
+        // TWO SETS JOINING: nothing is adopted the ordinary way. The note saved here is the decision; following it (as every device does) happens in the background.
+        try { await this.#join.join(res); }
         catch (e) {
           if (e instanceof JoinRefused) { this.#joiner = null; this.#merging = false; return { out, stage: 'failed', sas: res.sas, done: false, failed: `join-refused:${e.why}` }; }
           throw e;
         }
         this.#joiner = null; this.#merging = false;
         this.#joinState = { stage: 'merging', sas: res.sas, done: false };
-        handle.done.then(() => { this.#joinState = { stage: 'done', sas: res.sas, done: true }; }, (cause) => { this.#joinState = { stage: 'failed', done: false, failed: cause instanceof JoinRefused ? `join-refused:${cause.why}` : 'merge-error' }; reportFailure({ what: 'finish joining two device sets', cause, where: 'mesh.join' }); });
+        this.mesh.bg('finish joining two device sets (it is tried again at the next change)', this.#join.maybeMove());
         return { out, stage: 'merging', sas: res.sas, done: false };
       }
-      await adoptPairing(res, this.mesh.keys, this.mesh.roster);
-      this.#k = (await this.mesh.keys.load()) as MeshKeys;
+      await adoptPairing(res, this.mesh.roster);
       this.#joiner = null;
       await this.mesh.activate();
       return { out, stage: 'done', sas: res.sas, done: true };
@@ -1279,9 +1246,7 @@ export class MeshDevices {
   /** WHY (review finding 1): a pairing that failed after the host wrote the add leaves this device's id banned in the set (a device id can
    *  never be added twice). A device that is not in a set owns nothing under its old identity, so a SECOND attempt starts with a new one. */
   private async freshIdentityForRetry(): Promise<void> {
-    const marker = path.join(this.mesh.dir, 'join-attempted');
-    if (await readFileIfExists(marker)) this.#k = await this.mesh.keys.update((k) => { k.identity = generateIdentity(); });
-    await writeFileDurable(marker, Buffer.alloc(0));
+    await this.mesh.keys.update((k) => { if (k.tried) k.identity = generateIdentity(); k.tried = true; });
   }
   joinStatus(): { stage: string; sas?: string; hostName?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
     return { ...this.#joinState, ...(this.#joinState.sas && this.#joinHostName ? { hostName: this.#joinHostName } : {}) };
@@ -1385,8 +1350,7 @@ export class MeshDevices {
    * "refused while listed"). Nothing newer than the removal is read, so this learns nothing else.
    */
   private async takeRemovalStatement(st: unknown): Promise<void> {
-    // WHY: while the device is leaving the set (forgetRemovedSet), a statement from the relay must write nothing. It would save removal.json for the identity being thrown away; if that save landed after
-    // the cleanup had removed the note, the fresh identity would start up believing it was removed. (Also what made the number of file operations of a leave differ from run to run.)
+    // WHY: while the device is leaving the set (forgetRemovedSet), a statement from the relay must mark nothing
     if (this.mesh.switching) { this.mesh.o.log('removal-statement-ignored-leaving'); return; }
     if (this.#removed || !this.#k.setId) return;
     // WHY: a statement that arrives while the relay is ACCEPTING this device contradicts itself (it is a member there): it is not believed, and nothing is marked
@@ -1405,9 +1369,9 @@ export class MeshDevices {
       // WHY the link stays up where there is a same-wifi path: this removal is only what the relay handed over and can be false, and the other devices on this network know better. A device that really was
       // removed gets nothing there: the others refuse it, and they hold a newer secret.
       if (!this.#direct) await this.mesh.link?.stop();
-      await writeFileDurable(path.join(this.mesh.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
-      // WHY: the device may have started leaving while that save was in flight; the cleanup of the leave may already have passed this file, so take it away again (it belongs to the identity being dropped)
-      if (this.mesh.switching) await fs.promises.rm(path.join(this.mesh.dir, 'removal.json'), { force: true });
+      // WHY the set is checked inside the save: a leave queued meanwhile must not be followed by a mark that belongs to the identity it dropped
+      const room = this.#k.setId;
+      await this.mesh.keys.update((k) => { if (room && k.setId?.equals(room)) k.removed = { by: verdict.by }; });
       this.mesh.o.log('removed-statement-verified');
       this.mesh.o.onRosterChange?.(); // WHY: tell the open windows (see the relay 'removed' event above)
     } catch (cause) { reportFailure({ what: 'check the statement that this device was removed (it is not believed)', cause, where: 'mesh.service' }); }
@@ -1421,12 +1385,12 @@ export class MeshDevices {
   /**
    * WHY a believed removal heals: the chain is checked with signatures, but a hostile relay can leave out a statement (a member removed while this device was away) and so present a removal that never happened. A
    * believed removal therefore never destroys anything and never sticks: it shows the notice and marks the device removed, the relay is asked again slowly, and the moment it accepts this device as a member
-   * again the mark, the note on disk and the notice are dropped and the device carries on. Only the person's own Join leaves the set (forgetRemovedSet).
+   * again the saved mark and the notice are dropped and the device carries on. Only the person's own Join leaves the set (forgetRemovedSet).
    */
   private async healRemoval(): Promise<void> {
     if (!this.#removedBelieved) return;
     this.#removed = false; this.#removedBy = null; this.#removedBelieved = false; this.#removalRefused = null;
-    await fs.promises.rm(path.join(this.mesh.dir, 'removal.json'), { force: true });
+    await this.mesh.keys.update((k) => { k.removed = null; });
     this.mesh.o.log('removal-withdrawn');
     await this.mesh.restartLive(); // the link was stopped when the removal was believed
     // WHY a second line: the first comes before the link is rebuilt; this one says the device is whole again (a caller or a test that wants to use the link waits for it)
@@ -1436,8 +1400,8 @@ export class MeshDevices {
    * A device whose person Joins while it KNOWS it was removed (a checked statement, a removal in its own log), or while the relay turns it away as a non-member (removed with nothing to check, never listed, or a
    * group erased or retired), is "not in any set" for pairing: its old keys are dropped, it gets a NEW identity (the old key stays removed for ever and can never come back), the old device list is put away,
    * and it joins the ordinary way, as a new member that a device of the group confirms ("Add this device?" and the matching number). What it holds stays: the chat store, the copy of each chat and the chat
-   * files are not touched. WHY dropping the secret is safe even if the relay lied: a wrongly believed removal costs a re-pair, never data, and the old secret must not be reused. ONE commit point: the key file (new
-   * identity, no set); everything after it is cleanup that runs again after a kill (start()). Only the PUBLIC parts of the old identity and the old device list are kept (under sets/<old id>/).
+   * files are not touched. WHY dropping the secret is safe even if the relay lied: a wrongly believed removal costs a re-pair, never data, and the old secret must not be reused. ONE save (new identity, no set,
+   * empty list, nothing owed).
    */
   async forgetRemovedSet(): Promise<void> {
     if (!this.#k.setId || !(this.removedHere() || this.#relayRefusesMe || this.#groupRefuses)) throw new Error('this device was not removed or turned away');
@@ -1445,28 +1409,19 @@ export class MeshDevices {
     this.roleOffNow('left-set');
     await this.mesh.shutdownLive();
     const old = toHex(this.#k.setId);
-    const arch = path.join(this.mesh.dir, 'sets', old);
-    await ensureDir(arch);
-    await writeFileDurable(path.join(arch, 'old-identity.json'), Buffer.from(JSON.stringify({ deviceId: toHex(this.id.deviceId), signKey: toHex(this.id.signKey), agreeKey: toHex(this.id.agreeKey) })), 0o600);
-    this.#k = await this.mesh.keys.update((k) => { k.identity = generateIdentity(); k.setId = null; k.secrets = new Map(); k.stmts = new Map(); });
-    await this.finishForget(old);
+    await this.mesh.roster.switchTo([], (k) => {
+      k.past.push(old);
+      k.identity = generateIdentity(); k.setId = null; k.secrets = new Map(); k.stmts = new Map();
+      k.relay = nothingOwed(); k.removed = null; k.joined = null; k.tried = false; k.receiverSaves = 0;
+    });
+    await this.forgetChatState();
     this.#removedBy = null; this.#removedBelieved = false; this.#groupRefuses = false;
     await this.mesh.restartLive();
     this.mesh.o.log('left-removed-set', { was: old.slice(0, 8) });
   }
-  /** After the commit of forgetRemovedSet (and at start): put the old device list away, drop what only meant something in the old set. Safe to run again. */
-  private async finishForget(oldHex: string | null): Promise<void> {
-    const live = path.join(this.mesh.dir, 'roster.log');
-    if (await readFileIfExists(live)) {
-      const r = new RosterStore(this.mesh.dir, this.mesh.o.now);
-      await r.load();
-      const id = oldHex ?? (r.size > 0 ? toHex(setIdFor(asMap(r.entries[0].body, 'add').signKey as Buffer)) : 'unknown');
-      const arch = path.join(this.mesh.dir, 'sets', id);
-      await ensureDir(arch);
-      await fs.promises.rename(live, path.join(arch, 'roster.log'));
-      await syncDir(this.mesh.dir);
-    }
-    for (const f of ['link-state.bin', 'relay-sync.json', 'removal.json', 'reissue-removals.json', 'moves.json']) await fs.promises.rm(path.join(this.mesh.dir, f), { force: true });
+  /** What the chat side keeps that only means something inside a set; run again at every start in no set. */
+  private async forgetChatState(): Promise<void> {
+    await fs.promises.rm(path.join(this.mesh.dir, 'moves.json'), { force: true });
     // WHY the version-id base is forgotten: chats copied from now on take their ids from the set this device joins next, which can be another set
     await fs.promises.rm(path.join(this.mesh.dir, 'feed', 'base-set-id'), { force: true });
   }
@@ -1519,10 +1474,8 @@ export class MeshDevices {
     const target = Buffer.from(targetHex, 'hex');
     if (!this.mesh.roster.activeDevices().some((d) => d.deviceId.equals(target))) throw new Error('not an active device');
     const entry = makeRemoveEntry(this.id, target, seenForNextEntry(this.mesh.roster.entries, this.id.deviceId), this.mesh.now());
-    // Queue for the relay BEFORE the log write (a kill between the two leaves an id with no entry, which the queue drops), then write.
     const id = toHex(entry.id);
-    this.#queueingEntry++;
-    try { await this.#sync.enqueue(id); await this.mesh.roster.append(entry); } finally { this.#queueingEntry--; }
+    await this.mesh.roster.append(entry, { tellRelay: true });
     this.#settled.delete(id);
     this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
     // The new shared secret is made by whoever's turn it is (device-core.ts), not necessarily this device: nothing here waits on a bundle
@@ -1577,7 +1530,6 @@ export class MeshDevices {
       pendingDevices: this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((d) => !this.mesh.roster.confirmedIds().has(d)),
       parkedEntries: this.#core?.parked.size ?? 0,
       inbox: this.inbox.length,
-      repairedTailBytes: this.mesh.roster.repairedTailBytes,
       parkedRoster: this.mesh.link?.waitingCount ?? 0,
       rejections: this.mesh.link?.rejections() ?? { counts: {}, recent: [] },
       waitingFrames: this.mesh.link?.waitingCount ?? 0,
@@ -1615,11 +1567,10 @@ export class MeshDevices {
   constructor(readonly mesh: MeshService) {
     this.#keeperOn = this.mesh.o.keeper === true;
     this.seen = new DeviceSeen(this.mesh.dir, () => this.mesh.now());
-    this.#sync = new RelaySyncState(this.mesh.dir);
+    this.#sync = new RelaySyncState(this.mesh.keys);
     this.#join = new JoinFlow({
-      dir: this.mesh.dir, sealer: this.mesh.o.sealer, keys: this.mesh.keys, roster: this.mesh.roster,
+      dir: this.mesh.dir, keys: this.mesh.keys, roster: this.mesh.roster,
       identity: () => this.#k.identity,
-      setId: () => this.#k.setId,
       now: () => this.mesh.now(), log: (e, f) => this.mesh.o.log(e, f),
       persist: () => this.persistBook(),
       // WHY not optional and not wide: the news must reach the companions (a frame that is dropped when no secret is usable yet would lose it) and a removed device must not read it
@@ -1631,7 +1582,8 @@ export class MeshDevices {
       caughtUp: async () => (await this.mesh.link?.caughtUp(GROUP_ROSTER)) === true,
       quiesce: async () => { this.mesh.holdReaders(); this.mesh.switching = true; this.mesh.stopped = true; await this.mesh.shutdownLive(); },
       restartLive: () => this.mesh.restartLive(),
-      later: (fn, ms) => { const t = setTimeout(() => { if (!this.mesh.halted && (!this.mesh.stopped || this.mesh.switching)) fn(); }, ms); t.unref?.(); },
+      switched: () => { if (this.#joinState.stage === 'merging') this.#joinState = { stage: 'done', sas: this.#joinState.sas, done: true }; },
+      refused: (why) => { if (this.#joinState.stage === 'merging') this.#joinState = { stage: 'failed', done: false, failed: `join-refused:${why}` }; },
       crash: this.mesh.o.joinCrash,
     });
   }

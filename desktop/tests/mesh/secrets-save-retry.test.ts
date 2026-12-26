@@ -12,10 +12,10 @@ describe('mesh: saving a new set secret', () => {
     await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
     await W.until(() => B.svc.status().activeDevices.length === 3 && B.svc.status().currentGeneration === A.svc.status().currentGeneration, 'B is up to date', 60_000);
     const before = B.svc.status().generations.length;
-    const keys = (B.svc as unknown as { keys: { update: (f: unknown) => Promise<unknown> } }).keys;
+    const keys = (B.svc as unknown as { keys: { update: (f: unknown, saved?: unknown) => Promise<unknown> } }).keys;
     const real = keys.update.bind(keys);
     let failed = false;
-    keys.update = async (f) => { if (!failed && /persistBook/.test(new Error().stack ?? '')) { failed = true; throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); } return real(f); };
+    keys.update = async (f, taken) => { if (!failed && /persistBook/.test(new Error().stack ?? '')) { failed = true; throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); } return real(f, taken); };
     await W.during(A.svc.removeDevice(C.svc.status().deviceId), 'A removes C');
     await W.until(() => failed && B.svc.status().generations.length > before, 'B has the new secret in memory', 60_000);
     await W.elapse(30_000, 1_000);   // the retry
@@ -28,13 +28,13 @@ describe('mesh: saving a new set secret', () => {
     const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
     await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
     await W.until(() => B.svc.status().activeDevices.length === 3 && B.svc.status().currentGeneration === A.svc.status().currentGeneration, 'B is up to date', 60_000);
-    const keys = (B.svc as unknown as { keys: { update: (f: unknown) => Promise<unknown> } }).keys;
+    const keys = (B.svc as unknown as { keys: { update: (f: unknown, saved?: unknown) => Promise<unknown> } }).keys;
     const real = keys.update.bind(keys);
     const hung: (() => void)[] = []; let hang = true; let saved = 0;
-    keys.update = async (f) => {
-      if (!/persistBook/.test(new Error().stack ?? '')) return real(f);
+    keys.update = async (f, taken) => {
+      if (!/persistBook/.test(new Error().stack ?? '')) return real(f, taken);
       if (hang) return new Promise((_, no) => { hung.push(() => no(Object.assign(new Error('disk full'), { code: 'ENOSPC' }))); });
-      saved++; return real(f);
+      saved++; return real(f, taken);
     };
     const had = B.svc.status().generations.length;
     await W.during(A.svc.removeDevice(C.svc.status().deviceId), 'A removes C');

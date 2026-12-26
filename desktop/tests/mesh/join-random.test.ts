@@ -3,7 +3,7 @@
 // Seeded, so a failure replays: MESH_JOIN_SEEDS=7 or MESH_JOIN_SEEDS=1-40. (The kill at every single file write of a join is join-sets-kill.test.ts.)
 import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
+import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-flow';
 import { makeChat, missing } from './join-chats';
 import { JoinWorld, sleep, until } from './join-world';
 

@@ -36,7 +36,7 @@ describe('super-host key storage', () => {
     const second = await new MeshKeyStore(meshDirOf(ud), again.sealer).load();
     expect(Buffer.from(second!.identity.deviceId).equals(Buffer.from(first.identity.deviceId))).toBe(true);
     // the identity is not readable in the sealed file
-    const raw = fs.readFileSync(path.join(meshDirOf(ud), 'keys.bin'));
+    const raw = fs.readFileSync(path.join(meshDirOf(ud), 'group.bin'));
     expect(raw.includes(Buffer.from(first.identity.deviceId))).toBe(false);
   });
 
@@ -71,10 +71,10 @@ describe('super-host key storage', () => {
     const ud = tmp('sealer-gone-');
     const c = await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') });
     await new MeshKeyStore(meshDirOf(ud), c.sealer).loadOrCreate();
-    const before = fs.readFileSync(path.join(meshDirOf(ud), 'keys.bin'));
+    const before = fs.readFileSync(path.join(meshDirOf(ud), 'group.bin'));
     fs.unlinkSync(keyPath(ud));
     await expect(chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') })).rejects.toMatchObject({ code: 'corrupt' });
-    expect(fs.readFileSync(path.join(meshDirOf(ud), 'keys.bin')).equals(before)).toBe(true);
+    expect(fs.readFileSync(path.join(meshDirOf(ud), 'group.bin')).equals(before)).toBe(true);
     expect(fs.existsSync(keyPath(ud))).toBe(false);
   });
 
@@ -95,9 +95,9 @@ describe('super-host key storage', () => {
     const ud = tmp('sealer-lock-');
     const k = await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('gnome_libsecret') });
     await new MeshKeyStore(meshDirOf(ud), k.sealer).loadOrCreate();
-    const before = fs.readFileSync(path.join(meshDirOf(ud), 'keys.bin'));
+    const before = fs.readFileSync(path.join(meshDirOf(ud), 'group.bin'));
     await expect(chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('gnome_libsecret', false) })).rejects.toMatchObject({ code: 'unavailable' });
-    expect(fs.readFileSync(path.join(meshDirOf(ud), 'keys.bin')).equals(before)).toBe(true);
+    expect(fs.readFileSync(path.join(meshDirOf(ud), 'group.bin')).equals(before)).toBe(true);
     expect(fs.existsSync(keyPath(ud))).toBe(false);
     expect((await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('gnome_libsecret') })).store).toBe('keeper');
   });
