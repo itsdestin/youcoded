@@ -46,7 +46,7 @@ export function isControlGroup(g: string): boolean { return CONTROL_GROUPS.inclu
 export const OTHER_GROUP_MAX_BYTES = 32 * 1024 * 1024;
 export const OTHER_WRITER_MAX_BYTES = 64 * 1024 * 1024;
 export const OTHER_WRITER_MAX_FRAMES = 4096;
-/** The roster group, per writer: 4 MiB x 16 devices = 64 MiB, which fits inside the reserve below at every ceiling this relay uses (10 MiB before pairing, with one device). */
+/** The roster group, per writer: 4 MiB x 16 devices = 64 MiB, which fits inside the reserve below at every ceiling this relay uses (a set of one in public mode holds 1 MiB in all). */
 export const ROSTER_WRITER_MAX_BYTES = 4 * 1024 * 1024;
 export const ROSTER_WRITER_MAX_FRAMES = 2048;
 /** Share of the set ceiling that "other control" junk may never occupy, so a removal bundle can always be stored. Chat lines are exempt: they are
@@ -215,7 +215,7 @@ export type MeshServerMessage =
   | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer"; fill?: MeshFill }
   | { op: "refused"; id?: string; reason: string }
   | { op: "frame"; id?: string; g: string; seq: number; w?: string | null }                               // + payload; w = the writer, stamped by the relay from its authenticated connection
-  | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean }
+  | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean; had?: number }   // had: how far the relay has heard this device received
   | { op: "gap"; id?: string; g: string; through: number }
   | { op: "released"; g: string; throughSeq: number }
   | { op: "presence-result"; id?: string; devices: string[] }

@@ -6,7 +6,8 @@
 import { MAX_CHAIN } from '../../src/main/mesh/removal-chain';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AddressInfo } from 'net';
-import { RelayAuthVerifier, rosterStatementMessage, signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
+import { rosterStatementMessage, signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
+import { RelayAuthVerifier } from './relay-auth-verifier';
 import { verifySig, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import type { RelayClient } from '../../src/main/mesh/relay-client';
 import { randomBytes } from 'crypto';

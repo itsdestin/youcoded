@@ -8,7 +8,7 @@ import { FrameReceiver, FrameSender, peekHeader } from './frames';
 import { generateIdentity, parseIdentity, serializeIdentity, setIdFor } from './identity';
 import { Existing, NewDevice, type ExistingState } from './pairing';
 import { makeGenesisEntry, parseEntry, parseEntryValue, verifyRosterLog, encodeEntry, makeAddEntry } from './roster';
-import { RelayAuthVerifier } from './relay-auth';
+import { RelayAuthVerifier } from '../../../../tests/mesh/relay-auth-verifier';
 import { hpkeOpenSealed } from './hpke';
 import { openSecret } from './keygen';
 import { newSetSecret } from './keys';

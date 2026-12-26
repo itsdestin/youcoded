@@ -41,8 +41,8 @@
 // (counted by reason with only the sender's 8-character id prefix, never content: `rejections()`); or WAITING. A waiting frame is
 // one that cannot be judged yet (unknown signer or generation, or a handler that says "not yet": FrameWait). Waiting frames are
 // kept, bounded PER SENDER (one sender can only ever push out its own, N4) and expiring, in link-state.bin, and the read position moves past them, so a frame that never becomes
-// judgeable costs one slot for a day and blocks nothing. A handler that throws something else (a disk error) is retried a few
-// times and then the frame is rejected.
+// judgeable costs one slot for a day and blocks nothing. A handler that fails on the disk or store blocks only its own group and is retried, the frame neither
+// recorded nor acknowledged; one that cannot take what the frame says sets it aside in a file, once.
 //
 // THE READ POSITION IS NOT THE RELAY'S TO SET (review finding 7). The relay supplies sequence numbers and the `gap` marker, and a
 // hostile one can lie. The COMMITTED position (saved, acknowledged to the relay) only moves past a frame this device actually
@@ -59,11 +59,14 @@
 //
 // LOGGING: event names, group names, close codes, counts. Never frame bytes, keys or bodies.
 import path from 'path';
+import { createHash } from 'crypto';
+import { StoreError } from './store/errors';
+import { GROUP_ROSTER } from './wire';
 import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { FrameReceiver, FrameSender, peekHeader, type OpenedFrame } from './crypto/frames';
 import type { DeviceIdentity } from './crypto/identity';
-import { readFileIfExists, writeFileDurable } from './fs-durable';
+import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
 import { FETCH_PAGE_BYTES, MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
 import { SendBudget } from './send-budget';
@@ -78,7 +81,7 @@ export interface Carrier {
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
   hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'>;
-  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number } }>;
+  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number }>;
   /** "I have handled everything in `group` through `seq`." Best effort. */
   received(group: string, seq: number): Promise<void>;
   /** Live doorbell to the other devices: "there is something new in `group`". Never stored. */
@@ -747,11 +750,12 @@ export class Link {
         // a lying relay could have invented; the next connection reads it again and replay protection keeps it from being applied twice.
         if ((verdict === 'verified' || verdict === 'waited') && f.seq - (this.#cursors.get(group) ?? 0) <= MAX_POSITION_JUMP) committed = Math.max(committed, f.seq);
       }
-      const advanced = committed !== (this.#cursors.get(group) ?? 0);
-      if (advanced || this.#dirty) {
+      // (`had` behind: an acknowledgement was lost with a connection; it is sent again now)
+      const tell = committed !== (this.#cursors.get(group) ?? 0) || (res.had !== undefined && res.had < committed);
+      if (tell || this.#dirty) {
         this.#cursors.set(group, committed);
         await this.persist(); // durable BEFORE the acknowledgement below (a frame still being applied is not in what is saved)
-        if (advanced) { const w = this.roomForMessage(); if (w) await w; } if (advanced) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
+        if (tell) { const w = this.roomForMessage(); if (w) await w; } if (tell) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
       }
       if (blocked) { this.retryLater(group); return; }
       this.#stuck.delete(group);
@@ -826,11 +830,12 @@ export class Link {
       const idx = this.#waiting.indexOf(w);
       if (idx < 0) continue;
       const fromPrefix = w.kind === 'wire' ? this.prefixOf(w.wire) : w.from.toString('hex').slice(0, 8);
-      if (this.now() - w.since > WAIT_EXPIRY_MS) { this.removeWaiting(w); this.reject(w.group, w.seq, fromPrefix, 'wait-expired'); continue; }
+      const old = this.now() - w.since > WAIT_EXPIRY_MS;   // only a frame that still cannot be judged expires: never one a disk failure held back
       let verdict: 'verified' | 'waited' | 'failed';
       if (w.kind === 'wire') {
         const out = this.tryOpen(w.group, w.seq, w.wire, true);
-        if (out === 'waiting' || (out === 'quiet' && this.#quietWhy === 'in-flight')) continue;
+        if (out === 'waiting') { if (old) { this.removeWaiting(w); this.reject(w.group, w.seq, fromPrefix, 'wait-expired'); } continue; }
+        if (out === 'quiet' && this.#quietWhy === 'in-flight') continue;
         if (out === 'rejected' || out === 'quiet') { this.removeWaiting(w); continue; } // tryOpen counted a rejection; quiet is a repeat
         verdict = await this.apply(w.group, w.seq, out.opened, undefined, w);
       } else {
@@ -913,6 +918,7 @@ export class Link {
     } catch (e) {
       if (e instanceof FrameWait) {
         if (replacing) this.removeWaiting(replacing);
+        if (this.now() - since > WAIT_EXPIRY_MS) { this.reject(f.group, f.seq, f.header.from.toString('hex').slice(0, 8), 'wait-expired'); return 'verified'; }
         this.park({ kind: 'opened', group: f.group, seq: f.seq, since, fkind: f.header.kind, from: f.header.from, counter: f.header.counter, body: f.body });
         return 'waited';
       }
@@ -923,8 +929,20 @@ export class Link {
       }
       // WHY the code: a 03:06 full-suite failure logged only "handler-failed" and the cause (a store refusal? a closed store?) could not be recovered afterwards. The short machine code names it without carrying any frame content.
       this.log('handler-failed', { group: f.group, reason: failureCode(e) });
-      return 'failed';
+      return this.#stopped || isSaveFailure(e) ? 'failed' : this.setAside(f);
     }
+    return 'verified';
+  }
+
+  /** The frame itself is what the handler cannot take, so trying again cannot help: it is kept in a file of its own, counted, and passed. */
+  private async setAside(f: LinkFrame): Promise<'verified' | 'failed'> {
+    const kept = encode({ g: f.group, k: f.header.kind, f: f.header.from, c: f.header.counter, b: encode(f.body) });
+    try {
+      await ensureDir(path.join(this.#o.meshDir, 'set-aside'));
+      await writeFileDurable(path.join(this.#o.meshDir, 'set-aside', createHash('sha256').update(kept).digest('hex').slice(0, 32)), kept);
+    } catch { return 'failed'; }
+    // (the device list has its own name: the Devices screen says something is wrong when it is there)
+    this.reject(f.group, f.seq, f.header.from.toString('hex').slice(0, 8), f.group === GROUP_ROSTER ? 'device-list-set-aside' : 'set-aside');
     return 'verified';
   }
 
@@ -1048,6 +1066,9 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
 };
 
 /** A short, content-free name for why a step failed: a store refusal's code (e.g. 'store-locked', 'closed', 'disk-full'), else a system error's code, else the error's class. */
+/** A disk or store failure (worth trying again), as opposed to a handler that cannot take what the frame says. */
+const isSaveFailure = (e: unknown): boolean => (e instanceof StoreError ? e.code !== 'bad-argument' && e.code !== 'bad-line' : /^(E[A-Z0-9]+|ERR_SQLITE.*|SQLITE_.*)$/.test(failureCode(e)));
+
 export function failureCode(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === 'string' ? c : e instanceof Error ? e.name : 'error';

@@ -36,7 +36,7 @@ async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<st
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
-      onFrame: (f) => { if (failHandler.on) throw new Error('boom'); got.push(parseNoteBody(f.body)); },
+      onFrame: (f) => { if (failHandler.on) throw Object.assign(new Error('boom'), { code: 'ENOSPC' }); if (parseNoteBody(f.body) === 'garbled') throw new TypeError('not what this kind carries'); got.push(parseNoteBody(f.body)); },
       onEvent: (e) => events.push(e),
     });
     await link.start(['g']);
@@ -438,6 +438,33 @@ describe('link: a frame can never freeze a group', () => {
     devs.B.failHandler.on = false;
     expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(true);
     expect(devs.B.got).toEqual(['not yet']);
+  });
+
+  it('a frame the handler cannot take for what it says is set aside once, in a file, counted and passed: its group goes on', async () => {
+    const { devs } = await world(['A', 'B']);
+    const acked = acks(devs.B);
+    await send(devs.A, 'garbled');
+    await send(devs.A, 'next');
+    await settle();
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.got).toEqual(['next']);
+    expect(devs.B.link.rejections().counts['set-aside']).toBe(1);
+    expect(fs.readdirSync(path.join(devs.B.dir, 'set-aside'))).toHaveLength(1);
+    expect(acked.at(-1)).toBe('g:2');
+  });
+
+  it('an acknowledgement that was lost is sent again at the next read, because the relay says how far it heard', async () => {
+    const { devs } = await world(['A', 'B']);
+    const real = devs.B.carrier.received.bind(devs.B.carrier);
+    let lose = true; const acked: number[] = [];
+    devs.B.carrier.received = async (g, through) => { if (lose) throw new Error('connection closed'); acked.push(through); return real(g, through); };
+    const fetchAfter = devs.B.carrier.fetchAfter.bind(devs.B.carrier);
+    devs.B.carrier.fetchAfter = async (g, after, max) => ({ ...(await fetchAfter(g, after, max)), had: acked.at(-1) ?? 0 });
+    await send(devs.A, 'once');
+    await settle();
+    lose = false;
+    await devs.B.link.syncAll(); await devs.B.link.syncAll();
+    expect(acked).toEqual([1]);
   });
 
   it('a frame from a REMOVED device is rejected as signer-removed (not parked, not blocking)', async () => {

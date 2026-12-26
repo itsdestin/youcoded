@@ -12,7 +12,7 @@ describe('mesh crypto public surface', () => {
       'newSetSecret', 'purposeKey', 'frameKey', 'sealSecretTo', 'openSecret', 'FrameSender', 'FrameReceiver', 'newSessionId', 'peekHeader',
       'signEntry', 'verifyEntry', 'verifyRosterLog', 'makeGenesisEntry', 'makeAddEntry', 'makeRemoveEntry', 'makeRenameEntry', 'sanitizeDeviceName',
       'Existing', 'NewDevice', 'generateCode', 'normalizeCode', 'shortAuthString', 'CODE_ALPHABET', 'CODE_LENGTH', 'MAX_FAILURES',
-      'answerRelayChallenge', 'RelayAuthVerifier',
+      'answerRelayChallenge',
     ];
     for (const name of must) expect(mesh, name).toHaveProperty(name);
   });
