@@ -8,6 +8,7 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
 import { Link } from '../../src/main/mesh/link';
+import { StoreError } from '../../src/main/mesh/store/errors';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody, parseNoteBody } from '../../src/main/mesh/wire';
 import { tmp } from './helpers';
@@ -36,7 +37,7 @@ async function world(names: string[]): Promise<{ hub: MemoryHub; devs: Record<st
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
-      onFrame: (f) => { if (failHandler.on) throw Object.assign(new Error('boom'), { code: 'ENOSPC' }); if (parseNoteBody(f.body) === 'garbled') throw new TypeError('not what this kind carries'); got.push(parseNoteBody(f.body)); },
+      onFrame: (f) => { if (failHandler.on) throw new Error('the keyring is locked'); if (parseNoteBody(f.body) === 'garbled') throw new StoreError('bad-argument', 'not what this kind carries'); got.push(parseNoteBody(f.body)); },
       onEvent: (e) => events.push(e),
     });
     await link.start(['g']);

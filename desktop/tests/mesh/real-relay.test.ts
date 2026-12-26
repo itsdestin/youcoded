@@ -10,7 +10,8 @@ import { serviceWorld } from './service-world';
 
 const workerDir = process.env.MESH_WORKER_DIR ?? path.join(__dirname, '..', '..', '..', '..', 'wecoded-marketplace', 'worker');
 const have = fs.existsSync(path.join(workerDir, 'node_modules', 'miniflare'));
-if (!have) console.warn(`SKIPPED real relay test: ${workerDir} with node_modules not found (set MESH_WORKER_DIR).`);
+const why = `THE APP-AGAINST-REAL-RELAY TEST DID NOT RUN: no Worker repo with node_modules at ${workerDir} (set MESH_WORKER_DIR to wecoded-marketplace/worker)`;
+if (!have) { process.stderr.write(`\n*** ${why} ***\n\n`); it.skip(why, () => undefined); }
 
 /** The Worker's mesh routes and room object, plus one test-only door that lets 91 days pass for a room. */
 const ENTRY = `

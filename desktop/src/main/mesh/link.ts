@@ -41,8 +41,8 @@
 // (counted by reason with only the sender's 8-character id prefix, never content: `rejections()`); or WAITING. A waiting frame is
 // one that cannot be judged yet (unknown signer or generation, or a handler that says "not yet": FrameWait). Waiting frames are
 // kept, bounded PER SENDER (one sender can only ever push out its own, N4) and expiring, in link-state.bin, and the read position moves past them, so a frame that never becomes
-// judgeable costs one slot for a day and blocks nothing. A handler that fails on the disk or store blocks only its own group and is retried, the frame neither
-// recorded nor acknowledged; one that cannot take what the frame says sets it aside in a file, once.
+// judgeable costs one slot for a day and blocks nothing. A handler that fails blocks only its own group and is retried, the frame neither recorded nor
+// acknowledged; only when the store refuses what the frame says is it set aside in a file, once.
 //
 // THE READ POSITION IS NOT THE RELAY'S TO SET (review finding 7). The relay supplies sequence numbers and the `gap` marker, and a
 // hostile one can lie. The COMMITTED position (saved, acknowledged to the relay) only moves past a frame this device actually
@@ -929,7 +929,7 @@ export class Link {
       }
       // WHY the code: a 03:06 full-suite failure logged only "handler-failed" and the cause (a store refusal? a closed store?) could not be recovered afterwards. The short machine code names it without carrying any frame content.
       this.log('handler-failed', { group: f.group, reason: failureCode(e) });
-      return this.#stopped || isSaveFailure(e) ? 'failed' : this.setAside(f);
+      return !this.#stopped && isBadContent(e) ? this.setAside(f) : 'failed';
     }
     return 'verified';
   }
@@ -1066,8 +1066,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
 };
 
 /** A short, content-free name for why a step failed: a store refusal's code (e.g. 'store-locked', 'closed', 'disk-full'), else a system error's code, else the error's class. */
-/** A disk or store failure (worth trying again), as opposed to a handler that cannot take what the frame says. */
-const isSaveFailure = (e: unknown): boolean => (e instanceof StoreError ? e.code !== 'bad-argument' && e.code !== 'bad-line' : /^(E[A-Z0-9]+|ERR_SQLITE.*|SQLITE_.*)$/.test(failureCode(e)));
+/** The one kind of failure that trying again cannot help: the store refusing what a frame says. Anything else (disk, locked keyring, not running) is retried. */
+const isBadContent = (e: unknown): boolean => e instanceof StoreError && (e.code === 'bad-argument' || e.code === 'bad-line');
 
 export function failureCode(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code;
