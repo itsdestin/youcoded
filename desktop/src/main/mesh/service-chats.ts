@@ -1393,8 +1393,7 @@ export class MeshChats {
   async catchUpBeforeStart(chat: string): Promise<void> {
     if (!this.mesh.inSet() || this.mesh.isSetOfOne() || this.mesh.removedHere() || !this.mesh.link || !this.#ctl) return;
     if (!(await this.mesh.chats(chat)).some((r) => r.chatId === chat)) return;
-    const r = await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group]);
-    if (r === 'no-answer') this.mesh.o.log('start-catch-up-gave-up', { chat: chat.slice(-8), why: r });
+    await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group]);
   }
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({

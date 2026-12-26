@@ -113,6 +113,16 @@ describe('before an existing chat starts on a computer that just started', () =>
     expect([...programs].sort()).toEqual([`B ${shut}`, `B ${open}`].sort());
   }, 180_000);
 
+  it('a connection not signed in within ten seconds counts as offline', async () => {
+    const { A } = await movedWhileAway();                  // (A is still dialling)
+    let done = false; const waited = A.svc.catchUpBeforeStart(CHAT).then(() => { done = true; });
+    await W.elapse(9_000, 500);
+    expect(done).toBe(false);
+    await W.elapse(2_000, 100);
+    expect(done).toBe(true);
+    await waited;
+  }, 120_000);
+
   it('does not wait at all with no connection', async () => {
     const { A } = await movedWhileAway();
     A.carrier.dialing = false;

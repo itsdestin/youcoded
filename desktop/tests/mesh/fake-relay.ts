@@ -49,6 +49,8 @@ export class FakeRelay {
   /** The relay's per-set holding switch. */
   holdingOn = true;
   audOverride: string | null = null;
+  /** Answers pings and never finishes a sign-in. */
+  noSignIn = false;
   /** Device ids (hex) removed before an idle erase: the real relay carries them over so a removed device's key cannot re-create the room (F-2). */
   readonly banned = new Set<string>();
   /** Roster statements refused because their signer was not the connection's own device (the service must never cause one). */
@@ -131,6 +133,7 @@ export class FakeRelay {
     this.send(c, { op: 'challenge', aud: ch.aud, nonce: c.nonceHex, v: 1, min: 1 });
     ws.on('message', (data: Buffer, isBinary) => {
       if (!isBinary) { if (data.toString() === 'ping') ws.send('pong'); return; }
+      if (this.noSignIn) return;
       const u = unpackMessage(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
       if (!u.ok) { ws.close(4006, 'malformed'); return; }
       this.handle(c, u.header as Record<string, unknown> & { op: string; id?: string }, Buffer.from(u.payload));

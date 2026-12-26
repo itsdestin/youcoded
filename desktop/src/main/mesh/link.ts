@@ -621,18 +621,17 @@ export class Link {
   }
   /** Groups read to the relay's end since the current connection began. */
   readonly #readNow = new Set<string>();
-  /** Take in what the relay already holds for these groups. 'current' at once when each was read on this connection and no read is under way.
-   *  WHY no time limit: a start acting on a guess can be a chat's second program. The connection says when there is no answer: a dial that fails or goes silent ends, and so does each request. */
+  /** Look again at once: the computer woke, or something is about to depend on the connection. */
   revive(woke = false): void { this.#o.carrier.revive?.(woke); }
-  async catchUp(groups: string[]): Promise<'current' | 'offline' | 'no-answer'> {
+  /** For a program about to start: take in what the server holds about these groups. A connection not signed in within ten seconds counts as offline, and offline does not wait; a signed-in one that
+   *  goes quiet ends with its own request limit. */
+  async catchUp(groups: string[]): Promise<void> {
     const c = this.#o.carrier;
     c.revive?.();   // a lid shut and opened leaves a dead connection that looks up, or a back-off still counting
-    while (c.connecting?.()) await this.pause(100);   // (nothing announces a failed dial, so it is looked at)
-    if (!c.connected) return 'offline';
+    for (let looks = 0; looks < 100 && c.connecting?.(); looks++) await this.pause(100);   // (nothing announces a failed dial, so it is looked at)
+    if (!c.connected) return;
     // (only now: a new connection forgets what the old one had read)
-    const due = groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g)));
-    await Promise.all(due.map((g) => this.sync(g)));
-    return due.every((g) => this.#readNow.has(g)) ? 'current' : c.connected ? 'no-answer' : 'offline';
+    await Promise.all(groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g))).map((g) => this.sync(g)));
   }
   /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
    *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
