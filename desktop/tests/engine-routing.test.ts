@@ -16,7 +16,7 @@ beforeEach(() => {
   mockSpawn.mockImplementation(() => { const c = fakeChild(); children.push(c); return c; });
   rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x'); fs.writeFileSync(path.join(rig.cacheDir, 'beta.gguf'), 'x');
 });
-afterEach(async () => { await m?.stopAll(); m = undefined; rig.cleanup(); });
+afterEach(async () => { await m?.stopAll(); m = undefined; await rig.cleanup(); });
 
 const readPreset = () => { try { return fs.readFileSync(rig.presetPath, 'utf8'); } catch { return ''; } };
 const engineCfg = () => ((rig.home.readJson('config.json') as any)?.engine ?? {});
@@ -115,13 +115,13 @@ describe('per-model settings: saved at once, applied after that model\'s reply',
     expect(storedFor('alpha').pendingApply).toBeUndefined();
     await reply.finish();
     expect([reply.received(), f.unloaded]).toEqual(['the first half and the second.', ['alpha']]); // beta was never unloaded
-    await m!.stopAll(); rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x'); fs.writeFileSync(path.join(rig.cacheDir, 'beta.gguf'), 'x');
+    await m!.stopAll(); await rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x'); fs.writeFileSync(path.join(rig.cacheDir, 'beta.gguf'), 'x');
 
     ({ f, reply } = await boot(null)); // the request's body names no model, so alpha's count is 0
     await m!.setModelSettings('alpha', { contextLength: 4_096 });
     await vi.waitFor(() => { expect(readPreset()).toBe(`${BARE}\n[alpha]\nctx-size = 4096\n`); }, { timeout: 2_000 });
     await reply.finish();
-    await m!.stopAll(); rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x');
+    await m!.stopAll(); await rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x');
 
     ({ f, reply } = await boot('alpha')); f.urls.length = 0;
     await m!.setModelSettings('alpha', { keepLoaded: true });
@@ -384,7 +384,7 @@ describe('keeping a model loaded, deleting, loading and load errors', () => {
     await explaining; await (m as any).loadNoteChain.get('alpha');
     expect(storedFor('alpha')?.lastLoadError).toBeUndefined();
 
-    await m.stopAll(); rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x');
+    await m.stopAll(); await rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x');
     await bootAfterCrash({ alpha: { extraFlags: '--not-a-real-flag 7' } },
       "0.00.050.247 E srv    llama_server: failed to initialize router models: option 'not-a-real-flag' not recognized in preset 'alpha'");
     // The retry without alpha's section means alpha has no router row to fail on: this event is its only visible failure.

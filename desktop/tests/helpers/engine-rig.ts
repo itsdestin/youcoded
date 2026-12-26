@@ -14,7 +14,7 @@ export interface Rig {
   root: string; userData: string; cacheDir: string; home: NativeHome;
   /** The router's preset file. Spelled out here (not imported) because tests assert WHERE it lands. */
   presetPath: string;
-  cleanup(): void;
+  cleanup(): Promise<void>;
 }
 export function makeRig(prefix: string): Rig {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -23,8 +23,14 @@ export function makeRig(prefix: string): Rig {
   return {
     root, cacheDir, userData: path.join(root, 'userData'), home: new NativeHome(root),
     presetPath: path.join(root, '.youcoded', 'engine', 'models.ini'),
-    // WHY retries: a background write the manager started (drive scans, status files) can land after the test ends; a bare rmSync then throws ENOTEMPTY into a passing test under load.
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }),
+    // A background write the manager started (drive scans, status files) can land mid-delete. rmSync's own retries only
+    // repeat the last rmdir, so a file that lands then stays: start the whole delete over, after letting the write finish.
+    cleanup: async () => {
+      for (let tries = 1; ; tries++) {
+        try { fs.rmSync(root, { recursive: true, force: true }); return; } catch (e) { if (tries === 40) throw e; }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    },
   };
 }
 

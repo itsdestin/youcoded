@@ -38,7 +38,7 @@ vi.mock('../src/main/models/manifest-backfill', async (importActual) => ({
 
 let rig: Rig;
 beforeEach(() => { rig = makeRig('engine-life-'); });
-afterEach(() => { vi.restoreAllMocks(); prereq.satisfied = true; rig.cleanup(); });
+afterEach(() => { vi.restoreAllMocks(); prereq.satisfied = true; return rig.cleanup(); });
 const mgr = (opts: Record<string, unknown> = {}) => new EngineManager(rig.home, rig.userData, 9999, opts);
 const plant = (backend = 'cpu', o: { version?: string; devices?: unknown } = {}) => plantInstall(rig.userData, backend, o);
 const priv = (m: EngineManager) => m as any;
