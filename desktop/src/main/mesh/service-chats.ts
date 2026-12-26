@@ -94,8 +94,6 @@ const SIDE_CATCH_UP_MS = 10_000;
 /** The first answer of a fetch ahead of a move: sooner, because the screen's Cancel works only once it says the chat is still arriving. */
 const SIDE_FIRST_ANSWER_MS = 5_000;
 // Before an existing chat's program starts: how long to wait for the relay to answer at all, and then to read what it holds.
-const START_ANSWER_MS = 3_000;
-const START_CATCH_UP_MS = 15_000;
 const SIDE_AHEAD_TRIES = 3;
 /** A press that asks again within this of its last "still arriving" is the same press (continue-wait.ts asks every 2 s). */
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
@@ -1322,20 +1320,20 @@ export class MeshChats {
    *  file is written back where it was, and the work beside it is copied back from the Mesh's own copy (side-files/sync.ts `placeHere`). */
   /** One restore of a chat at a time (a resume and a move can ask together; both write the same staged file). */
   readonly #restoring = new Map<string, Promise<void>>();
-  private restoreSweptFiles(chat: string, stop: () => boolean = () => false): Promise<void> {
+  private restoreSweptFiles(chat: string): Promise<void> {
     this.#side?.starting(chat);
-    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat, stop));
+    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat));
     this.#restoring.set(chat, run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */));
     return run;
   }
-  private async restoreNow(chat: string, stop: () => boolean): Promise<void> {
+  private async restoreNow(chat: string): Promise<void> {
     const rep = this.#rep; const store = this.#repStore; const roots = this.mesh.o.chatRoots; const parts = splitChatId(chat);
     if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
     const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
     if (!mv || mv.deleted || mv.host !== toHex(this.mesh.id.deviceId)) return;
     const fs = this.mesh.o.chatFs ?? realFs;
-    const known = this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null;
-    if (!(known && (await fs.exists(known))) && !(await findChatFile(fs, roots, chat))) {
+    const known = this.#knownFile(chat);
+    if (!(await this.#fileHere(chat))) {
       const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
       const folder = own ? await this.#folderHere(parts.runtime, (await store.summary(own.local)).cwd) : null;
       const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
@@ -1350,12 +1348,12 @@ export class MeshChats {
           await write(Buffer.concat(got));
         }
       });
-      if (stop() || moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
+      if (moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
       renameSync(staged, dest);
       this.mesh.o.log('swept-chat-restored', {});
       await this.#feed?.rebind(chat);
     }
-    await this.#side?.placeHere(chat, stop);
+    await this.#side?.placeHere(chat);
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
   /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
@@ -1372,24 +1370,31 @@ export class MeshChats {
   fetchAttached(chat: string): Promise<void> { return this.#side?.fetchAttached(chat) ?? Promise.resolve(); }
   attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
-  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
-  async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
-    if (limitMs <= 0) return; // WHY a zero timer fires a moment late, and a quick write would slip in ahead of it
-    const limit = AbortSignal.timeout(limitMs);
-    const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
-    // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
-    await Promise.race([this.restoreSweptFiles(chat, () => limit.aborted).catch((cause) => reportFailure({ what: 'put a chat’s files back before resuming it (the resume goes on without)', cause, where: 'mesh.service' })), late]);
+  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only.
+   *  Refuses the resume only when the chat's file is missing and could not be put back: the program would start without its history. */
+  async restoreBeforeStart(chat: string): Promise<void> {
+    if (!(await this.#restoredOrThere(chat))) throw new Error('mesh-start-check-failed');
   }
-  private startChatHereUnchecked(chat: string): Promise<boolean> {
-    return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
+  #knownFile(chat: string): string | null { return this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null; }
+  async #fileHere(chat: string): Promise<boolean> {
+    const fs = this.mesh.o.chatFs ?? realFs; const known = this.#knownFile(chat);
+    return !!(known && (await fs.exists(known))) || !!(await findChatFile(fs, this.mesh.o.chatRoots ?? [], chat));
+  }
+  #restoredOrThere(chat: string): Promise<boolean> {
+    return this.restoreSweptFiles(chat).then(() => true, (cause) => { reportFailure({ what: 'put a chat’s files back before starting it', cause, where: 'mesh.service' }); return this.#fileHere(chat); });
+  }
+  private async startChatHereUnchecked(chat: string): Promise<boolean> {
+    if (await this.#restoredOrThere(chat)) return this.ensureSessionHere(chat);
+    this.#noStart.set(chat, 'This chat’s file could not be put back on this device.');
+    return false;
   }
   /** WHY: a computer just started still believes what it knew when it stopped, and a program started on that belief can be the chat's second.
-   *  Waits only for news the relay already holds about who runs chats; a set of one, an unknown chat and a computer with no relay never wait. */
+   *  Waits for the news the relay already holds about who runs chats, or for the connection to say it cannot be had; a set of one, an unknown chat and a computer with no relay never wait. */
   async catchUpBeforeStart(chat: string): Promise<void> {
     if (!this.mesh.inSet() || this.mesh.isSetOfOne() || this.mesh.removedHere() || !this.mesh.link || !this.#ctl) return;
     if (!(await this.mesh.chats(chat)).some((r) => r.chatId === chat)) return;
-    const r = await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group], START_ANSWER_MS, START_CATCH_UP_MS);
-    if (r === 'capped' || r === 'no-answer') this.mesh.o.log('start-catch-up-gave-up', { chat: chat.slice(-8), why: r });
+    const r = await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group]);
+    if (r === 'no-answer') this.mesh.o.log('start-catch-up-gave-up', { chat: chat.slice(-8), why: r });
   }
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({

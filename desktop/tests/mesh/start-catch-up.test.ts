@@ -1,5 +1,5 @@
 // A computer that just started knows only what it knew when it stopped. Before an existing chat's program starts, it takes in what the
-// relay holds about who runs chats; with no relay, or a silent one, it starts as before (MeshService.catchUpBeforeStart).
+// relay holds about who runs chats; it waits for that answer, and goes on only when there can be none (MeshService.catchUpBeforeStart).
 // Run: npx vitest run tests/mesh/start-catch-up.test.ts   (from desktop/)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,32 +61,23 @@ describe('before an existing chat starts on a computer that just started', () =>
     }, 120_000);
   }
 
-  it('gives up after about three seconds when the relay never answers', async () => {
-    const { A } = await movedWhileAway();
-    let done = false; const waited = A.svc.catchUpBeforeStart(CHAT).then(() => { done = true; });
-    await W.elapse(2_000, 500);
-    expect(done).toBe(false);
-    await W.elapse(2_000, 500);
-    expect(done).toBe(true);
-    await waited;
-    expect(W.logs.some((l) => l.includes('start-catch-up-gave-up'))).toBe(true);
-  }, 120_000);
-
-  // a connection that is up but slow or dead (a phone's after sleep): every fetch silent, or only the later ones
-  for (const [what, hangs, stillWaitingAt, doneBy] of [['nothing answers', () => true, 2_000, 4_000], ['the relay answers, then the backlog never finishes', (g: string) => g.startsWith('ctl.'), 14_000, 19_000]] as const) {
-    it(`connected and ${what}: gives up by ${doneBy / 1000} s`, async () => {
+  // a connection that is up but slow or dead (a phone's after sleep): every fetch silent, or only the later ones. The connection's own time limit
+  // (15 s a request) is what says an answer cannot be had; until it does, or the answer comes, the start waits.
+  for (const [what, hangs] of [['nothing answers', () => true], ['the relay answers, then the backlog never finishes', (g: string) => g.startsWith('ctl.')]] as const) {
+    it(`connected and ${what}: waits for the answer, and goes on when the connection says there will be none`, async () => {
       const { A } = await movedWhileAway();
       const real = A.carrier.fetchAfter.bind(A.carrier); const held: Array<() => void> = [];
-      vi.spyOn(A.carrier, 'fetchAfter').mockImplementation((g, seq, max) => (hangs(g) ? new Promise((_, no) => { held.push(() => no(new Error('offline'))); }) : real(g, seq, max)));
+      let silent = true;
+      vi.spyOn(A.carrier, 'fetchAfter').mockImplementation((g, seq, max) => (silent && hangs(g) ? new Promise((_, no) => { held.push(() => no(new Error('timeout'))); }) : real(g, seq, max)));
       let done = false; const waited = A.svc.catchUpBeforeStart(CHAT).then(() => { done = true; });
       A.carrier.dialing = false; A.carrier.setOnline(true);
-      await W.elapse(stillWaitingAt, 500);
+      await W.elapse(60_000, 5_000);
       expect(done).toBe(false);
-      await W.elapse(doneBy - stillWaitingAt, 500);
+      silent = false;
+      for (let i = 0; i < 6 && !done; i++) { for (const fail of held.splice(0)) fail(); await W.elapse(2_000, 500); }
       expect(done).toBe(true);
       await waited;
-      for (const let_go of held.splice(0)) let_go();
-    }, 120_000);
+    }, 180_000);
   }
 
   it('a laptop that slept through two moves: the chat opened on waking, and the one left open, run only on the desktop', async () => {

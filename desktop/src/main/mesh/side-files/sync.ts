@@ -425,13 +425,13 @@ export class SideFiles {
   }
   /** Put what the Mesh keeps of this chat into the runtime's folders. No network. Called before its program starts here; also what brings back what a clean-up deleted.
    *  `stop`: the time allowed is over; nothing is written after it answers true. */
-  async placeHere(chat: string, stop?: () => boolean): Promise<void> {
+  async placeHere(chat: string): Promise<void> {
     try {
       const [c] = await this.#o.chats([chat]); if (!c) return;
       await this.#withChat(chat, async () => {
         const note = await this.#note(chat) ?? this.#fresh(chat);
         if (this.#owe(c, note)) this.changed(chat);       // continued here before its files were: fetch them, without waiting
-        await this.#place(note, c.host === this.#o.self, () => this.#o.running(chat) || !!stop?.());
+        await this.#place(note, c.host === this.#o.self, () => this.#o.running(chat));
         await this.#save(note);
       });
     } catch (e) { this.#failed('side-place-failed', e); }

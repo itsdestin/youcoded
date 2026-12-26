@@ -1,15 +1,16 @@
+import { ChatStore } from '../../src/main/mesh/store';
 // The runtime's own clean-up deletes old chat files. A chat in the Mesh is still held in the Mesh's store: is its file put back where the app resumes it when the chat is moved,
 // continued here or opened on the device that runs it? And the deletion itself must never travel. Real services, two devices, virtual clock.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMoveHost(null); await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); bindMoveHost(null); await W?.stopAll(); });
 
 const SESSION = '9c4b1f20-7a3e-4b1d-9c55-1f2e3d4c5b6a';
 const CHAT = `claude-code:${SESSION}`;
@@ -72,18 +73,29 @@ describe('a chat whose file the runtime\'s clean-up deleted', () => {
     expect(fs.readFileSync(found(B)[0]).equals(placed)).toBe(true);
   }, 240_000);
 
-  it('the app\'s own resume gets the file and what is beside it back before the program starts, within its time limit, and never throws', async () => {
+  it('the app\'s own resume gets the file and what is beside it back before the program starts, however long that takes', async () => {
     const { A } = await two();
     await swept(A);
     fs.rmSync(fileOf(A)); fs.rmSync(path.join(path.dirname(fileOf(A)), SESSION), { recursive: true });
     await A.svc.chatFeedPoke();
     app(A);
     await A.svc.restoreBeforeStart('claude-code:00000000-0000-4000-8000-000000000000');   // not in the Mesh: nothing
-    await A.svc.restoreBeforeStart(CHAT, 0);                                              // no time at all: nothing is written
-    await W.elapse(5_000, 500);                                                           // and nothing arrives late either
-    expect([found(A), fs.existsSync(beside(A))]).toEqual([[], false]);
-    await A.svc.restoreBeforeStart(CHAT, 60_000);
+    expect(found(A)).toEqual([]);
+    // a slow disk: the answer comes when the file is back, not when a clock runs out
+    const read = ChatStore.prototype.read;
+    vi.spyOn(ChatStore.prototype, 'read').mockImplementation(async function (this: ChatStore, ...a: Parameters<ChatStore['read']>) { await new Promise((r) => setTimeout(r, 2_500)); return read.apply(this, a); });
+    await A.svc.restoreBeforeStart(CHAT);
     expect(fs.readFileSync(found(A)[0]).equals(text)).toBe(true);
     expect(fs.readFileSync(beside(A), 'utf8')).toBe('long result');
+  }, 240_000);
+  it('a chat whose file cannot be put back is not started without it: the app\'s resume is refused and the Mesh\'s own start fails with why', async () => {
+    const { A } = await two();
+    await swept(A);
+    fs.rmSync(fileOf(A)); await A.svc.chatFeedPoke();
+    app(A);
+    vi.spyOn(ChatStore.prototype, 'read').mockRejectedValue(new Error('the disk says no'));
+    await expect(A.svc.restoreBeforeStart(CHAT)).rejects.toThrow('mesh-start-check-failed');
+    expect(await A.svc.startChatHere(CHAT)).toBe(false);
+    expect(found(A)).toEqual([]);
   }, 240_000);
 });
