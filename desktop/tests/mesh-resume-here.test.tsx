@@ -56,8 +56,15 @@ describe('youcoded:resume-here', () => {
     await waitFor(() => expect(inStrip()).toContain(tab));
   });
 
-  it.each([['starts', true], ['does not start', false]])('words and attached files in a watched tab\'s box survive the swap when the program %s', async (_name, up) => {
-    await mountAgyApp({ sessions: [] });
+  it.each([['the program starts', 'up'], ['the program does not start', 'down'], ['another computer moves the chat here', 'moved']])('words and attached files in a watched tab\'s box survive the swap when %s', async (_name, how) => {
+    const up = how !== 'down';
+    const ended: Array<(...a: unknown[]) => void> = [];
+    await mountAgyApp({ sessions: [], beforeRender: () => {
+      const claude = (window as any).claude; const real = claude.on;
+      const hear = (cb: (...a: unknown[]) => void) => { ended.push(cb); return real.sessionDestroyed(cb); };
+      const on = new Proxy(real, { get: (t, k) => (k === 'sessionDestroyed' ? hear : t[k]) });
+      (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
+    } });
     const [one, two] = (window as any).__workbenchStore.getState().past.map((p: any) => p.sessionId);
     await act(async () => { await resumeHere(one, 'none'); });
     const [tab] = tabs();
@@ -71,9 +78,19 @@ describe('youcoded:resume-here', () => {
     const sends = [vi.spyOn(session, 'sendInput')];
     await act(async () => { fireEvent.change(document.querySelector('textarea')!, { target: { value: 'half typed' } }); });
     for (const filePath of ['/home/me/sent.txt', '/home/me/going.txt']) await act(async () => { window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } })); });
-    let done!: Promise<boolean>;
-    await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
-    await act(async () => { answer(up ? { ok: true } : { ok: false, failure: { reason: 'cannot-start', here: true } }); await done; await new Promise((r) => setTimeout(r, 300)); });
+    if (how === 'moved') {
+      // as the main process does it: a session of the chat starts here, then the watched tab is ended naming it
+      await act(async () => { await resumeHere(two, ''); });
+      await act(async () => {
+        const made = tabs().find((t) => t !== tab);
+        for (const cb of ended) cb(tab, 0, made);
+        await new Promise((r) => setTimeout(r, 300));
+      });
+    } else {
+      let done!: Promise<boolean>;
+      await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
+      await act(async () => { answer(up ? { ok: true } : { ok: false, failure: { reason: 'cannot-start', here: true } }); await done; await new Promise((r) => setTimeout(r, 300)); });
+    }
     const box = () => document.querySelector('textarea')!;
     await waitFor(() => expect(box().value).toBe('half typed'));
     const shown = document.body.innerHTML;
@@ -81,10 +98,10 @@ describe('youcoded:resume-here', () => {
     expect(shown).toContain('going.txt');
     if (up) {
       // the chat runs here now: the box must name the files as they are on THIS computer
-      expect(tabs()).not.toContain(tab);
+      if (how === 'up') expect(tabs()).not.toContain(tab);
       expect(shown).not.toContain('/other/computer/');
       flushRecoveryDrafts();
-      const saved = readRecoveryDraft(`composer:${tabs()[0]}`);
+      const saved = readRecoveryDraft(`composer:${tabs()[0]}`) ?? readRecoveryDraft(`composer:${tab}`);
       const paths = [...(saved?.attachments ?? [])].map((f: any) => (typeof f === 'string' ? f : f.path) as string);
       expect(paths.sort()).toEqual(['/home/me/going.txt', '/home/me/sent.txt']);
     }

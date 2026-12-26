@@ -91,6 +91,8 @@ export interface InputBarHandle {
   readDraft: (sessionId?: string) => string;
   /** `comingHere`: the chat is moving from another computer to this one, so every file is named where it is HERE, including one still being sent there. */
   readDraftPayload: (sessionId?: string, comingHere?: boolean) => { text: string; attachments: string[] };
+  /** A watched tab's chat now runs on this computer: its box names every file where it is here. */
+  filesAreHere: (sessionId: string) => void;
   /** True while a chip of this tab's draft is still uploading or failed: such a chip is not carried by readDraftPayload, so a caller that would close the tab must wait (project-copy switch). */
   hasUnsettledAttachments: (sessionId?: string) => boolean;
   /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
@@ -410,6 +412,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // (ids go through their draft key: a tab that shares the shown tab's draft IS the box in front of the person)
     readDraft: (id = sessionId) => draftKeyOf(id) === draftKey ? (inputRef.current?.value ?? text) : (draftsRef.current.get(draftKeyOf(id))?.text ?? ''),
     hasUnsettledAttachments: (id = sessionId) => (draftKeyOf(id) === draftKey ? attachments : draftsRef.current.get(draftKeyOf(id))?.attachments ?? []).some((a) => !!a.upload),
+    filesAreHere: (id) => {
+      const key = draftKeyOf(id);
+      const here = (list: readonly Attachment[]) => list.map((a) => (a.local ? { path: a.local, name: a.name, isImage: a.isImage } : a));
+      if (key === draftKey) { setAttachments(here(attachmentsRef.current)); return; }
+      const d = draftsRef.current.get(key);
+      if (!d?.attachments.some((a) => a.local)) return;
+      d.attachments = here(d.attachments);
+      writeComposerDraft(`composer:${key}`, { text: d.text, attachments: settled(d.attachments) });
+    },
     readDraftPayload: (id = sessionId, comingHere = false) => {
       const files = (list: readonly Attachment[]) => (comingHere ? list.map((a) => a.local ?? a.path) : settled(list));
       if (draftKeyOf(id) === draftKey) return { text: inputRef.current?.value ?? text, attachments: files(attachments) };
