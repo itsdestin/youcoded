@@ -62,8 +62,8 @@ beforeAll(async () => {
 const UNEXAMINED = 'difference found when this test was written; not yet examined';
 const COMPUTER_ONLY: Record<string, string> = Object.fromEntries([
   'buddy.captureDesktop', 'buddy.onAttachFile', 'detach.detachLive', 'detach.dragWindowMove', 'dialog.pathForFile',
-  'fireRemoteAttentionChanged', 'office.commentsAnswer', 'office.commentsChanged', 'office.dismissPrompt', 'office.journalDone',
-  'office.onCommentsRequest', 'office.onJournalRequest', 'office.onUnsavedPrompt', 'office.proceedClose', 'office.setOtherUnsaved',
+  'fireRemoteAttentionChanged', 'office.dismissPrompt', 'office.journalDone',
+  'office.onJournalRequest', 'office.onUnsavedPrompt', 'office.proceedClose', 'office.setOtherUnsaved',
   'remote.authTailscale', 'remote.installTailscale', 'voice.cancel', 'voice.download', 'voice.micAccess', 'voice.onEvent',
   'voice.sendAudio', 'voice.start', 'voice.status', 'voice.stop',
 ].map((p) => [p, UNEXAMINED]));
