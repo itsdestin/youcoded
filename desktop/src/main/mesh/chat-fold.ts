@@ -11,7 +11,6 @@ import type { VersionDescriptor } from './replicator/directory';
  * it replicates with the version, and any device can recompute it: a chat folds into X only when one of its versions carries exactly that nonce. Nothing else ever folds.
  */
 const LABEL = 'youcoded-mesh/v1/placed-copy\0';
-const PLACED_GENERATIONS = 16;
 const HINT = 8;
 const hintOf = (chat: string): Buffer => createHash('sha256').update(LABEL).update(chat).digest().subarray(0, HINT);
 /**
@@ -19,7 +18,7 @@ const hintOf = (chat: string): Buffer => createHash('sha256').update(LABEL).upda
  * WHY its first half depends on `chat` alone: the reader looks that half up, so it never tries every chat against every other (521 chats cost seconds of a frozen app at each screen refresh).
  */
 export function placedNonce(chat: string, aliasChat: string, gen: number): Buffer {
-  return Buffer.concat([hintOf(chat), createHash('sha256').update(LABEL).update(chat).update('\0').update(aliasChat).update(`\0${gen}`).digest().subarray(0, 16 - HINT)]);
+  return Buffer.concat([hintOf(chat), createHash('sha256').update(LABEL).update(chat).update('\0').update(aliasChat).update(`\0${gen}`).digest().subarray(0, 15 - HINT), Buffer.from([gen])]);
 }
 
 /**
@@ -36,7 +35,7 @@ export async function foldedChats(rows: readonly ChatRow[], describe: (wire: Buf
       const nonce = describe(Buffer.from(v.version, 'hex'))?.nonce;
       const x = nonce ? byHint.get(nonce.subarray(0, HINT).toString('hex')) : undefined;
       if (!nonce || !x || x === r.chatId) continue;
-      for (let g = 0; g < PLACED_GENERATIONS && !into; g++) if (nonce.equals(placedNonce(x, r.chatId, g))) into = x;
+      if (nonce.equals(placedNonce(x, r.chatId, nonce[15]))) into = x;
       if (into) break;
     }
     if (into && !(await mustStay(r.chatId))) out.add(r.chatId);

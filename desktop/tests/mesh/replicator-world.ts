@@ -21,6 +21,7 @@ import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import type { Clock } from '../../src/main/mesh/replicator';
 import { tmp, rosterIn } from './helpers';
 import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 export const CHAT = 'synthetic:chat-1';
 export const wireId = (n: number | string): Buffer => createHash('sha256').update(`replicator-test-version-${n}`).digest();
@@ -55,7 +56,7 @@ export class VirtualClock implements Clock {
 }
 
 export interface WDev { name: string; id: DeviceIdentity; dir: string; carrier: MemoryCarrier; link: Link; store: ChatStore; rep: Replicator; roster: RosterStore }
-export interface WorldOptions { /** Wait for file-system calls when judging the world quiet. Default: yes for worlds of up to four devices, no for larger ones (measured: waiting made a sixteen-device reconnect test and a six-device flood test two to four times slower, and a full run of the mesh tests then took hours; see fs-inflight.ts). */ fsWait?: boolean; /** A random real delay of up to this many ms before every relay call and live delivery (default: the MESH_WORLD_JITTER_MS environment value, else none): work then takes real time, as it does on a loaded machine. */ jitterMs?: number; /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; writerBytesBudget?: number; maxAnnounced?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** when each chat was last written in (the product reads the control log); default: unknown */ recencyOf?: (chat: string) => number; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
+export interface WorldOptions { /** Wait for file-system calls when judging the world quiet. Default: yes for worlds of up to four devices, no for larger ones (measured: waiting made a sixteen-device reconnect test and a six-device flood test two to four times slower, and a full run of the mesh tests then took hours; see fs-inflight.ts). */ fsWait?: boolean; /** A random real delay of up to this many ms before every relay call and live delivery (default: the MESH_WORLD_JITTER_MS environment value, else none): work then takes real time, as it does on a loaded machine. */ jitterMs?: number; /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** when each chat was last written in (the product reads the control log); default: unknown */ recencyOf?: (chat: string) => number; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
 
 const secret = newSetSecret();
 
@@ -140,9 +141,9 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       verify: (d: Buffer, m: Buffer, s: Buffer) => { const k = roster.signKeyFor(d); return !!k && verifySig(k, m, s); },
     };
     const dirFs = fsx ?? realFs; const Dir = o.bound ? InterimDirectory : LegacyDirectory;
-    const directory = new Dir(dirFs, path.join(dirs[n], 'replicator'), crypto, { setId, maxAnnounced: o.maxAnnounced }); await directory.load();
+    const directory = new Dir(dirFs, path.join(dirs[n], 'replicator'), crypto, { setId }); await directory.load();
     rep = await Replicator.create({
-      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, get stepLimitMs(): number | undefined { return stepLimit.ms; }, writerBytesBudget: o.writerBytesBudget, serveQueueLimits: o.serveQueueLimits, 
+      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, get stepLimitMs(): number | undefined { return stepLimit.ms; }, serveQueueLimits: o.serveQueueLimits, 
       crypto, directory, recencyOf: o.recencyOf,
       devices: () => names.filter((x) => x !== n).map((x) => ids[x].deviceId),
     });
@@ -274,7 +275,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       await d.rep.idle();
       d.rep.stop(); await d.link.stop();
       if (opts.graceful !== false) await d.store.close();
-      else { const lp = path.join(dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); }
+      else dropLockAsIfProcessDied(path.join(dirs[n], 'store'));
       d.carrier.newConnection();                                                  // (a restarted process is a new connection: the relay counts it from zero)
       const fresh = await make(n, opts.fs ?? realFs, opts.start !== false);
       devs[n] = fresh;

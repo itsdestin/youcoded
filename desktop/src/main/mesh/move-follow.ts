@@ -107,10 +107,7 @@ export class HandOver {
         catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
-        // WHY not awaited (random moves test): opening can be retried for minutes, and while this hand-over was still "running" the news that the chat had since
-        // come back here and left again was ignored (`learned`), leaving a session running a chat another device owns.
-        if (this.#d.initiated(chat, to)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
-        else void this.#openCopy(chat, to, windowId, endedId);
+        this.showWhere(chat, to, windowId, endedId);
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);
@@ -120,6 +117,14 @@ export class HandOver {
       // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
       if (ended) this.#d.release(chat);
     }
+  }
+
+  /** A session of a chat that now runs on `to` was ended here: its window shows it there.
+   *  WHY not awaited (random moves test): opening can be retried for minutes, and while a hand-over was still "running" the news that the chat had since
+   *  come back here and left again was ignored (`learned`), leaving a session running a chat another device owns. */
+  showWhere(chat: string, to: string, windowId: number | null, endedId: string | undefined): void {
+    if (this.#d.initiated(chat, to)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
+    else void this.#openCopy(chat, to, windowId, endedId);
   }
 
   async #openCopy(chat: string, to: string, windowId: number | null, endedId: string | undefined): Promise<void> {
@@ -176,6 +181,8 @@ export interface StartDeps {
   sessionIdOf(chat: string): string;
   /** Does the control log STILL name this device as running the chat? Read fresh. False when it cannot be read. */
   stillMine(chat: string): Promise<boolean>;
+  /** A session just started here was ended because the chat moved meanwhile. */
+  endedMoved?(chat: string, ended: { windowId: number | null; sessionId?: string }): void;
   /** How long one start may take before it is given up (default 60 s). A test shortens it. */
   limitMs?: number;
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
@@ -240,7 +247,8 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
     step('programMs');
     d.log?.('start-steps', { chat: shortChat(chat), ...took });
     d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(ok ? {} : { why: (app.startFailure?.(chat) ?? 'not said').slice(0, 160) }), ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
-    if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return no('The chat moved to another device while it was starting.'); }
+    // WHY what ended is passed on: a hand-over waiting for this start finds no session, so this is the only place that knows which window showed it
+    if (ok && !(await d.stillMine(chat))) { const ended = await app.endSession(chat); d.endedMoved?.(chat, ended); return no('The chat moved to another device while it was starting.'); }
     // WHY the control entry comes only after the session is up, and a failed write ends the session again: the log must never say "talk-only" (or "files are back") about a chat that is not running that way
     if (ok && plan.after) { try { await plan.after(); } catch (e) { d.log?.('talk-only-entry-failed'); await app.endSession(chat); throw e; } }
     if (ok) d.afterStart?.(chat);

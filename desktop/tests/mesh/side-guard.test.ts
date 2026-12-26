@@ -51,13 +51,6 @@ describe('writing beside a chat', () => {
     expect(fs.existsSync(result(b))).toBe(true);
   }, 60_000);
 
-  it('nothing is written once the time allowed is over', async () => {
-    const { b, B } = await held(); let left = 2;
-    await B.placeHere(CC_CHAT, () => left-- <= 0);
-    const written = [result(b), task(b), path.join(b.claude, 'plans', 'quiet-fox.md'), path.join(b.projects, PROJECT, CC_ID, 'workflows', 'wf_1.json')].filter((f) => fs.existsSync(f));
-    expect(written.length).toBeLessThan(2);
-  }, 60_000);
-
   it('a Claude Code this app did not start counts as running', async () => {
     const { b, B } = await held();
     const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);

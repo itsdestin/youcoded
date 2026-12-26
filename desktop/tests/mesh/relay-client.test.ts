@@ -52,6 +52,12 @@ describe('sign-in', () => {
     // reset once the connection has stayed healthy (review 15: a bare "ok" no longer resets it)
     await vi.waitFor(() => expect(second.reconnectAttempts).toBe(0));
   });
+  it('a server that only answers pings is not alive before sign-in: the connection is given up and dialled again', async () => {
+    const r = await relay(); r.noSignIn = true;
+    const { c, logs } = mk(r, undefined, { keepaliveMs: 40 });
+    c.start();
+    await vi.waitFor(() => expect(logs.some((l) => l.startsWith('silent-socket'))).toBe(true), { timeout: 2_000 });
+  });
   it('refuses to sign when the relay names a different host than the one dialled (a relay forwarding another relay\'s challenge)', async () => {
     const r = await relay();
     r.audOverride = 'evil.example';

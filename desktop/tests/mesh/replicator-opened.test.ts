@@ -1,14 +1,16 @@
 // A long first copy: the chat the person opens is copied ahead of its turn.
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, line, type World } from './replicator-world';
+import { PULL_WINDOW } from '../../src/main/mesh/replicator/budget';
 import { KIND_LINES } from '../../src/main/mesh/replicator/wire';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
 const K = 120; const LINES = 60;
-/** D is new and takes A's 120 chats; `opened` is asked for on D once D knows of it. Returns how many other chats were whole when it was, and the virtual seconds from the opening. */
-async function copy(opened: number | null): Promise<{ done: number[]; seconds: number }> {
+/** D is new and takes A's 120 chats; `opened` is asked for on D once D knows of it. Returns the order they became whole, how many were before the opening, and the virtual seconds from it.
+ *  WHY `before` is apart: how soon D hears of a chat depends on how busy the computer is (25 to 60 were whole by then), and nothing can be opened before that. */
+async function copy(opened: number | null): Promise<{ done: number[]; before: number; seconds: number }> {
   w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w;
   world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
   const vs: Buffer[] = [];
@@ -17,14 +19,14 @@ async function copy(opened: number | null): Promise<{ done: number[]; seconds: n
   await world.restart('D');
   const whole = new Set<number>(); const done: number[] = [];
   const look = async (): Promise<void> => { for (let i = 0; i < K; i++) { if (whole.has(i)) continue; const l = await world.devs.D.rep.localId(vs[i]).catch(() => null); if (l && (await world.devs.D.store.head(l)).lines === LINES) { whole.add(i); done.push(i); } } };
-  let asked = false; let t = 0; let from = 0;
+  let asked = false; let t = 0; let from = 0; let before = 0;
   for (; t < 400; t++) {
     await world.clock.advance(1000); await world.settle(300_000, 15, 3); await look();
     if (opened === null) { if (whole.size === K) break; continue; }
-    if (!asked && await world.devs.D.rep.localId(vs[opened]).catch(() => null)) { world.devs.D.rep.prefer(`synthetic:chat-${opened}`); asked = true; from = t; }
+    if (!asked && await world.devs.D.rep.localId(vs[opened]).catch(() => null)) { world.devs.D.rep.prefer(`synthetic:chat-${opened}`); asked = true; from = t; before = whole.size; }
     if (whole.has(opened)) break;
   }
-  return { done, seconds: t - from };
+  return { done, before, seconds: t - from };
 }
 
 describe('a chat opened during a long first copy', () => {
@@ -34,8 +36,9 @@ describe('a chat opened during a long first copy', () => {
     await w?.stopAll(); w?.cleanup(); w = null;
     const r = await copy(last);
     expect(r.done, 'it arrived').toContain(last);
-    console.log(`turn without opening: ${plain.done.indexOf(last)} of ${K}; opened: after ${r.done.indexOf(last)} others, ${r.seconds} s`);
-    expect(r.done.indexOf(last)).toBeLessThan(30);
+    console.log(`turn without opening: ${plain.done.indexOf(last)} of ${K}; opened with ${r.before} whole, then after ${r.done.indexOf(last) - r.before} others, ${r.seconds} s`);
+    expect(K - r.before, 'it still had a long wait ahead').toBeGreaterThan(PULL_WINDOW * 2);
+    expect(r.done.indexOf(last) - r.before, 'others finished between the opening and it: at most those already on their way').toBeLessThanOrEqual(PULL_WINDOW);
     expect(r.seconds).toBeLessThanOrEqual(10);
   }, 1_800_000);
 });

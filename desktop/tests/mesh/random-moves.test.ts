@@ -39,6 +39,8 @@ const KEPT: Array<[string, Sequence]> = [
   ['a hand-over that lands late is waited for, never answered "still checking"', seq(2, [step('say'), move(-1, 1, 'slow-news'), step('say')])],
   ['the same asked on the receiving computer', seq(2, [step('say'), move(1, 1, 'slow-news'), step('say')])],
   ['a program that is slow to start there is waited for', seq(2, [step('say'), move(-1, 1, 'slow-start'), step('say')])],
+  ['a chat taken on while its program was still starting stays on that computer\'s screen', seq(3, [step('say'), { k: 'move', by: -1, to: 1, fault: 'slow-start', settle: false }, step('offline', 1, false), step('continue', 2), step('online', 1)])],
+  ['"Continue here" pressed while the computer that has the chat is still starting it waits for the start', seq(3, [step('say'), { k: 'move', by: -1, to: 1, fault: 'slow-start', settle: false }, step('probe', 2, false)])],
   ['a computer without the model is not given the chat', seq(2, [step('say'), move(-1, 1, 'no-model'), step('say')])],
   ['a computer without the project is not given the chat', seq(2, [step('say'), move(-1, 1, 'refuse'), step('say')])],
   // the number is the write at which the old device's app dies: just after it has written the hand-over, before it can answer

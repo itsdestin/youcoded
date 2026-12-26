@@ -122,6 +122,23 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
   });
 });
 
+describe('chat feed: the sixteen-rewrite stop', () => {
+  it('a chat whose file was rewritten too often to follow says so on every device, and stops saying so once it is followed again', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
+    const f = file(A.claudeDir);
+    const turns = Array.from({ length: 17 }, (_, i) => turnLines(i));
+    for (const t of turns) { write(f, t); await A.svc.chatFeedPoke(); }
+    const said = async (d: typeof A) => (await rows(d.svc))[0]?.syncStopped === true;
+    await W.until(async () => (await said(A)) && (await said(B)), 'both devices say the chat is no longer kept up to date', 30_000);
+    write(f, [...turns[15], ...turnLines(100)]);           // the file is an extension of the last copy again
+    await A.svc.chatFeedPoke();
+    await W.until(async () => !(await said(A)) && !(await said(B)), 'neither says it any more', 30_000);
+  }, 300_000);
+});
+
 describe('chat feed: a file that stops being an extension', () => {
   it('edited in the middle: the old version stays as it was, the new content is a new version of the same chat, and a restart adds nothing', async () => {
     let A = await one();

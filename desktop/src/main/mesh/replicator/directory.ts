@@ -10,7 +10,6 @@
 //    (who may host which chat) closes this; until then a paired device is trusted not to invent versions, exactly as it is trusted not to flood.
 import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
-import { MAX_ANNOUNCED_PER_DEVICE } from './budget';
 import { decode, encode } from '../crypto/cbor';
 import { deriveForkId } from '../store/fork';
 import { mkdirDurable, writeFileAtomic, type Fs } from '../store/fsio';
@@ -44,7 +43,7 @@ export interface VersionDirectory {
   conflict?(wire: Buffer): string | null;
 }
 
-export type AcceptResult = 'new' | 'known' | 'conflict' | 'bad-signature' | 'unknown-writer' | 'bad-fork-id' | 'bad-root-id' | 'bad-token' | 'over-budget';
+export type AcceptResult = 'new' | 'known' | 'conflict' | 'bad-signature' | 'unknown-writer' | 'bad-fork-id' | 'bad-root-id' | 'bad-token';
 
 /** A root version's id: SHA-256 over a label, the set, the chat, the writer's device id and a nonce the writer chose. Anyone can recompute it, so an announcement that names a DIFFERENT writer for an id
  *  cannot be valid (review 2, finding 4); the way `deriveForkId` binds a child to its parent. The writer's device id is itself derived from its signing key, and the announcement is signed by that key. */
@@ -58,8 +57,6 @@ export interface DirectoryOptions {
   setId: Buffer;
   /** Set ids this set absorbed when another set joined it: a chat copied under one of them keeps its id (join-sets.ts). Read at every check, so a join recorded later takes effect. */
   legacySetIds?: () => Buffer[];
-  /** See MAX_ANNOUNCED_PER_DEVICE. */
-  maxAnnounced?: number;
 }
 
 export class InterimDirectory implements VersionDirectory {
@@ -79,15 +76,8 @@ export class InterimDirectory implements VersionDirectory {
    *  could still take away (the sender that got the acknowledgement would never offer those lines again). */
   readonly #claimed = new Map<string, { b: IntroBody; saved: Promise<void> }>();
   readonly #conflicts = new Map<string, string>();
-  /** versions announced to me by each OTHER device (hex of the device id), for the per-device budget */
-  readonly #announced = new Map<string, number>();
-  /** Copies in this device's store that no announcement explains (set at start by the replicator): they are held against every other device's allowance, so a wiped replicator folder does not give a device a second allowance on top of what it already wrote here (review 5, finding 6). */
-  #reserved = 0; #covered: ((wire: Buffer) => boolean) | null = null;
-  /** `covered(wire)`: this version's folder is already in the store (an announcement being taught again costs no new disk, so the allowance does not hold it back). */
-  setReserved(n: number, covered?: (wire: Buffer) => boolean): void { this.#reserved = Math.max(0, n); if (covered) this.#covered = covered; }
   #cbs: Array<(wire: Buffer) => void> = [];
   constructor(private readonly fs: Fs, private readonly dir: string, private readonly crypto: ReplicatorCrypto, private readonly opts: DirectoryOptions) {}
-  private count(b: IntroBody): void { if (b.writer.equals(this.crypto.self)) return; const k = b.writer.toString('hex'); this.#announced.set(k, (this.#announced.get(k) ?? 0) + 1); }
   private path(wire: Buffer): string { return nodePath.join(this.dir, 'intro', wire.toString('hex')); }
   /** A second copy of every announcement (review 3, fuzz): the announcement of a version nobody else has yet may exist ONLY here, and one flipped bit in its file would make the writer forget its own chat.
    *  The announcement is authenticated by its signature, so a copy needs no checksum: whichever file still verifies is used, and the other is rewritten. */
@@ -114,7 +104,7 @@ export class InterimDirectory implements VersionDirectory {
           if (this.check(body, true) === 'ok') { if (!kept) kept = body; } else { bad++; reportFailure({ what: 'trust a saved version announcement (it fails its checks and is ignored)', where: 'mesh.replicator.directory' }); }
         } catch (cause) { bad++; reportFailure({ what: 'read a saved version announcement (it is ignored)', cause, where: 'mesh.replicator.directory' }); }
       }
-      if (kept) { this.put(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
+      if (kept) { this.put(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
     }
     for (const name of await this.fs.readdir(nodePath.join(this.dir, 'conflict'))) {
       if (!/^[0-9a-f]{2,128}$/.test(name)) continue;
@@ -171,12 +161,10 @@ export class InterimDirectory implements VersionDirectory {
       }
       return 'conflict';
     }
-    // the per-device budget (review 4, F7): checked before anything is kept or written, in the same synchronous stretch as the first-wins decision
-    if (!b.writer.equals(this.crypto.self) && !(this.#covered?.(b.version) ?? false) && (this.#announced.get(b.writer.toString('hex')) ?? 0) + this.#reserved >= (this.opts.maxAnnounced ?? MAX_ANNOUNCED_PER_DEVICE)) return 'over-budget';
-    const saved = this.saveIntro(b); this.#claimed.set(key, { b, saved }); this.count(b);
+    const saved = this.saveIntro(b); this.#claimed.set(key, { b, saved });
     try { await saved; } catch (cause) {
-      // the write failed: forget the claim (and its count) so memory never holds what the disk does not, and a later copy can be taken
-      this.#claimed.delete(key); if (!b.writer.equals(this.crypto.self)) { const k = b.writer.toString('hex'); this.#announced.set(k, Math.max(0, (this.#announced.get(k) ?? 1) - 1)); }
+      // the write failed: forget the claim so memory never holds what the disk does not, and a later copy can be taken
+      this.#claimed.delete(key);
       throw cause;
     }
     this.put(key, b);

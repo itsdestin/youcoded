@@ -6,6 +6,7 @@ import { ChatStore } from './store';
 import { V, CHAT, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { nl } from '../../../../tests/mesh/support/store/fixtures';
 import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
+import { dropLockAsIfProcessDied } from './lock';
 
 const MARK = 'ZEBRAMARKER';
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(30)} ${i}` } }));
@@ -42,7 +43,7 @@ describe('eraseVersion', () => {
       try { const s = await open(t.dir, new FaultFs(k)); await s.eraseVersion(P, 12); }
       catch (e) { if (!(e instanceof InjectedCrash)) throw e; crashed = true; }
       const where = `kill at op ${k} crashed=${crashed}`;
-      fs.rmSync(path.join(t.dir, 'LOCK'), { force: true });
+      dropLockAsIfProcessDied(t.dir);
       const s2 = await open(t.dir);
       await s2.eraseVersion(P, 12);
       expect((await s2.head(P)).lines, where).toBe(12);

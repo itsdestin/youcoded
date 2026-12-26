@@ -55,6 +55,7 @@ import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { serviceWorld, Virtual, type SDev } from './service-world';
 import { hooks } from './sim-fs';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 const SESSION = 'a41c7d02-93be-4f15-8c6a-0d2e5b7f9a13';
 /** One line of a chat: Claude Code's raw line, or the built-in assistant's event (written through its real session store). */
@@ -280,7 +281,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     a.report = null; if (a.file && from && a.file !== from) { fs.rmSync(a.file, { force: true }); a.file = from; }
   };
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
-  const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
+  const asleep = new Set<() => void>();
+  const vsleep = (ms: number): Promise<void> => new Promise((r) => { asleep.add(r); W.clock.setTimeout(() => { asleep.delete(r); r(); }, ms); });
   /** A line the program writes on its way out: a last finished reply. */
   const lastWords = async (d: string, file: string): Promise<void> => {
     const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
@@ -336,7 +338,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (nor is a program that would not end when told: what it holds is a side copy)
       const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
-      if (file && !spare) exited = { d, marks: given(d, file) };
+      // WHY the owner too: a computer the chat was already taken from (and that takes no message) hands nothing over when its program closes. What it wrote must still be kept in a copy ('reply-lost' below).
+      if (file && !spare && !(held(d) && (await hostOf(d)) !== d)) exited = { d, marks: given(d, file) };
       // (a program ended before it said it started has started nothing that could write after it)
       if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { if (app[d].open) return; /* WHY: the chat left and came back within these 3 s, which no person can do */ const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
@@ -534,8 +537,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     for (const d of [...dead]) {
       // (the old object is stopped while its writes are still dropped)
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
-      // (the lock files a killed app leaves are stale: its process is gone; here the process is this one, so they are removed by hand)
-      for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
+      // (a killed app's locks end with its process; here the process is this one)
+      for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK.db') dropLockAsIfProcessDied(path.join(W.dirs[d], path.dirname(f)));
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
   };
@@ -872,6 +875,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   } finally {
     hooks.dropped = null;
     HostChange.prototype.handOver = realHandOver;
+    // WHY woken: a program still "coming up" when a run fails would stay coming up into the next seed (one chat id, one list of starts in this process)
+    for (const wake of asleep) wake();
+    await new Promise<void>((r) => setImmediate(r));
     await W.stopAll();
     bindMoveHost(null); bindMeshHost(null); bindMeshWatcher(null); setActiveMeshUi(null);
     for (const d of Object.values(W.dirs)) fs.rmSync(d, { recursive: true, force: true });

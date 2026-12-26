@@ -4,7 +4,7 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
-import { KIND_INTRO, KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, introMessage, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
 import { defaultChainSeeds } from '../../src/main/mesh/store';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
@@ -13,9 +13,7 @@ import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
-import { deriveRootId } from '../../src/main/mesh/replicator/directory';
-// WHY a small allowance here: the rule is the same at any size, and the real one takes many minutes to fill
-const MAX_ANNOUNCED_PER_DEVICE = 1000;
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -25,59 +23,13 @@ const KS = ['store', 'replicator', 'witness'];
 const snap = (world: World, n: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
 const restore = (world: World, n: string, from: string, parts: string[] = KS): void => {
   for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
-  // (a put-back store carries the lock of the process that was running when it was copied: make it a dead one's, as a real restore after a crash would)
-  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store'));
 };
 export const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 
 /** Every line of every version a device lists, as text. */
-
-describe('what a hostile device may cost this device in disk', () => {
-  it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {
-    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
-    const sent: Array<ReturnType<typeof introBodyOf>> = [];
-    const flood = async (from: number, n: number, tag: string, again?: typeof sent): Promise<void> => {
-      if (again) { for (let i = 0; i < again.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: again[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); return; }
-      for (let i = from; i < from + n; i++) {
-        const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId };
-        const body = introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); if (tag === 'one') sent.push(body);
-        world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body });
-        if (i % 100 === 99) await world.settle(60_000);
-      }
-      await world.settle(60_000);
-    };
-    await flood(0, MAX_ANNOUNCED_PER_DEVICE, 'one');
-    expect(world.devs.A.rep.versions().length).toBe(MAX_ANNOUNCED_PER_DEVICE);
-    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true });       // the folder is wiped, the store keeps what the device wrote there
-    const dev = await world.restart('A'); void dev;
-    expect((await world.devs.A.store.listVersions()).length, 'the store still holds the copies').toBeGreaterThan(MAX_ANNOUNCED_PER_DEVICE / 2);
-    await flood(MAX_ANNOUNCED_PER_DEVICE, 200, 'two');
-    expect(world.devs.A.rep.versions().length, 'announced versions known after the wipe and a second flood').toBeLessThan(100);
-    expect(world.devs.A.rep.counters()['intro-over-budget'] ?? 0).toBeGreaterThanOrEqual(100);
-    // the announcements the device made BEFORE the wipe, taught again (as honest peers do), are taken: their folders are already on this disk and cost nothing new
-    await flood(0, 0, 'one', sent);
-    expect(world.devs.A.rep.versions().length, 'the old announcements are known again').toBeGreaterThanOrEqual(MAX_ANNOUNCED_PER_DEVICE * 0.9);
-  }, 900_000);
-});
-
-describe('copies the device itself wrote, taught again after a wipe', () => {
-  it('stop being held against the allowance once taught: room is left for new announcements', async () => {
-    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
-    const mk = (tag: string, i: number): ReturnType<typeof introBodyOf> => { const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId }; return introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); };
-    const send = async (bodies: Array<ReturnType<typeof introBodyOf>>): Promise<void> => { for (let i = 0; i < bodies.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: bodies[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); };
-    const first = Array.from({ length: 600 }, (_, i) => mk('one', i)); await send(first);
-    expect(world.devs.A.rep.versions().length).toBe(600);
-    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true }); await world.restart('A');
-    await send(first);                                                                       // taught again, all of them
-    const before = world.devs.A.rep.versions().length; expect(before).toBeGreaterThanOrEqual(570);
-    await send(Array.from({ length: 300 }, (_, i) => mk('two', i)));
-    expect(world.devs.A.rep.versions().length - before, 'new announcements taken after the re-teaching (400 places remain)').toBeGreaterThanOrEqual(250);
-  }, 900_000);
-});
 
 describe('the writer gate and the acknowledgement keep two guards no other test pinned', () => {
   it('a writer whose chat is under a sticky fault refuses writes by name, so the sticky fault refuses it', async () => {
@@ -127,7 +79,7 @@ describe('a stale fault and a writer that is briefly behind', () => {
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
-      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+      world.devs.A.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
     };
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
@@ -152,7 +104,7 @@ describe('a stale-fault ask that finds the relay budget full is made again, not 
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
-      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+      world.devs.A.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
     };
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
@@ -294,7 +246,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     world.devs.C.rep.stop(); const bId = world.ids.B.deviceId; let introAsks = 0;
     world.devs.C.rep.onFrame = async (f) => { if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (wb.intro) introAsks++; } };
     const h = randomBytes(32);
-    for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
+    for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
     await new Promise((r) => setTimeout(r, 2500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
     expect(introAsks, 'announcement requests sent back at one instant').toBeLessThan(100);
   }, 120_000);
@@ -326,7 +278,7 @@ describe('a continuation ask is bound to progress', () => {
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (wb.haveLines > 0 && !wb.haveHash.equals(chainAt[wb.haveLines] ?? Buffer.alloc(32))) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: aId, body: nakBodyOf({ version: V, at: wb.haveLines, why: 'not-a-prefix', hashAtYourCount: chainAt[wb.haveLines] ?? null }) }); return; }
       const end = points.find((q) => q > wb.haveLines); if (end === undefined) return;
-      world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: aId, body: linesBody({ version: V, from: wb.haveLines, lines: all.slice(wb.haveLines, end), head: { lines: end, hash: chainAt[end], sig: signWith(world.ids.A, headMessage(V, end, chainAt[end])) } }) });
+      world.devs.B.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: aId, body: linesBody({ version: V, from: wb.haveLines, lines: all.slice(wb.haveLines, end), head: { lines: end, hash: chainAt[end], sig: signWith(world.ids.A, headMessage(V, end, chainAt[end])) } }) });
     };
     await world.append('A', V, lineSet(2, 'xx', 3));             // A writes at the places where B holds other lines
     world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 8, hash: chainAt[8], conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
@@ -342,7 +294,7 @@ describe('a continuation ask is bound to progress', () => {
     let chain = unhex((await world.devs.A.store.hashAt(await world.local('A', V), 0, 0)) as string); for (let i = 0; i < K; i++) chain = chainStep(chain, ls[i]);
     const sig = signWith(world.ids.A, headMessage(V, K, chain)); const bId = world.ids.B.deviceId;
     world.devs.C.rep.onFrame = async (f) => {
-      if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
+      if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
     };
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     await new Promise((r) => setTimeout(r, 3000));             // settle: real time only: no virtual time passes

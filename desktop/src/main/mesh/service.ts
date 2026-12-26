@@ -515,6 +515,7 @@ export class MeshService {
   localIdsOf(...a: Parameters<MeshChats['localIdsOf']>) { return this.chatOwner.localIdsOf(...a); }
   leftoverSessionsOf(...a: Parameters<MeshChats['leftoverSessionsOf']>) { return this.chatOwner.leftoverSessionsOf(...a); }
   hideableLeftoversOf(...a: Parameters<MeshChats['hideableLeftoversOf']>) { return this.chatOwner.hideableLeftoversOf(...a); }
+  unreadableLeftoversOf(...a: Parameters<MeshChats['unreadableLeftoversOf']>) { return this.chatOwner.unreadableLeftoversOf(...a); }
   placedSessionOf(...a: Parameters<MeshChats['placedSessionOf']>) { return this.chatOwner.placedSessionOf(...a); }
   chatOfVersion(...a: Parameters<MeshChats['chatOfVersion']>) { return this.chatOwner.chatOfVersion(...a); }
   oldChatsBytes(...a: Parameters<MeshChats['oldChatsBytes']>) { return this.chatOwner.oldChatsBytes(...a); }

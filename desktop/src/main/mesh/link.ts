@@ -592,31 +592,18 @@ export class Link {
   }
   /** Groups read to the relay's end since the current connection began. */
   readonly #readNow = new Set<string>();
-  readonly #onPage = new Set<() => void>();
-  private wake(waiters: Set<() => void>): void { const all = [...waiters]; waiters.clear(); for (const f of all) f(); }
-  /** The next wake of `waiters`, unless `or` comes first; nobody stays listed afterwards, however it ends. */
-  private async nextOr<T>(waiters: Set<() => void>, or: Promise<T>): Promise<T | void> {
-    let f!: () => void;
-    const woken = new Promise<void>((r) => { f = r; waiters.add(r); });
-    try { return await Promise.race([woken, or]); } finally { waiters.delete(f); }
-  }
-  /** Take in what the relay already holds for these groups. 'current' at once when each was read on this connection and no read is under way.
-   *  WHY limited: offline use is never blocked, so without an answer within `answerMs` the caller goes on as before; once answered, reading gets `capMs`. */
+  /** Look again at once: the computer woke, or something is about to depend on the connection. */
   revive(woke = false): void { this.#o.carrier.revive?.(woke); }
-  async catchUp(groups: string[], answerMs: number, capMs: number): Promise<'current' | 'offline' | 'no-answer' | 'capped'> {
+  /** For a program about to start: take in what the server holds about these groups. A connection not signed in within ten seconds counts as offline, and offline does not wait; so does a server that
+   *  fails to answer one read. WHY any read: the ones asked for wait in one line behind the others, a request limit each. */
+  async catchUp(groups: string[]): Promise<void> {
     const c = this.#o.carrier;
     c.revive?.();   // a lid shut and opened leaves a dead connection that looks up, or a back-off still counting
-    const late = this.pause(answerMs).then(() => 'late' as const);
-    // WHY looked at again and again: a dial that fails (really offline) must let the start go at once, and nothing announces a failed dial
-    while (c.connecting?.()) if ((await Promise.race([this.pause(100), late])) === 'late') return 'no-answer';
-    if (!c.connected) return 'offline';
+    for (let looks = 0; looks < 100 && c.connecting?.(); looks++) await this.pause(100);   // (nothing announces a failed dial, so it is looked at)
+    if (!c.connected) return;
     // (only now: a new connection forgets what the old one had read)
-    const due = groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g)));
-    if (!due.length) return 'current';
-    const answered = this.nextOr(this.#onPage, late);   // (listed before the fetches start, so the first page cannot be missed)
-    const done = Promise.all(due.map((g) => this.sync(g))).then(() => 'current' as const);
-    if ((await Promise.race([done, answered])) === 'late') return 'no-answer';
-    return Promise.race([done, this.pause(capMs).then(() => 'capped' as const)]);
+    const noAnswer = new Promise<void>((heard) => this.#noAnswer.push(heard));
+    await Promise.race([noAnswer, Promise.all(groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g))).map((g) => this.sync(g)))]);
   }
   /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
    *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
@@ -663,6 +650,8 @@ export class Link {
     return Math.max(this.#soft.get(group) ?? 0, this.#cursors.get(group) ?? 0);
   }
   #pagesOut = 0;
+  /** Starts waiting for reads, to be told the moment the server fails to answer one. */
+  readonly #noAnswer: Array<() => void> = [];
   /** The last reply was next to nothing: most groups a device asks about after joining have nothing, or a line. */
   #pagesSmall = false;
   readonly #pageWaiting: Array<() => void> = [];
@@ -679,7 +668,7 @@ export class Link {
       if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
       this.#pagesSmall = !res.more && bytes <= SMALL_REPLY_BYTES;
       return { cursor, res };
-    } catch (e) { ticket.done(); this.#pagesSmall = false; throw e; }
+    } catch (e) { ticket.done(); this.#pagesSmall = false; for (const heard of this.#noAnswer.splice(0)) heard(); throw e; }
     finally { this.#pagesOut--; for (const next of this.#pageWaiting.splice(0)) next(); }
   }
   private async syncOnce(group: string): Promise<void> {
@@ -691,7 +680,6 @@ export class Link {
       { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const { cursor, res } = await this.fetchPage(group);
-      this.wake(this.#onPage);
       if (res.gap) {
         // The relay released frames this device had not collected (it was away more than the relay's keep time).
         // WHY the jump is bounded and only soft (finding 7): `through` is the relay's word; 9e15 once froze a device for good.

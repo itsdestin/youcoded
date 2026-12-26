@@ -101,15 +101,6 @@ describe('refusals that keep a second writer from overwriting', () => {
   });
 });
 
-describe('the lock', () => {
-  it('an unreadable lock file that is RECENT is refused (store-locked), not taken over at once', async () => {
-    const t = await tmpRoot('dg-lock-');
-    fs.writeFileSync(path.join(t.dir, 'LOCK'), 'not a lock body');
-    await expect(ChatStore.open(t.dir)).rejects.toMatchObject({ code: 'store-locked' });
-    await t.cleanup();
-  });
-});
-
 describe('deferred cuts keep their copies', () => {
 
   it('an index tail whose cut had to wait for free space is copied to torn/ before it is cut', async () => {

@@ -54,7 +54,7 @@ describe('side files between two real services', () => {
     // an old chat: only a computer told to keep old chats copies it. A is; B is not, so B takes nothing by itself
     await run(A.svc.setKeepOldChats(true)); await run(A.svc.sideSweep());
     fs.rmSync(path.join(dir, ID), { recursive: true });
-    await run(A.svc.restoreBeforeStart(CHAT, 60_000));
+    await run(A.svc.restoreBeforeStart(CHAT));
     expect(fs.readFileSync(mine, 'utf8'), 'the chat\'s own device has it back').toBe('long result');
     await run(B.svc.sideSweep());
     const copies = (): string[] => fs.readdirSync(B.claudeDir).filter((d) => fs.existsSync(path.join(B.claudeDir, d, ID, 'tool-results', 'r.txt')));
@@ -62,7 +62,7 @@ describe('side files between two real services', () => {
     // A goes off and B continues the chat
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
-    await run(B.svc.restoreBeforeStart(CHAT, 60_000));
+    await run(B.svc.restoreBeforeStart(CHAT));
     await run(B.svc.sideSweep());
     A.carrier.setOnline(true);
     await W.elapse(30_000, 1_000);

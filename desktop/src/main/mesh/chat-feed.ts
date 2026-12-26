@@ -70,6 +70,8 @@ export interface ChatFeedOptions {
   watch?: boolean;
   /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
+  /** The chat's file was rewritten more often than is followed (`maxGenerations`): the service says so to every device. */
+  onStopped?: (chatId: string) => Promise<void>;
   /** A file left on disk that still holds deleted lines: not read while it is unchanged. */
   ignore?: (file: string, size: number, mtimeMs: number) => boolean;
   /** Test seam: the size and line count above which two files of one chat are not compared line by line (they are then both kept). Defaults: 256 MiB, 2,000,000 lines. */
@@ -130,18 +132,14 @@ export interface FeedStatus { chats: number; copied: number; faults: Array<{ cha
 
 /** Two copies of one chat larger than this are not compared line by line (reported as unknown, never read whole on the main thread). */
 const UNIQUE_ROWS_MAX_BYTES = 256 * 1024 * 1024;
-/** Which rewrite of a chat file a copy with this nonce is (1 and up), 0 for anything else. The same on every device: the nonce travels with the copy's announcement. */
-// WHY remembered: every read of the chat list asks this for every copy, and a copy that is no rewrite costs fifteen hashes to say so. A copy's nonce never changes.
-const generations = new WeakMap<Buffer, number>();
+/** The nonce of the copy that rewrite `gen` of a chat file is read into (0: the first). The number is its last byte, so a reader knows the order without guessing, and it travels with the copy's announcement. */
+export function feedNonce(chatId: string, gen: number): Buffer {
+  return Buffer.concat([createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 15), Buffer.from([gen])]);
+}
+/** Which rewrite of a chat file a copy with this nonce is (1 and up), 0 for anything else. */
 export function feedGeneration(chatId: string, nonce: Buffer | null | undefined): number {
-  if (!nonce) return 0;
-  let found = generations.get(nonce);
-  if (found === undefined) {
-    found = 0;
-    for (let gen = 1; gen < 16 && !found; gen++) if (nonce.equals(createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16))) found = gen;
-    generations.set(nonce, found);
-  }
-  return found;
+  const gen = nonce?.[15] ?? 0;
+  return gen > 0 && nonce!.equals(feedNonce(chatId, gen)) ? gen : 0;
 }
 
 export class ChatFeed {
@@ -543,7 +541,7 @@ export class ChatFeed {
   // WHY the version id and the progress note are made from the KEY (the chat id for a first file, the lane key for a second one): a second file is its own copy, found again at every start by the same derived id, never mixed with the first file's lines
   private versionFor(key: string, gen: number, chatId = key.split('\u0000')[0]): Buffer { return deriveRootId(this.#o.setId, chatId, this.#o.self, this.nonceFor(key, gen)); }
   // WHY a leftover file the app itself placed gets a stamped nonce (chat-fold.ts): the stamp replicates with the version, so every device can tell exactly which chats are only leftover copies of another chat
-  private nonceFor(chatId: string, gen: number): Buffer { const of = this.#o.placedCopyOf?.(chatId); if (of && !chatId.includes('\u0000')) return placedNonce(of, chatId, gen); return createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16); }
+  private nonceFor(chatId: string, gen: number): Buffer { const of = this.#o.placedCopyOf?.(chatId); if (of && !chatId.includes('\u0000')) return placedNonce(of, chatId, gen); return feedNonce(chatId, gen); }
   private notePath(key: string): string { return path.join(this.#o.dir, `${hash16(key)}.json`); }
 
   /** Find this chat's current generation (the highest version this device has announced), create the first one if none exists, load the progress note. */
@@ -581,7 +579,11 @@ export class ChatFeed {
   /** The file stopped being an extension of what was copied: start the next generation (a new version), from line zero. */
   private async nextGeneration(c: Chat, why: string): Promise<boolean> {
     const max = this.#o.maxGenerations ?? 16;
-    if (c.gen + 1 >= max) { c.fault = `stuck: this chat was rewritten ${max} times and is no longer followed`; return false; }
+    if (c.gen + 1 >= max) {
+      c.fault = `stuck: this chat was rewritten ${max} times and is no longer followed`;
+      if (!c.lane) await this.#o.onStopped?.(c.chatId).catch((cause) => reportFailure({ what: 'tell the other devices a chat is no longer followed (tried again at the next look)', cause, where: 'mesh.chat-feed' }));
+      return false;
+    }
     this.#o.log?.('chat-rewritten', { reason: why, generation: c.gen + 1, runtime: c.runtime });
     const gen = c.gen + 1; const version = this.versionFor(keyOf(c), gen);
     await this.create(c, gen, version);

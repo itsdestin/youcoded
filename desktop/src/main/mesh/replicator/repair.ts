@@ -64,7 +64,6 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     noteFailure(ctx, { what: 'read a chat copy before repairing it', cause: e, where: 'mesh.replicator' });
     return;
   }
-  if (head.lines !== run.lastHead.lines || v.incarnation !== run.lastHead.incarnation) run.grewAt = ctx.clock.now();
   run.lastHead = { lines: head.lines, incarnation: v.incarnation };
   // rollback / damage / set-aside report (rule v): refill from `from` through the source's head
   const from = repairFrom(head);

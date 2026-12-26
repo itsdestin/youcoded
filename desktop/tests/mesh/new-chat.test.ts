@@ -132,6 +132,16 @@ describe('starting a new chat on another device', () => {
   const noFileOn = (dir: string) => !fs.existsSync(path.join(dir, '-synthetic-project', `${CONVERSATION}.jsonl`)) && !(fs.readdirSync(dir, { recursive: true }) as string[]).some((f) => f.endsWith(`${CONVERSATION}.jsonl`));
   const newStart = (folder: string) => [{ opts: expect.objectContaining({ cwd: folder, provider: 'claude', model: 'haiku', meshStart: true }), own: { mode: 'plan', effort: 'high', fast: true, conversationId: CONVERSATION } }];
 
+  it('a chat with nothing said that was renamed can still be opened again: there is no file and nothing to put back', async () => {
+    const { A, B, app, a, folder } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    await A.svc.renameChat(CHAT, 'Shopping');
+    await W.elapse(5_000, 500);
+    app.end('app-1');
+    await expect(A.svc.restoreBeforeStart(CHAT)).resolves.toBeUndefined();
+  }, 120_000);
+
   it('a chat with nothing said moves like any other: started new there under the same id, with the same folder, model and modes', async () => {
     const { A, B, app, a, folder } = await setup();
     const b = B.svc.status().deviceId;

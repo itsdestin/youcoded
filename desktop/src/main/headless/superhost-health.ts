@@ -17,7 +17,7 @@ export type StartTrouble = 'version' | 'other';
 // the computer's own trouble: disk, permissions, memory, network, or something else already holding what it needs
 const OUTSIDE = new Set(['ENOSPC', 'EDQUOT', 'EROFS', 'EACCES', 'EPERM', 'EIO', 'ENOMEM', 'EMFILE', 'ENFILE', 'EAGAIN', 'EBUSY', 'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EADDRINUSE']);
 // the chat store's own words for the same: a full disk, or something else holding it
-const STORE_OUTSIDE = new Set(['disk-full', 'store-locked', 'store-locked-stale?']);
+const STORE_OUTSIDE = new Set(['disk-full', 'store-locked']);
 export function troubleFrom(e: unknown, depth = 0): StartTrouble {
   const x = e as { code?: unknown; name?: unknown; message?: unknown; cause?: unknown } | null;
   if (x && typeof x.code === 'string' && (OUTSIDE.has(x.code) || STORE_OUTSIDE.has(x.code))) return 'other';

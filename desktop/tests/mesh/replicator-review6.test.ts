@@ -12,6 +12,7 @@ import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { unhex } from '../../src/main/mesh/store/chain';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -36,7 +37,7 @@ describe('a status is never built from a read that failed', () => {
 describe('a writer whose own record is ahead of its restored store', () => {
   const KS = ['store', 'replicator', 'witness'];
   const snap = (world: World, n: string, to: string, parts = KS): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of parts) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
-  const restore = (world: World, n: string, from: string, parts = KS): void => { for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
+  const restore = (world: World, n: string, from: string, parts = KS): void => { for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store')); };
   const build = async (bOnline: boolean, third = false): Promise<{ world: World; V: Buffer }> => {
     w = await repWorld(third ? ['A', 'B', 'C'] : ['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r6-own-ahead');
     await world.create('A', V); await world.append('A', V, lineSet(3, 'k')); await world.settle();
@@ -86,7 +87,7 @@ describe('a writer whose own record is ahead of its restored store', () => {
     const sA = nodePath.join(world.dirs.A, '..', 'r8-heal-sA'); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
     await world.append('A', V, lineSet(2, 'k', 3)); await world.settle();                  // B holds five lines; A's own record says five
     await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
-    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.A, 'store'));
     world.devs.B.carrier.setOnline(false); await world.restart('A'); world.devs.B.carrier.setOnline(false);
     await world.elapse(OWN_LINES_WAIT_MS + 60_000, 30_000, true);
     const st = await world.devs.A.rep.status(V); expect(st.state).toBe('stuck'); expect(st.reason ?? '').toMatch(/not heard from: /);
@@ -128,7 +129,7 @@ describe('catching up on many small versions', () => {
     const vs = [V, ...await forks(world, V, 200)]; await world.elapse(120_000, 20_000, true);
     expect(await caughtUp(world, 'C', vs)).toBe(vs.length);
     await down(world, 'C'); for (const k of ['store', 'witness']) { fs.rmSync(nodePath.join(world.dirs.C, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(sC, k))) fs.cpSync(nodePath.join(sC, k), nodePath.join(world.dirs.C, k), { recursive: true }); }
-    const lp = nodePath.join(world.dirs.C, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.C, 'store'));
     await world.restart('C');
     // WHY 8 virtual minutes: with four serve slots and a 20-second retry the reviewer measured 12 versions a minute (200 versions: 17 minutes); the bound is generous for the queue
     let took = 0; for (; took < 1800 && (await caughtUp(world, 'C', vs)) < vs.length; took += 30) await world.elapse(30_000, 10_000, true);
@@ -146,24 +147,11 @@ describe('catching up on many small versions', () => {
     const zero = unhex((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string); const aId = world.ids.A.deviceId;
     const flood = (): void => { for (const n of ['H', 'I']) for (const v of vs.slice(0, 2)) world.devs[n].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: v, haveLines: 0, haveHash: zero, through: null, intro: false, cover: null }) }); };
     await down(world, 'B'); for (const k of ['store', 'witness']) { fs.rmSync(nodePath.join(world.dirs.B, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(sB, k))) fs.cpSync(nodePath.join(sB, k), nodePath.join(world.dirs.B, k), { recursive: true }); }
-    const lp = nodePath.join(world.dirs.B, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.B, 'store'));
     flood(); await world.restart('B');
     for (let t = 0; t < 600 && (await caughtUp(world, 'B', vs)) < vs.length; t += 5) { flood(); await world.elapse(5_000, 5_000, true); }
     expect(await caughtUp(world, 'B', vs), 'versions the honest device holds after 10 virtual minutes of two devices asking continuously').toBe(vs.length);
   }, 1_700_000);
-});
-
-describe('the byte budget for what another device writes here', () => {
-  it('survives a restart: a device that filled its budget gets no fresh one when this device restarts', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, writerBytesBudget: 6_000 }); const world = w; const V = wireId('r6-budget');
-    await world.create('A', V); await world.append('A', V, lineSet(15, 'x'.repeat(300))); await world.elapse(60_000, 10_000, true);
-    await world.append('A', V, lineSet(15, 'y'.repeat(300), 15)); await world.elapse(120_000, 10_000, true);
-    const held = (await world.heads('B', V)).lines; expect(held, 'the second batch went over the budget and was refused').toBe(15);
-    await down(world, 'B'); await world.restart('B');
-    await world.append('A', V, lineSet(1, 'more', 30)); await world.elapse(300_000, 10_000, true);   // new news from A makes B ask again
-    const dbg = JSON.stringify(world.devs.B.rep.counters()) + JSON.stringify(await world.devs.B.rep.status(V));
-    expect((await world.heads('B', V)).lines, 'no fresh budget after the restart ' + dbg).toBe(held);
-  }, 900_000);
 });
 
 describe('the serve queue keeps its bounds', () => {
@@ -205,7 +193,7 @@ describe('a writer whose store was refilled from its peers', () => {
     // A's records name an OLDER history of seven lines (what A signed before a restore): a hash no peer holds at line 7
     await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
-    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.A, 'store'));
     await world.restart('A'); await world.elapse(300_000, 10_000, true);
     expect((await world.heads('A', V)).lines, 'A refilled its own lines from B').toBe(11);
     expect((await world.devs.A.rep.status(V)).state, 'and is not locked out').toBe('in-sync');
@@ -221,7 +209,7 @@ describe('a writer whose store was refilled from its peers', () => {
     const recs = new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness'));
     await recs.save(V, { lines: 7, hash: randomBytes(32).toString('hex') });
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
-    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.A, 'store'));
     const dev = await world.restart('A', { graceful: true, start: false });
     const st = dev.store; const real = st.append.bind(st); st.append = (async () => { throw new Error('killed before the store took the lines (test)'); }) as typeof st.append;   // the kill lands right after the record
     await dev.rep.start(); await world.elapse(60_000, 10_000, true); st.append = real;
@@ -234,7 +222,7 @@ describe('a writer whose store was refilled from its peers', () => {
   it('a refill that ends BELOW the record does not lower it: the writer that signed ten lines, refilled to seven, still refuses to write', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-lower'); const KS = ['store', 'replicator', 'witness'];
     const snap = (n: string, to: string, kinds: string[]): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of kinds) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
-    const restore = (n: string, from: string, kinds: string[]): void => { for (const k of kinds) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
+    const restore = (n: string, from: string, kinds: string[]): void => { for (const k of kinds) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store')); };
     await world.create('A', V); await world.append('A', V, lineSet(4, 'p')); await world.elapse(20_000, 5_000, true);
     const s4 = nodePath.join(world.dirs.A, '..', 'r9-lower-s4'); snap('A', s4, ['store']);
     await world.append('A', V, lineSet(3, 'q', 4)); await world.elapse(20_000, 5_000, true);
@@ -258,7 +246,7 @@ describe('a writer whose store was refilled from its peers', () => {
     const recs = new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness'));
     await recs.save(V, { lines: 11, hash: randomBytes(32).toString('hex') });                        // another history, signed before a restore, at the same count the refill will reach
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
-    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.A, 'store'));
     await world.restart('A'); await world.elapse(300_000, 10_000, true);
     expect((await world.heads('A', V)).lines).toBe(11);
     expect((await recs.read(V, false)).effective?.hash, 'the record follows the refilled history').toBe((await world.heads('A', V)).hash);

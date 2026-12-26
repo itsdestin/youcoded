@@ -2,7 +2,7 @@
 // shrinking the seed's list; each was a fault in the simulated devices or in the oracle's property (never in decide.ts: see the notes on the fixes in decide-sim.ts).
 // A history is replayed exactly as runFuzz would, so a red one here means the same thing as a red seed there.
 import { describe, expect, it } from 'vitest';
-import { check, readdAll, runCase, settle } from '../../../../tests/mesh/support/control/decide-sim';
+import { check, gen, readdAll, runCase, settle } from '../../../../tests/mesh/support/control/decide-sim';
 
 const HISTORIES: Array<{ name: string; readd: boolean; cfg: any; events: any[] }> = [
   { name: "P3-reply-lost: the owner of a removed device's tail was spoken for with the lines it wrote AFTER taking the chat back (seed 2022741)", readd: true,
@@ -36,4 +36,10 @@ describe('minimised histories from the full-size fuzz runs', () => {
       expect(check(w).filter((f) => !f.prop.startsWith('P7') || f.prop === 'P7-id-vanished')).toEqual([]);
     });
   }
+});
+
+// (a chat that is deleted takes its version ids with it, as P7 says: here a second copy is folded back into a chat one device had deleted)
+it('P7: an id of a deleted chat is not reported as vanished (seed 1001292)', () => {
+  const { cfg, events } = gen(1001292, { wide: true });
+  expect(check(runCase(cfg, events).w).map((f) => f.prop)).not.toContain('P7-id-vanished');
 });

@@ -2,6 +2,7 @@
 // (The tests of the NEW API surface, such as expected-head appends and rooted ids, are added further down this file with the fixes.)
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 
@@ -14,7 +15,7 @@ const headOf = async (world: World, n: string, v: Buffer) => world.devs[n].store
 const snap = (world: World, n: string, ks: string[], to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of ks) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
 const restore = (world: World, n: string, ks: string[], from: string): void => {
   for (const k of ks) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
-  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs[n], 'store'));
 };
 const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 
@@ -163,7 +164,6 @@ import { realFs } from '../../src/main/mesh/store/fsio';
 import { deriveRootId } from '../../src/main/mesh/replicator/directory';
 import { GROUP_LIVE, headsBodyOf, introBodyOf, introMessage, KIND_ACK, KIND_HEADS, KIND_INTRO } from '../../src/main/mesh/replicator/wire';
 import { signWith } from '../../src/main/mesh/crypto/identity';
-import { MAX_PEER_HEADS } from '../../src/main/mesh/replicator/budget';
 
 describe('a root version id is bound to its writer', () => {
   it('a paired device announcing someone else\'s id as its own is dropped on its face: no conflict, no fault, the writer keeps writing, and every honest device agrees', async () => {
@@ -262,15 +262,48 @@ describe('claims of a peer that cannot be backed', () => {
     expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
     expect(await st(world, 'A', V)).toMatch(/peer-claim-discounted/);
   });
-  it('claims about versions nobody announced share the per-peer cap, however many periods pass (they are never kept without bound)', async () => {
+  const claimer = async (name: string): Promise<{ world: World; V: Buffer; claim: () => void }> => {
+    const world = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); w = world; const V = wireId(name);
+    await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
+    world.devs.A.rep.stop();   // (on the connection, saying it has more, and never sending or refusing)
+    return { world, V, claim: () => { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: Buffer.alloc(32, 7), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' }] }) }); } };
+  };
+  it('a device that is on, claims lines and never sends them stops being waited for after ten minutes', async () => {
+    const { world, V, claim } = await claimer('r2-faulty');
+    for (let i = 0; i < 8; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toMatch(/^pulling/);
+    for (let i = 0; i < 5; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toMatch(/^stuck\(claimed-lines-never-sent/);
+  }, 120_000);
+  it('a device back after half an hour is waited for afresh', async () => {
+    const { world, V, claim } = await claimer('r2-back');
+    claim(); await world.elapse(30 * 60_000, 60_000, true);
+    claim(); await world.elapse(5_000, 1_000, true);
+    expect(await st(world, 'B', V)).toMatch(/^pulling/);
+  }, 120_000);
+  it('a chat still waiting its turn here after ten minutes is being fetched, not stopped', async () => {
+    const { world, V, claim } = await claimer('r2-queued');
+    vi.spyOn(world.devs.B.link.budget, 'hasMessageRoom').mockReturnValue(false);
+    for (let i = 0; i < 13; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toBe('pulling');
+  }, 120_000);
+  it('a device that comes and goes, claiming the same lines, stops blocking the writer after ten minutes all the same', async () => {
+    const { world, V, say } = await liar(); say(50); await world.settle();
+    const b = world.devs.B.carrier; const there = async (on: boolean) => { b.setOnline(on); b.announcePresence(); await world.settle(); };
+    for (let i = 0; i < 4; i++) { await there(false); await world.elapse(3 * 60_000, 60_000); await there(true); say(50); await world.settle(); }
+    await world.append('A', V, lineSet(1, 'n', 3));
+    expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
+  });
+  it('a list with more unknown chats than can be asked about at once has the rest asked for at a later list (none is marked as asked when its ask was held back)', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 6_000_000 }); const world = w;
     world.devs.B.rep.stop();
-    for (let i = 0; i < 700; i++) {
-      for (let p = 0; p < 2; p++) world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: Array.from({ length: 16 }, () => ({ version: randomBytes(32), lines: 1, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' as const })) }) });
-      await world.elapse(61_000, 61_000);
-    }
-    expect(world.devs.A.rep.stateSizes().peerHeads).toBeLessThanOrEqual(MAX_PEER_HEADS);
-    expect(world.devs.A.rep.counters()['peer-heads-full']).toBeGreaterThanOrEqual(1);
+    const heads = Array.from({ length: 90 }, () => ({ version: randomBytes(32), lines: 1, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' as const }));
+    const list = (): void => { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads }) }); };
+    list(); await world.settle();
+    const first = world.devs.A.rep.stateSizes().introAsked;
+    expect(first).toBeLessThan(90);
+    for (let i = 0; i < 2; i++) { await world.elapse(61_000, 61_000); list(); await world.settle(); }
+    expect(world.devs.A.rep.stateSizes().introAsked).toBe(90);
   }, 600_000);
 });
 
@@ -287,3 +320,23 @@ describe('setting up many versions lists the store once', () => {
     expect(calls).toBeLessThanOrEqual(1);
   });
 });
+
+it('a chat still waiting its turn to be asked for is being fetched, not kept up', async () => {
+  w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+  const all = Array.from({ length: 120 }, (_, i) => wireId(`r2-queue-${i}`));
+  for (const v of all) await world.create('A', v);
+  await world.settle();
+  world.devs.B.carrier.setOnline(false); world.hub.holdFilter = () => 'drop';   // (only the lists travel: every line must be asked for)
+  for (const v of all) await world.append('A', v, lineSet(3));
+  world.devs.B.carrier.setOnline(true); world.devs.A.rep.hello(); world.devs.B.rep.hello();
+  const wrong: string[] = [];
+  for (let i = 0; i < 100; i++) {
+    await world.elapse(200, 100, true);
+    for (const v of all) {
+      const claimed = Math.max(0, ...world.devs.B.rep.peerView(v).map((p) => p.lines));
+      const s = await world.devs.B.rep.status(v);
+      if (claimed > s.lines && (s.state === 'comparing' || s.state === 'in-sync')) wrong.push(s.state);
+    }
+  }
+  expect(wrong).toEqual([]);
+}, 170_000);

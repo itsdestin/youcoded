@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { tmp } from './helpers';
 import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
 import { realFs } from '../../src/main/mesh/store/fsio';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 const FULL = process.env.MESH_REPLICATOR_CRASH_FULL === '1';
 const SAMPLE = FULL ? 1 : 9;
@@ -289,7 +290,7 @@ describe('a kill at any file operation', () => {
     await world.devs.A.rep.idle(); world.devs.A.rep.stop(); await world.devs.A.link.stop(); await world.devs.A.store.close();
     await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // an older history, signed before a restore
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
-    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.A, 'store'));
     const dev = await world.restart('A', { graceful: true, start: false, fs: ffs }); mark();
     await dev.rep.start(); await world.elapse(120_000, 10_000);
   }, after: async (world) => {

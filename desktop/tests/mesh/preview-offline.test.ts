@@ -95,7 +95,7 @@ describe('a chat of a device that is off', () => {
 describe('a chat that is not all here yet', () => {
   const ui = (version: object, online: string[]) => new MeshDevicesUi({
     inSet: () => true, status: () => ({ deviceId: 'me' }), chatKeyFor: (kind: string, id: string) => `${kind}:${id}`, devicesOnline: async () => online, localProjectFolder: async () => null,
-    chats: async () => [{ chatId: `claude-code:${ID}`, hostDevice: 'other', mainVersion: 'ab', versions: [{ version: 'ab', writer: 'other', heldBy: ['other'], bytes: 10, behindBy: 5, ...version }] }],
+    chats: async () => [{ chatId: `claude-code:${ID}`, hostDevice: 'other', mainVersion: 'ab', versions: [{ version: 'ab', writer: 'other', heldBy: ['other'], moreAt: ['other'], bytes: 10, behindBy: 5, ...version }] }],
   } as never);
   it.each([
     ['still downloading', { lines: 3, state: 'pulling' }, ['other'], 'Downloading messages...'],

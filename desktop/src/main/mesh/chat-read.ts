@@ -40,8 +40,12 @@ interface ChatVersionRow {
   bytes: number;
   /** Other devices (hex) that last said they hold lines of this copy. WHY: the Resume list tells "arriving" (a holder is on) from "only on a device that is off" (chats-3 D-2). A claim only; never proof. */
   heldBy: string[];
+  /** The devices that say they have more lines of it than are held here. */
+  moreAt: string[];
 }
 /** The control-log flag for a chat that was started for another device and ended before anything was said. */
+/** Set by the device that runs a chat, under its own id, when it stops following the chat's file (chat-feed.ts `maxGenerations`). */
+export const STOPPED_FLAG = 'sync-stopped:';
 export const NEVER_USED_FLAG = 'never-used';
 export interface ChatRow {
   chatId: string;
@@ -65,6 +69,8 @@ export interface ChatRow {
   versions: ChatVersionRow[];
   /** 'checking' = the chat cannot be settled yet (two takeovers waiting for a relation, or control entries held but not applied, e.g. a takeover whose device was never introduced). Everything the device holds is still counted in `lines`. */
   state: 'ok' | 'checking';
+  /** The device that runs the chat no longer keeps the other devices' copies up to date. */
+  syncStopped?: true;
   /** The most lines this device holds of any copy of the chat (counted even while checking, so nothing a device holds is absent from the list). */
   lines: number;
   /** Pin ("priority") and "complete" as the control log says (the same answer on every device). WHY: the Resume list on a device that does not run the chat must sort and hide it like the device that does; a flag never set is absent. */
@@ -94,6 +100,12 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 export const needsContinue = (mv: { pending?: boolean; host?: unknown; hostRemoved?: string } | null | undefined): 'removed' | 'unsettled' | undefined =>
   mv?.pending ? 'unsettled' : mv && mv.host === null && mv.hostRemoved ? 'removed' : undefined;
 
+/** Is all of this copy here? Lines held against lines known, and nothing else: whatever stopped a copy (a full disk, a device that left), a part is not the whole. */
+export const isWhole = (v: { state: string; behindBy: number }): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+const STOPPED = new Set(['stuck', 'stale', 'faulted', 'diverged']);
+/** A different question: is the rest really on its way (a device that is on says it has more, and the copy has not stopped)? Only then does anyone wait for it. */
+export const restComing = (v: { state: string; behindBy: number; moreAt: readonly string[] }, online: ReadonlySet<string>): boolean => !isWhole(v) && !STOPPED.has(v.state) && v.moreAt.some((d) => online.has(d));
+
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
@@ -108,14 +120,16 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     let announcedLines = 0;
     let local: Buffer | null = null; let held: { local: Buffer; hash: string } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
-    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
+    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer), moreAt: [] }; }
     else {
-      const [sum, head, st] = await Promise.all([d.store.summary(local), d.store.head(local), d.rep.status(wire)]);
+      // WHY the claims first and what is held last: lines land while a chat is read, and a claim read after the count would make a live chat look behind.
       const peers = d.rep.peerView(wire);
+      const st = await d.rep.status(wire);
+      const [sum, head] = await Promise.all([d.store.summary(local), d.store.head(local)]);
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
       announcedLines = Math.max(sum.lines, best);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);
-      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
+      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer), moreAt: peers.filter((p) => p.lines > sum.lines).map((p) => p.peer) };
       held = { local, hash: head.hash };
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs, lineMs: sum.lastLineMs ?? null };
     }
@@ -124,8 +138,6 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
-  // chats with a copy of old lines still waiting to be compared with a fresh copy that is on its way (after "Start this chat over"): shown as `checking`, not as a version that may vanish
-  const leftoverWait = (await d.rep.unlistedWaiting?.()) ?? new Set<string>();   // (optional: a bare read with a minimal replicator has nothing waiting)
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());
@@ -169,7 +181,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     // WHY the facts below describe the copy the chat runs as (review S6/S2), not whichever copy is longest: after a move, an old longer copy of the previous host is listed too
     const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
-    const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
+    const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0));
     const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(typeof dec?.control.settings.note === 'string' && dec.control.settings.note ? { note: dec.control.settings.note } : {}), ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
@@ -181,6 +193,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       ...(needsContinue(mv) ? { needsContinue: needsContinue(mv) } : {}),
       state: checking ? 'checking' : 'ok',
+      ...(dec?.control.flags[STOPPED_FLAG + hostId] ? { syncStopped: true as const } : {}),
       ...(dec && !dec.control.summary && !(dec.control.title ?? main?.title) && list.length > 0 && !checking && (byChat.get(chatId) ?? []).every((x) => x.announced === 0) ? { empty: true as const, ...(dec.control.flags[NEVER_USED_FLAG] ? { over: true as const } : {}) } : {}),
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,

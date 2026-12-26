@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that ipc/mesh.ts refuses a visiting browser all but the bar over a chat that did not start here.
+import { restComing } from './chat-read';
 import { randomBytes } from 'crypto';
 import { wordsDoneFlag } from './waiting-words';
 import { newChatWish } from './watch/policy';
@@ -363,6 +364,7 @@ export class MeshDevicesUi {
     const facts = chatFacts(rows, { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
+      const unreadable = await svc.unreadableLeftoversOf(f.chatId); if (unreadable.length > 0) f.unreadable = unreadable;
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
       if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.missing ? { missing: failed.missing } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
     }
@@ -399,7 +401,7 @@ export class MeshDevicesUi {
     const online = new Set(await svc.devicesOnline());
     const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
     // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
-    if (copy !== undefined && !olderPage && version && version.behindBy > 0 && (version.state === 'pulling' || version.state === 'refilling')) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
+    if (copy !== undefined && !olderPage && version && restComing(version, online)) return { waiting: 'arriving' };
     if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
     // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
     if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;

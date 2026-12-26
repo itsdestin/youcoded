@@ -488,7 +488,7 @@ export function check(w: any): Fail[] {
   }
   // P7 a version id shown at any time still resolves at the end (as a current id or an alias), unless its defining entry was cancelled or its chat deleted
   for (const id of w.seenVersionIds) {
-    if (V.versions[id]) continue;
+    if (V.versions[id] || V.versions[V.main]?.deleted) continue;
     if (V.aliases && V.aliases[id] && V.versions[V.aliases[id]]) { fails.push({ prop: 'P7s-canonical-changed', detail: id.slice(0, 8) }); continue; }
     const rts: string[] = (w.seenRoots && w.seenRoots[id]) || [];
     const gone = rts.length > 0 && rts.every((r) => out.parked.includes(r) || !pool.has(r));

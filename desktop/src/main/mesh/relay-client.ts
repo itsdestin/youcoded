@@ -184,8 +184,9 @@ export class RelayClient extends EventEmitter {
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (this.#ws !== ws) return;
-      this.#lastRx = Date.now();
-      if (!isBinary) return; // the platform's free "pong"; only binary messages are protocol
+      // WHY: the server's free "pong" comes even from a room that never answers, so before sign-in it says nothing
+      if (isBinary || this.#state === 'ready') this.#lastRx = Date.now();
+      if (!isBinary) return; // only binary messages are protocol
       this.onMessage(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
     });
     ws.on('close', (code: number) => { if (this.#ws === ws) this.onClose(code); });

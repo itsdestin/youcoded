@@ -15,6 +15,7 @@ import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fau
 import { ccConversation, cc } from '../../../../tests/mesh/support/store/fixtures';
 import { CHAT, V, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { analyseLine, initialReplyState, replyEndStep } from './classify';
+import { dropLockAsIfProcessDied } from './lock';
 
 // WHY the two shadow variants (review "crash sweep honesty"): the shim now also models an unlink and a rename-over-existing
 // that were never directory-synced. `shadow` keeps unlinked files and overwritten targets so power loss can bring them back;
@@ -77,9 +78,7 @@ async function sweep(sc: Scenario): Promise<{ ops: number; runs: number }> {
         // N10: a killed operation must not leave a file handle open (Node 24+ raises an uncaught error when one is garbage-collected)
         expect(ffs.openHandles, `[${sc.name} kill at op ${k}] file handles left open`).toBe(0);
         await ffs.applyPowerLoss();
-        // the killed process is gone, so its lock is stale: in-process the owner would still look alive, so mark it dead
-        const lockPath = path.join(t.dir, 'LOCK');
-        if (fs.existsSync(lockPath)) fs.writeFileSync(lockPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(lockPath, 'utf8')), pid: 2147483646, start: 'dead' }));
+        dropLockAsIfProcessDied(t.dir);
         try { await sc.check(t.dir, progress, k); }
         catch (e) { (e as Error).message = `[${sc.name} kill at op ${k}/${total} tear=${v.tear} powerLoss=${v.powerLoss} shadow=${!!v.shadow} revert=${!!v.revert}] ` + (e as Error).message; throw e; }
         runs++;

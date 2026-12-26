@@ -8,6 +8,7 @@ import { repWorld, wireId, lineSet, type World } from './replicator-world';
 import { GROUP_LIVE, KIND_ACK, KIND_HEADS, KIND_WANT, ackBodyOf, ackMessage, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { RELAY_MAX_MESSAGES, RELAY_SELF_SHARE } from '../../src/main/mesh/relay-limits';
 import { signWith } from '../../src/main/mesh/crypto/identity';
+import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -28,7 +29,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   // D loses everything (store, replicator folder, witness); the relay holds nothing for it any more
   await world.devs.D.rep.idle(); world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
   for (const k of KS) { fs.rmSync(nodePath.join(world.dirs.D, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(snapD, k))) fs.cpSync(nodePath.join(snapD, k), nodePath.join(world.dirs.D, k), { recursive: true }); }
-  const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+  dropLockAsIfProcessDied(nodePath.join(world.dirs.D, 'store'));
   world.hub.stored.length = 0;
   const zero = (await world.devs.A.store.hashAt((await world.localOf('A', vs[0])) as Buffer, 0, 0)) as string; const aId = world.ids.A.deviceId;
   // `junk`: the reviewer's flooder (review 9): wants whose first lines do not match (one cheap nak each), intro asks and a heads ask, so no slot is held and the flood is pure answer traffic
@@ -183,7 +184,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let t = 0; t < 240; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let ok = true; for (const V of all) for (const n of ['D', 'E']) if ((await world.heads(n, V)).lines === 0) ok = false; if (ok && (await world.heads('D', bigs[7])).lines === 1100 && (await world.heads('E', bigs[7])).lines === 1100) break; }
     await world.devs.D.rep.idle(); world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
     for (const k of KS) { fs.rmSync(nodePath.join(world.dirs.D, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(snapD, k))) fs.cpSync(nodePath.join(snapD, k), nodePath.join(world.dirs.D, k), { recursive: true }); }
-    const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    dropLockAsIfProcessDied(nodePath.join(world.dirs.D, 'store'));
     world.hub.stored.length = 0; await world.restart('D');
     for (let sec = 0; sec < 20; sec++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }        // the copy of the big chats is under way
     await world.append('A', live, lineSet(1, 'live', 3)); let delay = -1;

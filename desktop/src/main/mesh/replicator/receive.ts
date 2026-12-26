@@ -42,10 +42,12 @@ export async function sendAck(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: 
 }
 
 /** Ask the peer for the announcement of a version this device has not been told about (it answers with `rep.intro`, then I ask for the lines). */
-export function askIntro(ctx: RepCtx, peer: PeerInfo, wire: Buffer): void {
+export function askIntro(ctx: RepCtx, peer: PeerInfo, wire: Buffer): boolean {
   // WHY bounded (review 5, finding 1): a frame about an unannounced version asks for its announcement; a peer that answers each request with another such frame made the two of us answer each other without end
-  if (!peer.introOut.take()) { ctx.bump('intro-ask-rate-limited'); return; }
+  if (!ctx.budget.hasMessageRoom()) return false;   // (asked at a later list: past the allowance the server closes the connection)
+  if (!peer.introOut.take()) { ctx.bump('intro-ask-rate-limited'); return false; }
   ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, cover: null }), peer.id);
+  return true;
 }
 
 /** A part of a line too large for one frame. Returns the whole line when the last part arrives, else null. Parts must come in order from part 0; anything else restarts.
@@ -67,6 +69,7 @@ function addPart(ctx: RepCtx, peer: PeerInfo, b: LinesBody): Buffer | null {
   const chunk = b.lines[0];
   if (!ctx.reassemblyBytes.take(chunk.length)) { drop(key); ctx.bump('part-over-budget'); return null; }
   r.bytes += chunk.length; r.chunks.push(chunk); r.at = now;
+  peer.claimSince.delete(b.version.toString('hex'));   // (parts arriving are the claim being delivered: its time starts over)
   r.timer?.cancel(); r.timer = ctx.clock.setTimeout(() => { if (ctx.reasm.get(key) === r) { drop(key); ctx.bump('part-idle-dropped'); } }, REASSEMBLY_IDLE_MS);
   if (r.bytes > r.total) { drop(key); throw new FrameReject('part-bytes-exceed-total'); }
   if (r.chunks.length < r.of) return null;
@@ -165,25 +168,19 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   }
   // 6. append, and every outcome of it
   let res: AppendResult;
-  // WHY (review 5, finding 6): what one other device may write into its versions here is bounded in bytes, not only in versions
-  const wkey = desc.writer.toString('hex'); const newBytes = lines.reduce((n, l) => n + l.length, 0); const usedBytes = ctx.writerBytes.get(wkey) ?? 0;
-  if (!iAmWriter && usedBytes + newBytes > ctx.writerBytesBudget) { ctx.bump('writer-bytes-over-budget'); run.stuck = 'writer-over-byte-budget'; return; }
   // WHY the record is raised BEFORE the store takes the lines (review 8 seed 600096; review 9 finding 1): lines that come back to a WRITER carry its own signature, so the head they end at is one it has signed, and its record of its
   // highest signed head must follow, or it keeps naming an older history the store no longer has at that count and refuses every append for good (`diverged-from-own-signed-head`). Raised AFTER the append, a kill between the two
   // left exactly that state. Raised before, a kill leaves the record ABOVE the store: the existing `refilling` / `own-newer-lines-missing` state, which heals as the lines arrive and never lets the writer sign on top of lines it lacks.
   if (iAmWriter && end > head.lines) await ctx.ownRefilled(wire, b.head.lines, b.head.hash.toString('hex'));
   try { res = await ctx.store.append(v.local, 0, b.from, lines); } catch (e) { await storeFailed(ctx, peer, wire, e, b.from); return; }
   if (res === 'ok') {
-    if (!iAmWriter) ctx.writerBytes.set(wkey, usedBytes + newBytes);
     const wasDiverged = run.diverged !== null; // (a divergence is chased to its end below, review 4, F6)
     run.diverged = null; run.stuck = null; run.retiredRecopy = false; run.unavailable.clear(); run.unavailableRounds = 0;
     // the sender holds at least what the writer signed in this batch (a signed statement, not a bare claim), so its entry is at least that
     const sk = wire.toString('hex'); const prev = peer.heads.get(sk);
     if (!prev || prev.lines <= b.head.lines) peer.heads.set(sk, { lines: b.head.lines, hash: b.head.hash.toString('hex'), state: 'ok', at: ctx.clock.now() });
-    // a batch backs a claim only if it ADVANCED my verified content (review 4, F3): a replay of lines I already hold changes nothing. The absolute clock ends only when I hold what was claimed.
+    // a batch backs a claim only if it ADVANCED my verified content (review 4, F3): a replay of lines I already hold changes nothing.
     if (end > head.lines) peer.claimSince.delete(sk);
-    const claimed = peer.heads.get(sk);
-    if (!claimed || end >= claimed.lines) peer.claimFirst.delete(sk);
     await sendAck(ctx, peer, wire, v.local);
     if (run.pull) run.pull = { ...run.pull, at: ctx.clock.now() };
     run.waitingSince = null;                                                            // (lines arrived: the wait is over)

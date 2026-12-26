@@ -11,6 +11,7 @@ import { nl } from '../../../../tests/mesh/support/store/fixtures';
 import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { HW_EVERY, readHw } from './highwater';
 import { realFs } from './fsio';
+import { dropLockAsIfProcessDied } from './lock';
 
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(30)} ${i}` } }));
 const A = mk('A', 80); const B = mk('B', 80);
@@ -46,7 +47,7 @@ async function outcome(root: string, v: Buffer, want: Buffer[]): Promise<Outcome
   } catch (e: any) { return e?.code === 'damaged' || e?.code === 'corrupt' || e?.code === 'unknown-version' ? 'typed' : 'WRONG'; }
   finally { if (s) await s.close().catch(() => undefined); }
 }
-const unlock = (root: string): void => fs.rmSync(path.join(root, 'LOCK'), { force: true });
+const unlock = (root: string): void => dropLockAsIfProcessDied(root);
 
 describe('forkVersion: a takeover builds a NEW folder and leaves the old one untouched', () => {
   it('copies lines [0, N) byte for byte, keeps the chain, and the new host continues; the old version keeps its own ending', async () => {
@@ -334,7 +335,7 @@ describe('the high-water record (unchanged by the restructure)', () => {
     await s2.append(P, 0, 0, A.slice(0, 10)); await s2.close();
     const snap = path.join(path.dirname(t2.dir), path.basename(t2.dir) + '-snap'); fs.cpSync(vdir(t2.dir), snap, { recursive: true });
     s2 = await ChatStore.open(t2.dir, opts); await s2.append(P, 0, 10, A.slice(10, 11));             // ONE more line, never closed cleanly
-    fs.rmSync(path.join(t2.dir, 'LOCK'), { force: true });
+    dropLockAsIfProcessDied(t2.dir);
     fs.rmSync(vdir(t2.dir), { recursive: true }); fs.cpSync(snap, vdir(t2.dir), { recursive: true }); fs.rmSync(snap, { recursive: true });
     const s3 = await ChatStore.open(t2.dir, opts);
     expect((await s3.head(P)).rolledBack).toEqual({ from: 10, had: 11 }); await s3.close();

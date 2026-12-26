@@ -7,7 +7,7 @@
 //   arriving  it is being copied here from a device that is on (chats-3 D-1: the bar with real numbers);
 //   away      not here and no device that has it is on (chats-3 D-2: "turn it on to open it"; awaiting the owner's confirmation).
 // A chat this device runs itself is always `here`.
-import type { ChatRow } from './chat-read';
+import { restComing, type ChatRow } from './chat-read';
 import type { MeshChatFact } from '../../shared/mesh-devices-types';
 
 export interface ChatFactsInput {
@@ -21,6 +21,7 @@ export interface ChatFactsInput {
 
 /** "Another device" stands in only for a host the roster no longer lists (a removed device): never a raw id on screen. */
 const UNKNOWN_NAME = 'Another device';
+
 
 export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChatFact[] {
   const out: MeshChatFact[] = [];
@@ -40,9 +41,9 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     const readable = !!main && main.state !== 'not-copied-yet';
     let contents: MeshChatFact['contents'];
     if (isThis) contents = 'here';
-    // WHY `pulling`/`refilling` and not "behind by any lines": a chat that another device is typing into is always a few lines ahead of this copy; that is not "still downloading" and must not flicker a bar.
     else if (!readable) contents = holdersOn ? 'arriving' : 'away';
-    else contents = holdersOn && (main.state === 'pulling' || main.state === 'refilling') ? 'arriving' : 'here';
+    // WHY only a copy that says lines are queued or coming (or has none yet): a chat being written right now is a few lines behind all the time and must not flash the bar
+    else contents = restComing(main, d.online) && (main.lines === 0 || main.state === 'pulling' || main.state === 'refilling') ? 'arriving' : 'here';   // (when nothing more can come, what is here is what there is)
     const bytesHere = main?.bytes ?? 0;
     // WHY an estimate: other devices say how many LINES they hold, never how many bytes. Held bytes scaled by the lines still to come is the closest honest number; null until some lines are here to scale from.
     const bytesTotal = main && main.lines > 0 ? Math.round(bytesHere * (main.lines + main.behindBy) / main.lines) : null;
@@ -52,7 +53,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
       sessionId: r.chatId.slice(sep + 1),
       title: r.title, ...(r.titleIsRename ? { titleIsRename: true as const } : {}), cwd: r.project, ...(r.note ? { note: r.note } : {}), lastUsedMs: r.lastUsedMs, ...(r.lastMessageMs != null ? { lastMessageMs: r.lastMessageMs } : {}), model: r.model, runtime: r.runtime,
       device: r.hostDevice, deviceName: isThis ? (d.names.get(d.self) ?? UNKNOWN_NAME) : (r.hostDeviceName ?? d.names.get(r.hostDevice) ?? UNKNOWN_NAME),
-      isThisDevice: isThis, deviceOnline: hostOn, ...(r.needsContinue ? { needsContinue: r.needsContinue } : {}), ...(r.updateNeeded ? { updateNeeded: true as const } : {}),
+      isThisDevice: isThis, deviceOnline: hostOn, ...(r.needsContinue ? { needsContinue: r.needsContinue } : {}), ...(r.updateNeeded ? { updateNeeded: true as const } : {}), ...(r.syncStopped ? { syncStopped: true as const } : {}),
       contents, bytesHere, bytesTotal,
       ...(Object.keys(r.flags ?? {}).length > 0 ? { flags: r.flags } : {}),
       ...(r.empty ? { empty: true as const, ...(r.over ? { over: true as const } : {}) } : {}),

@@ -10,7 +10,7 @@ import { defaultChainSeeds } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole, restComing } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -94,8 +94,6 @@ const SIDE_CATCH_UP_MS = 10_000;
 /** The first answer of a fetch ahead of a move: sooner, because the screen's Cancel works only once it says the chat is still arriving. */
 const SIDE_FIRST_ANSWER_MS = 5_000;
 // Before an existing chat's program starts: how long to wait for the relay to answer at all, and then to read what it holds.
-const START_ANSWER_MS = 3_000;
-const START_CATCH_UP_MS = 15_000;
 const SIDE_AHEAD_TRIES = 3;
 /** A press that asks again within this of its last "still arriving" is the same press (continue-wait.ts asks every 2 s). */
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
@@ -136,7 +134,7 @@ export class MeshChats {
   #unsubPublish: (() => void) | null = null;
   #unsubTranscript: (() => void) | null = null;
   #unsubStatus: (() => void) | null = null;
-  /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
+  /** chat id -> the id of the claim that makes THIS device the chat's host; null: it just stopped being the host and the hand-over is not done; no key: not the host. Kept from the control log so the router can ask synchronously. */
   readonly #hostEntries = new Map<string, string | null>();
   #watchOpens: WatchOpens | null = null;
   /** Chats whose summary was owed while the live parts were being restarted: written again once the restart is up. */
@@ -204,9 +202,8 @@ export class MeshChats {
   }
   readonly #pressed = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
-  readonly #movedAway = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
-  private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#movedAway.has(chat); }
+  private runsHere(chat: string): boolean { return this.#hostEntries.has(chat); }
   /** Close marks (`chat|open`) already acted on in this run. */
   readonly #marksHandled = new Set<string>();
   /** Per chat, the latest close read from the control log. */
@@ -247,7 +244,7 @@ export class MeshChats {
   }
   reset(): void {
     this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
-    this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
@@ -322,7 +319,8 @@ export class MeshChats {
       const feedBase = (await readFeedBase(this.mesh.dir)) ?? setId;
       await writeFeedBase(this.mesh.dir, feedBase);
       const eraser = this.makeEraser(store); await eraser.load(); this.#eraser = eraser;
-      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
+      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onStopped: (chat) => this.#sayStopped(chat, true), onAppended: async (chat) => {
+          await this.#sayStopped(chat, false).catch((cause) => reportFailure({ what: 'tell the other devices a chat is followed again (tried again after the next lines)', cause, where: 'mesh.service' }));
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the move (a stray write, a slow exit); the duty pass keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -604,10 +602,10 @@ export class MeshChats {
   private noteHostRow(chat: string, host: string | null, hostEntry: string | null, moved: boolean): void {
     const mine = host === toHex(this.mesh.id.deviceId) ? hostEntry : null;
     const before = this.#hostEntries.get(chat) ?? null;
-    this.#hostEntries.set(chat, mine);
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
     // WHY forgotten when the chat leaves (review): a native chat keeps its session id across moves, so the NEXT time it comes back the one-tab check must run again
-    if (mine) this.#movedAway.delete(chat); else if (before) this.#movedAway.add(chat);
+    // (a key with no entry is a chat on its way out of here: the hand-over drops it when it is done)
+    if (mine || before) this.#hostEntries.set(chat, mine);
     if (before && !mine) for (const k of [...this.#adopted]) if (k.endsWith(`|${chat}`)) this.#adopted.delete(k);
     if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } }
     // WHY remembered until ANOTHER device is named (found by the random moves test): while two takeovers are being settled the log can name no host for a moment. Ending the session only on a direct
@@ -770,7 +768,7 @@ export class MeshChats {
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       // WHY: without it a delete pressed within FILE_QUIET_MS of the hand-over left the words on disk, taking the app's own last writes for an outside program's
       ended: (chat) => this.sessionClosed(chat),
-      moved: async (chat) => { meshHost()?.forgetOpen?.(chat); this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.mesh.o.log(e, f ?? {}),
+      moved: async (chat) => { meshHost()?.forgetOpen?.(chat); if (this.#hostEntries.get(chat) === null) this.#hostEntries.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.mesh.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
       openWatch: (chat, windowId, endedSessionId) => this.#watchOpens!.open(chat, windowId, endedSessionId), openPending: (chat) => this.#watchOpens?.pending(chat) ?? false,
@@ -1321,24 +1319,25 @@ export class MeshChats {
    *  file is written back where it was, and the work beside it is copied back from the Mesh's own copy (side-files/sync.ts `placeHere`). */
   /** One restore of a chat at a time (a resume and a move can ask together; both write the same staged file). */
   readonly #restoring = new Map<string, Promise<void>>();
-  private restoreSweptFiles(chat: string, stop: () => boolean = () => false): Promise<void> {
+  private restoreSweptFiles(chat: string): Promise<void> {
     this.#side?.starting(chat);
-    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat, stop));
+    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat));
     this.#restoring.set(chat, run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */));
     return run;
   }
-  private async restoreNow(chat: string, stop: () => boolean): Promise<void> {
+  private async restoreNow(chat: string): Promise<void> {
     const rep = this.#rep; const store = this.#repStore; const roots = this.mesh.o.chatRoots; const parts = splitChatId(chat);
     if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
     const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
     if (!mv || mv.deleted || mv.host !== toHex(this.mesh.id.deviceId)) return;
     const fs = this.mesh.o.chatFs ?? realFs;
-    const known = this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null;
-    if (!(known && (await fs.exists(known))) && !(await findChatFile(fs, roots, chat))) {
+    const known = this.#knownFile(chat);
+    if (!(await this.#fileHere(chat))) {
       const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
       const folder = own ? await this.#folderHere(parts.runtime, (await store.summary(own.local)).cwd) : null;
       const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
-      if (!own || !dest) return;
+      // WHY only a chat with no line anywhere passes (renamed or not): any other has a history, and a program started without its file would start without it
+      if (!own || !dest) { if ((await this.mesh.chats(chat)).some((r) => r.chatId === chat && r.versions.every((v) => isWhole(v) && v.lines === 0))) return; throw new Error('the chat’s file is not here and there is nowhere to put it back from or to'); }
       const { local, lines: total } = own;
       // WHY written beside and swapped in here, in one tick: a file that appeared meanwhile (the program started, or another copy arrived) is never written over
       const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);
@@ -1349,12 +1348,12 @@ export class MeshChats {
           await write(Buffer.concat(got));
         }
       });
-      if (stop() || moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
+      if (moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
       renameSync(staged, dest);
       this.mesh.o.log('swept-chat-restored', {});
       await this.#feed?.rebind(chat);
     }
-    await this.#side?.placeHere(chat, stop);
+    await this.#side?.placeHere(chat);
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
   /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
@@ -1371,24 +1370,30 @@ export class MeshChats {
   fetchAttached(chat: string): Promise<void> { return this.#side?.fetchAttached(chat) ?? Promise.resolve(); }
   attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
-  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
-  async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
-    if (limitMs <= 0) return; // WHY a zero timer fires a moment late, and a quick write would slip in ahead of it
-    const limit = AbortSignal.timeout(limitMs);
-    const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
-    // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
-    await Promise.race([this.restoreSweptFiles(chat, () => limit.aborted).catch((cause) => reportFailure({ what: 'put a chat’s files back before resuming it (the resume goes on without)', cause, where: 'mesh.service' })), late]);
+  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only.
+   *  Refuses the resume only when the chat's file is missing and could not be put back: the program would start without its history. */
+  async restoreBeforeStart(chat: string): Promise<void> {
+    if (!(await this.#restoredOrThere(chat))) throw new Error('mesh-start-check-failed');
   }
-  private startChatHereUnchecked(chat: string): Promise<boolean> {
-    return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
+  #knownFile(chat: string): string | null { return this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null; }
+  async #fileHere(chat: string): Promise<boolean> {
+    const fs = this.mesh.o.chatFs ?? realFs; const known = this.#knownFile(chat);
+    return !!(known && (await fs.exists(known))) || !!(await findChatFile(fs, this.mesh.o.chatRoots ?? [], chat));
+  }
+  #restoredOrThere(chat: string): Promise<boolean> {
+    return this.restoreSweptFiles(chat).then(() => true, (cause) => { reportFailure({ what: 'put a chat’s files back before starting it', cause, where: 'mesh.service' }); return this.#fileHere(chat); });
+  }
+  private async startChatHereUnchecked(chat: string): Promise<boolean> {
+    if (await this.#restoredOrThere(chat)) return this.ensureSessionHere(chat);
+    this.#noStart.set(chat, 'This chat’s file could not be put back on this device.');
+    return false;
   }
   /** WHY: a computer just started still believes what it knew when it stopped, and a program started on that belief can be the chat's second.
-   *  Waits only for news the relay already holds about who runs chats; a set of one, an unknown chat and a computer with no relay never wait. */
+   *  Waits for the news the relay already holds about who runs chats, or for the connection to say it cannot be had; a set of one, an unknown chat and a computer with no relay never wait. */
   async catchUpBeforeStart(chat: string): Promise<void> {
     if (!this.mesh.inSet() || this.mesh.isSetOfOne() || this.mesh.removedHere() || !this.mesh.link || !this.#ctl) return;
     if (!(await this.mesh.chats(chat)).some((r) => r.chatId === chat)) return;
-    const r = await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group], START_ANSWER_MS, START_CATCH_UP_MS);
-    if (r === 'capped' || r === 'no-answer') this.mesh.o.log('start-catch-up-gave-up', { chat: chat.slice(-8), why: r });
+    await this.mesh.link.catchUp([GROUP_ROSTER, this.#ctl.group]);
   }
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
@@ -1401,6 +1406,7 @@ export class MeshChats {
         return { cwd: await this.mesh.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
       },
       stillMine: async (c) => { if (this.mesh.removedHere()) return true; try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.mesh.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      endedMoved: (c, e) => this.mesh.bg('show a chat that moved while it was starting', this.runsElsewhere(c).then((to) => { this.sessionClosed(c); if (to) this.#handOver?.showWhere(c, to, e.windowId, e.sessionId); })),
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
@@ -1639,7 +1645,7 @@ export class MeshChats {
   leftoverSessionsOf(chat: string): string[] { const now = this.placedSessionOf(chat); const out: string[] = []; for (const [alias, c] of this.#aliasOf) { const id = alias.slice(alias.indexOf(':') + 1); if (c === chat && id !== now) out.push(id); } return out; }
   /**
    * The older placed files of `chat` that the Resume list may HIDE: only those that hold nothing the chat's own file does not. WHY (review): hiding by id alone made a file vanish after the person resumed it and wrote new messages in
-   * it; those messages would be unreachable. A file with a message line (by its uuid) that the chat's file lacks is shown as a row of its own. A file that cannot be read counts as plain leftover (hidden, as before).
+   * it; those messages would be unreachable. A file with a message line (by its uuid) that the chat's file lacks is shown as a row of its own. A file that cannot be read may hold anything, so it is never hidden.
    */
   async hideableLeftoversOf(chat: string): Promise<string[]> {
     const ids = this.leftoverSessionsOf(chat); const now = this.#chatFile.fileFor(chat) ?? undefined;
@@ -1650,6 +1656,7 @@ export class MeshChats {
     for (const id of ids) {
       const f = this.#aliasFile.get(id); if (!f) { out.push(id); continue; }
       const mine = await this.#messageLinesOfFile(f);
+      if (mine.unreadable) continue;
       const own = this.#placedAt.get(id); const supersededAt = own === undefined ? Infinity : Math.min(Infinity, ...placedAt.filter((t) => t > own));
       // WHY only the FINISHED part, plus anything written after the file stopped being the chat's (review round 2): the cut-off tail that existed when the chat moved on (a stopped prompt, its partial reply, the interrupt line)
       // is the turn a move drops on purpose, and is kept in the store; showing that file as a second chat would be a duplicate row. But a prompt the person types into the resumed old file later, even one that never finishes, is
@@ -1660,9 +1667,15 @@ export class MeshChats {
     }
     return out;
   }
+  /** The older placed files of `chat` that are there and cannot be read: listed, and said. */
+  async unreadableLeftoversOf(chat: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const id of this.leftoverSessionsOf(chat)) { const f = this.#aliasFile.get(id); if (f && (await this.#messageLinesOfFile(f)).unreadable) out.push(id); }
+    return out;
+  }
   /** The message lines of one transcript file (uuid, position, time) and where its last finished reply ends. WHY cached by size and modified time (review round 2): the Resume list asks on every refresh, for every chat, and a file that did not change is not read again. */
-  async #messageLinesOfFile(f: string): Promise<{ found: Array<{ uuid: string; n: number; ts: number }>; end: number }> {
-    let st: fs.Stats; try { st = await fs.promises.stat(f); } catch { return { found: [], end: -1 }; /* benign: an unreadable file is judged by the caller as a plain leftover */ }
+  async #messageLinesOfFile(f: string): Promise<{ found: Array<{ uuid: string; n: number; ts: number }>; end: number; unreadable?: true }> {
+    let st: fs.Stats; try { st = await fs.promises.stat(f); } catch (e) { return { found: [], end: -1, ...((e as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { unreadable: true as const }) }; /* benign: the answer says which: gone, or there and unreadable */ }
     const hit = this.#leftoverCache.get(f); if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.v;
     const found: Array<{ uuid: string; n: number; ts: number }> = []; let end = -1; let rs: ReplyState | null = null; let n = 0;
     try {
@@ -1674,7 +1687,7 @@ export class MeshChats {
         if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
         try { const j = JSON.parse(l) as { uuid?: string; timestamp?: string | number }; if (j.uuid) found.push({ uuid: j.uuid, n: at, ts: j.timestamp === undefined ? 0 : typeof j.timestamp === 'number' ? j.timestamp : Date.parse(j.timestamp) || 0 }); } catch { /* benign: a half-written last line holds no message yet */ }
       }
-    } catch { /* benign: an unreadable file is judged by the caller */ }
+    } catch { return { found: [], end: -1, unreadable: true }; /* benign: said by the caller; not cached, so it is tried again */ }
     const v = { found, end }; this.#leftoverCache.set(f, { size: st.size, mtimeMs: st.mtimeMs, v }); return v;
   }
   placedSessionOf(chat: string): string | null { return this.#chatFile.resumeId(chat); }
@@ -1747,6 +1760,12 @@ export class MeshChats {
   }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
+  /** Says on every device that this one stopped (or again follows) the chat's file; nothing is written when the log already says it. */
+  async #sayStopped(chat: string, on: boolean): Promise<void> {
+    const name = STOPPED_FLAG + toHex(this.mesh.id.deviceId);
+    const said = !!(await this.#hostChange?.decision(chat))?.control.flags[name];
+    if (said !== on) await this.flagChat(chat, name, on);
+  }
   async flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on, at); }
   /** The signed time of the entry behind each flag (see ChatControl.flagsAt). */
   flagTimesOf(chat: string): Promise<Record<string, number>> { return this.steady(async () => (this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {})); }
@@ -1795,8 +1814,8 @@ export class MeshChats {
     const v = row?.versions.find((x) => x.version === version);
     const root = this.mesh.o.chatRoots?.find((r) => r.runtime === row?.runtime);
     if (!row || row.deleted || !v || version === row.mainVersion || !root) return { ok: false, why: 'chat-not-found' };
-    // never a half-arrived copy as if it were the whole
-    if (v.lines === 0 || (v.behindBy > 0 && (v.state === 'pulling' || v.state === 'refilling'))) return { ok: false, why: 'not-here' };
+    // never a half-arrived copy while its rest is on the way; one nothing can complete is resumed as far as it goes (the rest, if it ever comes, stays listed as a version)
+    if (v.lines === 0 || restComing(v, new Set(await this.mesh.devicesOnline()))) return { ok: false, why: 'not-here' };
     const cwd = (row.project ? await this.mesh.localProjectFolder(row.project) : null) ?? null;
     const folder = cwd ? defaultProjectFolder(row.runtime, cwd) : null;
     if (!cwd || !folder || !(await (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(row.project!))) return { ok: false, why: 'project-missing' };
@@ -1858,7 +1877,7 @@ export class MeshChats {
       main: async (chat) => {
         const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat); const dec = await this.hostChange.decision(chat);
         const mv = dec.versions[dec.main];
-        const here = (v: ChatRow['versions'][number]): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+        const here = isWhole;
         const main = row?.versions.find((x) => x.version === row.mainVersion);
         return {
           settled: !!row && row.state !== 'checking' && !mv?.pending,
