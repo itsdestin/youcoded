@@ -23,7 +23,9 @@ export type BrowserCommand =
   | { cmd: 'check-my-chrome' }
   | { cmd: 'open'; sessionId: string; address?: string; nav?: 'back' | 'forward' | 'reload' | 'stop'; tab?: 'new' | 'select' | 'close'; index?: number; zoom?: number | 'auto'; dialog?: { id: number; ok: boolean; text?: string; closeTab?: boolean }; pick?: { id: number; index: number }; cancelDownload?: number }
   | { cmd: 'input'; sessionId: string; event: BrowserInputEvent }
-  | { cmd: 'view-size'; sessionId: string; width: number; height: number }
+  | { cmd: 'view-size'; sessionId: string; width: number; height: number; phone?: boolean }
+  /** The phone that sized the pages is gone: back to the size the assistant works at alone. */
+  | { cmd: 'view-reset'; sessionId: string }
   | { cmd: 'selection'; sessionId: string }
   | { cmd: 'capture'; sessionId: string; picture: boolean };
 

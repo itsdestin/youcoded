@@ -47,6 +47,8 @@ interface RemoteServices {
   pageSocketPush(event: PageSocketEvent): PushResult;
   /** This phone as an Office window of its own, and where its editors are served (office-phone-door.ts). */
   office?(): { sender: DesktopSender; doors: PhoneDoors; device: string; peer: string };
+  /** This phone as a window of its own to the assistant's Browser; gone with its connection. */
+  browserScreen?(): DesktopSender;
   /** True when this phone said it reads binary answer frames; otherwise answer in base64. */
   acceptsBinary?(): boolean;
   /** For the read-only admin channels. */

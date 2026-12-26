@@ -9,7 +9,7 @@ import { PAGES, type AssistantDefaults, type DefaultsUpdate, type PageDef, type 
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { browserSupported } from '../../state/browser-store';
-import { deviceNoun } from '../../platform';
+import { deviceNoun, isRemoteMode } from '../../platform';
 import { Tooltip } from '../ui';
 
 // Every page id, for `shoot`.
@@ -124,7 +124,7 @@ export default function AssistantSettingsRow({
 
   // WHY capability-only: Android runs this backend locally and remote clients manage providers.
   const nativeSupported = window.claude?.native?.supported === true;
-  const hasBrowser = browserSupported();
+  const hasBrowser = browserSupported() && !isRemoteMode(); // its settings are changed on the computer
   const pages = useMemo(
     () => PAGES.filter((p) => (!p.needsNative || nativeSupported) && (!p.needsBrowser || hasBrowser) && !(p.hiddenOnPhone && deviceNoun() === 'phone')),
     [nativeSupported, hasBrowser],

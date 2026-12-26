@@ -1,16 +1,25 @@
-// The Browser's channels. They are desktopOnly (bar the card answer): the browser runs on this computer.
-// Frames go only to windows watching that conversation, never broadcast; state changes go to every window.
+// The Browser's channels. The browser runs on this computer; a paired phone may watch and use its pages, while its
+// window, sign-ins, saved permissions and settings stay desktopOnly. Frames go only to screens watching that
+// conversation; state changes go to every window, and to the phones that asked about that conversation.
 import { cleanNote } from '../../shared/declined-result';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import type { BrowserCapture, BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
 import { getBrowserClient } from '../assistant-browser/browser-electron';
-import { defineChannel, type MainChannelDef } from './channel-def';
+import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 
 type Sender = { id: number; isDestroyed?(): boolean; send?(channel: string, ...args: any[]): void; once?(event: string, listener: () => void): unknown };
 
-/** sessionId → windows watching its picture. */
-const watchers = new Map<string, Map<number, Sender>>();
+/** One screen's picture. Each screen is paced by its OWN acks: a slow phone skips pictures, and never holds up the computer's. */
+interface Watcher { sender: Sender; drawing: boolean; next: BrowserFrame | null }
+/** sessionId → screens watching its picture. */
+const watchers = new Map<string, Map<number, Watcher>>();
+/** Conversations whose newest picture no screen has acknowledged to the worker yet. */
+const unacked = new Set<string>();
+/** sessionId → the picture area each screen last reported, and whose the page is laid out for. */
+const sizes = new Map<string, { of: Map<number, { width: number; height: number; phone: boolean }>; now: number | null }>();
+/** Phones that asked about a conversation: the only ones told its state. */
+const phonesAsking = new Map<string, Map<number, Sender>>();
 /** Conversations whose picture the WORKER is streaming. A window may start
  *  watching before the browser runs; the stream starts when it does. */
 const streaming = new Set<string>();
@@ -34,29 +43,67 @@ function wire(): void {
   const client = getBrowserClient();
   client.on('state', (state: BrowserSessionState) => {
     try { askListener?.(state.sessionId, state.prompt ?? null); } catch { /* the windows' push below must still go out */ }
-    if (state.run !== 'running') streaming.delete(state.sessionId);
+    if (state.run !== 'running') { streaming.delete(state.sessionId); unacked.delete(state.sessionId); }
     else if (watchers.has(state.sessionId)) startStream(state.sessionId);
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.BROWSER_STATE_CHANGED, state);
+    for (const s of phonesAsking.get(state.sessionId)?.values() ?? []) s.send?.(IPC.BROWSER_STATE_CHANGED, state);
   });
   client.on('frame', (frame: BrowserFrame) => {
     const ws = watchers.get(frame.sessionId);
     if (!ws) return;
-    for (const s of ws.values()) if (!s.isDestroyed?.()) s.send?.(IPC.BROWSER_FRAME, frame);
+    unacked.add(frame.sessionId);
+    for (const w of ws.values()) {
+      if (w.drawing) w.next = frame;
+      else { w.drawing = true; if (!w.sender.isDestroyed?.()) w.sender.send?.(IPC.BROWSER_FRAME, frame); }
+    }
   });
   client.on('info-changed', () => {
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.BROWSER_INFO_CHANGED);
+    for (const s of new Map([...phonesAsking.values()].flatMap((m) => [...m])).values()) s.send?.(IPC.BROWSER_INFO_CHANGED);
   });
 }
 
 function unwatchSender(sessionId: string, senderId: number): void {
   const ws = watchers.get(sessionId);
   if (!ws) return;
-  ws.delete(senderId);
+  if (!ws.delete(senderId)) return;
+  // Laid out for the screen that left: back to one still watching, or, after a phone, to the assistant's own size.
+  const size = sizes.get(sessionId);
+  if (size?.now === senderId) {
+    const other = [...ws.keys()].reverse().find((id) => size.of.has(id));
+    if (other !== undefined) layOutFor(sessionId, other);
+    else if (size.of.get(senderId)?.phone) { size.now = null; getBrowserClient().commandIfAlive({ cmd: 'view-reset', sessionId }); }
+  }
   if (!ws.size) {
     watchers.delete(sessionId);
     streaming.delete(sessionId);
+    unacked.delete(sessionId);
     getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
   }
+}
+
+/** The page takes this screen's shape. */
+function layOutFor(sessionId: string, senderId: number): void {
+  const size = sizes.get(sessionId);
+  const want = size?.of.get(senderId);
+  if (!size || !want) return;
+  size.now = senderId;
+  getBrowserClient().commandIfAlive({ cmd: 'view-size', sessionId, width: want.width, height: want.height, ...(want.phone ? { phone: true } : {}) });
+}
+
+/** The screen that asks: a paired phone is a window of its own here. */
+const screenOf = (ctx: MainChannelCtx): Sender | undefined => ctx.remote?.browserScreen?.() ?? ctx.sender;
+
+/** Everything kept for a screen goes when it does. Hooked once per screen. */
+function hookGone(sender: Sender): void {
+  if (destroyHooked.has(sender.id) || !sender.once) return;
+  destroyHooked.add(sender.id);
+  sender.once('destroyed', () => {
+    destroyHooked.delete(sender.id);
+    for (const sid of [...watchers.keys()]) unwatchSender(sid, sender.id);
+    for (const [sid, m] of phonesAsking) if (m.delete(sender.id) && !m.size) phonesAsking.delete(sid);
+    for (const [sid, s] of sizes) if (s.of.delete(sender.id) && !s.of.size) sizes.delete(sid);
+  });
 }
 
 function str(v: unknown, field: string): string {
@@ -98,43 +145,49 @@ function inputEvent(v: any): BrowserInputEvent {
   }
 }
 
+/** A phone needs no programs' places on this computer, and no list of the sites the person allows. */
+function forScreen(ctx: MainChannelCtx, info: BrowserInfo): BrowserInfo {
+  if (!ctx.remote?.browserScreen?.()) return info;
+  const plain = (b: BrowserInfo['browsers'][number]) => ({ ...b, executablePath: '' });
+  return { ...info, browsers: info.browsers.map(plain), chosen: info.chosen && plain(info.chosen), settings: { ...info.settings, alwaysAllowedSites: [], alwaysAllowedFormSites: [] } };
+}
+
 export const browserChannels: MainChannelDef[] = [
   defineChannel({
-    name: IPC.BROWSER_STATE, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_STATE, kind: 'handle',
     // WHY cachedState when the worker isn't up: a panel asking about a
     // conversation must never START the browser's worker just to hear "nothing".
-    handler: async (payload) => {
+    handler: async (payload, ctx) => {
       wire();
       const sessionId = str(payload?.sessionId, 'sessionId');
+      const phone = ctx.remote?.browserScreen?.();
+      if (phone) {
+        hookGone(phone);
+        (phonesAsking.get(sessionId) ?? phonesAsking.set(sessionId, new Map()).get(sessionId)!).set(phone.id, phone);
+      }
       const client = getBrowserClient();
       if (!client.alive) return client.cachedState(sessionId);
       return client.command<BrowserSessionState>({ cmd: 'state', sessionId });
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_INFO, kind: 'handle', desktopOnly: true,
-    handler: () => { wire(); return getBrowserClient().command<BrowserInfo>({ cmd: 'info' }); },
+    name: IPC.BROWSER_INFO, kind: 'handle',
+    handler: async (_payload, ctx) => { wire(); return forScreen(ctx, await getBrowserClient().command<BrowserInfo>({ cmd: 'info' })); },
   }),
   defineChannel({
-    name: IPC.BROWSER_WATCH, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_WATCH, kind: 'handle',
     handler: async (payload, ctx) => {
       wire();
       const sessionId = str(payload?.sessionId, 'sessionId');
-      const sender = ctx.sender as Sender | undefined;
+      const sender = screenOf(ctx);
       if (!sender) return false;
       let ws = watchers.get(sessionId);
       if (!ws) { ws = new Map(); watchers.set(sessionId, ws); }
       // Asking again while already watching means its picture isn't arriving: stop the stream so it starts afresh.
       if (ws.has(sender.id) && streaming.delete(sessionId)) getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
-      ws.set(sender.id, sender);
-      // A window that closes stops watching every conversation.
-      if (!destroyHooked.has(sender.id) && sender.once) {
-        destroyHooked.add(sender.id);
-        sender.once('destroyed', () => {
-          destroyHooked.delete(sender.id);
-          for (const sid of [...watchers.keys()]) unwatchSender(sid, sender.id);
-        });
-      }
+      ws.set(sender.id, { sender, drawing: false, next: null });
+      hookGone(sender);
+      layOutFor(sessionId, sender.id);
       // Only start a picture for a browser that's already running — watching
       // must never launch a browser by itself.
       if (getBrowserClient().alive && getBrowserClient().cachedState(sessionId)?.run === 'running') startStream(sessionId);
@@ -142,16 +195,30 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_UNWATCH, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_UNWATCH, kind: 'handle',
     handler: (payload, ctx) => {
       const sessionId = str(payload?.sessionId, 'sessionId');
-      if (ctx.sender) unwatchSender(sessionId, ctx.sender.id);
+      const sender = screenOf(ctx);
+      if (sender) unwatchSender(sessionId, sender.id);
       return true;
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_FRAME_ACK, kind: 'on', desktopOnly: true,
-    handler: (payload) => { getBrowserClient().commandIfAlive({ cmd: 'ack', sessionId: str(payload?.sessionId, 'sessionId') }); },
+    name: IPC.BROWSER_FRAME_ACK, kind: 'on',
+    handler: (payload, ctx) => {
+      const sessionId = str(payload?.sessionId, 'sessionId');
+      const w = watchers.get(sessionId)?.get(screenOf(ctx)?.id ?? NaN);
+      if (!w) return;
+      if (w.next) {
+        const frame = w.next;
+        w.next = null;
+        w.sender.send?.(IPC.BROWSER_FRAME, frame);
+        return;
+      }
+      w.drawing = false;
+      // The first screen to have drawn the newest picture asks the worker for another.
+      if (unacked.delete(sessionId)) getBrowserClient().commandIfAlive({ cmd: 'ack', sessionId });
+    },
   }),
   defineChannel({
     // Not desktopOnly: a phone answers this card like any approval card. Answers are a fixed list (ANSWERS)
@@ -178,9 +245,12 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_UPDATE_SETTINGS, kind: 'handle', desktopOnly: true,
-    // Validated in the worker (browser-settings.ts validatePatch) — one place.
-    handler: (payload) => { wire(); return getBrowserClient().command<BrowserInfo>({ cmd: 'update-settings', patch: payload }); },
+    // A phone may only say that it read the explainer. The rest is validated in the worker (browser-settings.ts validatePatch).
+    name: IPC.BROWSER_UPDATE_SETTINGS, kind: 'handle',
+    handler: async (payload, ctx) => {
+      wire();
+      return forScreen(ctx, await getBrowserClient().command<BrowserInfo>({ cmd: 'update-settings', patch: ctx.remote?.browserScreen?.() ? { explainerSeen: true } : payload }));
+    },
   }),
   defineChannel({
     name: IPC.BROWSER_REMOVE_SITE, kind: 'handle', desktopOnly: true,
@@ -207,11 +277,11 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_DOWNLOAD, kind: 'handle', desktopOnly: true,
-    handler: () => { wire(); return getBrowserClient().command<BrowserInfo>({ cmd: 'download' }); },
+    name: IPC.BROWSER_DOWNLOAD, kind: 'handle',
+    handler: async (_payload, ctx) => { wire(); return forScreen(ctx, await getBrowserClient().command<BrowserInfo>({ cmd: 'download' })); },
   }),
   defineChannel({
-    name: IPC.BROWSER_CANCEL_DOWNLOAD, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_CANCEL_DOWNLOAD, kind: 'handle',
     handler: async () => {
       const client = getBrowserClient();
       if (!client.alive) return true;
@@ -223,7 +293,7 @@ export const browserChannels: MainChannelDef[] = [
     handler: () => getBrowserClient().command<MyChromeCheck>({ cmd: 'check-my-chrome' }),
   }),
   defineChannel({
-    name: IPC.BROWSER_OPEN, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_OPEN, kind: 'handle',
     // The person browsing from the panel: this one MAY start the browser — they asked.
     handler: (raw) => {
       wire();
@@ -263,12 +333,20 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_INPUT, kind: 'on', desktopOnly: true,
+    name: IPC.BROWSER_INPUT, kind: 'on',
     // Never starts the worker: input only means something to a page that's open.
-    handler: (payload) => { getBrowserClient().commandIfAlive({ cmd: 'input', sessionId: str(payload?.sessionId, 'sessionId'), event: inputEvent(payload?.event) }); },
+    handler: (payload, ctx) => {
+      const sessionId = str(payload?.sessionId, 'sessionId');
+      const event = inputEvent(payload?.event);
+      getBrowserClient().commandIfAlive({ cmd: 'input', sessionId, event });
+      // The page follows the screen being used. AFTER the event, whose point is a place on the old layout; a pointer
+      // merely passing over the picture takes nothing.
+      const id = screenOf(ctx)?.id;
+      if (id !== undefined && !(event.type === 'mouse' && event.action !== 'up') && sizes.get(sessionId)?.now !== id && watchers.get(sessionId)?.has(id)) layOutFor(sessionId, id);
+    },
   }),
   defineChannel({
-    name: IPC.BROWSER_SELECTION, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_SELECTION, kind: 'handle',
     // Copy from the panel: the page's highlighted text. Never starts the worker.
     handler: async (payload) => {
       const sessionId = str(payload?.sessionId, 'sessionId');
@@ -278,7 +356,7 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_CAPTURE, kind: 'handle', desktopOnly: true,
+    name: IPC.BROWSER_CAPTURE, kind: 'handle',
     // "Ask about this" and the camera. Never starts the worker: there is no page to read without it.
     handler: async (payload) => {
       const sessionId = str(payload?.sessionId, 'sessionId');
@@ -288,9 +366,15 @@ export const browserChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.BROWSER_VIEW_SIZE, kind: 'on', desktopOnly: true,
-    handler: (payload) => {
-      getBrowserClient().commandIfAlive({ cmd: 'view-size', sessionId: str(payload?.sessionId, 'sessionId'), width: num(payload?.width, 'width'), height: num(payload?.height, 'height') });
+    name: IPC.BROWSER_VIEW_SIZE, kind: 'on',
+    handler: (payload, ctx) => {
+      const sessionId = str(payload?.sessionId, 'sessionId');
+      const want = { width: num(payload?.width, 'width'), height: num(payload?.height, 'height'), phone: !!ctx.remote?.browserScreen?.() && payload?.phone === true };
+      const sender = screenOf(ctx);
+      if (!sender) return;
+      hookGone(sender);
+      (sizes.get(sessionId) ?? sizes.set(sessionId, { of: new Map(), now: null }).get(sessionId)!).of.set(sender.id, want);
+      layOutFor(sessionId, sender.id);
     },
   }),
 ];

@@ -44,7 +44,7 @@ export interface Capabilities {
   /** The host keeps a numbered record of each session and publishes the shared lines (dividers, compaction spinner, prompt
    *  cards, queued messages), so this screen draws them and does not infer them. False only for an older computer. */
   sessionRecord: boolean;
-  /** The assistant's Browser (panel, ask cards, Settings section). The computer's own window only. */
+  /** The assistant's Browser (panel, ask cards). A paired phone uses the computer's; its settings stay on the computer. */
   assistantBrowser: boolean;
   /** This screen belongs to the backend it talks to, so it may open made media's files and change the Read-aloud voice; a
    *  paired phone or browser may not. Separate from openInOs: Android can open a file but cannot show its folder. */

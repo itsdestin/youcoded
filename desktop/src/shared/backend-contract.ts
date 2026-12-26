@@ -389,7 +389,7 @@ export const IPC = {
   PERFORMANCE_DRAWING: 'performance:drawing',
   PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
-  // The assistant's Browser. Desktop window only: every entry is desktopOnly. BROWSER_STATE_CHANGED goes to every window,
+  // The assistant's Browser (what a phone may use: main/ipc/browser.ts). BROWSER_STATE_CHANGED goes to every window,
   // BROWSER_FRAME ONLY to the window watching that conversation, BROWSER_INFO_CHANGED on settings/install change.
   BROWSER_STATE: 'browser:state',
   BROWSER_INFO: 'browser:info',

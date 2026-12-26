@@ -106,6 +106,8 @@ interface AuthenticatedClient {
   watchedRoots?: Set<string>;
   // Separate from watchId: doc-comments-watcher.ts keeps its own refcounts.
   docCommentsWatchId?: number;
+  /** The assistant's Browser sees this phone as a window (browserScreen). */
+  browserScreen?: { sender: unknown; gone(): void };
   /** Id in the window registry: negative, from the same counter as the watch ids. */
   audienceId?: number;
   /** The hello (session list, topics, status) has been sent on this connection. */
@@ -163,7 +165,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, opts: 
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
-      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true }),
+      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true, assistantBrowser: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
@@ -675,10 +677,24 @@ export class RemoteServer {
     held.events.emit('destroyed');
   }
 
+  private browserScreen(client: AuthenticatedClient): any {
+    if (client.browserScreen) return client.browserScreen.sender;
+    const events = new EventEmitter();
+    const open = () => client.ws.readyState === WebSocket.OPEN;
+    const sender = {
+      id: this.nextWatchId--, isDestroyed: () => !open(),
+      send: (type: string, payload: unknown) => { if (open()) client.ws.send(JSON.stringify({ type, payload })); },
+      once: (e: string, f: () => void) => events.once(e, f),
+    };
+    client.browserScreen = { sender, gone: () => events.emit('destroyed') };
+    return sender;
+  }
+
   /** Every path that forgets a client goes through here. */
   private removeClient(client: AuthenticatedClient): void {
     if (!this.clients.delete(client)) return;
     this.restOffice(client.deviceId);
+    client.browserScreen?.gone();
     this.devices.touch(client.deviceId); // time connected counts as use
     this.leaveAudience(client);
     this.handoffRoute?.cancelOwner(`remote:${client.id}`);
@@ -1122,6 +1138,7 @@ export class RemoteServer {
           pageSocketPush: (event) => sendToClient(client, event),
           acceptsBinary: () => client.binary === true,
           office: client.owner ? undefined : () => ({ sender: this.officeSender(client), doors: this.phoneDoors(), device: client.deviceId, peer: client.ip }),
+          browserScreen: client.owner ? undefined : () => this.browserScreen(client),
           wall: { port: () => this.wallServer?.port() ?? null, peer: () => client.ip },
           host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },

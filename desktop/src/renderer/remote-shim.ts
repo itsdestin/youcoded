@@ -520,6 +520,8 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   'pages:set-data': 'user-action',
   'office:comments-answer': 'user-action', // main stops waiting for an answer long before a reconnect
   'office:comments-changed': 'read',
+  // Only true for the page on screen now: a replayed tap would press something else.
+  'browser:frame-ack': 'user-action', 'browser:input': 'user-action', 'browser:view-size': 'user-action',
 };
 
 /** While set, messages are collected for the next socket's opening request (shared/first-frames.ts). */
@@ -2395,16 +2397,15 @@ export function installShim(): void {
       presence: (payload: unknown) => { fire('attention:presence', payload); },
       getSummary: () => Promise.resolve({ anyNeedsAttention: false, perSession: {} }),
     },
-    // Every Browser channel but `answer` is desktop-only and rejects. A phone answers the published ask card. No
-    // pushes reach a phone.
+    // The Browser's window, sign-ins and settings are desktop-only and reject.
     browser: {
       ...shared.browser,
-      ackFrame: (_sessionId: string) => { /* no pictures reach a phone */ },
-      input: (_sessionId: string, _event: unknown) => { /* no browser page reaches a phone */ },
-      viewSize: (_sessionId: string, _width: number, _height: number) => { /* no browser page reaches a phone */ },
-      onState: (_cb: (state: any) => void) => () => {},
-      onFrame: (_cb: (frame: any) => void) => () => {},
-      onInfoChanged: (_cb: () => void) => () => {},
+      ackFrame: (sessionId: string) => { fire('browser:frame-ack', { sessionId }); },
+      input: (sessionId: string, event: unknown) => { fire('browser:input', { sessionId, event }); },
+      viewSize: (sessionId: string, width: number, height: number, phone?: boolean) => { fire('browser:view-size', { sessionId, width, height, ...(phone ? { phone } : {}) }); },
+      onState: subscribe('browser:state-changed'),
+      onFrame: subscribe('browser:frame'),
+      onInfoChanged: subscribe('browser:info-changed'),
     },
     media: {
       ...shared.media,

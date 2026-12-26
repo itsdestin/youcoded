@@ -169,7 +169,8 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
         return openForPerson(env, c.sessionId, c.address ?? '');
       }
       case 'input': service.personInput(c.sessionId, c.event); return true;
-      case 'view-size': service.setViewSize(c.sessionId, c.width, c.height); return true;
+      case 'view-size': service.setViewSize(c.sessionId, c.width, c.height, c.phone); return true;
+      case 'view-reset': service.resetViewSize(c.sessionId); return true;
       case 'selection': return service.personSelection(c.sessionId);
       case 'capture': return c.picture ? service.personPagePicture(c.sessionId) : service.personPageQuote(c.sessionId);
       case 'check-my-chrome': {

@@ -153,7 +153,9 @@ interface SessionEntry {
   queue: Promise<unknown>;
   idleTimer: NodeJS.Timeout | null;
   /** The Browser panel's picture area (CSS px), when a panel has reported one. */
-  viewSize: { width: number; height: number } | null;
+  viewSize: { width: number; height: number; phone?: boolean } | null;
+  /** The person's last press on a phone that landed in a box to type in. */
+  typing: number | null;
   /** The page zoom someone picked (0.25–1), or null for the default (zoomOf). */
   zoom: number | null;
   /** The person's clicks and keys, run in order. */
@@ -171,6 +173,7 @@ let promptSeq = 0;
 let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
 let dialogSeq = 0;
 let pickerSeq = Date.now(); // as downloadSeq
+let typingSeq = 0;
 interface PageQuestion {
   id: number; message: string; kind: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string;
   inPanel: boolean; page: Page; repeated: boolean; settle(ok: boolean, text?: string): void;
@@ -248,7 +251,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, swallowUp: false, blocked: null, stranded: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, typing: null, swallowUp: false, blocked: null, stranded: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -283,6 +286,7 @@ export class BrowserService extends EventEmitter {
       errorCode: !stranded && this.run === 'error' && this.noBrowser ? 'no-browser' : null,
       download: e?.download ?? null,
       dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message, kind: e.dialog.kind, value: e.dialog.value, repeated: e.dialog.repeated } : null,
+      typing: e?.typing ?? null,
       picker: e?.picker ? { id: e.picker.id, x: e.picker.x, y: e.picker.y, options: e.picker.options } : null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
@@ -867,22 +871,32 @@ export class BrowserService extends EventEmitter {
 
   /** The panel's picture area changed. A hidden browser lays pages out to it; a shown window or My Chrome
    *  keeps its own size. */
-  setViewSize(sessionId: string, width: number, height: number): void {
+  setViewSize(sessionId: string, width: number, height: number, phone = false): void {
     const e = this.entry(sessionId);
     const w = Math.round(Math.max(1, width));
     const h = Math.round(Math.max(1, height));
     // Ignore jitter: a few pixels would relayout the page for nothing.
-    if (e.viewSize && Math.abs(e.viewSize.width - w) < 8 && Math.abs(e.viewSize.height - h) < 8) return;
+    if (e.viewSize && !!e.viewSize.phone === phone && Math.abs(e.viewSize.width - w) < 8 && Math.abs(e.viewSize.height - h) < 8) return;
     const autoBefore = this.zoomOf(e);
-    e.viewSize = { width: w, height: h };
+    e.viewSize = { width: w, height: h, ...(phone ? { phone } : {}) };
     for (const p of e.pages) this.fitToPanel(e, p);
     // The default zoom follows the panel's width — the panel's % must too.
     if (this.zoomOf(e) !== autoBefore) this.emitState(sessionId);
   }
 
+  resetViewSize(sessionId: string): void {
+    const e = this.sessions.get(sessionId);
+    if (!e?.viewSize) return;
+    e.viewSize = null;
+    e.typing = null;
+    for (const p of e.pages) this.fitToPanel(e, p);
+    this.emitState(sessionId);
+  }
+
   /** The person's or assistant's zoom, else one that shows a desktop-width page in the panel. */
   private zoomOf(e: SessionEntry): number {
     if (e.zoom !== null) return e.zoom;
+    if (e.viewSize?.phone) return 1; // sites have a layout for a phone's width; a shrunk desktop page is unreadable there
     return e.viewSize ? Math.max(ZOOM_MIN, Math.min(1, e.viewSize.width / AUTO_PAGE_WIDTH)) : 1;
   }
 
@@ -1036,7 +1050,17 @@ export class BrowserService extends EventEmitter {
         if (await this.openPicker(sessionId, page, ev.x, ev.y)) { e.swallowUp = ev.type === 'mouse'; return; }
       }
       await runPersonInput(page, ev);
+      if (ev.type === 'click' && e.viewSize?.phone) void this.noteTyping(sessionId, page);
     }).catch(() => undefined);
+  }
+
+  /** A phone's keyboard comes up for a press on a box to type in, and goes for a press elsewhere. */
+  private async noteTyping(sessionId: string, page: Page): Promise<void> {
+    const e = this.entry(sessionId);
+    const typing = await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(isTypingBoxFocused))).catch(() => false);
+    if (!typing && e.typing === null) return;
+    e.typing = typing ? ++typingSeq : null;
+    this.emitState(sessionId);
   }
 
   /** A hidden browser draws a drop-down's list nowhere (no popup window, nothing in the picture), so a
@@ -1630,6 +1654,15 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
     const timer = setTimeout(() => reject(new Error('The page took too long to answer.')), ms);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
+}
+
+/** Runs in the page. */
+function isTypingBoxFocused(): boolean {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  if (el instanceof HTMLInputElement) return !el.readOnly && !el.disabled && !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(el.type);
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
+  return el instanceof HTMLElement && el.isContentEditable;
 }
 
 /** The frame the person's keys go to, following the focused element down through embedded frames. */
