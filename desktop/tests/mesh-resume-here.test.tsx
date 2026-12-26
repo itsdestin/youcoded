@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { mountAgyApp } from './helpers/mount-agy-app';
+import { flushRecoveryDrafts, readRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { applyWatchState } from '../src/renderer/state/watch-state';
 
 vi.mock('@xterm/xterm', () => ({ Terminal: class { loadAddon() {} open() {} write() {} writeln() {} onData() { return { dispose() {} }; } onResize() { return { dispose() {} }; } onScroll() { return { dispose() {} }; } attachCustomKeyEventHandler() {} dispose() {} focus() {} blur() {} refresh() {} scrollToBottom() {} clear() {} reset() {} registerLinkProvider() { return { dispose() {} }; } options = {}; rows = 24; cols = 80; buffer = { active: { length: 0, viewportY: 0, baseY: 0, getLine: () => undefined } }; unicode = { activeVersion: '' }; parser = { registerOscHandler: () => ({ dispose() {} }) }; } }));
@@ -44,7 +45,7 @@ describe('youcoded:resume-here', () => {
     act(() => { applyWatchState({ sessionId: tab, hostDevice: 'phone', version: 'v', chatId: `claude-code:${two}`, state: 'gone' }); });
     let answer!: (r: unknown) => void;
     const judged = new Promise((r) => { answer = r; });
-    (window as any).claude.mesh = { ...(window as any).claude.mesh, continueHere: vi.fn(() => judged) };
+    (window as any).claude.mesh = { ...(window as any).claude.mesh, state: async () => null, continueHere: vi.fn(() => judged) };
     let done!: Promise<boolean>;
     await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
     const inStrip = () => [...document.querySelectorAll('[data-session-id]')].map((e) => e.getAttribute('data-session-id'));
@@ -53,5 +54,40 @@ describe('youcoded:resume-here', () => {
     expect(inStrip()).not.toContain(tab);
     await act(async () => { answer({ ok: false, failure: { reason: 'cannot-start', here: true } }); await done; });
     await waitFor(() => expect(inStrip()).toContain(tab));
+  });
+
+  it.each([['starts', true], ['does not start', false]])('words and attached files in a watched tab\'s box survive the swap when the program %s', async (_name, up) => {
+    await mountAgyApp({ sessions: [] });
+    const [one, two] = (window as any).__workbenchStore.getState().past.map((p: any) => p.sessionId);
+    await act(async () => { await resumeHere(one, 'none'); });
+    const [tab] = tabs();
+    act(() => { applyWatchState({ sessionId: tab, hostDevice: 'phone', version: 'v', chatId: `claude-code:${two}`, state: 'live' }); });
+    let answer!: (r: unknown) => void;
+    const judged = new Promise((r) => { answer = r; });
+    // one file the other computer already has, one still on its way there
+    const uploadAttachment = vi.fn(({ localPath }: { localPath: string }) => (localPath.endsWith('sent.txt') ? Promise.resolve({ ok: true, path: '/other/computer/sent.txt' }) : new Promise(() => {})));
+    (window as any).claude.mesh = { ...(window as any).claude.mesh, state: async () => null, continueHere: vi.fn(() => judged), uploadAttachment };
+    const session = (window as any).claude.session;
+    const sends = [vi.spyOn(session, 'sendInput')];
+    await act(async () => { fireEvent.change(document.querySelector('textarea')!, { target: { value: 'half typed' } }); });
+    for (const filePath of ['/home/me/sent.txt', '/home/me/going.txt']) await act(async () => { window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } })); });
+    let done!: Promise<boolean>;
+    await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { answer(up ? { ok: true } : { ok: false, failure: { reason: 'cannot-start', here: true } }); await done; await new Promise((r) => setTimeout(r, 300)); });
+    const box = () => document.querySelector('textarea')!;
+    await waitFor(() => expect(box().value).toBe('half typed'));
+    const shown = document.body.innerHTML;
+    expect(shown).toContain('sent.txt');
+    expect(shown).toContain('going.txt');
+    if (up) {
+      // the chat runs here now: the box must name the files as they are on THIS computer
+      expect(tabs()).not.toContain(tab);
+      expect(shown).not.toContain('/other/computer/');
+      flushRecoveryDrafts();
+      const saved = readRecoveryDraft(`composer:${tabs()[0]}`);
+      const paths = [...(saved?.attachments ?? [])].map((f: any) => (typeof f === 'string' ? f : f.path) as string);
+      expect(paths.sort()).toEqual(['/home/me/going.txt', '/home/me/sent.txt']);
+    }
+    for (const spy of sends) expect(spy).not.toHaveBeenCalled();
   });
 });

@@ -89,7 +89,8 @@ export interface InputBarHandle {
   focusAfterSwitch: () => void;
   /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
   readDraft: (sessionId?: string) => string;
-  readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
+  /** `comingHere`: the chat is moving from another computer to this one, so every file is named where it is HERE, including one still being sent there. */
+  readDraftPayload: (sessionId?: string, comingHere?: boolean) => { text: string; attachments: string[] };
   /** True while a chip of this tab's draft is still uploading or failed: such a chip is not carried by readDraftPayload, so a caller that would close the tab must wait (project-copy switch). */
   hasUnsettledAttachments: (sessionId?: string) => boolean;
   /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
@@ -409,12 +410,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // (ids go through their draft key: a tab that shares the shown tab's draft IS the box in front of the person)
     readDraft: (id = sessionId) => draftKeyOf(id) === draftKey ? (inputRef.current?.value ?? text) : (draftsRef.current.get(draftKeyOf(id))?.text ?? ''),
     hasUnsettledAttachments: (id = sessionId) => (draftKeyOf(id) === draftKey ? attachments : draftsRef.current.get(draftKeyOf(id))?.attachments ?? []).some((a) => !!a.upload),
-    readDraftPayload: (id = sessionId) => {
-      if (draftKeyOf(id) === draftKey) return { text: inputRef.current?.value ?? text, attachments: settled(attachments) };
+    readDraftPayload: (id = sessionId, comingHere = false) => {
+      const files = (list: readonly Attachment[]) => (comingHere ? list.map((a) => a.local ?? a.path) : settled(list));
+      if (draftKeyOf(id) === draftKey) return { text: inputRef.current?.value ?? text, attachments: files(attachments) };
       // WHY the saved copy as the fallback (run 19: words typed in a chat's tab vanished when a move swapped the tab): this box keeps other tabs' drafts in memory only while it stays mounted. When the window unmounts and
       // remounts the box during the swap, that memory is new and empty, but every change of a draft is also saved under its tab's id, and that copy survives.
       const draft = draftsRef.current.get(draftKeyOf(id)) ?? savedDraftOf(draftKeyOf(id));
-      return { text: draft?.text ?? '', attachments: settled(draft?.attachments ?? []) };
+      return { text: draft?.text ?? '', attachments: files(draft?.attachments ?? []) };
     },
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's

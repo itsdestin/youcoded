@@ -1842,7 +1842,7 @@ function AppInner() {
       // WHY read before the start: what "Continue here" replaces is usually a view of another device, and main drops the view as soon as the chat runs here, when a built-in chat's id means the new session
       const replaces = d.replaceSessionId && isWatchedChat(d.replaceSessionId) ? 'view' as const : 'running' as const;
       if (d.replaceSessionId) {
-        const draft = inputBarRef.current?.readDraftPayload(d.replaceSessionId) ?? { text: '', attachments: [] };
+        const draft = inputBarRef.current?.readDraftPayload(d.replaceSessionId, replaces === 'view') ?? { text: '', attachments: [] };
         kept = keepDraftForReplace(switchStashRef.current, chat, draft, d.replaceSessionId, openSessionIdRef.current);
         if (kept) { writeComposerDraft(`composer:switch:${chat}`, draft); carriedWords = { text: draft.text, paths: draft.attachments }; }
       }
