@@ -45,7 +45,7 @@ function grantFolderName(workDir: unknown, sessionCwd?: string): string {
 
 /** A second place that draws this card (the Inbox). It sends the answer itself, and puts its own buttons and facts
  *  on the card; the card then takes no Enter for a Yes and is not the chat's announced step. */
-export interface AskHost { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode; cwd: string }
+export interface AskHost { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode; cwd: string; skip?: boolean }
 
 export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId, host }: { tool: ToolCallState; sessionId?: string; host?: AskHost }) {
   const dispatch = useChatDispatch();

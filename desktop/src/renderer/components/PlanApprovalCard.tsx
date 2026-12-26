@@ -168,8 +168,12 @@ export function NativePlanCard({ requestId, plan, allows, returnMode, onResponde
   host?: { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode };
 }) {
   const [feedback, setFeedback] = useState('');
+  const place = useAskQueuePlace();
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
-  const answer = (decision: object) => void respond(() => (host ? host.answer({ decision }) : window.claude.session.respondToPermission(requestId, { decision })));
+  const answer = (decision: object) => {
+    if (performance.now() < place.readyAt) return; // pressed for the card this one replaced
+    void respond(() => (host ? host.answer({ decision }) : window.claude.session.respondToPermission(requestId, { decision })));
+  };
   const text = feedback.trim();
   const back = returnMode && MODE_NAMES[returnMode];
   // Without words a No keeps the chat in plan mode, to go on discussing.

@@ -209,6 +209,17 @@ describe('the Inbox page', () => {
     expect(snooze.mock.calls[0][1] - before).toBeGreaterThanOrEqual(3_600_000);
   });
 
+  it('offers the chat card\'s Skip on a saved question, which declines it without opening anything', async () => {
+    items = [question('q1', 'Which colour?', { saved: true, sessionId: null })];
+    const resumed = vi.fn();
+    window.addEventListener('youcoded:resume-session', resumed, { once: true });
+    await show();
+    await press('Skip the questions');
+    expect(respond).toHaveBeenCalledWith('q1', { decision: { behavior: 'deny' } });
+    expect(resumed).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it('has no manager of its own', async () => {
     items = [question('q1', 'Which colour?')];
     await show();
@@ -285,5 +296,70 @@ describe('the catch-up after days away', () => {
     await update();
     expect(screen.getByText('Nothing is waiting for you.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+  });
+});
+
+describe('a press already on its way', () => {
+  let now: number;
+  beforeEach(() => { now = 10_000; vi.spyOn(performance, 'now').mockImplementation(() => now); });
+  afterEach(() => vi.restoreAllMocks());
+  const settle = () => { now += 600; };
+  const plan = (id: string) => item(id, {
+    kind: 'plan', provider: 'native', title: 'A plan',
+    ask: { requestId: id, payload: { tool_name: 'ExitPlanMode', tool_input: { plan: 'Delete the drafts' }, _permissionMode: 'ask' } },
+  });
+
+  it('does not approve the plan that opened in an answered card\'s place', async () => {
+    items = [question('q1', 'Which colour?')];
+    await show();
+    settle();
+    items = [plan('native-p')];
+    await update();
+    await press('Yes');
+    expect(respond).not.toHaveBeenCalled();
+    settle();
+    await press('Yes');
+    expect(respond).toHaveBeenCalledWith('native-p', { decision: { behavior: 'allow' } });
+  });
+
+  it('does not land on a permission that moved up because a stopped card vanished', async () => {
+    const stopped = item('a', { kind: 'stopped', title: '', stop: { reason: 'stuck', action: 'stop' } as never });
+    items = [stopped, permission('p', 'npm install')];
+    await show();
+    settle();
+    items = [permission('p', 'npm install')];
+    await update();
+    await press('Yes');
+    expect(respond).not.toHaveBeenCalled();
+    settle();
+    await press('Yes');
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not land on a stopped card that moved up', async () => {
+    const act_ = vi.fn().mockResolvedValue(true);
+    (window as any).claude.inbox.stoppedAction = act_;
+    const stopped = (id: string) => item(id, { kind: 'stopped', title: '', stop: { reason: 'stuck', action: 'stop' } as never });
+    items = [stopped('a'), stopped('b')];
+    await show();
+    settle();
+    items = [stopped('b')];
+    await update();
+    await press('Stop it');
+    expect(act_).not.toHaveBeenCalled();
+    settle();
+    await press('Stop it');
+    expect(act_).toHaveBeenCalledWith('b', 'stop');
+  });
+
+  it('does not land on the card that opens when the catch-up goes by itself', async () => {
+    away = { since: now - 36 * 86_400_000 };
+    items = [permission('p', 'npm install')];
+    await show();
+    settle();
+    away = undefined; // closed on the phone
+    await update();
+    await press('Yes');
+    expect(respond).not.toHaveBeenCalled();
   });
 });

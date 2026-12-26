@@ -131,7 +131,8 @@ export function OpenCard({ item, project, reveal, onOpenChat, onGone }: OpenCard
   return (
     <Card reveal={reveal}>
       {tool ? (
-        <ToolAskCard tool={tool} sessionId={item.sessionId ?? undefined} host={{ answer, aside: tools, above: story, cwd: item.cwd }} />
+        // A question kept from before has no chat card to skip it on, so the Inbox's carries Skip.
+        <ToolAskCard tool={tool} sessionId={item.sessionId ?? undefined} host={{ answer, aside: tools, above: story, cwd: item.cwd, skip: item.saved }} />
       ) : (
         <AskFrame icon={icon} title={titleOf(item)} aside={tools}>
           {story}

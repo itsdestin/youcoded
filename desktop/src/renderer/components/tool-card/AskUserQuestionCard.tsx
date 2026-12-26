@@ -24,9 +24,9 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   onFailed?: () => void;
   /** A specialist's own question names it. */
   asker?: string;
-  /** On the Inbox (ToolAskCard's AskHost): its own route and parts, the Inbox's heading, no Skip, and no option
-   *  highlighted until the person moves to one. */
-  host?: { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode };
+  /** On the Inbox (ToolAskCard's AskHost): its own route and parts, the Inbox's heading, Skip only when asked for,
+   *  and no option highlighted until the person moves to one. */
+  host?: { answer: (decision: object) => Promise<unknown>; aside: ReactNode; above: ReactNode; skip?: boolean };
 }) {
   const send = useCallback((decision: object) => (host ? host.answer(decision) : window.claude.session.respondToPermission(requestId, decision)), [host, requestId]);
   const none = host ? -1 : 0;
@@ -186,6 +186,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place, host]);
 
   const picked = answers[key];
+  const skip = <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onFocus={() => setFocusedOption(-1)} onClick={() => void handleDeny()} />;
   const form = (
     <>
         <div className="ask-panel p-1" role={q.multiSelect ? 'group' : 'radiogroup'} aria-labelledby={`ask-q-${requestId}`}>
@@ -238,7 +239,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   if (host) {
     return (
       <div ref={cardRef} data-ask-card>
-        <AskFrame icon="question" title={<span id={`ask-q-${requestId}`}>{q.question}</span>} why={asker ? `${asker} is asking.` : undefined} aside={<>{place.count}{host.aside}</>}>
+        <AskFrame icon="question" title={<span id={`ask-q-${requestId}`}>{q.question}</span>} why={asker ? `${asker} is asking.` : undefined} aside={<>{place.count}{host.aside}{host.skip && skip}</>}>
           {host.above}
           {form}
         </AskFrame>
@@ -250,7 +251,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       <div className="flex items-start gap-2 px-1.5 pt-0.5 pb-2.5 select-none">
         <p id={`ask-q-${requestId}`} className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg break-words">{q.question}{asker && <span className="block pt-1 text-xs leading-snug font-normal text-fg-2">{asker} is asking.</span>}</p>
         {place.count && <span className="text-xs leading-5 text-fg-dim tabular-nums whitespace-nowrap">{place.count}</span>}
-        <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onFocus={() => setFocusedOption(-1)} onClick={() => void handleDeny()} />
+        {skip}
       </div>
       {form}
     </div>

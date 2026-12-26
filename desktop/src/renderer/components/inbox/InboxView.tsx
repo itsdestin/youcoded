@@ -1,10 +1,10 @@
 // The Inbox page: what is waiting, grouped by job (else by project), one card open at a time.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, ErrorState, LoadingState, Pill, Select } from '../ui';
 import { ChatIcon, ThemeMascot, WelcomeAppIcon } from '../Icons';
 import { ScreenMark } from '../../shoot-mode';
 import type { InboxAway, InboxItem } from '../../../shared/inbox-types';
-import { AskQueueProvider } from '../ask-card/queue-context';
+import { AskSlot } from '../ask-card/AskSlot';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
 import { useClockText } from '../../hooks/useSecondsTick';
 import { ClosedCard, GoneCard, OpenCard, SnoozedRows, WorkingRows, titleOf, type Shown } from './InboxCards';
@@ -58,12 +58,34 @@ function InboxList({ items, away, project, filter, onShowAll, onOpenChat }: List
   const first = askable[0]?.item.id;
   const held = askable.some((c) => c.item.id === chosen?.id) && (!away || chosen!.pressed);
   const openId = held ? chosen!.id : away ? undefined : first;
+  // A card that opens, appears or moves may be under a click aimed at something else, so presses on it wait. It moved
+  // when what is above it changed; a press the person made to open it changes neither.
+  const places = useRef(new Map<string, { above: string; readyAt: number }>());
+  const drawn = useRef<{ filter: string } | null>(null);
   const readyAt = useRef(0);
   useEffect(() => {
     if (openId === chosen?.id) return;
     setChosen(openId ? { id: openId, pressed: false } : null);
   }, [openId, chosen]);
   if (openId !== chosen?.id && chosen) readyAt.current = performance.now() + SETTLE_MS;
+
+  const groups = new Map<string, Shown[]>();
+  for (const card of cards) {
+    const label = card.item.background?.job ?? card.project;
+    groups.set(label, [...(groups.get(label) ?? []), card]);
+  }
+  // Another project chosen redraws the list under the person's own press.
+  if (drawn.current && drawn.current.filter !== filter) places.current.clear();
+  const settling = !!drawn.current && drawn.current.filter === filter;
+  drawn.current = { filter };
+  const above: string[] = away ? ['catch-up'] : [];
+  for (const { item } of [...groups.values()].flat()) {
+    const key = above.join('\n');
+    const was = places.current.get(item.id);
+    if (!was || was.above !== key) places.current.set(item.id, { above: key, readyAt: settling ? performance.now() + SETTLE_MS : 0 });
+    // A card a late press replaced is shorter, so what is under it moved too.
+    above.push(gone.some((g) => g.item.id === item.id) ? `${item.id} gone` : item.id);
+  }
 
   const openChat = useCallback((item: InboxItem) => {
     if (item.sessionId) { onOpenChat(item.sessionId); return; }
@@ -78,11 +100,6 @@ function InboxList({ items, away, project, filter, onShowAll, onOpenChat }: List
   const start = listed.find((i) => !i.stop?.carry);
   const caughtUp = () => { void window.claude.inbox!.here(true); };
 
-  const groups = new Map<string, Shown[]>();
-  for (const card of cards) {
-    const label = card.item.background?.job ?? card.project;
-    groups.set(label, [...(groups.get(label) ?? []), card]);
-  }
   return (
     <div className="flex flex-col gap-4">
       {away && (
@@ -93,15 +110,16 @@ function InboxList({ items, away, project, filter, onShowAll, onOpenChat }: List
       {[...groups].map(([label, group]) => (
         <Group key={label} label={label}>
           {group.map((c) => {
+            const moved = places.current.get(c.item.id)!.readyAt;
+            const slot = (card: ReactNode, ready = moved) => <AskSlot key={c.item.id} place={{ readyAt: ready }}>{card}</AskSlot>;
             const late = gone.find((g) => g.item.id === c.item.id);
-            if (late) return <GoneCard key={c.item.id} item={c.item} how={late.how} onDismiss={() => setGone((all) => all.filter((g) => g.item.id !== c.item.id))} />;
-            if (whole(c.item)) return <OpenCard key={c.item.id} {...c} onOpenChat={() => openChat(c.item)} onGone={() => {}} />;
-            if (c.item.id !== openId) return <ClosedCard key={c.item.id} {...c} onOpen={() => setChosen({ id: c.item.id, pressed: true })} />;
-            return (
-              <AskQueueProvider key={c.item.id} value={{ readyAt: readyAt.current }}>
-                <OpenCard {...c} reveal={c.item.id !== first} onOpenChat={() => openChat(c.item)}
-                  onGone={(how) => setGone((all) => [...all, { item: c.item, how, at: cards.indexOf(c) }])} />
-              </AskQueueProvider>
+            if (late) return slot(<GoneCard item={c.item} how={late.how} onDismiss={() => setGone((all) => all.filter((g) => g.item.id !== c.item.id))} />);
+            if (whole(c.item)) return slot(<OpenCard {...c} onOpenChat={() => openChat(c.item)} onGone={() => {}} />);
+            if (c.item.id !== openId) return slot(<ClosedCard {...c} onOpen={() => setChosen({ id: c.item.id, pressed: true })} />);
+            return slot(
+              <OpenCard {...c} reveal={c.item.id !== first} onOpenChat={() => openChat(c.item)}
+                onGone={(how) => setGone((all) => [...all, { item: c.item, how, at: cards.indexOf(c) }])} />,
+              Math.max(moved, readyAt.current),
             );
           })}
         </Group>
