@@ -31,6 +31,7 @@ import { reportFailure } from '../../report-failure';
 import { deriveRootId } from '../replicator/directory';
 import { fileView, relateCopies, scanChain, seedHash } from './chainscan';
 import type { Outcome } from './driver';
+import { feedNonce } from '../chat-feed';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the store, narrowly
 /** The four things the import needs from the replicator and store (a thin adapter over them; the service owner provides it, tests provide it from the test controls). */
@@ -48,8 +49,7 @@ export interface ImportSink {
   append(version: Buffer, lines: Buffer[], expected: { lines: number; hash: string }): Promise<{ lines: number; hash: string }>;
 }
 
-/** MUST stay equal to chat-feed.ts `nonceFor(chatId, 0)`: a test starts a real chat feed after an import and proves one version, not two. */
-export const feedNonce0 = (chatId: string): Buffer => createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update('\0' + 0).digest().subarray(0, 16);
+export const feedNonce0 = (chatId: string): Buffer => feedNonce(chatId, 0);
 /** A second version for a mirror copy that differs from the original; keyed by the mirror file's own relative path so it is the same on every run. */
 const importNonce = (chatId: string, mirrorRel: string): Buffer => createHash('sha256').update('youcoded-mesh/v1/import-nonce\0').update(chatId).update('\0').update(mirrorRel).digest().subarray(0, 16);
 

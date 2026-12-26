@@ -42,6 +42,8 @@ interface ChatVersionRow {
   heldBy: string[];
 }
 /** The control-log flag for a chat that was started for another device and ended before anything was said. */
+/** Set by the device that runs a chat, under its own id, when it stops following the chat's file (chat-feed.ts `maxGenerations`). */
+export const STOPPED_FLAG = 'sync-stopped:';
 export const NEVER_USED_FLAG = 'never-used';
 export interface ChatRow {
   chatId: string;
@@ -65,6 +67,8 @@ export interface ChatRow {
   versions: ChatVersionRow[];
   /** 'checking' = the chat cannot be settled yet (two takeovers waiting for a relation, or control entries held but not applied, e.g. a takeover whose device was never introduced). Everything the device holds is still counted in `lines`. */
   state: 'ok' | 'checking';
+  /** The device that runs the chat no longer keeps the other devices' copies up to date. */
+  syncStopped?: true;
   /** The most lines this device holds of any copy of the chat (counted even while checking, so nothing a device holds is absent from the list). */
   lines: number;
   /** Pin ("priority") and "complete" as the control log says (the same answer on every device). WHY: the Resume list on a device that does not run the chat must sort and hide it like the device that does; a flag never set is absent. */
@@ -179,6 +183,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       ...(needsContinue(mv) ? { needsContinue: needsContinue(mv) } : {}),
       state: checking ? 'checking' : 'ok',
+      ...(dec?.control.flags[STOPPED_FLAG + hostId] ? { syncStopped: true as const } : {}),
       ...(dec && !dec.control.summary && !(dec.control.title ?? main?.title) && list.length > 0 && !checking && (byChat.get(chatId) ?? []).every((x) => x.announced === 0) ? { empty: true as const, ...(dec.control.flags[NEVER_USED_FLAG] ? { over: true as const } : {}) } : {}),
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,
