@@ -686,16 +686,15 @@ export class MeshDevices {
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
     if (this.mesh.switching || !this.#book.dirty) return;
-    this.#book.dirty = false;
     const held = [...this.#book.held];
-    try {
-      this.#k = await this.mesh.keys.update((k) => {
-        for (const [label, h] of held) {
-          k.secrets.set(label, h.secret);
-          if (h.stmt) (k.stmts ??= new Map()).set(label, encodeStatement(h.stmt));
-        }
-      });
-    } catch (e) { this.#book.dirty = true; throw e; }
+    this.#k = await this.mesh.keys.update((k) => {
+      for (const [label, h] of held) {
+        k.secrets.set(label, h.secret);
+        if (h.stmt) (k.stmts ??= new Map()).set(label, encodeStatement(h.stmt));
+      }
+    });
+    // WHY only now: a second caller during the save must do its own save, or its frame is acknowledged before the secret is on disk
+    if (held.length === this.#book.held.size && held.every(([label, h]) => this.#book.held.get(label) === h)) this.#book.dirty = false;
   }
   async loadSettings(): Promise<void> {
     const got = await loadKept(path.join(this.mesh.dir, 'mesh-settings.json'), (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as { directEnabled?: unknown; directAskShown?: unknown } : undefined));

@@ -32,7 +32,7 @@ async function two() {
   await d.A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => [d.A, d.B].every((x) => x.svc.status().rosterCount >= 3), 'both know both', 60_000);
   // one project, two folders: each device reads the other's folder as its own
-  for (const name of ['A', 'B'] as const) vi.spyOn(d[name].svc, 'localProjectFolder').mockImplementation(async (r) => (r === HOME.A || r === HOME.B ? HOME[name] : r));
+  for (const name of ['A', 'B'] as const) vi.spyOn(d[name].svc.projectOwner, 'localProjectFolder').mockImplementation(async (r) => (r === HOME.A || r === HOME.B ? HOME[name] : r));
   return d;
 }
 /** The person says `words` on `d`, and the assistant answers, through the real store. */

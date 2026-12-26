@@ -384,7 +384,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     dev[d] = await as(d, () => W.boot(d, seq.skew ? { clock } : {}));
     folder[d] = path.join(W.dirs[d], 'home', `work-${d}`, 'project'); fs.mkdirSync(folder[d], { recursive: true });
     // what the app's project registry does: any device's folder for the project means this device's own
-    vi.spyOn(dev[d].svc, 'localProjectFolder').mockImplementation(async (r) => (r && Object.values(folder).includes(r) ? folder[d] : r));
+    vi.spyOn(dev[d].svc.projectOwner, 'localProjectFolder').mockImplementation(async (r) => (r && Object.values(folder).includes(r) ? folder[d] : r));
     (dev[d].svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => live().filter((x) => x !== d && online(x)).map(idOf);
   };
   const pair = async (host: string, joiner: string): Promise<void> => {

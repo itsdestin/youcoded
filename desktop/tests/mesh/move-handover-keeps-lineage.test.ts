@@ -156,7 +156,7 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     fs.writeFileSync(file, Buffer.concat([prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration()]));
     await A.svc.chatFeedPoke();
     // the feed wedges: its look-again does nothing, and the chat grows by two turns the store never sees
-    (A.svc as { chatFeedPoke: () => Promise<void> }).chatFeedPoke = async () => undefined;
+    (A.svc.chatOwner as { chatFeedPoke: () => Promise<void> }).chatFeedPoke = async () => undefined;
     fs.appendFileSync(file, Buffer.concat([prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()]));
     const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
     expect(done.ok).toBe(true);
