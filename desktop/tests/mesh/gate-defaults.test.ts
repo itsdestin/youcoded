@@ -74,6 +74,37 @@ describe('one gate turns the product on', () => {
     expect(dirs(d2)).toContain('store');
     await h2!.stop();
   });
+  it('the chat side failing to start on a later reopening takes the whole Mesh down, exactly as at app start', async () => {
+    watchStarts();
+    const d = tmp('profile-'); switchOn(d);
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      const svc = seen[seen.length - 1];
+      const stop = vi.spyOn(svc, 'stop');
+      vi.spyOn((svc as unknown as { chatOwner: { start(): Promise<void> } }).chatOwner, 'start').mockRejectedValue(new Error('the chat store cannot be opened'));
+      await expect(svc.restartLive()).rejects.toThrow('cannot be opened');
+      await vi.waitFor(() => expect(meshOffState()).toEqual({ on: true, startFailed: true }), { timeout: 10_000 });
+      expect(activeMeshUi()).toBeNull(); expect(stop).toHaveBeenCalled();
+    } finally { await h?.stop(); }
+  });
+  it('a reopening that fails while the app is still setting the Mesh up leaves it down too, with no screen layer', async () => {
+    const d = tmp('profile-'); switchOn(d);
+    const orig = MeshService.prototype.start; let n = 0;
+    vi.spyOn(MeshService.prototype, 'start').mockImplementation(async function (this: MeshService) {
+      const r = await orig.call(this);
+      if (++n === 2) { // the real start, after the trial one
+        vi.spyOn((this as unknown as { chatOwner: { start(): Promise<void> } }).chatOwner, 'start').mockRejectedValue(new Error('cannot be opened'));
+        await this.restartLive().catch(() => undefined);
+      }
+      return r;
+    });
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      await vi.waitFor(() => { expect(meshOffState()).toEqual({ on: true, startFailed: true }); expect(activeMeshUi()).toBeNull(); }, { timeout: 10_000 });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(activeMeshUi()).toBeNull();
+    } finally { await h?.stop(); }
+  });
   it('an engine that cannot start answers mesh:state as on with startFailed, not as off', async () => {
     const d = tmp('profile-'); switchOn(d);
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('basic_text'), packaged: true });

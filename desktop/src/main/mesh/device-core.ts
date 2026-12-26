@@ -16,7 +16,7 @@
 //     larger set arrives, and seals nothing new in between (so a removed device never reads anything sent after the removal is known).
 //     Any holder may re-seal the SAME secret to a member the minter did not seal to (a concurrent add), checked by the signed commitment.
 import { toHex } from './crypto/bytes';
-import { asMap } from './crypto/cbor';
+import { asMap, encode } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
@@ -39,6 +39,8 @@ export interface Out {
    *  removal-proof answers to a removed device are wide; everything else is sealed under the secret made for the removals this device knows of, so a
    *  removed device cannot read it (third review, finding 7). */
   wide?: true;
+  /** Says again what was already said: sent only to the devices that are on, never stored. */
+  again?: true;
 }
 export type BundleVerdict = 'accepted' | 'noop' | 'wait' | `reject:${string}`;
 
@@ -47,6 +49,8 @@ const MAX_PARKED_TOTAL = 1024;
 // WHY these numbers (third review, "heads amplification"): a 14-byte `heads` frame used to make a device send 55-100 KiB back with no limit, and forty of
 // them filled the roster group's quota at the relay. Now each PEER may cost this device at most REPLY_ENTRIES entries and REPLY_FRAMES answer frames per
 // REPLY_WINDOW_MS, whatever it sends, and no single answer carries more than REPLY_ENTRIES_PER_FRAME entries. A long honest catch-up simply takes a few windows.
+/** An unchanged announcement or request is stored again this long after it last was: at most twice a day from one device. */
+const STORE_AGAIN_MS = 12 * 3_600_000;
 const REPLY_WINDOW_MS = 30_000;
 const REPLY_ENTRIES = 512;
 const REPLY_FRAMES = 16;
@@ -482,15 +486,28 @@ export class DeviceCore {
     // WHY also when the set of current secrets changed (third review, finding 7): peers answer a member that lacks the current secret with the removal proof
     // only (they remember which secrets each peer last said it holds), so a device that has just taken the new secret says so at once.
     const gensNow = this.currentLabels().join(',');
-    if (announce || gensNow !== this.gensSent) out.push({ kind: KIND_HEADS, body: headsBody(this.heads(), this.currentLabels()) });
+    if (announce || gensNow !== this.gensSent) out.push(this.say(KIND_HEADS, headsBody(this.heads(), this.currentLabels())));
     this.gensSent = gensNow;
     const wanted = this.wanted();
-    if (wanted.length && (announce || wanted.length !== this.wantedSent)) out.push({ kind: KIND_NEED, body: needBody(wanted) });
+    if (wanted.length && (announce || wanted.length !== this.wantedSent)) out.push(this.say(KIND_NEED, needBody(wanted)));
     this.wantedSent = wanted.length;
     return { out, nextAt: plan.nextAt };
   }
   wantedSent = 0;
   private gensSent = '';
+  /** What was last stored of each kind, and when. */
+  private readonly said = new Map<string, { text: string; at: number }>();
+  /** The server says messages were missed: what was stored may be among them, so the next round stores it again. */
+  forgetSaid(): void { this.said.clear(); }
+  /** WHY a repeat is marked: the server keeps a stored message until every device has it and takes only so many from one device, so a device that is off let the repeats use that up and real changes were refused.
+   *  WHY stored again after a while all the same: what was stored, or its answer, can be lost, and two devices that are never on together have no other way back. */
+  private say(kind: string, body: CborValue): Out {
+    const text = toHex(encode(body));
+    const last = this.said.get(kind);
+    const again = last?.text === text && this.clock - last.at < STORE_AGAIN_MS;
+    if (!again) this.said.set(kind, { text, at: this.clock });
+    return { kind, body, ...(again ? { again: true as const } : {}) };
+  }
 
   /** Genesis: the secret made with the set. */
   genesis(): void {

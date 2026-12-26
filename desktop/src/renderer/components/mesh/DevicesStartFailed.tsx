@@ -13,8 +13,8 @@ const icon = (
   </svg>
 );
 
-export default function DevicesStartFailed() {
-  const [open, setOpen] = useState(false);
+export default function DevicesStartFailed({ startOpen = false }: { startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
   const [report, setReport] = useState(false);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   return (

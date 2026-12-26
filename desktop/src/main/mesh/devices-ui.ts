@@ -213,7 +213,7 @@ export class MeshDevicesUi {
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
       // ('erased': the server has let the whole set go, which only happens after 90 days with no device)
       ...(inSet && (st.relay === 'erased' || (svc.disconnectedTooLong() && this.offerGateOpen())) ? { pairAgain: 'away' as const } : {}),
-      ...(inSet && st.rejections.counts['device-list-set-aside'] ? { listBroken: true as const } : {}),
+      ...(inSet && (st.stuck || st.rejections.counts['device-list-set-aside']) ? { listBroken: true as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
       // WHY absent on a phone: the switch is for computers only
       ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull(), ...this.oldSize() } : {}),
