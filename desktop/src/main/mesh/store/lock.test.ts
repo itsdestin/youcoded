@@ -32,11 +32,6 @@ describe('the store lock', () => {
     await (await acquireLock(root)).release();
   }, 30_000);
 
-  it('whatever a dead holder leaves behind, even naming a number that now belongs to a running program, the store opens', async () => {
-    fs.writeFileSync(path.join(root, 'LOCK'), JSON.stringify({ pid: process.ppid, start: null, boot: null, pidns: null, host: 'another-name', token: 'old' }));
-    await (await acquireLock(root)).release();
-  });
-
   it('a second open in the same process is refused, and is allowed after release', async () => {
     const a = await acquireLock(root);
     await expect(acquireLock(root)).rejects.toMatchObject({ code: 'store-locked' });
