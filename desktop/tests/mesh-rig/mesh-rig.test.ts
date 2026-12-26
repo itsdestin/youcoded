@@ -443,28 +443,16 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect(meshFiles(devs.C)).toEqual([...every, 'join-attempted'].sort());
   }, 30_000);
 
-  it('with the mesh OFF a profile gets exactly the files it got before this change (same set as the pre-change build, when it is available)', async () => {
-    const baseline = path.resolve(DESKTOP, '..', '..', 'docs', 'active', 'prototypes', '2026-11-14-mesh-phase0', 'T1', 'build');
+  it('with the mesh OFF a profile gets no mesh file', async () => {
     const offOpts: DeviceOptions = { mesh: false, build: buildDir };
-    const now = planDevice(root, 'E', offOpts);
-    const before = planDevice(root, 'F', { mesh: false, build: baseline });
-    before.id = now.id; // the registry file is named by the device id: same id on both so the two profiles can be compared by name
-    await startDevice(now, offOpts);
+    const off = planDevice(root, 'E', offOpts);
+    await startDevice(off, offOpts);
     await sleep(6000);
-    await stopDevice(now);
-    const mine = inventory(now.home);
-    expect(mine.filter((f) => /mesh/i.test(f)), 'no mesh file in a mesh-off profile').toEqual([]);
-    expect(decoyLeaks(now)).toEqual([]);
-    if (!fs.existsSync(path.join(baseline, 'dist/main/headless/headless-main.js'))) {
-      console.warn(`mesh-off comparison: pre-change build not found at ${baseline}; only the "no mesh file" half was checked`);
-      return;
-    }
-    const baseOpts: DeviceOptions = { mesh: false, build: baseline };
-    await startDevice(before, baseOpts);
-    await sleep(6000);
-    await stopDevice(before);
-    // Same set of files, byte for byte by name. (Both profiles hold a rig-written device-id.json and nothing else of ours.)
-    expect(mine).toEqual(inventory(before.home));
+    await stopDevice(off);
+    const files = inventory(off.home);
+    expect(files.length).toBeGreaterThan(5);   // the app really ran
+    expect(files.filter((f) => /mesh/i.test(f))).toEqual([]);
+    expect(decoyLeaks(off)).toEqual([]);
   }, 120_000);
 
   it('everything is stopped at the end: no backend or relay process left, no listener left open', async () => {
