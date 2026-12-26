@@ -184,17 +184,22 @@ describe('nothing a person asked for is lost or held up', () => {
     await r.fetcher.idle(); expect(journal(r)).toEqual([]);
   }, 120_000);
 
-  it('two different projects that want one folder name: the second is asked "same project?" when it is pressed; "no" puts it beside', async () => {
+  // (`waiting`: the first copy has lost its pieces and stands aside, so the second goes ahead while nothing of the first is on the disk yet)
+  it.each(['copying', 'waiting'] as const)('two different projects that want one folder name, the first %s: the second is asked "same project?" when it is pressed; "no" puts it beside', async (first) => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x'); await second(r);
     r.chats.set(B, { ...(r.chats.get(B) as object), folder: '/another-computer/work' } as never);
     let held = true; r.drop.push((k) => held && k === 'fetch.chunk');
+    let off = false; const holders = r.port.holders;
+    r.port.holders = async (chat) => (chat === CHAT && off ? { online: [], offlineCount: 1 } : holders(chat));
     const a = await r.fetcher.start(CHAT);
     const fa = await r.fetcher.facts(CHAT); const fb = await r.fetcher.facts(B);
     expect(fb.ok && fa.ok && fb.facts.destination === fa.facts.destination).toBe(true);
     expect(fb).toMatchObject({ facts: { existing: true } });
     expect(await r.fetcher.start(B)).toEqual({ ok: false, failure: { reason: 'destination-exists' } });
+    if (first === 'waiting') { off = true; await until(() => of(r, jobOf(a)).some((e) => e.type === 'progress' && e.phase === 'waiting' && !e.queued), 60_000); }
     const b = await r.fetcher.start(B, 'apart');
     held = false; await until(() => !!end(r, jobOf(b)), 60_000);
+    off = false; await until(() => !!end(r, jobOf(a)), 60_000);
     expect(end(r, jobOf(a))).toMatchObject({ type: 'done' }); expect(end(r, jobOf(b))).toMatchObject({ type: 'done' });
     expect(new Set(r.registered.map((x) => x.folder)).size).toBe(2);
   }, 120_000);
