@@ -128,9 +128,8 @@ export class JoinFlow {
         if (keys.past.includes(toHex(note.toSetId))) continue;
         found.push({ note, id: toHex(e.id), by: toHex(e.device) });
       }
-      // this device's own decision first; otherwise every device picks the same one
-      found.sort((a, b) => Number(b.by === mine) - Number(a.by === mine) || (a.id < b.id ? -1 : 1));
-      let go = found[0];
+      // this device's own newest decision first (its notes are in the order it wrote them); otherwise every device picks the same one
+      let go = found.filter((f) => f.by === mine).at(-1) ?? found.sort((a, b) => (a.id < b.id ? -1 : 1))[0];
       this.#left = go ? null : missed;
       if (!go) return false;
       const toSet = toHex(go.note.toSetId);
