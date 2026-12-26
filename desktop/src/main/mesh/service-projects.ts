@@ -932,6 +932,8 @@ export class MeshProjects {
     const hidden = path.join(folder, '.youcoded'); const aside = path.join(hidden, `sync-stopped-${this.mesh.now()}`);
     const mark = await fs.promises.readFile(path.join(hidden, 'mesh-files', 'owner'));
     await fs.promises.mkdir(aside);
+    // WHY removed and not set aside: these are updates on their way, not history, and nothing would ever remove them in there
+    for (const name of ['in', 'out', 'parked']) await fs.promises.rm(path.join(hidden, 'mesh-files', name), { recursive: true, force: true });
     for (const name of ['sync.git', 'mesh-files']) await fs.promises.rename(path.join(hidden, name), path.join(aside, name)).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
     await fs.promises.mkdir(path.join(hidden, 'mesh-files'));
     await writeFileDurable(path.join(hidden, 'mesh-files', 'owner'), mark);
