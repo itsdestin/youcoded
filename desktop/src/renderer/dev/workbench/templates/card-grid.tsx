@@ -1,12 +1,11 @@
 /**
  * @name Card grid
  * @kind surface template
- * @job Things you open or install, as raised cards: name and status, one row of facts, two lines of description.
+ * @job Things you open or install, as raised cards: name, status at the top right, one row of facts, two lines of description.
  * @picture template/card-grid
  * @instead Facts that wrap onto a second line, flat cards, or a description of any length
  * @surfaces library, marketplace/skills
  * @dont dont/card-grid
- * @question Status beside the name, or at the far right? (question/status-beside-name, question/status-far-right)
  */
 import { useState } from 'react';
 import { Button, Chip, Pill } from '../../../components/ui';
@@ -30,9 +29,9 @@ function VoiceCard({ voice, onOpen, compact = false }: { voice: Voice; onOpen: (
     >
       <div className="flex items-center gap-2 min-w-0">
         <h3 className="flex-1 min-w-0 truncate text-base font-medium text-fg">{voice.name}</h3>
-        {voice.installed && <Pill tone="ok">Installed</Pill>}
         <Button size="icon-sm" variant="ghost" aria-label={`Add ${voice.name} to favorites`} aria-pressed={favorite}
           onClick={(e) => { e.stopPropagation(); setFavorite(!favorite); }}><StarIcon filled={favorite} /></Button>
+        {voice.installed && <Pill tone="ok">Installed</Pill>}
       </div>
       <div className="flex min-w-0">
         <ChipRow><Chip>{voice.author}</Chip><Chip>{voice.language}</Chip><CountChip n={voice.installs} word="install" /><Chip>{voice.size}</Chip></ChipRow>

@@ -3,7 +3,7 @@
  * @kind surface template
  * @job Picking one thing: a small menu under a button, a dropdown, a quick picker you type in with an add row at its foot.
  * @picture template/small-menu, template/dropdown, template/quick-picker
- * @instead The browser’s own dropdown, a hand-made popover, an icon on the last row, or a titled popup around a picker
+ * @instead The browser’s own dropdown, a hand-made popover, an icon on the last row, a highlight squarer than its menu, or a titled popup around a picker
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
  */
@@ -16,12 +16,15 @@ import { useEscClose } from '../../../hooks/use-esc-close';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { prefersTouchInput } from '../../../utils/touch-input';
 
+/** A highlight's corner inside a box: the box's own corner less its border and the gap around the rows. */
+const PICKER_ROW = { borderRadius: 'calc(var(--radius-xl) - 1px - 0.5rem)' };
+
 /** A few choices under a pill or an icon. */
 export function StatusMenu() {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<'Online' | 'Away'>('Online');
   return (
-    <Menu open={open} onOpenChange={setOpen} label="Your status" className="w-56 [&_[aria-checked=true]]:bg-inset [&_[aria-checked=true]]:ring-1 [&_[aria-checked=true]]:ring-edge"
+    <Menu open={open} onOpenChange={setOpen} align="right" label="Your status" className="w-56 [&_[aria-checked=true]]:bg-inset [&_[aria-checked=true]]:ring-1 [&_[aria-checked=true]]:ring-edge"
       trigger={<PillButton tone={status === 'Online' ? 'ok' : 'neutral'} dot open={open} onClick={() => setOpen(!open)} aria-label={`Your status: ${status}`}>{status}</PillButton>}>
       <MenuRadioItem checked={status === 'Online'} onSelect={() => setStatus('Online')} hint="Friends can invite you to a game.">Online</MenuRadioItem>
       <MenuRadioItem checked={status === 'Away'} onSelect={() => setStatus('Away')} hint="Friends see you, but can’t invite you.">Away</MenuRadioItem>
@@ -83,8 +86,8 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
         <div ref={listRef} className="scroll-mask overflow-y-auto scrollbar-none p-2 max-h-[50vh] flex flex-col gap-0.5" onMouseLeave={() => setMoved(null)}>
           {shown.length === 0 && <div className="px-2 py-4 text-sm-tight text-fg-muted">No notebooks match “{query.trim()}”.</div>}
           {shown.map((n, i) => (
-            <div key={n.id} onMouseMove={() => setMoved(i)}
-              className={`flex items-center rounded-md border transition-colors ${i === lit ? 'border-accent bg-inset' : 'border-transparent'}`}>
+            <div key={n.id} onMouseMove={() => setMoved(i)} style={PICKER_ROW}
+              className={`flex items-center border transition-colors ${i === lit ? 'border-accent bg-inset' : 'border-transparent'}`}>
               <button type="button" aria-current={n.id === currentId ? 'true' : undefined} onClick={() => onPick(n.id)}
                 className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left">
                 <span className="flex-1 min-w-0">

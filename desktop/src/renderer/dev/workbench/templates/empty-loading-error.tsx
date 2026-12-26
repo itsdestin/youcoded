@@ -3,10 +3,10 @@
  * @kind surface template
  * @job What shows when there is nothing yet, nothing picked, something still loading, or a whole screen that can’t load.
  * @picture template/first-time, template/nothing-picked, template/loading, template/screen-error, template/empty-list
- * @instead A small error box at the top of an empty screen, a button on the nothing-picked line, or a blank screen while loading
+ * @instead Anything that stands for the whole screen left at its top, a small error box on an empty screen, a button on the nothing-picked line, or a blank screen while loading
  * @surfaces pages#empty, library#empty, library#load-failed
  * @dont dont/empty-loading-error
- * @question Does a plain empty list show a quiet line, or the first-time card? (question/empty-list-line, question/empty-list-card)
+ * @question What does one empty list show, on a screen with other things? (question/empty-row, question/empty-icon-row, question/empty-heading-button, question/empty-centered)
  */
 import { Button, EmptyState, LoadingState, ScreenError } from '../../../components/ui';
 import { NoteIcon } from '../../../components/Icons';
@@ -14,7 +14,7 @@ import { NoteIcon } from '../../../components/Icons';
 /** The first time someone opens something. */
 export function FirstTimeCard({ title, text, action, onStart }: { title: string; text: string; action: string; onStart: () => void }) {
   return (
-    <div className="flex-1 flex items-center justify-center max-sm:items-start px-2 py-8 min-h-0">
+    <div className="flex-1 flex items-center justify-center px-2 py-8 min-h-0">
       <div className="w-full max-w-xl bg-panel border border-edge rounded-lg p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:flex-row sm:items-start sm:text-left">
         <span aria-hidden="true" className="shrink-0 inline-flex w-16 h-16 rounded-lg bg-inset border border-edge-dim items-center justify-center text-fg-dim">
           <NoteIcon className="w-8 h-8" />
@@ -29,13 +29,17 @@ export function FirstTimeCard({ title, text, action, onStart }: { title: string;
   );
 }
 
+/** The rows’ corner: the pane’s corner less the gap around them. */
+const LIST_ROW = { borderRadius: 'calc(var(--radius-xl) - 0.5rem)' };
+
 /** The list at the left of a screen; `current` is lit. */
 export function NotesList({ notes, current, onPick }: { notes: string[]; current?: string; onPick: (note: string) => void }) {
   return (
     <div role="listbox" aria-label="Notes" className="flex flex-col gap-0.5">
       {notes.map((note) => (
         <button key={note} type="button" role="option" aria-selected={note === current} onClick={() => onPick(note)}
-          className={`w-full text-left text-sm rounded-md px-2.5 py-2 truncate transition-colors ${note === current ? 'bg-inset text-fg' : 'text-fg-2 hover:bg-inset hover:text-fg'}`}>
+          style={LIST_ROW}
+          className={`w-full text-left text-sm px-2.5 py-2 truncate transition-colors ${note === current ? 'bg-inset text-fg' : 'text-fg-2 hover:bg-inset hover:text-fg'}`}>
           {note}
         </button>
       ))}
@@ -49,12 +53,17 @@ export function NothingPicked() {
 }
 
 export function LoadingNotes() {
-  return <LoadingState what="notes" />;
+  return <div className="flex-1 flex items-center justify-center"><LoadingState what="notes" /></div>;
 }
 
 /** Nothing on the screen could load. */
 export function NotesScreenError({ details, onRetry }: { details: string; onRetry: () => void }) {
-  return <ScreenError title="Your notes couldn’t be loaded" message="Nothing was deleted." details={details} onRetry={onRetry} />;
+  return (
+    // In the middle on a phone; on a computer it keeps its own gap from the top.
+    <div data-whole-screen className="flex-1 flex max-sm:items-center">
+      <ScreenError title="Your notes couldn’t be loaded" message="Nothing was deleted." details={details} onRetry={onRetry} />
+    </div>
+  );
 }
 
 /** One list with nothing in it, on a screen that has other things. */

@@ -10,7 +10,7 @@ export function DontMenusAndLists() {
   return (
     <div className="layer-surface w-72 max-w-full p-2 flex flex-col text-xs">
       {['Trip to Lisbon', 'Kitchen plans', 'Reading list'].map((name, i) => (
-        <button key={name} type="button" className={`w-full text-left rounded-md px-2 py-2 text-fg ${i === 0 ? 'bg-inset' : ''}`}>
+        <button key={name} type="button" style={{ borderRadius: 'calc(var(--radius-xl) - 1px - 0.5rem)' }} className={`w-full text-left px-2 py-2 text-fg ${i === 0 ? 'bg-inset' : ''}`}>
           <span className="text-fg-muted">Notebook · </span><b className="font-semibold">{name}</b>
         </button>
       ))}

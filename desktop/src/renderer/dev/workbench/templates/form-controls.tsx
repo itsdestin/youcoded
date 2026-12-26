@@ -6,6 +6,7 @@
  * @instead The browser’s own boxes, a button beside its box, or an error above the form
  * @surfaces settings/account, settings/development/bug-report
  * @dont dont/settings-group
+ * @question How does an error show that it belongs to its text box? (question/box-error-under, question/box-error-joined, question/box-error-inside)
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Checkbox, FieldError, InputGroup, OneJobHint, OneJobLabel, Textarea, TypeableSelect } from '../../../components/ui';

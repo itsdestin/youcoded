@@ -57,7 +57,7 @@ export function ChatFrame({ screen, panel, reminders = !!panel, onReminders, chi
                   className={`px-2 py-1 rounded-[var(--radius-toggle)] flex items-center ${ON_INSET_CONTROL} ${reminders ? '!bg-accent !text-on-accent' : ''}`}>{BELL}</button>
               </div>
             )}
-            <CaptionButtons />
+            {!phone && <CaptionButtons />}
           </div>
         </div>
         <div className="screen-body flex-1 min-h-0 flex">
@@ -69,9 +69,9 @@ export function ChatFrame({ screen, panel, reminders = !!panel, onReminders, chi
           </main>
           {panel && <aside className="screen-pane screen-pane--panel w-[380px] shrink-0 flex flex-col overflow-hidden rounded-xl bg-panel">{panel}</aside>}
         </div>
-        <div className="shrink-0 px-3 pb-2 space-y-1.5">
+        <div className="shrink-0 pb-2 space-y-1.5" style={{ paddingInline: phone ? 'var(--frame-edge, 10px)' : '0.75rem' }}>
           <div className="rounded-2xl bg-inset px-4 py-3 text-sm text-fg-muted">Message your assistant…</div>
-          <div className="flex items-center gap-2 h-5 px-1 text-3xs text-fg-muted">{chip}</div>
+          <div className="flex items-center gap-2 h-5 sm:px-1 text-3xs text-fg-muted">{chip}</div>
         </div>
       </>}
     </div>

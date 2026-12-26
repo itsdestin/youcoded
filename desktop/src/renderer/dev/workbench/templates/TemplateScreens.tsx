@@ -1,6 +1,7 @@
 // Every template and component on this list, opened by its picture name (`shoot 'template/*'`), and the
 // mistakes in donts/ (`shoot 'dont/*'`). Photo-only build (index.tsx).
-import { Fragment, useState, type ReactNode } from 'react';
+import './decided-looks.css';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useScreenOpen, ScreenMark } from '../../../shoot-mode';
 import { EscCloseProvider } from '../../../hooks/use-esc-close';
 import { ArtifactProvider, createArtifactStore } from '../../../state/ArtifactContext';
@@ -27,6 +28,8 @@ import { DownloadsChip } from './status-chip-popup';
 import { MoveConversations, ProfileForm } from './form-controls';
 import { DownloadCard, SavedToast } from './progress-and-hints';
 import { QUESTION_SCENES } from '../questions/QuestionScenes';
+import { FEATURED_LOOKS, FeaturedBanner } from '../questions/featured-banner';
+import { NoteCards } from '../questions/empty-lists';
 import { DontOneJobPopup } from '../donts/one-job-popup';
 import { DontNotice } from '../donts/notice';
 import { DontFailedAction } from '../donts/failed-action';
@@ -137,14 +140,14 @@ const SCENES: Record<string, Scene> = {
   'template/multi-group-popup': overChat((close) => <NewBackupPopup onCreate={close} onClose={close} />),
   'template/detail-page': overChat((close) => <VoiceDetailPage onUse={noop} onRemove={noop} onShare={noop} onClose={close} />),
   'template/card-grid': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="On this computer" voices={VOICES} onOpen={noop} /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} /></div>, 'Voices'),
-  'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
+  'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="flex-1 text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
   'template/dropdown': panel(card(<div className="min-h-56"><LanguageDropdown /></div>)),
   'template/quick-picker': (_close, name) => <><OverChat popup={(close) => <NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} />} /><ScreenMark name={name} /></>,
   'template/first-time': inScreen(<FirstTimeCard title="Keep your notes in one place" text="Write notes here, or ask the assistant to save one from any conversation." action="Write a note" onStart={noop} />),
   'template/nothing-picked': inScreen(<NothingPicked />, 'Notes', <NotesList notes={NOTES} onPick={noop} />),
   'template/loading': inScreen(<LoadingNotes />),
   'template/screen-error': inScreen(<NotesScreenError details={RAW_ERROR} onRetry={noop} />),
-  'template/empty-list': inScreen(<div className="p-4"><EmptyNotesList onStart={noop} /></div>),
+  'template/empty-list': inScreen(<div className="p-4 space-y-8"><NoteCards /><EmptyNotesList onStart={noop} /></div>),
   'template/chips-pills-tags': inScreen(<div className="w-full max-w-4xl mx-auto p-4"><SearchableProjects projects={PROJECTS} filters={['home', 'school', 'travel']} startWith="home" onOpen={noop} /></div>, 'Projects'),
   'template/side-panel': (close, name) => <ChatFrame screen={name} panel={<RemindersPanel onAdd={noop} onOpen={noop} onClose={close} />} />,
   'template/side-panel-button': (_close, name) => <><ChatFrame onReminders={noop} /><ScreenMark name={name} /></>,
@@ -178,10 +181,6 @@ function LastingToast() {
   return <SavedToast key={n} onDismiss={() => setN(n + 1)} />;
 }
 
-const FEATURED_RIGHT = `[aria-label="Featured"] > div:first-child { display: flex; flex-direction: column; }
-[aria-label="Featured"] > div:first-child > button { align-self: flex-end; }
-[aria-label="Featured"] > div:last-child:not(:first-child) { right: auto; left: 1.5rem; }`;
-
 export default function TemplateScreens() {
   const [shown, setShown] = useState<{ name: string; n: number } | null>(null);
   // A new number each time, so opening the same name again starts it afresh.
@@ -191,7 +190,11 @@ export default function TemplateScreens() {
   useScreenOpen('component', (sub) => { if (sub) setName(`component/${sub}`); }, COMPONENT_NAMES);
   useScreenOpen('question', (sub) => { if (sub) setName(`question/${sub}`); }, QUESTION_NAMES);
   useScreenOpen('dont', (sub) => { if (sub) setName(`dont/${sub}`); }, DONT_NAMES);
-  if (new URLSearchParams(location.search).get('featuredButton') === 'right') return <style>{FEATURED_RIGHT}</style>;
+  // On the body, because popups and dropdowns are drawn outside the template.
+  const showing = !!shown;
+  useEffect(() => { document.body.toggleAttribute('data-decided-looks', showing); }, [showing]);
+  const featured = new URLSearchParams(location.search).get('featuredBanner');
+  if (featured && FEATURED_LOOKS.includes(featured)) return <FeaturedBanner look={featured} />;
   if (!shown) return null;
   const { name, n } = shown;
   return (

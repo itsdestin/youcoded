@@ -1,86 +1,57 @@
-// Two ways to draw one thing, side by side, for choices still open. Photo-only; never copied.
-// `shoot 'question/*'`.
-import { useState, type ReactNode } from 'react';
-import { Button, Callout, CARD_LEVEL_1, Chip, Pill, RadioGroup, SectionLabel, SettingRow, Toggle } from '../../../components/ui';
-import { ChipRow } from '../../../components/marketplace/FactChips';
-import { TagChip } from '../../../components/tags/TagChip';
+// Ways to draw one thing, for choices still open. Photo-only; never copied. `shoot 'question/*'`.
+import type { ReactNode } from 'react';
 import { ScreenMark } from '../../../shoot-mode';
-import { PopupSurface, Sheet } from '../templates/frames';
-import { FullScreen } from '../templates/full-screen';
-import { EmptyNotesList, FirstTimeCard } from '../templates/empty-loading-error';
 import { NoteIcon } from '../../../components/Icons';
+import { FolderIcon } from '../../../components/project-view/icons';
+import { ChatFrame, PopupSurface, Sheet } from '../templates/frames';
+import { FullScreen } from '../templates/full-screen';
+import { RemindersPanel } from '../templates/side-panel';
+import type { Project } from '../templates/chips-pills-tags';
+import { NoticeLooks, type NoticeLook } from './notices';
+import { LabelCards, type LabelLook } from './card-labels';
+import { EmptyListLook, type EmptyLook } from './empty-lists';
+import { BoxErrorForm, type BoxErrorLook } from './text-box-errors';
 
 type Scene = (close: () => void, name: string) => ReactNode;
 const noop = () => {};
-const sheet = (inner: ReactNode): Scene => (close, name) => <Sheet screen={name} onClose={close}><PopupSurface>{inner}</PopupSurface></Sheet>;
 
-function LabelCard({ oneHeight = false, statusRight = false }: { oneHeight?: boolean; statusRight?: boolean }) {
-  const same = oneHeight ? '!h-5 !py-0 !text-2xs !leading-none' : '';
-  return (
-    <div className="layer-surface card-raised p-4 flex flex-col gap-2">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className={`text-base font-medium text-fg truncate ${statusRight ? 'flex-1' : ''}`}>Kitchen plans</span>
-        <Pill tone="ok" dot className={same}>Synced</Pill>
-      </div>
-      <div className="flex min-w-0"><ChipRow>{['9 files', '4 chats', 'Changed today'].map((f) => <Chip key={f} className={same}>{f}</Chip>)}</ChipRow></div>
-      <div className="flex items-center gap-1.5">
-        <TagChip tag={{ label: 'home', color: 'tag-green' }} className={same} />
-        <TagChip tag={{ label: 'urgent', color: 'tag-red' }} className={same} />
-      </div>
-    </div>
-  );
-}
+const notice = (look: NoticeLook): Scene => (close, name) => <Sheet screen={name} onClose={close}><NoticeLooks look={look} /></Sheet>;
+const boxError = (look: BoxErrorLook): Scene => (close, name) => <Sheet screen={name} onClose={close}><PopupSurface><BoxErrorForm look={look} /></PopupSurface></Sheet>;
+const empty = (look: EmptyLook): Scene => (close, name) => (
+  <FullScreen active="pages" title="Notes" icon={<NoteIcon />} onBack={close} onSettings={noop}><ScreenMark name={name} /><EmptyListLook look={look} /></FullScreen>
+);
 
-function OneButtonNotice({ full = false }: { full?: boolean }) {
-  return (
-    <section>
-      <SectionLabel className="mb-2">Calendar</SectionLabel>
-      <Callout tone="danger" actionsPlacement={full ? 'below' : 'right'} actions={<Button size="sm" className={full ? 'w-full sm:w-auto' : ''}>Try again</Button>}>
-        Your calendar couldn’t be loaded because the server didn’t answer.
-      </Callout>
-    </section>
-  );
-}
+const PROJECTS: Project[] = [
+  { name: 'Kitchen plans', status: 'Synced', tone: 'ok', facts: ['9 files', '4 chats', 'Changed today'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'urgent', color: 'tag-red' }] },
+  { name: 'Garden', status: 'Sync problem', tone: 'danger', facts: ['212 files', '31 chats', 'Changed yesterday', 'Shared with Theo'], tags: [{ label: 'home', color: 'tag-green' }] },
+  { name: 'House photos', status: 'Folder missing', tone: 'warning', facts: ['814 files', '2 chats'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'family', color: 'tag-purple' }] },
+  { name: 'Thesis', status: 'Not synced', tone: 'neutral', facts: ['96 files', '12 chats', 'Changed on Monday'], tags: [{ label: 'school', color: 'tag-blue' }] },
+];
+const labels = (look: LabelLook): Scene => (close, name) => (
+  <FullScreen active="projects" title="Projects" icon={<FolderIcon size={16} />} onBack={close} onSettings={noop}><ScreenMark name={name} /><LabelCards look={look} projects={PROJECTS} /></FullScreen>
+);
 
-const PLACES = [['drive', 'Google Drive'], ['disk', 'A drive plugged into this computer']];
-const OUTLINES = '[data-visible-outlines] :is([role=radio], [role=switch])[aria-checked=false] { border-color: var(--fg-muted); }';
-
-function PickersAndSwitches({ visible = false }: { visible?: boolean }) {
-  const [place, setPlace] = useState('drive');
-  const [on, setOn] = useState({ morning: true, sound: false });
-  return (
-    <div className="space-y-4" data-visible-outlines={visible ? '' : undefined}>
-      <style>{OUTLINES}</style>
-      <section>
-        <SectionLabel className="mb-2">Location</SectionLabel>
-        <RadioGroup options={PLACES.map(([id]) => id)} value={place} onChange={setPlace} aria-label="Location" className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-          {PLACES.map(([id, title]) => <SettingRow key={id} variant="item" title={title} selected={place === id} onSelect={() => setPlace(id)} radioTabIndex={place === id ? 0 : -1} />)}
-        </RadioGroup>
-      </section>
-      <section>
-        <SectionLabel className="mb-2">Reminders</SectionLabel>
-        <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-          <SettingRow variant="item" title="Morning summary" control={<Toggle checked={on.morning} onChange={(morning) => setOn({ ...on, morning })} aria-label="Morning summary" />} />
-          <SettingRow variant="item" title="Play a sound" control={<Toggle checked={on.sound} onChange={(sound) => setOn({ ...on, sound })} aria-label="Play a sound" />} />
-        </div>
-      </section>
-    </div>
-  );
-}
-
-const emptyScreen = (inner: ReactNode): Scene => (close, name) => (
-  <FullScreen active="pages" title="Notes" icon={<NoteIcon />} onBack={close} onSettings={noop}><ScreenMark name={name} />{inner}</FullScreen>
+/** On a phone only. The × leaves the row's flow, so the name is centered in the whole width. */
+const TITLE_CENTERED = '.dialog-header { position: relative; justify-content: center; } .dialog-header > :last-child { position: absolute; right: 0.75rem; }';
+const phoneTitle = (centered: boolean): Scene => (close, name) => (
+  <>{centered && <style>{TITLE_CENTERED}</style>}<ChatFrame screen={name} panel={<RemindersPanel onAdd={noop} onOpen={noop} onClose={close} />} /></>
 );
 
 export const QUESTION_SCENES: Record<string, Scene> = {
-  'question/heights-today': sheet(<LabelCard />),
-  'question/heights-same': sheet(<LabelCard oneHeight />),
-  'question/status-beside-name': sheet(<LabelCard />),
-  'question/status-far-right': sheet(<LabelCard statusRight />),
-  'question/notice-button-right': sheet(<OneButtonNotice />),
-  'question/notice-button-full': sheet(<OneButtonNotice full />),
-  'question/empty-list-line': emptyScreen(<div className="p-4"><EmptyNotesList onStart={noop} /></div>),
-  'question/empty-list-card': emptyScreen(<div className="p-4"><h2 className="text-base font-medium text-fg px-1">Shared with you</h2><FirstTimeCard title="No one has shared a note with you yet" text="Notes that people share with you show here." action="Share a note" onStart={noop} /></div>),
-  'question/outlines-today': sheet(<PickersAndSwitches />),
-  'question/outlines-visible': sheet(<PickersAndSwitches visible />),
+  'question/notice-tinted': notice('tinted'),
+  'question/notice-details-button': notice('details-button'),
+  'question/notice-plain-card': notice('plain-card'),
+  'question/labels-gray-facts': labels('gray-facts'),
+  'question/labels-one-style': labels('one-style'),
+  'question/labels-status-only': labels('status-only'),
+  'question/labels-two-lines': labels('two-lines'),
+  'question/empty-row': empty('row'),
+  'question/empty-icon-row': empty('icon-row'),
+  'question/empty-heading-button': empty('heading-button'),
+  'question/empty-centered': empty('centered'),
+  'question/box-error-under': boxError('under'),
+  'question/box-error-joined': boxError('joined'),
+  'question/box-error-inside': boxError('inside'),
+  'question/phone-title-left': phoneTitle(false),
+  'question/phone-title-centered': phoneTitle(true),
 };

@@ -3,21 +3,24 @@
  * @kind surface template
  * @job Where the buttons go: one, two or three, beside their words or stacked, deleting, costing money.
  * @picture template/button-rows
- * @instead Buttons pushed to the right under the words, a filled button alone at the bottom left, or two outlined buttons with no main one
+ * @instead Words wrapped early to make room for a button, a button centered beside tall words, a filled button alone at the bottom left, or two outlined buttons with no main one
  * @surfaces chat/rename-session, projects/remove, chat/model-picker/fast-mode, settings/sync
  * @dont dont/button-rows
  * @question Is this a component or a surface template?
- * @question The Marketplace’s Featured banner has its button at the bottom left. Move it right? (marketplace, marketplace#featured-button-right)
+ * @question Where does the Marketplace’s Featured banner put View details? (marketplace#featured-whole-banner, marketplace#featured-title-line, marketplace#featured-side-card, marketplace#featured-three-cards)
  */
 import type { ReactNode } from 'react';
 import { Button } from '../../../components/ui';
 
-/** Words and buttons in one box: one line, or on a phone the buttons share the full width under the words. */
+/** Words and buttons in one box: one line when all of it fits. Else the buttons go under the words: across a narrow
+ *  box, at the right of a wide one. The box's own width decides, not the window's. */
 function WordsAndButtons({ words, children }: { words: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-      <p className="flex-1 min-w-0 text-xs text-fg-2 leading-relaxed">{words}</p>
-      <div className="shrink-0 flex gap-2 max-sm:[&>*]:flex-1" data-parts-agree="buttons beside words">{children}</div>
+    <div className="@container">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="w-max min-w-0 grow-9999 text-xs text-fg-2 leading-relaxed">{words}</p>
+        <div className="flex flex-wrap-reverse justify-end grow gap-2 *:grow @md:*:grow-0" data-parts-agree="buttons beside words">{children}</div>
+      </div>
     </div>
   );
 }

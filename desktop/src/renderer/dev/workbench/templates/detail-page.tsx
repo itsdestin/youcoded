@@ -1,7 +1,7 @@
 /**
  * @name Detail page
  * @kind surface template
- * @job What opens from a card: a top card with name, status, facts and buttons, then two columns.
+ * @job What opens from a card: a top card with name, status at the top right, facts and buttons, then two columns.
  * @picture template/detail-page
  * @instead The item’s name as the popup title, chips of different sizes, or one long column on a computer
  * @surfaces marketplace/detail, marketplace/integration-detail
@@ -23,10 +23,11 @@ export function VoiceDetailPage({ onUse, onRemove, onShare, onClose }: { onUse: 
       identity={
         <DetailIdentity
           name="Amber"
-          status={<Pill tone="ok">Installed</Pill>}
           quickActions={<>
             <Button size="icon" variant="ghost" aria-label="Add to favorites" aria-pressed={favorite} onClick={() => setFavorite(!favorite)}><StarIcon filled={favorite} /></Button>
             <Button size="icon" variant="ghost" aria-label="Share" onClick={onShare}><ShareIcon /></Button>
+            {/* Last, so it ends at the card's right padding: the slot reaches 4px past it. */}
+            <span className="flex mx-1"><Pill tone="ok">Installed</Pill></span>
           </>}
           chips={<><Chip>@maya</Chip><Chip>English</Chip><CountChip n={1204} word="install" /><Chip>82 MB</Chip></>}
           description="A calm, warm voice for reading long replies aloud."

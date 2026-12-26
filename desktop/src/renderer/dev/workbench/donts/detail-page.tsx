@@ -13,7 +13,7 @@ export function DontDetailPage({ onClose }: { onClose: () => void }) {
   return (
     <DetailPage title="Voice details" screen="dont/detail-page" onClose={onClose}
       identity={
-        <DetailIdentity name="Amber" status={<Pill tone="ok">Installed</Pill>}
+        <DetailIdentity name="Amber" quickActions={<span className="flex mx-1"><Pill tone="ok">Installed</Pill></span>}
           description={<>
             <span className="flex items-center gap-1.5 mb-2">
               <Chip className="text-sm">@maya</Chip><Chip>English</Chip>

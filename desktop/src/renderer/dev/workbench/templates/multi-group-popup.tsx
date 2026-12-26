@@ -6,7 +6,6 @@
  * @instead Buttons under the last card, a line above the buttons, or a label that repeats the title
  * @surfaces chat/close-session, settings/development/bug-report, app/unsaved-before-quit
  * @dont dont/multi-group-popup
- * @question Unpicked circles and switches that are off barely show. Give them an outline? (question/outlines-today, question/outlines-visible)
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, OneJobLabel, RadioGroup, SectionLabel, SegmentedTabs, SettingRow, TextInput, Toggle } from '../../../components/ui';

@@ -15,7 +15,7 @@ const STEPS: Record<string, ScreenEntry['open']> = {
 /** The hint waits before it shows. */
 const WAIT: Record<string, number> = { 'component/progress-and-hints': 1200 };
 /** The sheets longer than a phone. */
-const TALL: Record<string, number> = { 'template/button-rows': 1290, 'template/notice': 880 };
+const TALL: Record<string, number> = { 'template/button-rows': 1290, 'template/notice': 960, 'question/notice-tinted': 1080, 'question/notice-details-button': 1080, 'question/notice-plain-card': 1080 };
 
 const both = (name: string, tag: string): ScreenEntry[] => [
   { name, tags: ['design', tag], open: STEPS[name], waitMs: WAIT[name] },
@@ -28,11 +28,13 @@ export const TEMPLATES: readonly ScreenEntry[] = [
   { name: 'template/settings-group#open', tags: ['design', 'template'], open: ['Missed reminders'] },
   { name: 'template/settings-group#open-phone', tags: ['design', 'template', 'narrow'], open: ['Missed reminders'], viewport: { width: 390, height: 844 } },
   ...COMPONENT_NAMES.flatMap((n) => both(`component/${n}`, 'component')),
-  ...QUESTION_NAMES.flatMap((n) => both(`question/${n}`, 'question')).map((e) => (e.name.startsWith('question/status-beside-name')
-    ? { ...e, sameAs: { name: e.name.replace('status-beside-name', 'heights-today'), why: 'today’s card, for two questions' } } : e)),
-  // The real Marketplace, with the Featured button moved (TemplateScreens reads the switch).
-  { name: 'marketplace#featured-button-right', tags: ['design', 'question'], params: { featuredButton: 'right' } },
-  { name: 'marketplace#featured-button-right-phone', tags: ['design', 'question', 'narrow'], params: { featuredButton: 'right' }, viewport: { width: 390, height: 844 } },
-  { name: 'marketplace#featured-button-left-phone', tags: ['design', 'question', 'narrow'], viewport: { width: 390, height: 844 } },
+  ...QUESTION_NAMES.flatMap((n) => (n.startsWith('phone-')
+    ? [{ name: `question/${n}`, tags: ['design', 'question', 'narrow'], viewport: { width: 390, height: 844 } }] : both(`question/${n}`, 'question')))
+    .map((e) => (e.name === 'question/phone-title-left' ? { ...e, sameAs: { name: 'template/side-panel#phone', why: 'the template, beside the other choice' } } : e)),
+  // The real Marketplace with another Featured banner (TemplateScreens reads the switch).
+  ...['whole-banner', 'title-line', 'side-card', 'three-cards'].flatMap((look): ScreenEntry[] => [
+    { name: `marketplace#featured-${look}`, tags: ['design', 'question'], params: { featuredBanner: look } },
+    { name: `marketplace#featured-${look}-phone`, tags: ['design', 'question', 'narrow'], params: { featuredBanner: look }, viewport: { width: 390, height: 844 } },
+  ]),
   ...DONT_NAMES.flatMap((n) => both(`dont/${n}`, 'dont')),
 ];

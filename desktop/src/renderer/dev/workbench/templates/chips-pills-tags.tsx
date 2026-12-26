@@ -3,12 +3,11 @@
  * @kind surface template
  * @job Small labels lined up: filters beside a search box, a status with its dot, facts, and tags.
  * @picture template/chips-pills-tags
- * @instead Filters shorter than the search box, two sizes of chip in one row, or colored words
+ * @instead Filters shorter than the search box, two sizes of chip in one row, a status beside the name, or colored words
  * @surfaces marketplace/detail, chat/tags, projects/switcher
  * @dont dont/chips-pills-tags
  * @question Is this a component or a surface template?
- * @question Status pills, facts and tags are three heights today. One height for all? (question/heights-today, question/heights-same)
- * @question Status beside the name, or at the far right? (question/status-beside-name, question/status-far-right)
+ * @question How does a card show its facts and tags with fewer kinds of label? (question/labels-gray-facts, question/labels-one-style, question/labels-status-only, question/labels-two-lines)
  */
 import { useState } from 'react';
 import { Chip, FilterChip, Pill, SearchFilterPill } from '../../../components/ui';
@@ -43,7 +42,7 @@ export function ProjectCard({ project, onOpen }: { project: Project; onOpen: () 
   return (
     <button type="button" onClick={onOpen} className="layer-surface card-raised card-interactive w-full min-w-0 p-4 flex flex-col gap-2 text-left">
       <div className="w-full flex items-center gap-2 min-w-0" data-centres-agree="name and status">
-        <span className="text-base font-medium text-fg truncate">{project.name}</span>
+        <span className="flex-1 min-w-0 text-base font-medium text-fg truncate">{project.name}</span>
         <Pill tone={project.tone} dot>{project.status}</Pill>
       </div>
       <div className="w-full flex min-w-0"><ChipRow>{project.facts.map((f) => <Chip key={f}>{f}</Chip>)}</ChipRow></div>

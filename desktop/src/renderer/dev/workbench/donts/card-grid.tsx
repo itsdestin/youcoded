@@ -15,7 +15,7 @@ function Card({ voice }: { voice: Voice }) {
     <div className="layer-surface card-raised p-4 flex flex-col gap-2">
       <div className="flex items-center gap-2 min-w-0">
         <h3 className="flex-1 min-w-0 truncate text-base font-medium text-fg">{voice.name}</h3>
-        {voice.installed && <Pill>Installed</Pill>}
+        {voice.installed && <Pill tone="ok">Installed</Pill>}
       </div>
       <div className="flex flex-wrap gap-1.5">
         <Chip>{voice.author}</Chip><Chip>{voice.language}</Chip><Chip>{voice.installs.toLocaleString()} installs</Chip><Chip>{voice.size}</Chip><Chip>Natural</Chip>

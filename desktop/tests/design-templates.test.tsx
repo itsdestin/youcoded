@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // The behaviour a new design copies from the templates (dev/workbench/templates/).
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -8,6 +10,9 @@ import { EscCloseProvider, useDismissTop } from '../src/renderer/hooks/use-esc-c
 import { VoiceGrid } from '../src/renderer/dev/workbench/templates/card-grid';
 import { RemindersPanel } from '../src/renderer/dev/workbench/templates/side-panel';
 import { NewBackupPopup } from '../src/renderer/dev/workbench/templates/multi-group-popup';
+import { Button, Callout, Chip, Dialog, Menu, MenuItem, Pill, PillButton, Select, Toggle } from '../src/renderer/components/ui';
+import { TagChip } from '../src/renderer/components/tags/TagChip';
+import { NotesScreenError } from '../src/renderer/dev/workbench/templates/empty-loading-error';
 import { NotebookPicker } from '../src/renderer/dev/workbench/templates/menus-and-lists';
 
 afterEach(cleanup);
@@ -68,4 +73,35 @@ it('quick picker: the arrow keys keep the lit row in view', () => {
   expect(into.mock.contexts[0]).toHaveTextContent('Notebook b');
   fireEvent.keyDown(box, { key: 'Enter' });
   expect(onPick).toHaveBeenCalledWith('b');
+});
+
+// decided-looks.css draws decided looks over the shared components in the pictures. A selector that no longer finds
+// its component leaves the picture showing the old look, with nothing failing.
+describe('the decided looks still find their components', () => {
+  const css = readFileSync(resolve(__dirname, '../src/renderer/dev/workbench/templates/decided-looks.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = [...css.matchAll(/^\s*(\[data-decided-looks\][^{]*)\{/gm)].map((m) => m[1].trim());
+
+  it('every selector matches something the shared components draw', () => {
+    render(
+      <EscCloseProvider>
+        <div data-decided-looks="">
+          <Callout actions={<Button>Fix</Button>}>Words</Callout>
+          <Menu open onOpenChange={noop} label="Menu" trigger={<PillButton open onClick={noop}>Online</PillButton>}><MenuItem onSelect={noop}>One</MenuItem></Menu>
+          <Pill>Synced</Pill><Chip>9 files</Chip><TagChip tag={{ label: 'home', color: 'tag-green' }} />
+          <Toggle checked={false} onChange={noop} aria-label="Sound" />
+          <NotesScreenError details="x" onRetry={noop} />
+          <Dialog open onClose={noop} title="Popup" noScreen="test">Body</Dialog>
+        </div>
+        <Select aria-label="Pick" value="a" onChange={noop} options={[{ value: 'a', label: 'A' }]} />
+      </EscCloseProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
+    document.body.setAttribute('data-decided-looks', '');
+    expect(selectors.length).toBeGreaterThanOrEqual(10);
+    for (const s of selectors) expect(document.querySelector(s), s).not.toBeNull();
+    for (const label of [screen.getByText('Synced'), screen.getByRole('button', { name: 'Online' }), screen.getByText('9 files'), screen.getByText('home').closest('.border')!]) {
+      expect(label.matches(selectors.find((s) => s.includes('[data-chip]'))!)).toBe(true);
+    }
+    document.body.removeAttribute('data-decided-looks');
+  });
 });

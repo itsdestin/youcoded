@@ -3,11 +3,11 @@
  * @kind surface template
  * @job Tells someone about a problem, a warning or a fact, with what they can do about it inside the box.
  * @picture template/notice
- * @instead A hand-made tinted box, red words, or buttons outside the box
+ * @instead A hand-made tinted box, red words, buttons outside the box, or words wrapped early to make room for a button
  * @surfaces settings/sync#auth-error, marketplace/detail/install#failed, settings/performance
  * @dont dont/notice
  * @question Is this a component or a surface template?
- * @question On a phone, does a lone button stay at the right or fill the width? (question/notice-button-right, question/notice-button-full)
+ * @question Which look do notices have? (question/notice-tinted, question/notice-details-button, question/notice-plain-card)
  */
 import { Button, Callout, ErrorState } from '../../../components/ui';
 

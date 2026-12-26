@@ -6,7 +6,6 @@
  * @instead Switches and words straight on the popup, or a line between settings
  * @surfaces settings/remote, settings/performance#fold-open, settings/development/bug-report
  * @dont dont/settings-group
- * @question Unpicked circles and switches that are off barely show. Give them an outline? (question/outlines-today, question/outlines-visible)
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, FoldRow, SectionLabel, SegmentedTabs, SettingRow, Toggle } from '../../../components/ui';
