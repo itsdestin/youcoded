@@ -208,9 +208,8 @@ describe('the strip', () => {
     strip();
     expect(screen.getByText(C.stopped('Desktop'))).toBeInTheDocument();
   });
-  it('no space: the red notice with Try again; held files: its own truthful sentence; anything else: the general error', () => {
+  it('no space: the red notice with Try again; anything else: the general error', () => {
     expect(copyFailure({ reason: 'not-enough-space', needBytes: 1, freeBytes: 0 }).message).toBe(C.noSpace(0));
-    expect(copyFailure({ reason: 'held-files', paths: ['x'] }).message).toBe(C.heldFiles);
     expect(copyFailure({ reason: 'verify-failed' }).title).toBe('Something went wrong');
     noteCopyEvent(ev({ type: 'failed', failure: { reason: 'not-enough-space', needBytes: 1, freeBytes: 0 } }));
     const view = getCopy(CHAT)!;

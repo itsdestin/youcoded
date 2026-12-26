@@ -101,7 +101,7 @@ describe('super-hosts', () => {
     await W.makeSet('A'); await W.makeSet('B', 'B2', 'B3');
     expect(await W.get('B').makeSuperHost()).toEqual({ ok: true });
     await until(() => W.get('B2').status().holding === false, 'holding is off in the group with the super-host', 40_000);
-    await W.get('B2').setRelayHolding(false);
+    await W.get('B2').setCloudCaching(false);
     await W.stop('B3');
     await W.pair('A', 'B2');
     await until(async () => (await W.setIdOf('B')) === (await W.setIdOf('A')), 'the super-host followed', 60_000);

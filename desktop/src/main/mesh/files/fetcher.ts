@@ -40,9 +40,9 @@ const GIT_TEMP_STALE_MS = 10 * 60_000;
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
 type FetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface FetchFailure { reason: FetchReason; /** with `holder-cannot-share`: why, from a closed list (fetch-wire CANNOT_SHARE_WHY); never a path */ why?: CannotShareWhy; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface FetchFailure { reason: FetchReason; /** with `holder-cannot-share`: why, from a closed list (fetch-wire CANNOT_SHARE_WHY); never a path */ why?: CannotShareWhy; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
   | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null; /** behind another copy: not started */ queued?: true }
   | { type: 'done'; job: string; folder: string; /** continuous sync was switched on for it */ syncing: boolean; /** files that execute and were NOT applied (they wait for the person's yes) */ held: string[] }

@@ -10,7 +10,6 @@
     "main/mesh/files/fetcher.ts": { "count": 2, "reason": "the list of parts already received, one bit per part" },
     "main/mesh/keystore.ts": { "count": 2, "reason": "this device's own key, a few dozen bytes, through the system keyring which takes text" },
     "main/mesh/service.ts": { "count": 2, "reason": "one small signed join entry inside a JSON record" },
-    "main/mesh/test-control.ts": { "count": 2, "reason": "the two-computer test route, never on for people" },
     "main/mesh/watch/proxy.ts": { "count": 1, "reason": "one upload chunk of fixed size inside a JSON message to the other device" },
     "main/mesh/watch/router.ts": { "count": 1, "reason": "one upload chunk of fixed size, decoded as it arrives" },
     "main/agy/attachments.ts": { "count": 1, "reason": "Antigravity's ACP image block needs base64; one picture per block, total capped by MAX_IMAGE_BYTES_PER_TURN before anything is read" },

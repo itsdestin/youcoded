@@ -18,7 +18,7 @@ import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_ROSTER, KIND_REMOVAL, KIND_ROSTER, removalBody, rosterBody } from '../../src/main/mesh/wire';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
-import { stressAppend } from '../../src/main/mesh/test-verbs';
+import { stressAppend } from './test-verbs';
 
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;

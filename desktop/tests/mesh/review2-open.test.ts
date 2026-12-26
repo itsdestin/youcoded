@@ -12,7 +12,7 @@ import { FrameSender } from '../../src/main/mesh/crypto/frames';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
-import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import { Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_ROSTER, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from '../../src/main/mesh/wire';

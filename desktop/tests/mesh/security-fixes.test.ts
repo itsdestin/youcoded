@@ -5,7 +5,7 @@ import { FrameReceiver, FrameSender } from '../../src/main/mesh/crypto/frames';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { makeAddEntry, makeGenesisEntry, makeHelloEntry, makeRemoveEntry, seenForNextEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
-import { MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryHub } from './carrier-memory';
 import { Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { RelayClient } from '../../src/main/mesh/relay-client';

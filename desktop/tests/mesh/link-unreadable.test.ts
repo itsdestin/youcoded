@@ -5,7 +5,7 @@ import { FrameSender } from '../../src/main/mesh/crypto/frames';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
-import { MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryHub } from './carrier-memory';
 import { CAUGHT_UP_GRACE_MS, Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { noteBody } from '../../src/main/mesh/wire';

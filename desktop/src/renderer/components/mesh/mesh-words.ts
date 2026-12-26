@@ -195,8 +195,6 @@ export const watchWords = {
   update: 'Update',
   connecting: (name: string) => `Connecting to ${name}…`,
   continueHere: 'Continue here',
-  // WHY a loading sentence (Destin, chats#mesh-watch-busy: "'continuing' doesn't sound like a process that requires loading"): the wait is the chat being opened on this device, so it says that. NEW WORDING, needs approval.
-  continuing: 'Opening this chat on this device…',
   // Approved verbatim (questions-13 S-12), the one sentence for a chat whose contents are only on a device that is off. WHY it says what is wrong and what will fix it, not that the chat "is on" the device.
   storedOffline: (name: string) => `This chat is stored on ${name}, which is offline. It will open when ${name} is on.`,
   otherDevice: 'Another device',
@@ -248,7 +246,6 @@ export const copyWords = {
   stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
   noSpace: (free?: number) => noRoomWords(free),
   // DRAFT sentences for engine reasons the slides did not draw; each is true of exactly the reason it is shown for
-  heldFiles: "This project has files that change how your assistant or editor works. They need your approval before they are copied, and that step is not available yet. Nothing was copied.",
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
   holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
   // DRAFT: the other device will not share this project's location (U8)

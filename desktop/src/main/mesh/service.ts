@@ -1371,7 +1371,6 @@ export class MeshService {
     this.startSideNow(link);
     this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
     await this.loadSettings();
-    this.startStorageNow(link, store);
     this.startWatchingNow(link);
     // WHY here too: a device that has just joined holds no names, and with the relay already connected nothing else asks until the next round
     this.announceControl(true);
@@ -1548,29 +1547,6 @@ export class MeshService {
   private closedByPerson(chat: string, here: boolean, only?: readonly string[]): void {
     this.presses.closed(chat, here, only);
     this.#sideAhead.get(chat)?.stop.abort(); this.#sideAhead.delete(chat);
-  }
-  /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
-   *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
-  async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
-    const rep = this.rep; const out: Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }> = [];
-    for (const w of rep.versions()) {
-      const d = rep.describe(w); if (!d || d.chatId !== chat || d.writer.equals(this.id.deviceId)) continue;
-      const r = await rep.startOver(w);
-      if (r.outcome === 'started') out.push({ version: toHex(w), outcome: 'started', leftover: r.leftover }); else if (r.why === 'not-stuck') continue; else out.push({ version: toHex(w), outcome: 'refused', why: r.why });
-    }
-    return out;
-  }
-  /** Copies this device holds that no other device lists (what a start-over left that nobody else has): shown on THIS device only as an ordinary second version. Data only; nothing here is announced. */
-  async leftovers(): Promise<Array<{ chat: string; copy: string; lines: number; partingPoint: number | null }>> {
-    return (await this.rep.unlistedView()).map((u) => ({ chat: u.chatId, copy: u.copies[0], lines: u.lines, partingPoint: u.partingPoint }));
-  }
-  /** Lines [from, to) of a leftover copy (its id from `leftovers()`), as raw bytes. Throws 'evicted' by name. */
-  async leftoverLines(copyHex: string, from: number, to: number): Promise<Buffer[]> {
-    if (!/^[0-9a-f]{2,128}$/.test(copyHex)) throw new Error('bad copy id');
-    if (!(await this.rep.unlistedView()).some((u) => u.copies.includes(copyHex))) throw new Error('not a leftover copy');
-    const r = await (this.#repStore as import('./store').ChatStore).read(Buffer.from(copyHex, 'hex'), 0, from, to);
-    if (r === 'evicted') throw new Error('evicted');
-    return r;
   }
   readonly #summarizedOpen = new Set<string>();
   /** The summary's `replyEndLines` for the copy `ver` (store/file-messages.ts finishedThroughOf). */
@@ -1761,10 +1737,6 @@ export class MeshService {
     this.#toldWhere.clear();
     await this.#direct?.setActive(this.directWanted());   // WHY: on Windows and macOS nothing listens before the person has answered the network-access window
     return this.directSetting();
-  }
-  // ---------------------------------------------------------------- how much this device holds (design 2.2, 5.8): engine only, no screen yet
-  private startStorageNow(link: Link, store: import('./store').ChatStore): void {
-    const rep = this.#rep; if (!rep) return;
   }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. A device never hosts a chat it cannot read (host-change.ts refuses until the lines are here). */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; /** the person's press behind it (presses.ts) */ press?: string }): Promise<string> {
@@ -3885,17 +3857,6 @@ export class MeshService {
     this.#direct?.dial(host, port, behind ? [...this.#book.secrets()].find(([label]) => label !== current)?.[1] : undefined);
   }
   directCut(): void { this.#direct?.dropAll(); }
-  /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
-  async setRelayHolding(on: boolean): Promise<string> {
-    const set = this.#relay ? (v: boolean) => (this.#relay as RelayClient).setHolding(v) : this.#base?.setHolding ? (v: boolean) => (this.#base as Carrier).setHolding!(v) : null;
-    if (!set) throw new Error('no relay');
-    // WHY recorded: this is the owner's own switch ("fallback off"), and it always wins over the super-host automation (holding-policy.ts rule 1); it survives a restart.
-    this.#fallbackOff = !on;
-    await writeFileDurable(path.join(this.dir, 'relay-fallback.json'), Buffer.from(JSON.stringify({ off: !on })));
-    // Off: applied now. On: with a super-host in the set the automation decides (the relay may stay off while the keeper is reachable); without one the relay is simply on again.
-    if (on && this.keepers().filter((h) => h !== toHex(this.id.deviceId)).length > 0) { this.reviewHolding(); return 'ok'; }
-    return set(on);
-  }
   // ---------------------------------------------------------------- the two switches on the Devices screen
   /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
   async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
@@ -4241,7 +4202,7 @@ export class MeshService {
   /** TEST CONTROL: look at every chat folder now and copy what grew, as a folder watcher would. */
   async chatFeedPoke(): Promise<void> { await this.#recovery; await this.#feed?.poke(); }
   private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs the replicator and a set)'); return this.#rep; }
-  /** The replicator and its store, for the read below and for test-verbs.ts (test mode only). */
+  /** The replicator and its store, for the read below and for the rig and tests (tests/mesh/test-verbs.ts). */
   repParts(): { rep: import('./replicator').Replicator; store: import('./store').ChatStore; setId: Buffer } {
     return { rep: this.rep, store: this.#repStore as import('./store').ChatStore, setId: this.#k.setId as Buffer };
   }

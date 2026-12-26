@@ -159,7 +159,6 @@ function copyEvent(state: string): MeshFetchEvent | null {
   if (state === 'copying') return progress('downloading', 1.1 * GB);
   if (state === 'waiting') return progress('waiting', 1.1 * GB);
   if (state === 'done' || state === 'done-late') return { type: 'done', job: 'wb-job', chat: COPY_CHAT, folder: '/home/workbench/Budget planner', syncing: true, held: [] };
-  if (state === 'held') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'held-files', paths: ['.claude/settings.json'] } as MeshFetchFailure };
   if (state === 'stopped') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'cancelled' } };
   if (state === 'nospace-failed') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'not-enough-space', needBytes: 3 * GB, freeBytes: GB } as MeshFetchFailure };
   if (state === 'failed') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'verify-failed' } as MeshFetchFailure };

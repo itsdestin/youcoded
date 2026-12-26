@@ -1,4 +1,4 @@
-// Same-wifi direct path, the parts that need no network: the handshake, the announcement, the messages, the address rules, the arbiter.
+// Same-wifi direct path, the parts that need no network: the handshake, the announcement, the messages, the address rules.
 import { describe, expect, it } from 'vitest';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
@@ -6,7 +6,6 @@ import { setIdFor } from '../../src/main/mesh/crypto/identity';
 import { candidateSlotKeys, HandshakeRefused, Initiator, M1_BYTES, M1_WINDOW_MS, M2_BYTES, M3_BYTES, ReplayCache, Responder, slotKey, slotOf, SLOT_MS } from '../../src/main/mesh/direct/proto';
 import { ANNOUNCE_BYTES, isLoopback, isPrivateAddress, looksLikeAnnouncement, makeAnnouncement, parsePeerList, privateInterfaceAddresses, readAnnouncement } from '../../src/main/mesh/direct/discovery';
 import { encodeAsk, parseAsk } from '../../src/main/mesh/direct/messages';
-import { arbiterOf, KIND_REG_ANSWER, KIND_REG_ASK, PeerArbiter } from '../../src/main/mesh/direct/arbiter';
 import type { CborValue } from '../../src/main/mesh/crypto/cbor';
 import { encode } from '../../src/main/mesh/crypto/cbor';
 
@@ -223,90 +222,5 @@ describe('direct messages: strict parsing of what a peer sends', () => {
     for (const b of bad) expect(() => parseAsk(encode(b))).toThrow();
     expect(parseAsk(encode({ t: 'ping', extra: 1 }))).toEqual({ t: 'ping' });   // a newer build's field
     for (let n = 0; n < 200; n++) { const junk = Buffer.alloc(n % 40 + 1); for (let i = 0; i < junk.length; i++) junk[i] = (n * 31 + i * 17) & 255; try { parseAsk(junk); } catch (e) { expect(e).toBeInstanceOf(Error); } }
-  });
-});
-
-describe('peer arbiter (design 5.4: with no keeper, the lowest-id online device plays the register)', () => {
-  const ids = [Buffer.alloc(16, 3), Buffer.alloc(16, 1), Buffer.alloc(16, 2)];
-  // WHY a found salt: the arbiter is now the lowest HASHED id, so the tests below that need "device 1 is the arbiter" use a salt that makes it so
-  const saltFor = (winner: Buffer): Buffer => { for (let i = 0; ; i++) { const s = Buffer.from(`meeting-${i}`); if (arbiterOf(ids, ids[0], s).equals(winner)) return s; } };
-  const SALT = saltFor(ids[1]);
-  it('the arbiter is the lowest-ranked device among those online, this one included, and every device names the same one', () => {
-    expect(arbiterOf([ids[0], ids[2]], ids[1], SALT).equals(ids[1])).toBe(true);
-    expect(arbiterOf([ids[1]], ids[0], SALT).equals(ids[1])).toBe(true);
-    expect(arbiterOf([ids[0], ids[1]], ids[2], SALT).equals(ids[1])).toBe(true);
-    expect(arbiterOf([], ids[2], SALT).equals(ids[2])).toBe(true);
-  });
-  it('F21-23: a member that picks the lowest possible id does not become the arbiter by it (it wins about its fair share of meetings, not all of them)', () => {
-    const grinder = Buffer.alloc(16, 0);                                   // the lowest id there is: it wins every time under "lowest raw id"
-    const others = [Buffer.alloc(16, 7), Buffer.alloc(16, 9)];
-    let wins = 0;
-    for (let i = 0; i < 300; i++) if (arbiterOf(others, grinder, Buffer.from(`m${i}`)).equals(grinder)) wins++;
-    expect(wins).toBeGreaterThan(40); expect(wins).toBeLessThan(160);       // a fair third is about 100
-    // and the answer depends on the meeting's value, so an id cannot be made ahead of time for it
-    expect(new Set([...Array(30).keys()].map((i) => arbiterOf(others, grinder, Buffer.from(`m${i}`)).toString('hex'))).size).toBeGreaterThan(1);
-  });
-  // A tiny network: every send is delivered to the other arbiter object at once, on the next turn.
-  function net(online: Record<string, string[]>) {
-    const arbs = new Map<string, PeerArbiter>(); const sent: string[] = []; const drop = new Set<string>();
-    const hex = (b: Buffer): string => b.toString('hex');
-    for (const id of ids) {
-      const me = hex(id);
-      arbs.set(me, new PeerArbiter({
-        self: id, timeoutMs: 40, salt: () => SALT,
-        online: () => online[me].map((h) => Buffer.from(h, 'hex')),
-        send: (to, kind, body) => {
-          sent.push(`${me.slice(0, 2)}>${hex(to).slice(0, 2)}:${kind}`);
-          if (drop.has(hex(to))) return true; // (lost on the way)
-          queueMicrotask(() => { const t = arbs.get(hex(to)) as PeerArbiter; if (kind === KIND_REG_ASK) t.onAsk(id, body); else t.onAnswer(id, body); });
-          return true;
-        },
-      }));
-    }
-    return { arbs, sent, drop, hex };
-  }
-  const H = (i: number): string => ids[i].toString('hex');
-  it('two devices racing for the same register: exactly one wins, the other is told the version it lost to', async () => {
-    const n = net({ [H(0)]: [H(1), H(2)], [H(1)]: [H(0), H(2)], [H(2)]: [H(0), H(1)] });
-    const [x, y] = await Promise.all([n.arbs.get(H(0))!.reserve('host:v1', 0, Buffer.from('from-0')), n.arbs.get(H(2))!.reserve('host:v1', 0, Buffer.from('from-2'))]);
-    expect([x.result, y.result].sort()).toEqual(['conflict', 'ok']);
-    const loser = x.result === 'conflict' ? x : y;
-    expect(loser.result === 'conflict' && loser.token).toBe(1);
-    // the winner's value is what the loser is shown
-    expect(loser.result === 'conflict' && loser.value?.toString()).toMatch(/from-/);
-    // the next takeover must name the version it saw
-    expect((await n.arbs.get(H(0))!.reserve('host:v1', 1, Buffer.from('later'))).result).toBe('ok');
-    expect((await n.arbs.get(H(0))!.reserve('host:v1', 1, Buffer.from('stale'))).result).toBe('conflict');
-  });
-  it('asks only travel to the arbiter (device 1, the lowest), and a lone device is its own arbiter', async () => {
-    const n = net({ [H(0)]: [H(1), H(2)], [H(1)]: [H(0), H(2)], [H(2)]: [H(0), H(1)] });
-    await n.arbs.get(H(2))!.reserve('k', 0, Buffer.from('v'));
-    expect(n.sent.every((s) => s.includes(`>${H(1).slice(0, 2)}:${KIND_REG_ASK}`) || s.includes(`${H(1).slice(0, 2)}>`))).toBe(true);
-    const alone = net({ [H(0)]: [], [H(1)]: [], [H(2)]: [] });
-    expect((await alone.arbs.get(H(2))!.reserve('k', 0, Buffer.from('v'))).result).toBe('ok');
-    expect(alone.sent).toEqual([]);
-  });
-  it('an arbiter that never answers gives "no-arbiter" (the caller then publishes directly); so does a device that says it is not the arbiter', async () => {
-    const n = net({ [H(0)]: [H(1), H(2)], [H(1)]: [H(0), H(2)], [H(2)]: [H(0), H(1)] });
-    n.drop.add(H(1));
-    expect((await n.arbs.get(H(2))!.reserve('k', 0, Buffer.from('v'))).result).toBe('no-arbiter');
-    // device 0 thinks 2 is lowest-id-online? it does not: it believes device 1 is gone, so it asks 2, which believes 1 is online and refuses
-    const m = net({ [H(0)]: [H(2)], [H(1)]: [H(0), H(2)], [H(2)]: [H(0), H(1)] });
-    expect((await m.arbs.get(H(0))!.reserve('k', 0, Buffer.from('v'))).result).toBe('no-arbiter');
-  });
-  it('a forged or malformed answer, an answer from a device that was not asked, and a malformed ask change nothing', async () => {
-    const n = net({ [H(0)]: [H(1), H(2)], [H(1)]: [H(0), H(2)], [H(2)]: [H(0), H(1)] });
-    n.drop.add(H(1));
-    const p = n.arbs.get(H(2))!.reserve('k', 0, Buffer.from('v'));
-    n.arbs.get(H(2))!.onAnswer(ids[0], { id: 1, res: 'ok', token: 1 });     // from device 0, which was not asked
-    n.arbs.get(H(2))!.onAnswer(ids[1], { id: 1, res: 'banana', token: 1 }); // malformed
-    n.arbs.get(H(1))!.onAsk(ids[2], { nope: true });
-    n.arbs.get(H(1))!.onAsk(ids[2], { id: 1, key: 'k', op: 'set', expect: 0 }); // a set with no value
-    expect((await p).result).toBe('no-arbiter');
-  });
-  it('values over 16 KiB are refused at the door', async () => {
-    const n = net({ [H(0)]: [], [H(1)]: [], [H(2)]: [] });
-    await expect(n.arbs.get(H(0))!.reserve('k', 0, Buffer.alloc(16 * 1024 + 1))).rejects.toThrow(RangeError);
-    expect(KIND_REG_ANSWER).toBe('reg-answer');
   });
 });

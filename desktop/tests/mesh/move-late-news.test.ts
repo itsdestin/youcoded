@@ -9,7 +9,7 @@ import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
-import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier } from './carrier-memory';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { Link } from '../../src/main/mesh/link';
 import { GROUP_MOVE } from '../../src/main/mesh/move-chat';

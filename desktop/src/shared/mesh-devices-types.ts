@@ -394,9 +394,9 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
  * here and fetches it first, answering a job id at once; progress, done and failed arrive as `MeshFetchEvent`s. Every failure is a NAMED reason; the ones with numbers carry them.
  */
 type MeshFetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; /** with `holder-cannot-share`: which kind of location the other device would not share (a closed list from the engine; logged, not yet worded per kind) */ why?: string; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; /** with `holder-cannot-share`: which kind of location the other device would not share (a closed list from the engine; logged, not yet worded per kind) */ why?: string; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 /**
  * "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): what each synced project's engine says needs a person. `reason` is a code (never a sentence), `path` the file when there is one,
  * `at` when it was noted. Memory only on the engine side: a restart forgets it and the engine notes it again if it is still true.

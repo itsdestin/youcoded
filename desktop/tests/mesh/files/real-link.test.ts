@@ -7,7 +7,7 @@ import { KIND_TIP, tipBody } from '../../../src/main/mesh/files/wire';
 import { generateIdentity, setIdFor } from '../../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../../src/main/mesh/crypto/keys';
-import { MemoryHub } from '../../../src/main/mesh/carrier-memory';
+import { MemoryHub } from '../carrier-memory';
 import { Link } from '../../../src/main/mesh/link';
 import { RosterStore } from '../../../src/main/mesh/roster-store';
 import { MeshFilesTransport } from '../../../src/main/mesh/files/transport';

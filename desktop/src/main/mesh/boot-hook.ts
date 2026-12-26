@@ -183,7 +183,6 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   // WHY hoisted: a start that fails part-way (a late import, a screen layer that throws, a control socket that cannot open) must stop what already started, or a half-started service keeps its timers, watchers and chat feed running
   // with nothing owning it. Every piece started below is remembered here so the failure path can stop exactly those.
   let started: import('./service').MeshService | undefined;
-  let control: { close(): Promise<void> } | null = null;
   let superControl: { close(): Promise<void> } | null = null;
   let presenceTimer: ReturnType<typeof setTimeout> | null = null;
   let tell: (() => void) | null = null;
@@ -201,7 +200,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
     let failure: unknown; let failed = false;
-    for (const step of [() => control?.close(), () => superControl?.close(), () => started?.stop()]) { try { await step(); } catch (cause) { if (!failed) { failed = true; failure = cause; } } }
+    for (const step of [() => superControl?.close(), () => started?.stop()]) { try { await step(); } catch (cause) { if (!failed) { failed = true; failure = cause; } } }
     if (failed) throw failure;
   };
   try {
@@ -347,11 +346,6 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY one poke 0.4 s after the first change, shared by any change inside that moment: a device that reconnects flips on/off a few times in a row; the windows ask once, for the settled answer.
     tellPresence = () => { if (presenceTimer) return; presenceTimer = setTimeout(() => { presenceTimer = null; pokeAll(); }, 400); presenceTimer.unref?.(); };
     tell = () => { pokeAll(); void ui.noticesChanged().then(() => undefined /* the poke above already told the windows; this only keeps the "last told" list current */).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };
-    const token = process.env.YOUCODED_MESH_TEST_TOKEN;
-    // WHY removed from the environment once read (review 15): every terminal the backend starts inherits its environment, so the
-    // control token would otherwise sit in front of any program the assistant runs. Test mode only; a no-op otherwise.
-    delete process.env.YOUCODED_MESH_TEST_TOKEN;
-    if (sw.testMode && token && token.length >= 32) control = await (await import('./test-control')).startTestControl(svc, token);
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     if (sockPath && ((sw.testMode && process.env[KEEPER_ENV] === '1') || process.env[LAUNCHER_ENV] === '1')) superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath, () => { process.kill(process.pid, 'SIGTERM'); /* WHY: headless-main.ts turns SIGTERM into a clean stop; this is only this process's own pid */ });

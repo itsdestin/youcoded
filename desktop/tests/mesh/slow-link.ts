@@ -3,7 +3,7 @@
 import { randomBytes } from 'crypto';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
-import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import { Link, type LinkFrame } from '../../src/main/mesh/link';
 import { tmp } from './helpers';
 

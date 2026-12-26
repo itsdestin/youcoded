@@ -93,7 +93,7 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes('chat/project-copy#confirm', { watch: 'live', more: { project: 'missing' }, mark: 'chat/project-copy', steps: [] }),
   ...menuScenes('chat/project-copy#same', { watch: 'live', more: { project: 'missing', copy: 'same' }, mark: 'chat/project-copy', steps: [] }),
   ...menuScenes('chat/project-copy#confirm-nospace', { watch: 'live', more: { project: 'missing', copy: 'nospace' }, mark: 'chat/project-copy', steps: [] }),
-  ...['copying', 'preparing', 'checking', 'placing', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {
+  ...['copying', 'preparing', 'checking', 'placing', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'failed'].flatMap((x) => {
     const tags = ['chat', 'view', 'mesh'];
     // WHY sameAs: "checking" and "placing" are two engine steps after the last byte that the bar draws identically on purpose (same words, same busy look, no sizes) — the screen check would otherwise flag them as a stale look-alike
     const same = (suffix: string) => (x === 'placing' ? { sameAs: { name: `chat#copy-checking${suffix}`, why: 'checking and placing are drawn the same: the finishing steps show no sizes' } } : {});

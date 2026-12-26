@@ -122,7 +122,7 @@ describe('away from home: the super-host path over the relay, relay holding off'
   it('the owner\'s fallback-off switch always wins, and with the relay off and no super-host reachable the sender says "waiting for the super-host" and keeps the frame', async () => {
     const { A, S, B } = await threeDevices();
     await W.until(() => A.svc.status().keepers.length === 1 && B.svc.status().keepers.length === 1, 'marker everywhere', 30_000);
-    await A.svc.setRelayHolding(false);                                  // the owner's own switch
+    await A.svc.setCloudCaching(false);                                  // the owner's own switch
     expect(A.svc.status().fallbackOff).toBe(true);
     await W.stop('S'); await W.stop('B');
     await W.elapse(30_000, 5_000);

@@ -46,7 +46,7 @@ import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { bindMeshHost, bindMeshWatcher, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { followMove } from '../../src/renderer/components/mesh/MoveChat';
-import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier } from './carrier-memory';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { NativeHome } from '../../src/main/native-home';
 import { SessionStore } from '../../src/main/harness/session-store';

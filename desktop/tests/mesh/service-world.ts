@@ -8,7 +8,7 @@ import { createHook } from 'node:async_hooks';
 import path from 'node:path';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
-import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import type { Clock } from '../../src/main/mesh/replicator';
 import { onTestFailed } from 'vitest';
 import { tmp } from './helpers';

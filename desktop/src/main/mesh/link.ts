@@ -1,5 +1,5 @@
 // Link layer (design 5.2, seam S3): "send a sealed frame to the device set / receive verified frames", over a
-// Carrier. The relay client is the first carrier (carrier-relay.ts); carrier-memory.ts is the test one.
+// Carrier. The relay client is the first carrier (carrier-relay.ts); tests/mesh/carrier-memory.ts is the test one.
 //
 // SENDING (durable lane). sendDurable() seals one frame and hands it to the carrier; its promise resolves only when
 // the carrier says it STORED the frame. Frames are kept in order and retried until acknowledged. A frame is sealed
@@ -20,7 +20,7 @@
 //   files.bundle-chunk      project-file bundles, now LIVE pieces (never stored at the relay): paced and resumed by the receiver's files.bundle-have; a quiet transfer is offered again after 20 s or at the receiver's next hello; a
 //                           restart re-sends from scratch
 //   note                    test mode stand-in; nothing heals it (never sent in a real run)
-//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have files.large-get files.large-piece, reg-ask reg-answer
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have files.large-get files.large-piece
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -1043,8 +1043,6 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'files.large-piece': { durable: false, heal: 'live; a piece that does not come is asked for again' },
   'files.tip': { durable: false, heal: 'live, repeated by its sender' },
   'files.want': { durable: false, heal: 'live, repeated by its sender' },
-  'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
-  'reg-answer': { durable: false, heal: 'live, repeated by its sender' },
   // files/fetch.ts ("copy this chat's project to this device"): the downloading device asks, repeats the SAME request id when no answer comes, asks again for any piece that did not arrive, and a failed copy is removed and
   // can simply be started again. Live on purpose: a whole project must never sit in the relay's hold (design 2.8, 5.7).
   'fetch.probe': { durable: false, heal: 'live, the asker repeats it with the same id' },

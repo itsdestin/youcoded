@@ -1,8 +1,7 @@
-// TEST ONLY: ways for the rig (test-control.ts) and the tests to drive a running service that no screen or product code needs.
-// WHY its own file: these sat inside the service and read as part of the product. A packaged build never calls them.
-import { makeRenameEntry, seenForNextEntry } from './crypto/roster';
-import { deriveRootId } from './replicator/directory';
-import type { MeshService } from './service';
+// TEST ONLY: ways for the tests (and, copied in tests/mesh-rig/test-control.cjs, the rig) to drive a running service that no screen or product code needs.
+import { makeRenameEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
+import { deriveRootId } from '../../src/main/mesh/replicator/directory';
+import type { MeshService } from '../../src/main/mesh/service';
 
 /** The rig's way to start a chat: the version id is DERIVED from the set, the chat, this device and a nonce (the first 16 bytes of `nonce`), like any adapter must; the derived id is returned. */
 export async function repCreate(svc: MeshService, nonce: Buffer, chatId: string): Promise<Buffer> {

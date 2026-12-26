@@ -110,10 +110,10 @@ describe('one gate turns the product on', () => {
   it('a control socket that throws on close does not keep the service from being stopped', async () => {
     watchStarts();
     let armed = false; // the trial start of the switch-over stops its own copy first; only the final stop must fail
-    const tc = await import('../../src/main/mesh/test-control');
-    vi.spyOn(tc, 'startTestControl').mockImplementation(async () => { process.env.YOUCODED_MESH_TEST_TOKEN = 'x'.repeat(40); return { close: async () => { if (armed) throw new Error('close failed'); } } as never; });
+    const sc = await import('../../src/main/headless/superhost-control');
+    vi.spyOn(sc, 'startControlSocket').mockImplementation(async () => { return { close: async () => { if (armed) throw new Error('close failed'); } } as never; });
     const stop = vi.spyOn(MeshService.prototype, 'stop');
-    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_TEST_TOKEN = 'x'.repeat(40);
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_KEEPER = '1'; process.env.YOUCODED_SUPERHOST_SOCKET = path.join(tmp('sock-'), 's.sock');
     const d = tmp('profile-');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(meshOffState()).toEqual({ on: false }); expect(h).not.toBeNull();

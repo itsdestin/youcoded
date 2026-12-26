@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
-import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryCarrier, MemoryHub } from './carrier-memory';
 import { FrameRefused, Link } from '../../src/main/mesh/link';
 import { noteBody } from '../../src/main/mesh/wire';
 import { tmp } from './helpers';

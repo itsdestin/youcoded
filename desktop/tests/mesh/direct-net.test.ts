@@ -4,7 +4,7 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryHub } from './carrier-memory';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { DirectCarrier } from '../../src/main/mesh/direct/peers';

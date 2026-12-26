@@ -148,7 +148,7 @@ function StripBody({ sessionId }: { sessionId: string }) {
   if (!view || !chat) return null;
   return (
     <div className="px-2 sm:px-3 pb-1.5" data-project-copy-strip="">
-      <CopyStripFor view={view} onStop={stop} onRetry={view.failure && view.failure.reason !== 'held-files' ? retry : undefined} onDismiss={() => dismissCopy(chat)} onReport={() => setReport(true)} onRetrySwitch={retrySwitchNow} />
+      <CopyStripFor view={view} onStop={stop} onRetry={view.failure ? retry : undefined} onDismiss={() => dismissCopy(chat)} onReport={() => setReport(true)} onRetrySwitch={retrySwitchNow} />
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Copying a chat\'s project' }} />
     </div>
   );

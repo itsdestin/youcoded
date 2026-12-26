@@ -1,8 +1,8 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
-import { FETCH_PAGE_BYTES, isControlGroup } from '../../shared/mesh-protocol';
-import { HoldRefused, RelayOff, type Carrier } from './link';
-import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
+import { FETCH_PAGE_BYTES, isControlGroup } from '../../src/shared/mesh-protocol';
+import { HoldRefused, RelayOff, type Carrier } from '../../src/main/mesh/link';
+import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from '../../src/main/mesh/relay-limits';
 
 /** The relay's per-connection rules, modelled (review 8): more than RELAY_MAX_MESSAGES messages of any kind in the window CLOSES the connection (the client reconnects after 1 s, doubling to 30 s, as relay-client.ts does); a hold past RELAY_MAX_HOLDS in the window is refused. `now` and `timer` are the test's virtual clock. */
 export interface RelayRules { now: () => number; timer: (fn: () => void, ms: number) => void }

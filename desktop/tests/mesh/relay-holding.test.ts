@@ -1,7 +1,6 @@
 // The relay's per-set holding switch, app side. (1) the client and carrier against the stand-in relay: a hold refused with `relay-off` is a calm
 // "not held" (RelayOff), the client learns the switch from sign-in, pushes and its own change; (2) the link keeps the frame and offers it again, never
 // dropping it, and a note sent while the relay is off arrives exactly once after it is on again; (3) the service shows `holding` in its status.
-import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { RelayClient } from '../../src/main/mesh/relay-client';
@@ -68,11 +67,9 @@ describe('relay holding switch: link and service', () => {
     expect(B.svc.inbox.filter((i) => i.text === 'while off').length).toBe(1);
   }, 120_000);
 
-  it('status() reports holding as null with no relay told, and the service method refuses without a relay', async () => {
+  it('status() reports holding as null with no relay told', async () => {
     W = serviceWorld(['A']);
     const A = await W.boot('A');
     expect(A.svc.status().holding).toBeNull();
-    await expect(A.svc.setRelayHolding(false)).rejects.toThrow('no relay');
-    expect(fs.existsSync(A.dir)).toBe(true);
   });
 });

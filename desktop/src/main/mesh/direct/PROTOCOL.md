@@ -63,5 +63,4 @@ Key `Km = H(L("local-meet") | meetingPart)` (a different label from the relay's 
 - Initiator device id is not forward secret against a later leak of `S_new` (M1 hides it only under K).
 - A member behind by one generation gets the news over the direct door (above) and then connects normally. A member that joined after that generation cannot bring it: it never held the older secret.
 - The time window needs clocks within two minutes; a device with a worse clock stays on the relay.
-- Arbiter election by raw device id is grindable (hardening card, not built).
 - Linux delivers a joined multicast group's packets from any interface to a socket bound to it (`IP_MULTICAST_ALL`); the sender-address check and the keyed mac are the guards.

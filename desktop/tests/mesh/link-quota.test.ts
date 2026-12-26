@@ -12,7 +12,7 @@ import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity'
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { FrameSender } from '../../src/main/mesh/crypto/frames';
-import { MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { MemoryHub } from './carrier-memory';
 import { HoldRefused, Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { CHUNK_BYTES } from '../../src/main/mesh/files/wire';

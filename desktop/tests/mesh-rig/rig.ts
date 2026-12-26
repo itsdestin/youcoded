@@ -150,7 +150,7 @@ export function prepareHome(d: Device, o: DeviceOptions): void {
   for (const p of [d.home, d.decoy, d.userData, path.join(d.home, 'bin'), path.join(d.home, '.local/share'), path.join(d.home, '.cache'), path.join(d.home, '.local/state'), path.join(d.dir, 'tmp'), path.join(d.dir, 'run')]) fs.mkdirSync(p, { recursive: true });
   fs.chmodSync(path.join(d.dir, 'run'), 0o700);
   fs.mkdirSync(path.join(d.dir, 'rig'), { recursive: true });
-  fs.copyFileSync(path.join(__dirname, 'fs-audit-preload.cjs'), path.join(d.dir, 'rig', 'fs-audit-preload.cjs'));
+  for (const f of ['fs-audit-preload.cjs', 'test-control.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(d.dir, 'rig', f));
   // The registry device id (a rig device is given one by writing this file; the MESH id is key-derived and independent).
   if (!fs.existsSync(path.join(d.userData, 'device-id.json'))) fs.writeFileSync(path.join(d.userData, 'device-id.json'), JSON.stringify({ id: d.id }));
   // The per-profile switch (design 7.2): written into the device's own profile before boot, only for devices that have it on.
@@ -215,7 +215,7 @@ export async function startDevice(d: Device, o: DeviceOptions): Promise<Device> 
   const env = deviceEnv(d, port, o);
   d.env = env;
   d.exited = undefined;
-  const node = ['-r', path.join(d.dir, 'rig', 'fs-audit-preload.cjs'), path.join(d.build, 'dist/main/headless/headless-main.js')];
+  const node = ['-r', path.join(d.dir, 'rig', 'fs-audit-preload.cjs'), '-r', path.join(d.dir, 'rig', 'test-control.cjs'), path.join(d.build, 'dist/main/headless/headless-main.js')];
   const out = fs.openSync(d.log, 'a');
   const logFrom = fs.statSync(d.log).size; // a restart appends to the same log: only look at what THIS start wrote
   const child = spawn('bwrap', [...jailArgv(d, env), '/usr/bin/node', ...node], { stdio: ['pipe', out, out] });
