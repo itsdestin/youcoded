@@ -949,6 +949,7 @@ function handleMessage(data: string | ArrayBuffer, generation: number): void {
 
 /** Listed, never pattern-matched, so an invented type reaches nothing. */
 const PLAIN_PUSHES: ReadonlySet<string> = new Set([
+  'browser:state-changed', 'browser:frame', 'browser:info-changed', 'office:changed', 'office:comments-request',
   'hook:replay-complete', 'session:created', 'session:moved', 'status:data', 'transcript:event',
   // {ok, login?, error?} only: the GitHub token never crosses the socket.
   'syncspaces:event', 'github:connect-done', 'appearance:sync',

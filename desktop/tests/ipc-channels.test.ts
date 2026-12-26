@@ -176,6 +176,16 @@ describe('account:* channel parity', () => {
 // social:* (friends, requests, blocks) channel strings must match across surfaces. account:export rides the account:*
 // block. The Browser: every browser:* request channel is one desktopOnly table entry (main/ipc/browser.ts) and is
 // present in preload and remote-shim, which rejects through the host's refusal.
+describe('every push the phone page listens for is one it lets in', () => {
+  it('subscribed channels are on the plain list or have a case of their own', () => {
+    const shim = readSource('src', 'renderer', 'remote-shim.ts');
+    const plain = /const PLAIN_PUSHES[\s\S]*?\n\]\);/.exec(shim)![0];
+    const listened = [...shim.matchAll(/\bsubscribe\('([^']+)'\)/g)].map((m) => m[1]);
+    expect(listened.length).toBeGreaterThan(10);
+    expect(listened.filter((c) => !plain.includes(`'${c}'`) && !shim.includes(`case '${c}'`))).toEqual([]);
+  });
+});
+
 describe('browser:* channel parity', () => {
   const contract = readSource('src', 'shared', 'backend-contract.ts');
   const REQUESTS = [...contract.matchAll(/^\s*(BROWSER_[A-Z_]+):\s*'(browser:[^']+)'/gm)]
