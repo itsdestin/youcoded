@@ -177,11 +177,10 @@ type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
-/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS), and the least gap between two re-sends to one peer. */
+/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
 const WANT_AFTER_MS = 30_000;
 const WANT_TRIES = 5;
 const WANT_SLOW_MS = 10 * 60_000;
-const RESEND_EVERY_MS = 20_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
 /** How often an unanswered update is sent again by itself before it is left to the next round or hello. */
@@ -241,7 +240,6 @@ export class MeshProject {
   private readonly scanCache = new Map<string, Scan>();
   private readonly ownScan = new Map<string, Scan>();
   private readonly sentHead = new Map<string, string>();
-  private readonly sentBase = new Map<string, string | null>();
   /** The bundle in flight to each peer (at most one: a newer snapshot REPLACES it, the new bundle holds everything the old one did). */
   private readonly out = new Map<string, Transfer>();
   private readonly offlineNoted = new Set<string>();
@@ -249,10 +247,8 @@ export class MeshProject {
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
   private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number; told?: boolean }>();
-  /** When each peer last asked us to send again (rate limit for onWant). */
-  private readonly lastResend = new Map<string, number>();
   private readonly warnedOutgoing = new Set<string>();
-  readonly stats = { bundlesSent: 0, bundleBytes: 0, imports: 0, parked: 0, rejected: 0, unknownProject: 0 };
+  readonly stats = { bundlesSent: 0, imports: 0, parked: 0, rejected: 0 };
 
   constructor(readonly o: ProjectOptions) {
     this.root = o.space.root;
@@ -477,7 +473,7 @@ export class MeshProject {
     await this.observeHere(before);
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
-    this.heldNow = 0; this.heldPaths = new Set();
+    this.heldPaths = new Set();
     await this.here.reload();
     await this.writeHeld();
     await this.retryTrash();
@@ -493,7 +489,7 @@ export class MeshProject {
     if (after !== before) await this.syncView(before, after);
     await this.observeHere(after);
     await this.noteOverLimit(r.oversize);
-    return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
+    return { commit: r.commit, oversize: r.oversize, held: this.heldPaths.size };
   }
 
   /** What of `head` is on disk now, remembered: the only evidence a later deletion can rest on (files/here.ts). */
@@ -1037,7 +1033,6 @@ export class MeshProject {
   /** Files that are still being written (set by the folder watcher). */
   private unsettledFn: (() => Promise<string[]>) | null = null;
   setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
-  private heldNow = 0;
   /** The files held back from the last commit as still being written (relative paths). */
   private heldPaths = new Set<string>();
   /** Unstaging puts a waiting path back as the last commit had it. A note this device has just moved there (followMoves) has no earlier entry to go back to: unstaging would throw it away. */
@@ -1053,7 +1048,7 @@ export class MeshProject {
     }
     return out;
   }
-  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r);
+  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
@@ -1434,7 +1429,7 @@ export class MeshProject {
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
       const t = this.out.get(sender);
-      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention(); }   // a hello after a stop: start from a fresh cut
+      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention(); }   // a hello after a stop: start from a fresh cut
       else if (t) t.lastMove = -Infinity;
       this.offlineNoted.delete(sender);
       // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
@@ -1443,7 +1438,7 @@ export class MeshProject {
   }
 
   /** A peer says it does not hold the tip we told it about although we sent its bundle (the carrier said "stored" and lost it, or the bundle was refused on arrival). Forget that we "already sent"
-   *  so the next pump sends the bundle again. WHY rate limited: a peer that can never take the bundle (it keeps refusing it) must not make this device cut and send it in a loop. */
+   *  so the next pump sends the bundle again. (The asking device spaces its requests: askForMissing.) */
   onWant(sender: string, _want: WantBody): void {
     if (!HEX32.test(sender)) return;
     // WHY before the rate limit: a device that asks does not have our tip, so the GitHub version is no longer taken for something it holds (it may have lost its history)
@@ -1456,10 +1451,7 @@ export class MeshProject {
     // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
     const t = this.out.get(sender);
     if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
-    const last = this.lastResend.get(sender) ?? -Infinity;
-    if (this.now() - last < RESEND_EVERY_MS) return;
-    this.lastResend.set(sender, this.now());
-    this.sentHead.delete(sender); this.sentBase.delete(sender); void this.dropTransfer(sender);
+    this.sentHead.delete(sender); void this.dropTransfer(sender);
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
 
@@ -1573,10 +1565,10 @@ export class MeshProject {
         this.stopReported.delete(sender);
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
-        this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
+        this.stats.bundlesSent++;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false, sender), to: Buffer.from(sender, 'hex') });
         if (t.head === await this.head()) { this.stepped.delete(sender); return false; }
-        this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
+        this.stepped.set(sender, t.head); this.sentHead.delete(sender);
         return true;   // we have moved on (or this was one step of the way): a round now cuts the rest
       }
       // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
@@ -1584,7 +1576,7 @@ export class MeshProject {
       // following at once, and after MAX_RESTARTS the transfer stops, is reported once, and tries again from a fresh cut on the slow retry or the receiver's next hello.
       if (h.have.every((x) => x === 0)) {
         // WHY a thin bundle (cut on top of what we believed the receiver had) that was refused or parked is not sent again as it is: the receiver lacks its base, so the next cut is a FULL one (nothing is assumed held)
-        if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
+        if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.sentHead.delete(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
         t.have.clear(); this.freeRoom(t);
         if (++t.restarts > MAX_RESTARTS) {
           t.stopped = true; this.syncStoppedAttention();
@@ -1809,7 +1801,6 @@ export class MeshProject {
   // WHY it still runs after GC_MAX_SKIPS skips in a row (review T8): on a project that is never quiet the counter that decides when the tidy-up is due only advances when it runs, so skipping for ever would mean it never ran.
   #gcSkipped = 0;
   gcLocked(): Promise<void> { return this.serial(async () => { if (this.#pending > 1 && this.#gcSkipped < GC_MAX_SKIPS) { this.#gcSkipped++; return; } this.#gcSkipped = 0; await this.inner.maybeGc(this.o.space); }); }
-  tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
   /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
   peerHolds(device: string, tip: string): Promise<boolean> {
     return this.serial(async () => {
@@ -1982,11 +1973,12 @@ export class MeshProject {
             if ((e as NodeJS.ErrnoException).code !== 'ENOENT') continue;   // the prepared file is gone: it is cut again below
           }
         } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
-        await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
+        await this.dropTransfer(peer); this.sentHead.delete(peer);   // the slow retry: a fresh cut below
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
-      if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
-      this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
+      const offered = `${head}:${ph ?? ''}`;
+      if (this.sentHead.get(peer) === offered) continue;
+      this.sentHead.set(peer, offered);
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -2117,17 +2109,8 @@ export class MeshProject {
     w.last = t; this.unrelatedSince.set(k, w);
     return w.waited < REJOIN_FLAG_MS;
   }
-  private readonly piecesTimers = new Set<string>();
-  private piecesLater(peer: string, ms: number): void {
-    if (this.piecesTimers.has(peer)) return; this.piecesTimers.add(peer);
-    const tm = setTimeout(() => {
-      this.piecesTimers.delete(peer);
-      void this.serial(async () => { const t = this.out.get(peer); if (t && !t.stopped) await this.sendPieces(peer, t); })
-        .catch((cause) => reportFailure({ what: 'send the next pieces of an update to another device', cause, where: 'mesh.files', scope: this.o.projectId }));
-    }, ms); tm.unref?.();
-  }
   private async sendPieces(peer: string, t: Transfer): Promise<void> {
-    const fh = await fs.promises.open(t.file, 'r');
+    const fh = await fs.promises.open(t.file, 'r'); let room = 0;
     try {
       const covered = new Set<number>(t.have);
       for (const [u, p] of t.inflight) for (let i = u; i < u + p.units; i++) covered.add(i);
@@ -2141,31 +2124,32 @@ export class MeshProject {
         const start = u * BUNDLE_UNIT; const bytes = Buffer.alloc(Math.min(units * BUNDLE_UNIT, t.total - start));
         await fh.read(bytes, 0, bytes.length, start);
         const ticket = pace ? pace.take(bytes.length, false, `project:${this.o.projectId}`) : null;
-        if (pace && !ticket) { if (t.inflight.size === 0) this.piecesLater(peer, 100); break; }
+        if (pace && !ticket) { if (t.inflight.size === 0) room = 100; break; }
         const body = chunkBody({ project: this.o.projectId, bundle: t.id, at: start, total: t.total, sha: t.sha, newTip: t.head, baseTip: t.base, bytes });
         if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex'), bulk: true })) {
-          // WHY a timer, not the next answer: when no room is the reason, nothing is in flight to bring an answer; come back when the allowance has room again
-          ticket?.done();
-          const ms = this.o.link.roomInMs?.() ?? 0; if (ms > 0) this.piecesLater(peer, ms);
+          // WHY the wait is remembered: when no room is the reason, nothing may be in flight to bring an answer
+          ticket?.done(); room = this.o.link.roomInMs?.() ?? 0;
           break;
         }
         t.inflight.set(u, { units, ...(ticket ? { ticket } : {}) }); u += units;
       }
     } finally { await fh.close(); }
-    this.watchSend(peer, t);
+    this.watchSend(peer, t, room);
   }
   /** WHY a timer of its own and not only the next round: a link that drops takes the pieces under way with it, and a round comes only with a saved file or a device coming or going. */
-  private watchSend(peer: string, t: Transfer): void {
+  private watchSend(peer: string, t: Transfer, room: number): void {
     clearTimeout(t.quiet);
+    // (`room`: the link refused for lack of room: come back when it has some, and count nothing as unanswered)
     t.quiet = setTimeout(() => {
       void this.serial(async () => {
         if (this.ackStopped || t.stopped || this.out.get(peer) !== t) return;
+        if (room) return this.sendPieces(peer, t);
         // WHY a device that is not there counts too: nothing here may tick for as long as the app runs (a phone's battery). Its return brings a round, which sends again.
         if ((t.unanswered = (t.unanswered ?? 0) + 1) > RESENDS_UNANSWERED) return;
-        if (!this.o.peers().includes(peer)) return this.watchSend(peer, t);
+        if (!this.o.peers().includes(peer)) return this.watchSend(peer, t, 0);
         t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t);
       }).catch((cause) => reportFailure({ what: 'send an update to another device again', cause, where: 'mesh.files', scope: this.o.projectId }));
-    }, this.o.resendMs ?? IDLE_RESEND_MS); t.quiet.unref?.();
+    }, room || (this.o.resendMs ?? IDLE_RESEND_MS)); t.quiet.unref?.();
   }
 
   // ---- copying the whole project to a device that has none ("copy this chat's project to this device") --------------------------------

@@ -133,7 +133,7 @@ describe('an older project in a bloated state returns to about two copies after 
     await sg.run(['repack', '-a', '-q']); await sg.run(['repack', '-a', '-q']);                          // two more full packs next to the first
     const head = await w.devs.get('A')!.project.head(); const filesBefore = w.files('A');
     expect(ratioOf(w, 'A')).toBeGreaterThan(2.8);
-    await w.device('A'); await w.devs.get('A')!.project.tidyNow();                 // the app restarted: the first tidy of the session
+    await w.device('A'); await w.devs.get('A')!.project.pump();                    // the app restarted: the first round of the session tidies
     // WHY waited for: the gathering runs beside the project's queue now, not inside it
     await vi.waitFor(() => expect(ratioOf(w, 'A')).toBeLessThanOrEqual(r0 + 0.1), { timeout: 60_000, interval: 200 });
     expect(await w.devs.get('A')!.project.head()).toBe(head); expect(w.files('A')).toEqual(filesBefore);

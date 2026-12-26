@@ -403,7 +403,7 @@ export class MeshProjects {
     }
     // WHY caught apart: an unreadable project list must not stop the copies below from being swept
     try { await this.reconcileSyncedProjects(); } catch (cause) { reportFailure({ what: 'carry the synced projects over to device sync (the next start tries again)', cause, where: 'mesh.service' }); }
-    // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
+    // WHY after the folders are registered: kept copies are looked for in the shared projects
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
@@ -565,8 +565,6 @@ export class MeshProjects {
       this.lookAtProjects();
       if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.chatOwner.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       await p.hello(); this.armAbsent();
-      // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
-      this.mesh.clock.setTimeout(() => { if (this.mesh.stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
