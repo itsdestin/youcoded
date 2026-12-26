@@ -412,6 +412,8 @@ export class ChatMover {
         const why = await p.ready(chat, null, wish);
         return why ? no(id, why) : this.answerOf(id, await p.take(chat, wish));
       }
+      // WHY waited before it is judged: a start under way ends by itself, and refusing it would tell a person the computer is busy
+      await this.started(chat);
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
@@ -432,7 +434,6 @@ export class ChatMover {
   private async giveHeld(id: string, chat: string, check: boolean, wish: MoveWish, g: Giving): Promise<AnswerBody> {
     const p = this.#o.port;
     const to = g.to;
-    await this.started(chat);
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
