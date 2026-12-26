@@ -6,6 +6,7 @@
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
+import DevicesStartFailed from './DevicesStartFailed';
 import { Dialog, SettingRow } from '../ui';
 import { useCurrentPlatform } from '../../platform';
 import { BugReportPopup } from '../development/BugReportPopup';
@@ -89,6 +90,8 @@ export function MeshDevicesRow() {
   // WHY a stable callback + memoWhileClosed on the dialog (performance rule 2): a closed Devices popup does no work when Settings redraws.
   const closeDevices = useCallback(() => { setOpen(false); void refresh(); }, [refresh]);
   if (!state?.on) return null;
+  // the Mesh went down while the app was open: the same row and words as when it cannot start
+  if (state.startFailed) return <DevicesStartFailed startOpen={open} />;
   const others = (state.devices?.length ?? 1) - 1;
   const description = !state.inSet ? W.rowNone : others <= 0 ? W.rowOnly : W.rowSome(others);
   return (

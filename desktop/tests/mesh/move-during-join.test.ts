@@ -38,11 +38,13 @@ describe('a move during the first copy', () => {
     await W.until(async () => (await held()).size > 0, 'B has started', 60_000);
     const before = [...(await held()).values()].filter((n) => n === 2).length;
     expect(before).toBeLessThan(N);                                        // the move really happens during the copy
-    expect((await held()).get(chat(0)) ?? 0).toBe(0);                      // the moved chat is one B does not have yet
-    const r = await moveAsAsked(W, A, B.svc.status().deviceId, chat(0), 'press-1', 'the move finishes');
+    // a chat B does not have yet (which ones it has by now depends on how fast the copy runs)
+    const moved = await held().then((h) => Array.from({ length: N }, (_, i) => chat(N - 1 - i)).find((c) => !h.get(c))!);
+    expect(moved).toBeDefined();
+    const r = await moveAsAsked(W, A, B.svc.status().deviceId, moved, 'press-1', 'the move finishes');
     expect(r).toMatchObject({ ok: true });
-    await W.until(async () => { await look(); return (await B.svc.chats()).find((x) => x.chatId === chat(0))?.hostDeviceName === 'B'; }, 'the chat runs on B', 120_000);
-    expect((await held()).get(chat(0))).toBe(2);
+    await W.until(async () => { await look(); return (await B.svc.chats()).find((x) => x.chatId === moved)?.hostDeviceName === 'B'; }, 'the chat runs on B', 120_000);
+    expect((await held()).get(moved)).toBe(2);
     await W.until(async () => { await look(); return (await A.svc.chats()).every((x) => x.waiting === 0) && [...(await held()).values()].filter((n) => n === 2).length === N; }, 'everything copied and confirmed', 600_000);
     expect(looked).toBeGreaterThan(1);
     expect(early).toEqual([]);

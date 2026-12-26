@@ -7,7 +7,7 @@ import { liveStops, stopKey } from '../../src/main/mesh/control/settings';
 import os from 'node:os';
 import { readProjectRegistry } from '../../src/main/sync-spaces/project-registry';
 import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStatus, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
-import { serviceWorld } from './service-world';
+import { saved, serviceWorld } from './service-world';
 import { MeshProject } from '../../src/main/mesh/files/project';
 import { MeshFilesTransport } from '../../src/main/mesh/files/transport';
 import { KIND_TIP } from '../../src/main/mesh/files/wire';
@@ -102,7 +102,7 @@ describe('a stopped project synced again', () => {
   it.each([['added', 'late.txt'], ['changed', 'app.py']])('one was off for the last changes (a file %s), so the two differed at the Stop: both ask', async (_how, file) => {
     const { A, ra, rb, reboot } = await pair();
     await W.stop('B');
-    write(ra, file, 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
+    write(ra, file, 'only A has this\n'); await saved(A, ra);
     await A.svc.stopFolder(ra, true);
     const B = await reboot('B');
     await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);
@@ -116,7 +116,7 @@ describe('a stopped project synced again', () => {
   it('the two differed at the Stop, and nothing more of where A stands reaches B after A first says what it has: both still ask', async () => {
     const { A, ra, rb, reboot } = await pair();
     await W.stop('B');
-    write(ra, 'app.py', 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
+    write(ra, 'app.py', 'only A has this\n'); await saved(A, ra);
     await A.svc.stopFolder(ra, true);
     const B = await reboot('B');
     await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);

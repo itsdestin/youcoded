@@ -82,6 +82,8 @@ export interface MeshStatus {
   rejections: { counts: Record<string, number>; recent: Array<{ group: string; seq: number; from: string; reason: string }> };
   /** Frames waiting to be judged (their signer, secret or roster entry has not arrived). */
   waitingFrames: number;
+  /** A received message keeps failing to save (link.ts). */
+  stuck: boolean;
   /** Devices whose removal is recorded here but not yet accepted by the relay ("removal pending"). */
   removalsPending: string[];
   /** Own roster changes the relay has not accepted yet, and refusals it gave, by reason. */
@@ -379,7 +381,7 @@ export class MeshDevices {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.mesh.chatOwner.watchOpens?.wake(); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(true); this.#retryAttempt = 0; this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.mesh.bg('look at who is on (it is done again in five minutes)', this.mesh.devicesOnline()); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.mesh.projectOwner.superProjects?.soon(); this.confirmJoin(p.device); this.mesh.chatOwner.announceControl(); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.side?.changed(); this.mesh.projectOwner.files?.large.retry(p.device); } if (this.isMember(p.device)) this.mesh.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.mesh.projectOwner.superProjects?.soon(); this.confirmJoin(p.device); this.mesh.chatOwner.announceControl(); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.side?.changed(); this.mesh.projectOwner.files?.large.retry(); } if (this.isMember(p.device)) this.mesh.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.mesh.roster, book: this.#book, takeoverMs: this.mesh.o.genTakeoverMs ?? 15_000 });
@@ -442,7 +444,7 @@ export class MeshDevices {
       counter: { get: () => this.#k.receiverSaves, set: async (n) => { await this.mesh.keys.update((k) => { k.receiverSaves = Math.max(k.receiverSaves, n); }); } },
       onFrame: (f) => this.mesh.onFrame(f),
       onEvent: (e, info) => {
-        if (e === 'gap' && info.group === GROUP_ROSTER) { this.#rosterGaps++; this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
+        if (e === 'gap' && info.group === GROUP_ROSTER) { this.#rosterGaps++; this.#core?.forgetSaid(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
         // a device that is behind announces its heads at once (at most every 5 s), so the others answer with the proof of what it missed
         if (e === 'waiting' && info.group === GROUP_ROSTER && this.mesh.now() - this.#lastWaitingHeads >= 5_000) { this.#lastWaitingHeads = this.mesh.now(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
       },
@@ -654,8 +656,8 @@ export class MeshDevices {
   }
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
-    // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.mesh.link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.mesh.closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
+    // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat, live
+    for (const o of out) if (o.again) this.mesh.link?.sendLive({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true }); else void this.mesh.link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.mesh.closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
@@ -1530,6 +1532,7 @@ export class MeshDevices {
       pendingDevices: this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((d) => !this.mesh.roster.confirmedIds().has(d)),
       parkedEntries: this.#core?.parked.size ?? 0,
       inbox: this.inbox.length,
+      stuck: this.mesh.link?.stuck === true,
       parkedRoster: this.mesh.link?.waitingCount ?? 0,
       rejections: this.mesh.link?.rejections() ?? { counts: {}, recent: [] },
       waitingFrames: this.mesh.link?.waitingCount ?? 0,

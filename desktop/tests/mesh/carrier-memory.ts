@@ -122,7 +122,7 @@ export class MemoryCarrier implements Carrier {
     this.hub.stored.push(Buffer.from(frame));
     return 'stored';
   }
-  async fetchAfter(group: string, seq: number, max = FETCH_PAGE_BYTES): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer: string }>; more: boolean; gap?: { through: number } }> {
+  async fetchAfter(group: string, seq: number, max = FETCH_PAGE_BYTES): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer: string }>; more: boolean; gap?: { through: number }; had?: number }> {
     if (!this.online) throw new Error('offline');
     if (this.count(false, 'fetch') === 'closed') throw new Error('offline');
     const floor = this.hub.floor.get(group) ?? 0;
@@ -134,7 +134,7 @@ export class MemoryCarrier implements Carrier {
       if (sent + f.bytes.length > Math.min(max, FETCH_PAGE_BYTES) && sent > 0) { more = true; break; }
       frames.push({ seq: f.seq, bytes: Buffer.from(f.bytes), writer: f.from }); sent += f.bytes.length;
     }
-    return { frames, more };
+    return { frames, more, had: this.receivedThrough.get(group) ?? 0 }; // the Worker tells a read how far this device acknowledged
   }
   async received(group: string, seq: number): Promise<void> {
     if (!this.online) return; if (this.count(false, 'received') === 'closed') return;

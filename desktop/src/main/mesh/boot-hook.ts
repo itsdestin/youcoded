@@ -203,6 +203,16 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     for (const step of [() => superControl?.close(), () => started?.stop()]) { try { await step(); } catch (cause) { if (!failed) { failed = true; failure = cause; } } }
     if (failed) throw failure;
   };
+  /** The one way a Mesh that cannot run goes down, at app start or later. */
+  const giveUp = async (failure: unknown): Promise<void> => {
+    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
+    event('start-failed');
+    // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
+    await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
+    // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
+    setMeshStartFailed(true);
+    setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
+  };
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
     const { MeshService } = await import('./service');
@@ -298,6 +308,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     started = svc;
+    // WHY a promise, acted on only once everything is set up: going live can fail again while the rest of this is still being wired, and the take-down must come after the wiring
+    const wentDown = new Promise<unknown>((resolve) => { svc.onLiveFailed = resolve; });
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
     { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0 }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
@@ -372,15 +384,10 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     catch { /* benign: no Electron here (a plain-Node launcher) means nothing to keep awake */ }
     const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
     running = handle; runningSvc = svc;
+    void wentDown.then(async (cause) => { if (runningSvc === svc) { running = null; runningSvc = null; } await giveUp(cause); pokeAll(); });
     return handle;
   } catch (failure) {
-    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
-    event('start-failed');
-    // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
-    await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
-    // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
-    setMeshStartFailed(true);
-    setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
+    await giveUp(failure);
     return null;
   }
 }

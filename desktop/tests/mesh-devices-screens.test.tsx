@@ -75,6 +75,13 @@ describe('the Settings row', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByText('Devices')).toBeNull();
   });
+  it('turns into "Devices couldn\'t start" when the Mesh goes down while the popup is open', async () => {
+    current = state([DESKTOP], { joining: { stage: 'adding' } });
+    await openDevices();
+    current = { on: true, startFailed: true };
+    act(() => { pushNotice?.(); });
+    expect(await screen.findByText("Devices couldn't start")).toBeInTheDocument();
+  });
   it('is not there when the host has no Mesh bridge (an old phone shim)', async () => {
     delete (window as unknown as { claude: { mesh?: unknown } }).claude.mesh;
     render(<MeshDevicesRow />);
