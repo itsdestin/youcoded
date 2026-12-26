@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { NativeHome } from '../native-home';
 import { EngineManager } from '../engine/engine-manager';
-import { readEngineConfig, modelSettingsFor, DEFAULT_ENGINE_SPEED } from '../engine/engine-config';
+import { readEngineConfig, modelSettingsFor, readSpeed } from '../engine/engine-config';
 import { readManifest, readManifestAsync, isManifestComplete, downloadDirFor, installedDirFor } from './download-manifest';
 import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
@@ -143,17 +143,12 @@ export class ModelManager extends EventEmitter {
     try { return (this.home.readJson('config.json') as any)?.engine?.models ?? null; } catch { return null; }
   }
 
-  /** Mirrors what the supervisor spawns: value cache always f16 (a quantized one is
-   *  fatal without flash attention); key cache q8_0 only with compression on. */
+  /** Mirrors what the supervisor spawns (speedArgs): 8-bit keys for 'half', both caches for 'both'. */
   private cacheTypes(): KvCacheTypes {
-    let compress = DEFAULT_ENGINE_SPEED.compressCache;
-    try {
-      const speed = (this.home.readJson('config.json') as any)?.engine?.speed;
-      if (speed && typeof speed === 'object' && typeof speed.compressCache === 'boolean') {
-        compress = speed.compressCache;
-      }
-    } catch { /* absent config → the shipped default */ }
-    return { k: compress ? 'q8_0' : 'f16', v: 'f16' };
+    let raw: unknown;
+    try { raw = (this.home.readJson('config.json') as any)?.engine?.speed; } catch { /* absent config → the shipped default */ }
+    const { compress } = readSpeed(raw);
+    return { k: compress === 'off' ? 'f16' : 'q8_0', v: compress === 'both' ? 'q8_0' : 'f16' };
   }
 
   /** Best-effort: unreadable means the fallback estimate. */

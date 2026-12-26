@@ -12,6 +12,8 @@ export interface CuratedModel {
   contextLength?: number; // model's trained context (informational; engine -c governs)
   tier: ModelTier;
   notes?: string;         // one plain-language line shown on the card
+  /** The maker's own published reply values, for files that carry none. Only the keys the maker states. */
+  sampling?: Partial<ReplySettings>;
 }
 
 /** One downloadable quant variant of an HF repo, after filename parsing. */
@@ -156,9 +158,49 @@ export interface ModelSettings {
   keepLoaded: boolean;            // true = never auto-sleep this model
   gpuLayers: number | 'auto';     // how many layers live on the graphics chip
   extraFlags: string;             // raw llama-server flags, power users only
+  /** Tokens drafted ahead per step (`spec-draft-n-max`). null = the app's default; only models with next-token heads. */
+  draftAhead: number | null;
+  /** Keep mixture-of-experts weights on the processor (`cpu-moe`). Only models built from experts. */
+  expertsOnCpu: boolean;
+  // The five reply settings. null = the model's own value (its file, else the maker's published value, else the
+  // engine's). The app sends none of these with a message, so the preset value is the one in force.
+  temperature: number | null;
+  topK: number | null;
+  topP: number | null;
+  minP: number | null;
+  repeatPenalty: number | null;
 }
 
-/** What `engine.models[modelId]` holds: the dialog's four settings plus fields the app keeps itself.
+/** Every user-settable field before the user touches it: each means "the default". */
+export const DEFAULT_MODEL_FIELDS: ModelSettings = {
+  contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '', draftAhead: null, expertsOnCpu: false,
+  temperature: null, topK: null, topP: null, minP: null, repeatPenalty: null,
+};
+
+/** The five reply settings, always resolved to a number. */
+export interface ReplySettings {
+  temperature: number; topK: number; topP: number; minP: number; repeatPenalty: number;
+}
+
+/** Accepted ranges, enforced in main and offered by the controls. Past these, replies turn to nonsense or loop. */
+export const REPLY_LIMITS: Record<keyof ReplySettings, { min: number; max: number; whole?: true }> = {
+  temperature: { min: 0, max: 2 },
+  topK: { min: 0, max: 200, whole: true },
+  topP: { min: 0, max: 1 },
+  minP: { min: 0, max: 1 },
+  repeatPenalty: { min: 1, max: 2 },
+};
+export const DRAFT_AHEAD_LIMITS = { min: 1, max: 8 } as const;
+
+/** One run of the fixed speed task. A rate the engine did not report is null, never a guess. */
+export interface SpeedTestResult {
+  at: number;                       // epoch ms
+  readPerSecond: number | null;     // prompt tokens per second
+  writePerSecond: number | null;    // generated tokens per second
+  memoryBytes: number | null;       // the model process's resident memory after the run
+}
+
+/** What `engine.models[modelId]` holds: the dialog's settings plus fields the app keeps itself.
  *  `memoryWarningDismissed` records the RESOLVED context length it was dismissed at: a timestamp, or the nullable
  *  per-model `contextLength`, would keep it alive after the engine-wide default was raised. */
 export interface StoredModelSettings extends ModelSettings {
@@ -170,12 +212,38 @@ export interface StoredModelSettings extends ModelSettings {
   lastLoadError?: string;
   /** MTP drafting stopped this model loading here (engine/mtp-fallback.ts); it runs without MTP from then on. */
   noMtp?: boolean;
+  /** For each field changed since the model last loaded, the value it had then, so a model that stops loading
+   *  can be put back. Cleared once the model loads, or by the undo itself. */
+  lastChange?: { at: number; before: Partial<ModelSettings> };
+  /** When an engine setting of this model was last saved; a speed test compares it across its run. */
+  settingsChangedAt?: number;
+  /** The newest speed test, and the one before the last settings change. */
+  /** `settingsChanged`: an engine setting was saved since `latest`, so the next test moves it to `previous`. */
+  speedTest?: { latest: SpeedTestResult; previous?: SpeedTestResult; settingsChanged?: true };
 }
 
 /** The ONE patch shape `models:set-settings` accepts. Partial of `ModelSettings`: the observed fields are not writable.
  *  `dismissMemoryWarning` is a signal, not the stored record: only main can resolve the effective context length, and a
  *  renderer's number would silence the warning after it grew. `false` clears it. */
 export type ModelSettingsWrite = Partial<ModelSettings> & { dismissMemoryWarning?: boolean };
+
+/** What the settings window needs to know about one model before it can draw its controls. Null = not known
+ *  (the file could not be read): the control then offers no model-specific limit. */
+export interface ModelSettingsFacts {
+  layerCount: number | null;      // for the graphics-chip layers list
+  maxContext: number | null;      // the longest context the model was trained for
+  hasExperts: boolean;            // show "keep expert layers on the processor"
+  canDraftAhead: boolean;         // show "how far to guess ahead"
+  defaultDraftAhead: number;
+  /** The reply values in force when a setting is left alone. */
+  own: ReplySettings;
+  /** Estimated working memory at each of `CONTEXT_CHOICES`, at the compression in force; null when the file's header
+   *  cannot be read. `isUpperBound`: say "up to". */
+  contextMemory: { bytes: Record<number, number>; isUpperBound: boolean } | null;
+}
+
+/** The context lengths the settings lists offer. */
+export const CONTEXT_CHOICES = [16384, 32768, 65536, 131072, 262144] as const;
 
 /** A model's vision projector as the manifest records it. */
 export interface ManifestVisionFile {

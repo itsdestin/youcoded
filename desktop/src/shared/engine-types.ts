@@ -29,10 +29,47 @@ export interface EnginePrereqs {
   reason?: 'needs-amd-repo' | 'unknown-distro';
 }
 
-/** The two engine-wide speed features, on by default. Changing either restarts the engine. */
+/** How much of each prompt the engine reads in one step. Larger sizes cost memory. */
+export type EngineChunk = 'standard' | 'large' | 'largest';
+/** Context-memory compression: 'half' = the K half (8-bit), 'both' = K and V. 'both' is fatal without flash attention. */
+export type EngineCompress = 'off' | 'half' | 'both';
+
+/** Every engine-wide setting except context length. All apply to every model. */
 export interface EngineSpeedSettings {
   speculative: boolean;              // --spec-default
-  compressCache: boolean;            // --cache-type-k q8_0
+  compress: EngineCompress;          // --cache-type-k / --cache-type-v q8_0
+  sleepIdleMinutes: number | null;   // [*] sleep-idle-seconds; null = never
+  chunk: EngineChunk;                // [*] batch-size / ubatch-size
+  parallel: number | null;           // --parallel; null = the engine's own count
+  threads: number | null;            // --threads; null = the engine's own count
+  device: string | null;             // --device; null = every graphics chip the engine finds
+}
+
+/** The engine-wide context length until the user picks one. A native chat opens with 13-19k tokens of instructions
+ *  and tools, so 32k leaves too little room; 128k+ would allocate a huge KV cache. */
+export const DEFAULT_CONTEXT_SIZE = 65536;
+
+/** Every engine-wide setting before the user touches it. Compression is off: on b13146 an 8-bit K cache makes long
+ *  chats slower on the GPU builds measured. A saved config stores only what the user set. */
+export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = {
+  speculative: true, compress: 'off', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null,
+};
+
+export const SLEEP_MINUTE_CHOICES = [5, 15, 30, 60] as const;
+export const PARALLEL_LIMITS = { min: 1, max: 8 } as const;
+
+/** What the every-model settings window needs to know about this computer. */
+export interface EngineSettingsFacts {
+  /** Graphics chips the engine can use, in its own order and words. Fewer than two = nothing to choose. */
+  devices: { id: string; name: string }[];
+  /** Whether compressing both halves is safe here (flash attention works on the chip in use). */
+  canCompressBoth: boolean;
+  /** The chip in the saved settings, if any. Not in `devices` = not used until it is back. */
+  storedDevice?: string;
+  /** Processor cores, for the threads list. */
+  cores: number;
+  /** This computer's name, for a phone or browser managing it. */
+  computerName: string;
 }
 
 /** Speed of one finished reply from llama-server's last streamed frame. EITHER may be absent (a fully cached prompt has no

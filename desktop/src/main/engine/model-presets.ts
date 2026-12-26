@@ -11,7 +11,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { ARG_ALIASES } from './engine-pin';
-import type { ModelSettings } from '../../shared/model-manager-types';
+import type { ModelSettings, ReplySettings } from '../../shared/model-manager-types';
+import type { EngineChunk } from '../../shared/engine-types';
 
 /** `<NativeHome.root>/engine/models.ini` — the file `--models-preset` points at. */
 export function presetFilePath(homeRoot: string): string {
@@ -29,15 +30,17 @@ const FLAG_TOKEN_RE = /^--[A-Za-z_][A-Za-z0-9_.-]*$/;
 
 /** Why an option is refused. Each kind's sentence must be true of EVERY key under it. */
 type ReservedReason =
-  | 'controls'    // the three the Context length / GPU layers / Keep loaded controls write
+  | 'controls'    // a settings control writes it
   | 'managed'     // ours, with no control to point the user at
   | 'engine-wide' // ours, and set for EVERY model at once — a per-model value is ignored
   | 'network' | 'remote' | 'writes' | 'runs' | 'exposes' | 'connection';
 
 const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedReason>([
   // --- Managed by the app ----------------------------------------------------
-  // Only the three 'controls' keys have a control to send the user to.
+  // Every 'controls' key has a control to send the user to.
   ['ctx-size', 'controls'], ['n-gpu-layers', 'controls'], ['sleep-idle-seconds', 'controls'],
+  ['spec-draft-n-max', 'controls'], ['cpu-moe', 'controls'], ['temperature', 'controls'], ['top-k', 'controls'],
+  ['top-p', 'controls'], ['min-p', 'controls'], ['repeat-penalty', 'controls'],
   ['host', 'managed'], ['port', 'managed'], ['model', 'managed'],
   ['models-dir', 'managed'], ['models-preset', 'managed'], ['models-max', 'managed'],
   ['mmproj', 'managed'], ['alias', 'managed'],
@@ -86,6 +89,11 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
 ]);
 
 export const RESERVED_KEYS: ReadonlySet<string> = new Set(RESERVED.keys());
+
+/** Reserved only because a control exists now: a config saved earlier may still hold them in extra options. */
+const SAVED_BEFORE_CONTROLS: ReadonlySet<string> = new Set([
+  'spec-draft-n-max', 'cpu-moe', 'temperature', 'top-k', 'top-p', 'min-p', 'repeat-penalty',
+]);
 
 const RESERVED_SENTENCE: Record<ReservedReason, string> = {
   controls: 'is set from the controls above. Change it there instead.',
@@ -151,7 +159,7 @@ export type ExtraFlagsResult =
 
 /** `--key value` → `key = value`, bare `--key` → `key = 1`; reserved or unwritable keys refused.
  *  Splitting on whitespace also keeps newlines out of values. */
-export function parseExtraFlags(raw: string): ExtraFlagsResult {
+export function parseExtraFlags(raw: string, opts: { alreadySaved?: boolean; saved?: string } = {}): ExtraFlagsResult {
   const tokens = (raw ?? '').split(/\s+/).filter((t) => t.length > 0);
   // A Map: keys are typed text, and may be `__proto__` or `constructor`.
   const entries = new Map<string, string>();
@@ -163,7 +171,11 @@ export function parseExtraFlags(raw: string): ExtraFlagsResult {
     pendingKey = null;
   };
 
-  for (const token of tokens) {
+  // What is already in the box may stay there; only adding or changing it is refused.
+  const parsedSaved = opts.saved ? parseExtraFlags(opts.saved, { alreadySaved: true }) : null;
+  const kept = new Map(parsedSaved?.ok ? parsedSaved.entries.map((e) => [e.key, e.value]) : []);
+
+  for (const [index, token] of tokens.entries()) {
     if (token.startsWith('--')) {
       flush();
       if (!FLAG_TOKEN_RE.test(token)) {
@@ -174,7 +186,11 @@ export function parseExtraFlags(raw: string): ExtraFlagsResult {
       if (!INI_KEY_RE.test(canonical)) {
         return { ok: false, message: `"${token}" cannot be saved — the engine's settings file has no way to write it.` };
       }
-      const match = reservedMatch(canonical);
+      let match = reservedMatch(canonical);
+      // Rendering what was saved before the control existed: one refusal would drop EVERY extra option.
+      const value = tokens[index + 1]?.startsWith('--') === false ? tokens[index + 1] : '1';
+      if (match && SAVED_BEFORE_CONTROLS.has(canonical.replace(/^no-/, ''))
+        && (opts.alreadySaved || kept.get(canonical) === value)) match = null;
       if (match) {
         // For an alias, also name the canonical option, which the user can look up.
         const via = canonical === token.slice(2) ? '' : ` (another name for --${canonical})`;
@@ -208,32 +224,83 @@ export function parseExtraFlags(raw: string): ExtraFlagsResult {
   return { ok: true, entries: [...entries].map(([key, value]) => ({ key, value })) };
 }
 
+/** What a section depends on besides the user's own settings. */
+export interface SectionContext {
+  /** The file has next-token heads and guessing ahead is on. */
+  mtp?: boolean;
+  /** The maker's published reply values the model file does not carry itself. */
+  maker?: Partial<ReplySettings>;
+}
+
+const REPLY_KEYS: readonly (readonly [keyof ReplySettings, string, string])[] = [
+  ['temperature', 'temp', 'temperature'], ['topK', 'top-k', 'top-k'], ['topP', 'top-p', 'top-p'],
+  ['minP', 'min-p', 'min-p'], ['repeatPenalty', 'repeat-penalty', 'repeat-penalty'],
+];
+
 /** One model's section lines; `[]` for all defaults. A malformed number is dropped: the engine
  *  would throw at load time. */
-export function modelSectionEntries(settings: Partial<ModelSettings> | null | undefined): PresetEntry[] {
+export function modelSectionEntries(
+  settings: Partial<ModelSettings> | null | undefined, ctx: SectionContext = {},
+): PresetEntry[] {
   const out: PresetEntry[] = [];
-  if (!settings || typeof settings !== 'object') return out;
+  const s: Partial<ModelSettings> = settings && typeof settings === 'object' ? settings : {};
 
-  const ctx = intOrNull(settings.contextLength);
-  if (ctx !== null && ctx > 0) out.push({ key: 'ctx-size', value: String(ctx) });
+  const context = intOrNull(s.contextLength);
+  if (context !== null && context > 0) out.push({ key: 'ctx-size', value: String(context) });
 
   // 'auto' is llama-server's default, so it writes nothing. The UI's 999 ("all") is clamped.
-  if (settings.gpuLayers !== undefined && settings.gpuLayers !== 'auto') {
-    const layers = intOrNull(settings.gpuLayers);
+  if (s.gpuLayers !== undefined && s.gpuLayers !== 'auto') {
+    const layers = intOrNull(s.gpuLayers);
     if (layers !== null && layers >= 0) out.push({ key: 'n-gpu-layers', value: String(layers) });
   }
 
   // -1 = never auto-sleep; otherwise inherit [*].
-  if (settings.keepLoaded === true) out.push({ key: 'sleep-idle-seconds', value: '-1' });
-
-  const extra = parseExtraFlags(typeof settings.extraFlags === 'string' ? settings.extraFlags : '');
-  if (extra.ok) {
-    // Keys from the controls win (the parser already refuses them).
-    const claimed = new Set(out.map((e) => e.key));
-    for (const entry of extra.entries) if (!claimed.has(entry.key)) out.push(entry);
+  if (s.keepLoaded === true) out.push({ key: 'sleep-idle-seconds', value: '-1' });
+  if (s.expertsOnCpu === true) out.push({ key: 'cpu-moe', value: '1' });
+  for (const [field, key] of REPLY_KEYS) {
+    const v = s[field];
+    if (typeof v === 'number' && Number.isFinite(v)) out.push({ key, value: String(v) });
   }
-  // Bad flags here mean a hand-edited or older config: drop them, never write them.
 
+  const extra = parseExtraFlags(typeof s.extraFlags === 'string' ? s.extraFlags : '', { alreadySaved: true });
+  // Bad flags here mean a hand-edited or older config: drop them, never write them.
+  const own = extra.ok ? extra.entries : [];
+  // Keys from the controls win, under any spelling.
+  const claimed = new Set(out.map((e) => normaliseArgKey(e.key)));
+  for (const entry of own) if (!claimed.has(entry.key)) { out.push(entry); claimed.add(entry.key); }
+
+  for (const [field, key, canonical] of REPLY_KEYS) {
+    const v = ctx.maker?.[field];
+    if (typeof v === 'number' && !claimed.has(canonical)) out.push({ key, value: String(v) });
+  }
+
+  // Never spec lines for a model without the heads: it refuses to load.
+  if (ctx.mtp) {
+    const draft = intOrNull(s.draftAhead);
+    const ahead = draft !== null && draft > 0 ? String(draft) : null;
+    // A user's own `spec-*` option wins over ours; their draft length still applies to MTP.
+    if (!own.some((e) => e.key.startsWith('spec-'))) {
+      for (const e of MTP_ENTRIES) out.push(e.key === 'spec-draft-n-max' && ahead ? { key: e.key, value: ahead } : e);
+    } else if (ahead && !claimed.has('spec-draft-n-max') && own.every((e) => e.key !== 'spec-type' || e.value === 'draft-mtp')) {
+      out.push({ key: 'spec-draft-n-max', value: ahead });
+    }
+  }
+
+  return out;
+}
+
+/** The `[*]` lines every model inherits. */
+export function globalSectionEntries(input: {
+  contextSize: number; sleepIdleSeconds: number; chunk?: EngineChunk;
+}): PresetEntry[] {
+  const out: PresetEntry[] = [];
+  const ctx = intOrNull(input.contextSize);
+  if (ctx !== null && ctx > 0) out.push({ key: 'ctx-size', value: String(ctx) });
+  const sleep = intOrNull(input.sleepIdleSeconds);
+  if (sleep !== null) out.push({ key: 'sleep-idle-seconds', value: String(sleep) });
+  // `batch-size` stays at the engine's 2048, which both sizes fit under.
+  if (input.chunk === 'large') out.push({ key: 'ubatch-size', value: '1024' });
+  if (input.chunk === 'largest') out.push({ key: 'ubatch-size', value: '2048' });
   return out;
 }
 
@@ -256,6 +323,11 @@ export interface PresetFileInput {
   contextSize: number;
   /** `[*] sleep-idle-seconds`, same reason. */
   sleepIdleSeconds: number;
+  chunk?: EngineChunk;
+  /** The `[*]` lines on disk, written instead of the values above while an engine-wide change is waiting. */
+  globalLines?: readonly string[];
+  /** Per id, the maker's values its file lacks: see modelSectionEntries. */
+  makerSampling?: ReadonlyMap<string, Partial<ReplySettings>>;
   /** Ids the cache scan found; any other section becomes a ghost model. */
   modelIds: readonly string[];
   /** `config.json` → `engine.models`. Ids with no entry get no section. */
@@ -279,22 +351,18 @@ const MTP_ENTRIES: readonly PresetEntry[] = [
   { key: 'spec-draft-n-max', value: '2' },
 ];
 
-/** `[*]`'s value in the file on disk, or null. Lets a deferred global change stay deferred when
- *  another reload rewrites the file, instead of cutting a reply. */
-export function presetGlobalValue(contents: string, key: string): string | null {
+/** `[*]`'s lines in the file on disk. Lets a deferred global change stay deferred when another
+ *  reload rewrites the file, instead of cutting a reply. */
+export function parsePresetGlobal(contents: string): string[] {
+  const out: string[] = [];
   let inGlobal = false;
   for (const raw of (contents ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     const header = /^\[(.+)\]$/.exec(line);
     if (header) { inGlobal = header[1] === GLOBAL_SECTION; continue; }
-    if (!inGlobal || line === '') continue;
-    const eq = line.indexOf('=');
-    if (eq < 0) continue;
-    if (line.slice(0, eq).trim() !== key) continue;
-    const value = line.slice(eq + 1).trim();
-    return value === '' ? null : value;
+    if (inGlobal && line !== '') out.push(line);
   }
-  return null;
+  return out;
 }
 
 /** Per-model sections as raw lines, `[*]` excluded. The last repeated header wins, as in
@@ -321,11 +389,13 @@ export function parsePresetSections(contents: string): Map<string, string[]> {
 /** Render the whole file. Pure — `writePresetFile` does the I/O. */
 export function renderPresetFile(input: PresetFileInput): string {
   const lines: string[] = [`[${GLOBAL_SECTION}]`];
-  const ctx = intOrNull(input.contextSize);
-  if (ctx !== null && ctx > 0) lines.push(`ctx-size = ${ctx}`);
-  const sleep = intOrNull(input.sleepIdleSeconds);
-  if (sleep !== null) lines.push(`sleep-idle-seconds = ${sleep}`);
+  if (input.globalLines && input.globalLines.length > 0) lines.push(...input.globalLines);
+  else for (const e of globalSectionEntries(input)) lines.push(`${e.key} = ${e.value}`);
   lines.push('');
+  const section = (id: string) => modelSectionEntries(lookupSettings(input.settings, id), {
+    mtp: input.speculative !== false && input.mtpModelIds?.has(id) === true,
+    maker: input.makerSampling?.get(id),
+  }).map((e) => `${e.key} = ${e.value}`);
 
   const written = new Set<string>();
   for (const id of input.modelIds) {
@@ -333,9 +403,7 @@ export function renderPresetFile(input: PresetFileInput): string {
     if (written.has(id) || !isWritableSectionName(id)) continue;
     written.add(id);
     const held = input.preserve?.get(id);
-    const body = held !== undefined
-      ? [...held]
-      : withMtp(modelSectionEntries(lookupSettings(input.settings, id)), input, id).map((e) => `${e.key} = ${e.value}`);
+    const body = held !== undefined ? [...held] : section(id);
     // No empty sections: any section flips the model's `source` to `preset` in GET /models.
     if (body.length === 0) continue;
     lines.push(`[${id}]`);
@@ -352,19 +420,12 @@ export function renderPresetFile(input: PresetFileInput): string {
     const held = input.preserve?.get(ext.id);
     const extra = held !== undefined
       ? held.filter((l) => !/^(model|mmproj)\s*=/.test(l))
-      : withMtp(modelSectionEntries(lookupSettings(input.settings, ext.id)), input, ext.id).map((e) => `${e.key} = ${e.value}`);
+      : section(ext.id);
     for (const line of extra) lines.push(line);
     lines.push('');
   }
 
   return lines.join('\n');
-}
-
-/** Adds MTP when supported and on; a user's own `spec-*` option wins. */
-function withMtp(entries: PresetEntry[], input: PresetFileInput, id: string): PresetEntry[] {
-  if (input.speculative === false || !input.mtpModelIds?.has(id)) return entries;
-  if (entries.some((e) => e.key.startsWith('spec-'))) return entries;
-  return [...entries, ...MTP_ENTRIES];
 }
 
 /** Temp then rename: dev and built apps share `~/.youcoded/`, and a half-written file stops the
@@ -376,7 +437,8 @@ export function writePresetFile(filePath: string, contents: string): void {
   fs.renameSync(tmp, filePath);
 }
 
-export type BinaryCheckResult = { ok: true } | { ok: false; message: string };
+/** `unanswered`: the engine gave no verdict; `message` then says why. */
+export type BinaryCheckResult = { ok: true } | { ok: false; message: string; unanswered?: true };
 
 export interface BinaryCheckOptions {
   /** The installed llama-server. */
@@ -384,6 +446,9 @@ export interface BinaryCheckOptions {
   /** Used as the section name so the engine's error names this model. */
   modelId: string;
   entries: readonly PresetEntry[];
+  /** The would-be `[*]` lines, and the would-be command-line options, for an every-model change. */
+  globalEntries?: readonly PresetEntry[];
+  args?: readonly string[];
   /** How long to wait for a verdict before giving up and ACCEPTING (see below). */
   timeoutMs?: number;
   /** How long SIGTERM gets before SIGKILL, and again after it. Test seam. */
@@ -393,12 +458,16 @@ export interface BinaryCheckOptions {
   tmpRoot?: string;
 }
 
+function unanswered(why: unknown): BinaryCheckResult {
+  return { ok: false, unanswered: true, message: why instanceof Error ? why.message : String(why) };
+}
+
 /** Runs the binary against a throwaway preset: only it knows its options, and one typo saved
- *  means no local models. Only a NON-ZERO EXIT rejects; with no verdict (timeout, spawn
- *  failure) accept rather than invent a cause. */
+ *  means no local models. A non-zero exit is a refusal; a timeout, spawn or file failure is `unanswered`.
+ *  Neither is accepted. */
 export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise<BinaryCheckResult> {
-  const { binaryPath, modelId, entries } = opts;
-  if (entries.length === 0) return { ok: true };
+  const { binaryPath, modelId, entries, globalEntries = [], args = [] } = opts;
+  if (entries.length === 0 && globalEntries.length === 0 && args.length === 0) return { ok: true };
 
   // An unwritable id would fail the check for the wrong reason: use a neutral name.
   const section = isWritableSectionName(modelId) ? modelId : 'model';
@@ -408,8 +477,8 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
   let dir: string;
   try {
     dir = fs.mkdtempSync(path.join(opts.tmpRoot ?? os.tmpdir(), 'youcoded-preset-'));
-  } catch {
-    return { ok: true }; // no verdict, no rejection
+  } catch (e) {
+    return unanswered(e);
   }
 
   try {
@@ -418,7 +487,11 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
     const iniPath = path.join(dir, 'check.ini');
     fs.writeFileSync(
       iniPath,
-      [`[${section}]`, ...entries.map((e) => `${e.key} = ${e.value}`), ''].join('\n')
+      [
+        ...(globalEntries.length > 0 ? [`[${GLOBAL_SECTION}]`, ...globalEntries.map((e) => `${e.key} = ${e.value}`)] : []),
+        ...(entries.length > 0 ? [`[${section}]`, ...entries.map((e) => `${e.key} = ${e.value}`)] : []),
+        '',
+      ].join('\n')
     );
 
     // A taken port would exit non-zero and be quoted as the flag's error.
@@ -433,7 +506,7 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
         binaryPath,
         [
           '--host', '127.0.0.1', '--port', String(port), '--no-webui',
-          '--models-dir', modelsDir, '--models-preset', iniPath,
+          '--models-dir', modelsDir, '--models-preset', iniPath, ...args,
         ],
         { stdio: ['ignore', 'ignore', 'pipe'] }
       );
@@ -447,24 +520,24 @@ export async function checkFlagsAgainstBinary(opts: BinaryCheckOptions): Promise
         resolve(outcome);
       };
 
-      timer = setTimeout(() => finish({ ok: true }), timeoutMs);
+      timer = setTimeout(() => finish(unanswered(`no answer after ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
       child.stderr?.on('data', (chunk: Buffer | string) => {
         stderr = `${stderr}${chunk}`.slice(-8000); // bounded: llama-server is chatty
         // The preset is parsed before this prints, so "listening" means accepted.
         if (stderr.includes('listening on')) finish({ ok: true });
       });
-      child.on('error', () => finish({ ok: true })); // could not run it — no verdict
+      child.on('error', (e) => finish(unanswered(e)));
       child.on('exit', (code) => {
-        // `null` = killed by a signal: never a rejection.
-        if (code === 0 || code === null) return finish({ ok: true });
+        // `null` = killed by a signal, and 0 before listening says nothing either.
+        if (code === 0 || code === null) return finish(unanswered('it stopped without saying why'));
         finish({ ok: false, message: engineErrorLine(stderr, code) });
       });
     });
     // Wait for the child to exit before its temp directory is deleted.
     if (child) await killAndWait(child, opts.killGraceMs);
     return result;
-  } catch {
-    return { ok: true };
+  } catch (e) {
+    return unanswered(e);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

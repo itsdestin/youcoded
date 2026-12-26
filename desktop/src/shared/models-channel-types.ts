@@ -11,7 +11,7 @@ import type { AgyAccountStatus } from './agy-account-types';
 import type { AgyInstallResult, AgyReporterResult, AgyReporterStatus } from './agy-notice';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { EngineBackend, EnginePrereqs, EngineSpeedSettings } from './engine-types';
-import type { ModelSettingsWrite, DetectedEndpoint, StoredModelSettings, ModelFolderInfo } from './model-manager-types';
+import type { ModelSettingsWrite, ModelSettingsFacts, DetectedEndpoint, StoredModelSettings, ModelFolderInfo } from './model-manager-types';
 
 type Rt = NativeRuntime;
 type Answer<K extends keyof Rt, M extends keyof Rt[K]> = Rt[K][M] extends (...a: any[]) => infer R ? Awaited<R> : never;
@@ -69,6 +69,7 @@ export interface ModelsChannelTypes {
   'engine:set-context': { request: { contextSize: number }; response: EngineStatusAnswer };
   'engine:set-config': { request: { contextSize?: number; speed?: Partial<EngineSpeedSettings> } | undefined; response: EngineStatusAnswer };
   'engine:run-in-terminal': { request: { command: string }; response: { sessionId: string } };
+  'engine:settings-facts': { request: void; response: Answer<'engineManager', 'engineSettingsFacts'> | null };
   'engine:prereqs': { request: { backend: string }; response: EnginePrereqs };
   'engine:models': { request: void; response: Answer<'engineManager', 'liveModels'> };
   // The model manager.
@@ -82,6 +83,9 @@ export interface ModelsChannelTypes {
   'models:resume': { request: { modelId: string }; response: { downloadId: string } };
   'models:settings': { request: { modelId: string }; response: StoredModelSettings | null };
   'models:set-settings': { request: { modelId: string; patch?: ModelSettingsWrite }; response: StoredModelSettings | null };
+  'models:settings-facts': { request: { modelId: string }; response: ModelSettingsFacts | null };
+  'models:undo-last-change': { request: { modelId: string }; response: StoredModelSettings | null };
+  'models:speed-test': { request: { modelId: string }; response: StoredModelSettings | null };
   'models:add-vision': { request: { modelId: string }; response: { downloadId: string } | null };
   // The read answers a phone; the writes are refused there (ipc/models.ts).
   'models:folders': { request: { probe?: boolean } | void; response: ModelFolderInfo[] };

@@ -57,6 +57,7 @@ export const engineChannels: MainChannelDef[] = [
       return { sessionId: info.id };
     },
   }),
+  defineChannel({ name: IPC.ENGINE_SETTINGS_FACTS, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.engineManager.engineSettingsFacts() : null }),
   // `refresh: true`: a cached answer after "Check again" would strand the user in the set-up box.
   defineChannel({ name: IPC.ENGINE_PREREQS, kind: 'handle', handler: ({ backend }) => enginePrereqs(backend, { refresh: true }) }),
   defineChannel({ name: IPC.ENGINE_MODELS, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.engineManager.liveModels() : [] }),

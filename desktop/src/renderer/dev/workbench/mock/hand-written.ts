@@ -32,6 +32,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'engine.prereqs', 'engine.runInTerminal', 'engine.setConfig',
   // Per-model settings and vision, walkable with no model on disk.
   'models.settings', 'models.setSettings', 'models.addVision',
+  'models.settingsFacts', 'models.undoLastChange', 'models.speedTest', 'engine.settingsFacts',
   'permissions.list', 'permissions.remove', 'permissions.removeProject',
   // Web search keys.
   'search.list', 'search.test', 'search.setKey', 'search.removeKey',
