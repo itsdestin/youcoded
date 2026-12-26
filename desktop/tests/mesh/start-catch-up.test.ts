@@ -71,6 +71,23 @@ describe('before an existing chat starts on a computer that just started', () =>
     expect(W.logs.some((l) => l.includes('start-catch-up-gave-up'))).toBe(true);
   }, 120_000);
 
+  // a connection that is up but slow or dead (a phone's after sleep): every fetch silent, or only the later ones
+  for (const [what, hangs, stillWaitingAt, doneBy] of [['nothing answers', () => true, 2_000, 4_000], ['the relay answers, then the backlog never finishes', (g: string) => g.startsWith('ctl.'), 14_000, 19_000]] as const) {
+    it(`connected and ${what}: gives up by ${doneBy / 1000} s`, async () => {
+      const { A } = await movedWhileAway();
+      const real = A.carrier.fetchAfter.bind(A.carrier); const held: Array<() => void> = [];
+      vi.spyOn(A.carrier, 'fetchAfter').mockImplementation((g, seq, max) => (hangs(g) ? new Promise((_, no) => { held.push(() => no(new Error('offline'))); }) : real(g, seq, max)));
+      let done = false; const waited = A.svc.catchUpBeforeStart(CHAT).then(() => { done = true; });
+      A.carrier.dialing = false; A.carrier.setOnline(true);
+      await W.elapse(stillWaitingAt, 500);
+      expect(done).toBe(false);
+      await W.elapse(doneBy - stillWaitingAt, 500);
+      expect(done).toBe(true);
+      await waited;
+      for (const let_go of held.splice(0)) let_go();
+    }, 120_000);
+  }
+
   it('does not wait at all with no connection', async () => {
     const { A } = await movedWhileAway();
     A.carrier.dialing = false;

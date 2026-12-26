@@ -622,6 +622,12 @@ export class Link {
   readonly #onUp = new Set<() => void>();
   readonly #onPage = new Set<() => void>();
   private wake(waiters: Set<() => void>): void { const all = [...waiters]; waiters.clear(); for (const f of all) f(); }
+  /** The next wake of `waiters`, unless `or` comes first; nobody stays listed afterwards, however it ends. */
+  private async nextOr<T>(waiters: Set<() => void>, or: Promise<T>): Promise<T | void> {
+    let f!: () => void;
+    const woken = new Promise<void>((r) => { f = r; waiters.add(r); });
+    try { return await Promise.race([woken, or]); } finally { waiters.delete(f); }
+  }
   /** Take in what the relay already holds for these groups. 'current' at once when each was read on this connection and no read is under way.
    *  WHY limited: offline use is never blocked, so without an answer within `answerMs` the caller goes on as before; once answered, reading gets `capMs`. */
   async catchUp(groups: string[], answerMs: number, capMs: number): Promise<'current' | 'offline' | 'no-answer' | 'capped'> {
@@ -631,11 +637,11 @@ export class Link {
     const c = this.#o.carrier;
     if (!c.connected) {
       if (!c.connecting?.()) return 'offline';
-      if ((await Promise.race([new Promise<void>((r) => this.#onUp.add(r)), late])) === 'late') return 'no-answer';
+      if ((await this.nextOr(this.#onUp, late)) === 'late') return 'no-answer';
     }
-    const answered = new Promise<void>((r) => this.#onPage.add(r));
+    const answered = this.nextOr(this.#onPage, late);   // (listed before the fetches start, so the first page cannot be missed)
     const done = Promise.all(due.map((g) => this.sync(g))).then(() => 'current' as const);
-    if ((await Promise.race([done, answered, late])) === 'late') return 'no-answer';
+    if ((await Promise.race([done, answered])) === 'late') return 'no-answer';
     return Promise.race([done, this.pause(capMs).then(() => 'capped' as const)]);
   }
   /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
