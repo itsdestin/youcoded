@@ -460,6 +460,9 @@ github.disconnect | github:disconnect "<undefined>" wait 30000 | = | = | reject 
 github.installGh | github:install-gh "<undefined>" wait 30000 | = | = | reject unsupported
 github.onConnectDone |  | fn | fn | fn
 github.status | github:status "<undefined>" wait 30000 | = | = | reject unsupported
+inbox.here#0 | inbox:here {} wait 30000 | = | = | reject unsupported
+inbox.here#1 | inbox:here {"caughtUp":"s0"} wait 30000 | = | = | reject unsupported
+inbox.here#2 | inbox:here {"caughtUp":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 inbox.list#0 | inbox:list {} wait 30000 | = | = | reject unsupported
 inbox.list#1 | inbox:list {"itemId":"s0"} wait 30000 | = | = | reject unsupported
 inbox.list#2 | inbox:list {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

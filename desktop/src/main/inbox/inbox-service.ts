@@ -13,6 +13,8 @@ import { CarryOn } from './carry-on';
 import type { InboxStop, InboxStopAction } from '../../shared/inbox-types';
 
 const DEBOUNCE_MS = 100;
+/** This long without input on any screen brings the catch-up card. */
+const AWAY_MS = 3 * 86_400_000;
 const CLOSED_KEPT_MS = 10 * 60_000;
 /** A cut-off mark nobody came back to. */
 const CUT_OFF_KEPT_MS = 30 * 86_400_000;
@@ -143,6 +145,8 @@ export class InboxService {
     for (const [id, at] of Object.entries(cutOff)) if (this.now() - at > CUT_OFF_KEPT_MS) delete cutOff[id];
     data.cutOff = cutOff;
     data.working = {};
+    // Before any input, so the card is already there when the person looks. `lastHereAt` stays until they do.
+    if (data.lastHereAt !== undefined && this.now() - data.lastHereAt >= AWAY_MS) data.away = { since: data.lastHereAt };
     this.deps.store.save();
     this.started = true;
     this.offs = [
@@ -425,7 +429,8 @@ export class InboxService {
     // Sightings of things that are gone are dropped, so the map cannot grow for the life of the app.
     const present = new Set(snapshot.items.map((i) => i.id));
     for (const id of this.seen.keys()) if (!present.has(id) && !asks[id]) this.seen.delete(id);
-    return snapshot;
+    const { away } = this.deps.store.data;
+    return away ? { ...snapshot, away: { ...away } } : snapshot;
   }
 
   refresh(): void {
@@ -464,6 +469,20 @@ export class InboxService {
   unsnooze(itemId: string): boolean {
     if (!this.deps.store.data.snoozes[itemId]) return false;
     delete this.deps.store.data.snoozes[itemId];
+    this.deps.store.save();
+    this.schedule();
+    return true;
+  }
+
+  /** Input on any screen, the computer's or a phone's. */
+  here(caughtUp = false): boolean {
+    if (this.stopped || !this.started) return false;
+    const data = this.deps.store.data;
+    const now = this.now();
+    if (caughtUp) delete data.away;
+    else if (data.lastHereAt !== undefined && now - data.lastHereAt >= AWAY_MS) data.away = { since: data.lastHereAt, back: now };
+    else if (data.away && !data.away.back) data.away.back = now;
+    data.lastHereAt = now;
     this.deps.store.save();
     this.schedule();
     return true;

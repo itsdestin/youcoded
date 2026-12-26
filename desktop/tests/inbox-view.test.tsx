@@ -17,8 +17,10 @@ let respond: ReturnType<typeof vi.fn>;
 let list: ReturnType<typeof vi.fn>;
 let snooze: ReturnType<typeof vi.fn>;
 let opened: ReturnType<typeof vi.fn<(id: string) => void>>;
+let away: InboxSnapshot['away'];
+let here: ReturnType<typeof vi.fn>;
 
-const snap = (): InboxSnapshot => ({ items, closed, dot: items.length > 0 });
+const snap = (): InboxSnapshot => ({ items, closed, dot: items.length > 0, ...(away ? { away } : {}) });
 const item = (id: string, o: Partial<InboxItem> = {}): InboxItem => ({
   id, kind: 'question', sessionId: `s-${id}`, conversationId: `c-${id}`, name: `Chat ${id}`, cwd: '/home/me/garden', provider: 'claude',
   title: `Title ${id}`, waitingSince: Date.now() - 12 * 60_000, ...o,
@@ -34,7 +36,8 @@ const permission = (id: string, command: string, o: Partial<InboxItem> = {}): In
 
 beforeEach(() => {
   resetInboxStore();
-  items = []; closed = {};
+  items = []; closed = {}; away = undefined;
+  here = vi.fn().mockResolvedValue(true);
   respond = vi.fn().mockResolvedValue(true);
   list = vi.fn(async () => snap());
   snooze = vi.fn().mockResolvedValue(true);
@@ -42,7 +45,7 @@ beforeEach(() => {
   (window as any).claude = {
     session: { respondToPermission: respond },
     remote: { broadcastAction: vi.fn() },
-    inbox: { list, snooze, unsnooze: vi.fn(), onChanged: (cb: typeof push) => { push = cb; return () => {}; } },
+    inbox: { list, snooze, here, unsnooze: vi.fn(), onChanged: (cb: typeof push) => { push = cb; return () => {}; } },
   };
 });
 afterEach(cleanup);
@@ -233,5 +236,54 @@ describe('stopped chats', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop it' })).toBeTruthy();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
+  });
+});
+
+describe('the catch-up after days away', () => {
+  const gone = () => ({ since: Date.now() - 36 * 86_400_000, back: Date.now() - 86_400_000 });
+
+  it('says only what the list knows, with every card closed', async () => {
+    away = gone();
+    items = [question('q1', 'Which colour?'), question('q2', 'Which size?'), item('f1', { kind: 'finished', title: 'Seed list' })];
+    await show();
+    expect(screen.getByText('You were last here 5 weeks ago')).toBeTruthy();
+    expect(screen.getByText('2 things.')).toBeTruthy();
+    expect(screen.getByText('First: Which colour?')).toBeTruthy();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+  });
+
+  it('opens the first thing when started, and tells main', async () => {
+    away = gone();
+    items = [question('q1', 'Which colour?'), question('q2', 'Which size?')];
+    await show();
+    await press('Start');
+    expect(here).toHaveBeenCalledWith(true);
+    away = undefined;
+    await update();
+    expect(screen.queryByText(/You were last here/)).toBeNull();
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+  });
+
+  it('can be closed, and then the list behaves as usual', async () => {
+    away = gone();
+    items = [question('q1', 'Which colour?')];
+    await show();
+    await press('Close the catch-up');
+    expect(here).toHaveBeenCalledWith(true);
+    away = undefined;
+    await update();
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+  });
+
+  it('counts stopped chats, keeps them closed, and offers no button when nothing is waiting', async () => {
+    away = gone();
+    items = [item('x', { kind: 'stopped', stop: { id: 'x', sessionId: 's-x', conversationId: 'c-x', name: 'Chat x', cwd: '/p', provider: 'claude', reason: 'crashed', at: 1, action: 'open' } })];
+    await show();
+    expect(screen.getByText('1 chat stopped.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();
+    items = [];
+    await update();
+    expect(screen.getByText('Nothing is waiting for you.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
   });
 });

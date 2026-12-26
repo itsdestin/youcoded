@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import { atomicWrite } from '../atomic-write';
 import { reportFailure } from '../report-failure';
 import { SECRET_SHAPES } from '../secret-shapes';
-import type { InboxBackground, InboxProvider } from '../../shared/inbox-types';
+import type { InboxAway, InboxBackground, InboxProvider } from '../../shared/inbox-types';
 
 export interface SavedAsk {
   id: string;
@@ -35,6 +35,7 @@ export interface InboxFile {
   backgrounds?: Record<string, InboxBackground>;
   jobNames?: string[];
   lastHereAt?: number;
+  away?: InboxAway;
 }
 
 /** The most asks remembered; the oldest go first. */

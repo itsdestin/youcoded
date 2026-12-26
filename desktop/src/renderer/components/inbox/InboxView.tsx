@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ErrorState, LoadingState, Pill, Select } from '../ui';
 import { ChatIcon, ThemeMascot, WelcomeAppIcon } from '../Icons';
 import { ScreenMark } from '../../shoot-mode';
-import type { InboxItem } from '../../../shared/inbox-types';
+import type { InboxAway, InboxItem } from '../../../shared/inbox-types';
 import { AskQueueProvider } from '../ask-card/queue-context';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
 import { useClockText } from '../../hooks/useSecondsTick';
-import { ClosedCard, GoneCard, OpenCard, SnoozedRows, WorkingRows, type Shown } from './InboxCards';
+import { ClosedCard, GoneCard, OpenCard, SnoozedRows, WorkingRows, titleOf, type Shown } from './InboxCards';
+import { CatchUp } from './CatchUp';
 import { Group } from './InboxParts';
 import { refreshInbox, useInbox } from './use-inbox';
 import { useProjectName } from './inbox-words';
@@ -29,7 +30,17 @@ function AllClear() {
   );
 }
 
-function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[]; project: (cwd: string) => string; filter: string; onOpenChat: (sessionId: string) => void }) {
+interface ListProps {
+  items: InboxItem[];
+  /** The catch-up card is up: every other card stays closed until pressed. */
+  away?: InboxAway;
+  project: (cwd: string) => string;
+  filter: string;
+  onShowAll: () => void;
+  onOpenChat: (sessionId: string) => void;
+}
+
+function InboxList({ items, away, project, filter, onShowAll, onOpenChat }: ListProps) {
   const dispatch = useArtifactDispatch();
   const [gone, setGone] = useState<Gone[]>([]);
   const shown: Shown[] = items.map((item) => ({ item, project: project(item.cwd) })).filter((s) => filter === ALL || s.project === filter);
@@ -42,9 +53,11 @@ function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[];
   // Held once chosen, so a list that reorders never swaps the card being read.
   const [chosen, setChosen] = useState<{ id: string; pressed: boolean } | null>(null);
   // A stopped card asks nothing, so it is always shown whole and never takes the one open place.
-  const askable = cards.filter((c) => c.item.kind !== 'stopped');
+  const whole = (item: InboxItem) => !away && item.kind === 'stopped';
+  const askable = cards.filter((c) => !whole(c.item));
   const first = askable[0]?.item.id;
-  const openId = askable.some((c) => c.item.id === chosen?.id) ? chosen!.id : first;
+  const held = askable.some((c) => c.item.id === chosen?.id) && (!away || chosen!.pressed);
+  const openId = held ? chosen!.id : away ? undefined : first;
   const readyAt = useRef(0);
   useEffect(() => {
     if (openId === chosen?.id) return;
@@ -61,6 +74,10 @@ function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[];
     dispatch({ type: 'PAGE_VIEW_CLOSED' });
   }, [onOpenChat, dispatch]);
 
+  const listed = items.filter((i) => i.kind !== 'working' && !i.snoozedUntil);
+  const start = listed.find((i) => !i.stop?.carry);
+  const caughtUp = () => { void window.claude.inbox!.here(true); };
+
   const groups = new Map<string, Shown[]>();
   for (const card of cards) {
     const label = card.item.background?.job ?? card.project;
@@ -68,13 +85,17 @@ function InboxList({ items, project, filter, onOpenChat }: { items: InboxItem[];
   }
   return (
     <div className="flex flex-col gap-4">
-      {cards.length === 0 && <AllClear />}
+      {away && (
+        <CatchUp away={away} items={listed} first={start && { title: titleOf(start) }} onClose={caughtUp}
+          onStart={() => { onShowAll(); setChosen({ id: start!.id, pressed: true }); caughtUp(); }} />
+      )}
+      {cards.length === 0 && !away && <AllClear />}
       {[...groups].map(([label, group]) => (
         <Group key={label} label={label}>
           {group.map((c) => {
             const late = gone.find((g) => g.item.id === c.item.id);
             if (late) return <GoneCard key={c.item.id} item={c.item} how={late.how} onDismiss={() => setGone((all) => all.filter((g) => g.item.id !== c.item.id))} />;
-            if (c.item.kind === 'stopped') return <OpenCard key={c.item.id} {...c} onOpenChat={() => openChat(c.item)} onGone={() => {}} />;
+            if (whole(c.item)) return <OpenCard key={c.item.id} {...c} onOpenChat={() => openChat(c.item)} onGone={() => {}} />;
             if (c.item.id !== openId) return <ClosedCard key={c.item.id} {...c} onOpen={() => setChosen({ id: c.item.id, pressed: true })} />;
             return (
               <AskQueueProvider key={c.item.id} value={{ readyAt: readyAt.current }}>
@@ -102,7 +123,7 @@ export function InboxView({ narrow, sessions, onOpenChat }: {
   const [asking, setAsking] = useState(false);
   // Redraws the ages once a minute.
   useClockText(true, (now) => String(Math.floor(now / 60_000)));
-  const { Side, Above } = inboxExtras();
+  const { Side } = inboxExtras();
 
   const items = snapshot?.items ?? [];
   const projects = [...new Set(items.map((i) => project(i.cwd)))].sort((a, b) => a.localeCompare(b));
@@ -120,8 +141,7 @@ export function InboxView({ narrow, sessions, onOpenChat }: {
             <span className="flex-1" />
             {waiting.length > 0 && <Pill>{waiting.length} {stopped ? 'stopped' : waiting.length === 1 ? 'needs you' : 'need you'}</Pill>}
           </div>
-          {Above && <Above />}
-          {snapshot ? <InboxList items={items} project={project} filter={filter} onOpenChat={onOpenChat} />
+          {snapshot ? <InboxList items={items} away={snapshot.away} project={project} filter={filter} onShowAll={() => setPicked(ALL)} onOpenChat={onOpenChat} />
             : failed ? <ErrorState message="The Inbox could not be read." onRetry={refreshInbox} />
             : <LoadingState what="the Inbox" />}
         </div>

@@ -10,6 +10,13 @@ export function ageWords(since: number, now: number = Date.now()): string {
   return days < 14 ? `${days}d` : `${Math.floor(days / 7)}w`;
 }
 
+/** Time away, in words. */
+export function awayWords(ms: number): string {
+  const days = Math.floor(ms / 86_400_000);
+  if (days < 14) return `${days} days`;
+  return days < 60 ? `${Math.floor(days / 7)} weeks` : `${Math.floor(days / 30)} months`;
+}
+
 export function backAtWords(until: number, now: number = Date.now()): string {
   const time = new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return new Date(until).toDateString() === new Date(now).toDateString() ? `Back at ${time}` : `Back tomorrow at ${time}`;

@@ -10,8 +10,6 @@ export interface ManagerProps { sessions?: InboxChats; onClose?: () => void }
 export interface InboxExtras {
   /** The manager: a side of its own on a computer, over the list on a phone. */
   Side?: ComponentType<ManagerProps>;
-  /** Above the list: the catch-up after days away. */
-  Above?: ComponentType;
 }
 
 let extras: InboxExtras = {};

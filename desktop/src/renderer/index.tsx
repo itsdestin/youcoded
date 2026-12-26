@@ -14,6 +14,7 @@ import { defaultThemeFor, guessThemeDefault } from '../shared/theme-default';
 import { installChipCopy } from './components/context-menu/chip-copy';
 import { chooseTearOffModel } from './session-drag-model';
 import { watchForStuckDrags } from './stuck-drag';
+import { reportHere } from './state/inbox-here';
 
 // Perf lab mark (read by scripts/perf-lab). Imports are hoisted, so this is the END of
 // bundle evaluation, not the start.
@@ -21,6 +22,7 @@ performance.mark('yc:modules-evaluated');
 
 // Copying a file chip copies its full path. Installed here so every window behaves alike.
 installChipCopy();
+reportHere();
 
 // iOS sends no contextmenu on press-and-hold (ios-long-press.ts).
 if (phoneOs() === 'ios') installLongPressMenus();

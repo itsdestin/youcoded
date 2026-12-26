@@ -31,7 +31,7 @@ function askTool(item: InboxItem): ToolCallState | null {
 }
 
 /** A card's title: a permission's is the heading the chat's card carries. */
-function titleOf(item: InboxItem): string {
+export function titleOf(item: InboxItem): string {
   if (item.kind === 'stopped') return item.stop ? stopTitle(item.stop) : 'This chat stopped';
   const tool = item.kind === 'permission' && !item.saved ? askTool(item) : null;
   if (!tool) return item.title;

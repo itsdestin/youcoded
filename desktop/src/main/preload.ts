@@ -1202,6 +1202,7 @@ contextBridge.exposeInMainWorld('claude', {
     snooze: (itemId: string, until: number) => ipcRenderer.invoke(IPC.INBOX_SNOOZE, { itemId, until }),
     unsnooze: (itemId: string) => ipcRenderer.invoke(IPC.INBOX_UNSNOOZE, { itemId }),
     stoppedAction: (itemId: string, action: string) => ipcRenderer.invoke(IPC.INBOX_STOPPED_ACTION, { itemId, action }),
+    here: (caughtUp?: boolean) => ipcRenderer.invoke(IPC.INBOX_HERE, { caughtUp }),
     onChanged: (cb: (snapshot: any) => void) => {
       const handler = (_e: any, snapshot: any) => cb(snapshot);
       ipcRenderer.on(IPC.INBOX_CHANGED, handler);

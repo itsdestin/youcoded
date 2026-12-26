@@ -497,6 +497,9 @@ github.disconnect | invoke github:disconnect  | = | = | =
 github.installGh | invoke github:install-gh  | = | = | =
 github.onConnectDone |  | fn | fn | fn
 github.status | invoke github:status  | = | = | =
+inbox.here#0 | invoke inbox:here {"caughtUp":"<undefined>"} | = | = | =
+inbox.here#1 | invoke inbox:here {"caughtUp":"s0"} | = | = | =
+inbox.here#2 | invoke inbox:here {"caughtUp":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 inbox.list#0 | invoke inbox:list {"itemId":"<undefined>"} | = | = | =
 inbox.list#1 | invoke inbox:list {"itemId":"s0"} | = | = | =
 inbox.list#2 | invoke inbox:list {"itemId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

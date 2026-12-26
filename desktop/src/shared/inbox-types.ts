@@ -89,13 +89,18 @@ export interface InboxSnapshot {
   dot: boolean;
   /** Request ids that ended in the last ten minutes, so a late press can say which. */
   closed: Record<string, InboxClosedAs>;
+  /** Back after days away, and the catch-up card is not started or closed yet. `back` is unset until the first input. */
+  away?: InboxAway;
 }
+
+export interface InboxAway { since: number; back?: number }
 
 export interface InboxChannelTypes {
   'inbox:list': { request: { itemId?: string } | undefined; response: InboxSnapshot };
   'inbox:snooze': { request: { itemId: string; until: number }; response: boolean };
   'inbox:unsnooze': { request: { itemId: string }; response: boolean };
   'inbox:stopped-action': { request: { itemId: string; action: InboxStopAction }; response: boolean };
+  'inbox:here': { request: { caughtUp?: boolean } | undefined; response: boolean };
 }
 
 export interface InboxBridge {
@@ -103,5 +108,7 @@ export interface InboxBridge {
   snooze: (itemId: string, until: number) => Promise<boolean>;
   unsnooze: (itemId: string) => Promise<boolean>;
   stoppedAction: (itemId: string, action: InboxStopAction) => Promise<boolean>;
+  /** The person is using a screen; `caughtUp`: they started or closed the catch-up. False = not noted. */
+  here: (caughtUp?: boolean) => Promise<boolean>;
   onChanged: (cb: (snapshot: InboxSnapshot) => void) => () => void;
 }

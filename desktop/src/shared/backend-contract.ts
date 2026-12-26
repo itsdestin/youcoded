@@ -624,6 +624,7 @@ export const IPC = {
   INBOX_SNOOZE: 'inbox:snooze',
   INBOX_UNSNOOZE: 'inbox:unsnooze',
   INBOX_STOPPED_ACTION: 'inbox:stopped-action',
+  INBOX_HERE: 'inbox:here',
   INBOX_CHANGED: 'inbox:changed',
   // Saved "Always allow" rules: list, remove, remove-project. Keyed by PROJECT SLUG, not cwd: permissions.json does not store
   // the cwd for older entries and the slug is lossy.

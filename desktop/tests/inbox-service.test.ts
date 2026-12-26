@@ -229,3 +229,46 @@ describe('the Inbox service', () => {
     expect(fs.readdirSync(dir).some((f) => f.startsWith('inbox.json.damaged-'))).toBe(true);
   });
 });
+
+describe('being away', () => {
+  const DAY = 86_400_000;
+  const stored = (lastHereAt: number) => fs.writeFileSync(path.join(dir, 'inbox.json'), JSON.stringify({ snoozes: {}, asks: {}, lastHereAt }));
+
+  it('shows nothing on a first run, or after a short gap', async () => {
+    const a = await make({ now: 10 * DAY });
+    a.service.here();
+    expect(a.service.snapshot().away).toBeUndefined();
+    a.clock.now += 3 * DAY - 1;
+    a.service.here();
+    expect(a.service.snapshot().away).toBeUndefined();
+  });
+
+  it('reads the old time before writing the new one, and keeps the card until it is started or closed', async () => {
+    stored(DAY);
+    const a = await make({ now: 36 * DAY });
+    expect(a.service.snapshot().away).toEqual({ since: DAY }); // there before any input
+    a.service.here();
+    a.clock.now += 60_000;
+    a.service.here();
+    expect(a.service.snapshot().away).toEqual({ since: DAY, back: 36 * DAY });
+    await a.service.stop();
+    const b = await make({ now: 37 * DAY });
+    b.service.here();
+    expect(b.service.snapshot().away).toEqual({ since: DAY, back: 36 * DAY });
+    b.service.here(true);
+    expect(b.service.snapshot().away).toBeUndefined();
+  });
+
+  it('notices three days of no input while the app stayed open', async () => {
+    const a = await make({ now: DAY });
+    a.service.here();
+    a.clock.now = 4 * DAY;
+    a.service.here();
+    expect(a.service.snapshot().away).toEqual({ since: DAY, back: 4 * DAY });
+  });
+
+  it('does not take an input before the saved time has been read', () => {
+    const service = new InboxService({ store: new InboxStore(path.join(dir, 'x.json')), records: {}, sessions: () => [], stopped: {} } as unknown as InboxServiceDeps);
+    expect(service.here()).toBe(false);
+  });
+});

@@ -21,11 +21,13 @@
  "_added_chatsearch_search": "2026-12-22: chatsearch:search (the Resume search box finds words in your past messages from a paired phone or remote browser), read-only, over chats a phone can already open with chatsearch:read - LISTED FOR DESTIN'S EXPLICIT SIGN-OFF (polish campaign, not merged).",
  "_added_assistants_list": "2026-12-22: assistants:list (a paired phone or remote browser lists your own assistants so one can be picked for a new chat; making, changing and deleting them stays computer-only) - LISTED FOR DESTIN'S EXPLICIT SIGN-OFF (polish campaign, not merged).",
  "_added_inbox": "2026-12-25: inbox:list, inbox:snooze, inbox:unsnooze, inbox:stopped-action (see what is waiting, put it off, and press a stopped card's button: carry on, cancel or stop, all of which a phone can already do in the chat; answering uses permission:respond, already open). From the Inbox build design ('Phone-callable, all five') - LISTED FOR DESTIN'S EXPLICIT SIGN-OFF before any merge.",
+  "_added_inbox_page": "2026-12-25: inbox:here (a screen saying it is being used, for the catch-up card) and pages:inbox (a page the owner allowed reads titles, kind, job, project and waiting time: less than inbox:list, which a phone already calls) - LISTED FOR DESTIN'S EXPLICIT SIGN-OFF before any merge.",
  "total": 389,
  "total": 389,
  "_added_git": "2026-12-22: the nine git: channels (card #112, everyday extras) — Destin approved remote access doing what the desktop does; a private file is refused.",
  "_added_everyday_extras": "2026-12-22: friends and presence, integrations, bug reports, and reopening closed chats (card #112, everyday extras) — Destin approved remote access doing what the desktop does.",
  "open": [
+  "inbox:here",
   "inbox:list",
   "inbox:snooze",
   "inbox:unsnooze",
