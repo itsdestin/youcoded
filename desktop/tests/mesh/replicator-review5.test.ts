@@ -4,7 +4,7 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
-import { KIND_INTRO, KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, introMessage, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
 import { defaultChainSeeds } from '../../src/main/mesh/store';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
@@ -13,9 +13,6 @@ import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
-import { deriveRootId } from '../../src/main/mesh/replicator/directory';
-// WHY a small allowance here: the rule is the same at any size, and the real one takes many minutes to fill
-const MAX_ANNOUNCED_PER_DEVICE = 1000;
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -33,51 +30,6 @@ export const textOf = async (world: World, n: string, v: Buffer): Promise<string
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 
 /** Every line of every version a device lists, as text. */
-
-describe('what a hostile device may cost this device in disk', () => {
-  it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {
-    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
-    const sent: Array<ReturnType<typeof introBodyOf>> = [];
-    const flood = async (from: number, n: number, tag: string, again?: typeof sent): Promise<void> => {
-      if (again) { for (let i = 0; i < again.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: again[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); return; }
-      for (let i = from; i < from + n; i++) {
-        const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId };
-        const body = introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); if (tag === 'one') sent.push(body);
-        world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body });
-        if (i % 100 === 99) await world.settle(60_000);
-      }
-      await world.settle(60_000);
-    };
-    await flood(0, MAX_ANNOUNCED_PER_DEVICE, 'one');
-    expect(world.devs.A.rep.versions().length).toBe(MAX_ANNOUNCED_PER_DEVICE);
-    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true });       // the folder is wiped, the store keeps what the device wrote there
-    const dev = await world.restart('A'); void dev;
-    expect((await world.devs.A.store.listVersions()).length, 'the store still holds the copies').toBeGreaterThan(MAX_ANNOUNCED_PER_DEVICE / 2);
-    await flood(MAX_ANNOUNCED_PER_DEVICE, 200, 'two');
-    expect(world.devs.A.rep.versions().length, 'announced versions known after the wipe and a second flood').toBeLessThan(100);
-    expect(world.devs.A.rep.counters()['intro-over-budget'] ?? 0).toBeGreaterThanOrEqual(100);
-    // the announcements the device made BEFORE the wipe, taught again (as honest peers do), are taken: their folders are already on this disk and cost nothing new
-    await flood(0, 0, 'one', sent);
-    expect(world.devs.A.rep.versions().length, 'the old announcements are known again').toBeGreaterThanOrEqual(MAX_ANNOUNCED_PER_DEVICE * 0.9);
-  }, 900_000);
-});
-
-describe('copies the device itself wrote, taught again after a wipe', () => {
-  it('stop being held against the allowance once taught: room is left for new announcements', async () => {
-    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
-    const mk = (tag: string, i: number): ReturnType<typeof introBodyOf> => { const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId }; return introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); };
-    const send = async (bodies: Array<ReturnType<typeof introBodyOf>>): Promise<void> => { for (let i = 0; i < bodies.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: bodies[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); };
-    const first = Array.from({ length: 600 }, (_, i) => mk('one', i)); await send(first);
-    expect(world.devs.A.rep.versions().length).toBe(600);
-    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true }); await world.restart('A');
-    await send(first);                                                                       // taught again, all of them
-    const before = world.devs.A.rep.versions().length; expect(before).toBeGreaterThanOrEqual(570);
-    await send(Array.from({ length: 300 }, (_, i) => mk('two', i)));
-    expect(world.devs.A.rep.versions().length - before, 'new announcements taken after the re-teaching (400 places remain)').toBeGreaterThanOrEqual(250);
-  }, 900_000);
-});
 
 describe('the writer gate and the acknowledgement keep two guards no other test pinned', () => {
   it('a writer whose chat is under a sticky fault refuses writes by name, so the sticky fault refuses it', async () => {

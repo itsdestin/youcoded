@@ -153,19 +153,6 @@ describe('catching up on many small versions', () => {
   }, 1_700_000);
 });
 
-describe('the byte budget for what another device writes here', () => {
-  it('survives a restart: a device that filled its budget gets no fresh one when this device restarts', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, writerBytesBudget: 6_000 }); const world = w; const V = wireId('r6-budget');
-    await world.create('A', V); await world.append('A', V, lineSet(15, 'x'.repeat(300))); await world.elapse(60_000, 10_000, true);
-    await world.append('A', V, lineSet(15, 'y'.repeat(300), 15)); await world.elapse(120_000, 10_000, true);
-    const held = (await world.heads('B', V)).lines; expect(held, 'the second batch went over the budget and was refused').toBe(15);
-    await down(world, 'B'); await world.restart('B');
-    await world.append('A', V, lineSet(1, 'more', 30)); await world.elapse(300_000, 10_000, true);   // new news from A makes B ask again
-    const dbg = JSON.stringify(world.devs.B.rep.counters()) + JSON.stringify(await world.devs.B.rep.status(V));
-    expect((await world.heads('B', V)).lines, 'no fresh budget after the restart ' + dbg).toBe(held);
-  }, 900_000);
-});
-
 describe('the serve queue keeps its bounds', () => {
   // WHY the limits are small here: the real ones (4096 in all, 512 per device, 2 minutes) need thousands of chats to reach; the bounds are options of the replicator so a test can reach them with a handful.
   const build = async (limits: { total: number; perPeer: number; ttlMs: number }): Promise<{ world: World; vs: Buffer[]; ask: (from: string, i: number) => void }> => {

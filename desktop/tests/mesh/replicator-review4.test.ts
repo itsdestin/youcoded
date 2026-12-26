@@ -26,7 +26,6 @@ const seed = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8A
 const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 
 // WHY a small allowance here: the rule is the same at any size, and the real one takes many minutes to fill
-const MAX_ANNOUNCED_PER_DEVICE = 1000;
 
 describe('F1: the second version is never appended onto other content', () => {
   it('a second rollback to the same backup with other lines gets ITS OWN second version: nothing is spliced, nothing is lost, on both devices', async () => {
@@ -187,7 +186,7 @@ const sumFrame = (world: World, from: string): void => { world.devs[from].link.s
 const claimFrame = (world: World, from: string, V: Buffer, lines: number, hash = randomBytes(32)): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines, hash, conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' }] }) }); };
 
 describe('F3: a replayed batch does not keep a false claim alive', () => {
-  it('a device that claims more lines and replays a genuine old batch every 9 minutes cannot keep the writer refusing past the absolute cap', async () => {
+  it('a device that claims more lines and replays a genuine old batch every 9 minutes cannot keep the writer refusing for ever', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-f3');
     await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
     const mine = await world.readAll('A', V); const ch = mine.reduce((h, l) => chainStep(h, l), seed());
@@ -202,29 +201,6 @@ describe('F3: a replayed batch does not keep a false claim alive', () => {
     expect(refusedEarly).toBe(true);
     expect(firstSaved).toBeGreaterThan(0); expect(firstSaved).toBeLessThanOrEqual(20); // the 10-minute clock keeps running through every replay (a replay resets nothing)
   }, 200_000);
-});
-
-describe('F3: the absolute cap', () => {
-  it('a device that drips REAL new lines to the restored writer, one per 9 minutes, while claiming far more, cannot hold it past the absolute cap from the first claim', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-f3cap');
-    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
-    const bk = nodePath.join(world.dirs.A, '..', 'bk-r4-f3cap'); snap(world, 'A', bk);
-    await world.append('A', V, lineSet(15, 'mid', 5)); await world.settle();
-    const all = await world.readAll('B', V);
-    await down(world, 'A'); restore(world, 'A', bk); world.devs.B.rep.stop();
-    await world.restart('A');
-    let saved = -1; let refusedAt18 = false;
-    for (let i = 0; i < 12; i++) {
-      claimFrame(world, 'B', V, 500, Buffer.alloc(32, 9));
-      const have = (await world.devs.A.store.head(await world.local('A', V))).lines; const upto = Math.min(all.length, have + 1);
-      const ch = all.slice(0, upto).reduce((h, l) => chainStep(h, l), seed());
-      if (upto > have) { await world.devs.B.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.A.deviceId, body: linesBody({ version: V, from: have, lines: all.slice(have, upto), head: { lines: upto, hash: ch, sig: signWith(world.ids.A, headMessage(V, upto, ch)) } }) }); await world.devs.A.link.sync(chatGroup(world.setId, CHAT)); }
-      await world.elapse(9 * 60_000, 60_000, true);
-      try { const h = await world.devs.A.store.head(await world.local('A', V)); await world.devs.A.rep.appendLocal(V, lineSet(1, `cap-${i}`, h.lines), { lines: h.lines, hash: h.hash }); saved = (i + 1) * 9; break; } catch (e) { if (!/writer-behind-peer-holds-more|writer-diverged-from-peer/.test(String(e))) throw e; if (i === 1) refusedAt18 = true; }
-    }
-    expect(refusedAt18).toBe(true); // not freed by the 10-minute clock, because every drip is real progress
-    expect(saved).toBeGreaterThan(0); expect(saved).toBeLessThanOrEqual(45); // freed by the absolute cap (30 minutes from the first claim)
-  }, 300_000);
 });
 
 describe('F4: a device that is heard but never sends its heads is waited for only a bounded time', () => {
@@ -308,20 +284,6 @@ describe('lower findings', () => {
     await down(world, 'A'); await world.restart('A');
     expect(world.devs.A.rep.selfForks().map((f) => f.movedTo.toString('hex'))).toEqual(before.map((f) => f.movedTo.toString('hex')));
   }, 200_000);
-  it('a roster device that announces more versions than the budget gets the rest ignored and counted, and nothing is created for them', async () => {
-    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, bound: true, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
-    const { deriveRootId } = await import('../../src/main/mesh/replicator/directory'); const { introBodyOf, introMessage, KIND_INTRO } = await import('../../src/main/mesh/replicator/wire');
-    const N = MAX_ANNOUNCED_PER_DEVICE + 15;
-    for (let i = 0; i < N; i++) {
-      const nonce = randomBytes(16); const d = { version: deriveRootId(world.setId, `flood-${i}`, world.ids.B.deviceId, nonce), chatId: `flood-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId, nonce };
-      world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }) });
-      if (i % 100 === 99) await world.settle(60_000);
-    }
-    await world.settle(60_000);
-    expect(world.devs.A.rep.versions().length).toBeLessThanOrEqual(MAX_ANNOUNCED_PER_DEVICE);
-    expect(world.devs.A.rep.counters()['intro-over-budget']).toBeGreaterThanOrEqual(10);
-  }, 600_000);
 });
 
 // ------------------------------------------------------------------ the guards the mutation run found nothing depending on

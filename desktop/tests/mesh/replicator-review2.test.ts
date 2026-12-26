@@ -163,7 +163,6 @@ import { realFs } from '../../src/main/mesh/store/fsio';
 import { deriveRootId } from '../../src/main/mesh/replicator/directory';
 import { GROUP_LIVE, headsBodyOf, introBodyOf, introMessage, KIND_ACK, KIND_HEADS, KIND_INTRO } from '../../src/main/mesh/replicator/wire';
 import { signWith } from '../../src/main/mesh/crypto/identity';
-import { MAX_PEER_HEADS } from '../../src/main/mesh/replicator/budget';
 
 describe('a root version id is bound to its writer', () => {
   it('a paired device announcing someone else\'s id as its own is dropped on its face: no conflict, no fault, the writer keeps writing, and every honest device agrees', async () => {
@@ -262,15 +261,16 @@ describe('claims of a peer that cannot be backed', () => {
     expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
     expect(await st(world, 'A', V)).toMatch(/peer-claim-discounted/);
   });
-  it('claims about versions nobody announced share the per-peer cap, however many periods pass (they are never kept without bound)', async () => {
+  it('a list with more unknown chats than can be asked about at once has the rest asked for at a later list (none is marked as asked when its ask was held back)', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 6_000_000 }); const world = w;
     world.devs.B.rep.stop();
-    for (let i = 0; i < 700; i++) {
-      for (let p = 0; p < 2; p++) world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: Array.from({ length: 16 }, () => ({ version: randomBytes(32), lines: 1, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' as const })) }) });
-      await world.elapse(61_000, 61_000);
-    }
-    expect(world.devs.A.rep.stateSizes().peerHeads).toBeLessThanOrEqual(MAX_PEER_HEADS);
-    expect(world.devs.A.rep.counters()['peer-heads-full']).toBeGreaterThanOrEqual(1);
+    const heads = Array.from({ length: 90 }, () => ({ version: randomBytes(32), lines: 1, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' as const }));
+    const list = (): void => { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads }) }); };
+    list(); await world.settle();
+    const first = world.devs.A.rep.stateSizes().introAsked;
+    expect(first).toBeLessThan(90);
+    for (let i = 0; i < 2; i++) { await world.elapse(61_000, 61_000); list(); await world.settle(); }
+    expect(world.devs.A.rep.stateSizes().introAsked).toBe(90);
   }, 600_000);
 });
 

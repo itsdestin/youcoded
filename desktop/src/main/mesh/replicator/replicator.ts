@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
+import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, WRITER_ALONE_MS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
 import { PULL_WINDOW, PUMP_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
@@ -70,7 +70,6 @@ const PEER_FRESH_MS = 10 * 60_000;
 const REACH_MS = 120_000;
 const DEFAULT_SCRUB_MS = 30_000;
 const SCRUB_SLICE_BYTES = 4 * 1024 * 1024;
-const MAX_INTRO_ASKS_PER_FRAME = 16;
 
 export interface ReplicatorOptions {
   store: ChatStore;
@@ -97,8 +96,6 @@ export interface ReplicatorOptions {
   onSelfFork?: (e: { version: Buffer; from: number; movedTo: Buffer }) => void;
   /** A queued step that has not finished after this many REAL milliseconds is given up as `stuck(store-call-blocked)` (default 120 s). Real time on purpose: it measures a call that never answers, not virtual time. */
   stepLimitMs?: number;
-  /** Bytes of lines this process will take in for the versions one other device writes (review 5, finding 6); default `MAX_WRITER_BYTES`. */
-  writerBytesBudget?: number;
   /** Bounds of the serve queue (review 7): defaults `MAX_QUEUED_WANTS`, `MAX_QUEUED_PER_PEER`, `QUEUED_WANT_TTL_MS`. */
   /** When a chat last had a line (ms; 0 unknown): old chats are copied newest first. */
   recencyOf?: (chatId: string) => number;
@@ -152,7 +149,6 @@ export class Replicator {
     this.#ctx = {
       store: o.store, link: o.link, crypto: o.crypto, directory, heads: new SignedHeads(fs, o.dir), ids: new IdMap(probe), clock, setId: o.setId,
       budget: o.link.budget, askRate: new RateLimiter(ASKS_PER_SECOND, () => clock.now(), BULK_BURST), introRate: new RateLimiter(INTRO_PUSH_PER_SECOND, () => clock.now(), BULK_BURST), askers: new Map(), pushRate: new RateLimiter(LIVE_PUSH_PER_SECOND, () => clock.now(), 40),
-      writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
       peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [], delayedAnswers: new Map(), serveLimits: { total: o.serveQueueLimits?.total ?? MAX_QUEUED_WANTS, perPeer: o.serveQueueLimits?.perPeer ?? MAX_QUEUED_PER_PEER, ttlMs: o.serveQueueLimits?.ttlMs ?? QUEUED_WANT_TTL_MS, bytesPerWindow: o.serveQueueLimits?.bytesPerWindow ?? SERVE_BYTES_PER_WINDOW },
       run: (wire, fn) => self.queue(wire, fn),
@@ -463,7 +459,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { heldMs: 0, heldAt: 0, hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: ANSWER_START_TOKENS, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { heldMs: 0, heldAt: 0, hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), heardAt: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: ANSWER_START_TOKENS, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
     return p;
   }
 
@@ -479,14 +475,6 @@ export class Replicator {
     await this.loadSelfForkNotes(); // before anything can append: a chat with an unfinished move is marked as being moved
     for (const wire of this.#directory.list()) await this.adopt(wire);
     await this.resumeSelfForks();
-    // WHY the byte budget is rebuilt from disk (review 6, finding 7): the count of bytes taken from each other device lived only in memory, so every restart gave a device a fresh budget. The disk is the truth: sum what each
-    // other writer's versions hold now. (A folder also holds its index, so the figure runs a little above the line bytes alone: the budget is a ceiling, and erring high only makes it bite slightly earlier.)
-    for (const wire of this.#directory.list()) {
-      const d = this.#directory.describe(wire); if (!d || d.writer.equals(this.#ctx.crypto.self)) continue;
-      const lv = await this.localOf(wire); if (!lv) continue;
-      const wk = d.writer.toString('hex'); const bytes = await this.#o.store.versionBytes(lv.local).catch(() => 0);
-      this.#ctx.writerBytes.set(wk, (this.#ctx.writerBytes.get(wk) ?? 0) + bytes);
-    }
     // WHY the probe folder is emptied at start (review 7, F8): a kill between the probe's write and its unlink left a 64 KiB file for good
     { const fsx = this.#o.fs ?? realFs; const pd = nodePath.join(this.#o.dir, 'probe'); for (const n of await fsx.readdir(pd).catch(() => [] as string[] /* benign: no probe folder */)) await fsx.unlink(nodePath.join(pd, n)).catch((cause: unknown) => this.#fail({ what: 'remove a leftover space-probe file', cause, where: 'mesh.replicator' })); }
     await this.scanOrphans().catch((e: unknown) => this.#fail({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
@@ -502,7 +490,7 @@ export class Replicator {
    *  tokens). Nothing is announced, signed, minted or pushed now. A store copy that no announcement explains is only LISTED ON THIS DEVICE, as a derived view (`unlistedView`): readable here, with where it parts
    *  from its parent chat and whether its end is vouched for by the PARENT CHAT'S WRITER's own saved signature (computed here, every time, from points on this disk). If an announcement for it arrives later (peers
    *  re-teach) the copy is simply known again and leaves the view with no residue. Keeping such a copy as a chat on all devices is an owner decision and goes through the ordinary new-chat path, never through here.
-   *  At start this finds the candidates, holds them against the other devices' announcement allowance, and says so loudly once. */
+   *  At start this finds the candidates and says so loudly once. */
   private async scanOrphans(): Promise<void> {
     const listing = await storeListingOnce(this.#o.store);
     if (listing.size === 0) return;
@@ -521,12 +509,11 @@ export class Replicator {
     if (found.length === 0) return;
     const byChat = await this.listedCopiesByChat();
     for (const f of found) {
-      const xk = f.x.toString('hex'); this.#ctx.bump('orphan-store-versions'); this.#orphanIds.add(xk); this.#candidates.set(xk, { chatId: f.chatId, anc: f.anc });
+      const xk = f.x.toString('hex'); this.#ctx.bump('orphan-store-versions'); this.#candidates.set(xk, { chatId: f.chatId, anc: f.anc });
       // the chat's own status counts only copies that add something (not empty, not a prefix of, or equal to, a version this device lists)
       const hx = await this.#o.store.head(f.x).catch(() => null /* benign: an unreadable copy is looked at again at the next start */);
       if (hx && hx.lines > 0 && !(await this.coveredBy(byChat.get(f.chatId), f.x, hx))) this.#unlisted.set(xk, f.anc ? f.anc.toString('hex') : `root:${f.chatId}`);
     }
-    this.#reserveForOrphans();
     this.#fail({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored backup or a reset)`, where: 'mesh.replicator' });
   }
   /** The versions this device lists and holds, by chat, each with how many of its first lines are good: a copy with a damaged, rolled-back or partial region, or one being refilled, vouches only for the lines BEFORE
@@ -615,9 +602,7 @@ export class Replicator {
   /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex; `root:<chat id>` when no ancestor is known) they belong to; entries leave when the copy is represented. */
   readonly #unlisted = new Map<string, string>();
   /** Every store copy found at start that no announcement explains: held against the other devices' allowance until an announcement for it is taught again (or it is listed again by recovery). */
-  readonly #orphanIds = new Set<string>();
-  #reserveForOrphans(): void { (this.#directory as InterimDirectory).setReserved?.(this.#orphanIds.size, (wire) => { for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.has(incarnationId(wire, n).toString('hex'))) return true; return false; }); }
-  #orphanTaughtAgain(wire: Buffer): void { let any = false; for (let n = 0; n <= MAX_INCARNATIONS; n++) { const k = incarnationId(wire, n).toString('hex'); if (this.#orphanIds.delete(k)) { any = true; this.#unlisted.delete(k); this.#candidates.delete(k); /* known again: no residue (review 7) */ } } if (any) this.#reserveForOrphans(); }
+  #orphanTaughtAgain(wire: Buffer): void { for (let n = 0; n <= MAX_INCARNATIONS; n++) { const k = incarnationId(wire, n).toString('hex'); if (this.#candidates.delete(k)) this.#unlisted.delete(k); /* known again: no residue (review 7) */ } }
   unlistedCopies(): Array<{ copy: string; chat: string }> { return [...this.#unlisted.entries()].map(([copy, chat]) => ({ copy, chat })); }
   /** A failure reported to the log also leaves a counter (review 7). */
   #fail(r: { what: string; cause?: unknown; where: string }): void { noteFailure(this.#ctx, r); }
@@ -847,16 +832,13 @@ export class Replicator {
   private async onHeads(peer: PeerInfo, b: HeadsBody): Promise<void> {
     if (b.ask) { if (peer.answers.take()) await this.sendHeads(peer, false); else this.#ctx.bump('heads-rate-limited'); }
     const now = this.#ctx.clock.now();
-    if (now - peer.introPeriodStart > INTRO_PERIOD_MS) { peer.introPeriodStart = now; peer.introAsks = 0; }
-    let askedInFrame = 0;
     for (const e of b.heads) {
       const k = e.version.toString('hex');
       if (!this.#directory.describe(e.version)) {
-        // F6: a version nobody announced to me costs at most an intro request (capped per frame and per period) and no stored claim beyond a small allowance
+        // a version nobody announced to me: ask for its announcement, paced by askIntro; an ask it holds back is made at a later list
         const ik = `${peer.hex}/${k}`;
-        if (peer.heads.size >= MAX_PEER_HEADS && !peer.heads.has(k)) { this.#ctx.bump('peer-heads-full'); continue; } // finding 8: claims about versions nobody announced count against the same cap
-        if (!this.#introAsked.has(ik) && askedInFrame < MAX_INTRO_ASKS_PER_FRAME && peer.introAsks < MAX_INTRO_ASKS_PER_PERIOD) {
-          this.#introAsked.add(ik); askedInFrame++; peer.introAsks++; askIntro(this.#ctx, peer, e.version);
+        if (!this.#introAsked.has(ik) && askIntro(this.#ctx, peer, e.version)) {
+          this.#introAsked.add(ik);
           peer.heads.set(k, { lines: e.lines, hash: e.hash.toString('hex'), state: e.state, at: now }); // kept so the announcement, when it comes, can be acted on at once
         } else this.#ctx.bump('heads-unknown-version-ignored');
         continue;
@@ -864,8 +846,6 @@ export class Replicator {
       // a peer that now says fewer lines than it acknowledged has rolled back: its ack no longer counts (acks may fall)
       const ack = peer.acks.get(k);
       if (ack && (e.lines < ack.lines || e.state !== 'ok')) peer.acks.delete(k);
-      // (no size check for a KNOWN version, review 5: the entries of known versions are bounded by the announcements, at most MAX_ANNOUNCED_PER_DEVICE for each of the at most 17 devices of a set, under MAX_PEER_HEADS; a
-      // cap no test could reach, and the mutant that removed it survived, was deleted. The cap for versions nobody announced, above, is the one a peer can actually reach.)
       const hx = e.hash.toString('hex');
       peer.heads.set(k, { lines: e.lines, hash: hx, state: e.state, at: now });
       await this.reconsider(e.version);
@@ -882,9 +862,8 @@ export class Replicator {
     if (peer.pages.seen.size === peer.pages.of) { peer.headsComplete = now; peer.listed = peer.pages.keys; peer.pages = null; }
     if (peer.headsComplete === now) this.pushIntrosTo(peer);
   }
-  /** WHY a device that is ahead PUSHES its announcements (review 7, finding 7): a late joiner learned each chat's announcement by asking for it, one ask per chat, and those asks are rate limited (32 a minute, then at the
-   *  next heads exchange): 60 tiny chats took 570 s, 2,000 would take hours. Announcements are signed by their writers and cost the receiver nothing it does not already budget (one announcement allowance per
-   *  writer), so once a peer's COMPLETE heads show it lacks versions I list, I send those announcements, at most INTRO_PUSH_PER_SECOND a second, and at most once per INTRO_PUSH_GAP_MS per peer. */
+  /** WHY a device that is ahead PUSHES its announcements (review 7, finding 7): a late joiner learned each chat's announcement by asking for it, one ask per chat, and those asks are paced: 2,000 chats would take hours.
+   *  Announcements are signed by their writers, so once a peer's COMPLETE heads show it lacks versions I list, I send those announcements, at most INTRO_PUSH_PER_SECOND a second, and at most once per INTRO_PUSH_GAP_MS per peer. */
   private pushIntrosTo(peer: PeerInfo): void {
     const now = this.#ctx.clock.now();
     // WHY per version (review 8; a stale list that arrived first, from before the device lost everything, started a push of one announcement and then the fresh, empty list was refused for 30 s as "too soon"):
@@ -914,7 +893,6 @@ export class Replicator {
     if (r === undefined) return; // a directory that does not take announcements (the control log) ignores them
     if (r === 'new') { await this.adopt(body.version); void this.resolveSelfFork(body.version).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' })); return; }
     if (r === 'known') return;
-    if (r === 'over-budget') { this.#ctx.bump('intro-over-budget'); return; } // named in the counters; the device has announced more versions than any one device may (review 4, F7)
     if (r === 'unknown-writer') { this.#ctx.bump('intro-unknown-writer'); return; } // the roster has not arrived yet; the next heads ask again
     if (r === 'conflict') { this.#ctx.bump('intro-conflict'); this.#fail({ what: 'accept a version announcement (it contradicts the one already held; the version is marked faulted)', where: 'mesh.replicator' }); return; }
     this.#ctx.bump(`intro-${r}`);
@@ -1063,7 +1041,7 @@ export class Replicator {
         const verdict = compareHeads(mine, { lines: ph.lines, hash: ph.hash, state: ph.state }, at);
         if (ph.state === 'ok' && ph.lines >= head.lines && !holder) holder = p;
         if (verdict.do !== 'in-sync') allSync = false;
-        if ((verdict.do === 'pull' || verdict.do === 'diverged') && ph.state === 'ok') { if (!p.claimSince.has(wk)) p.claimSince.set(wk, now); if (!p.claimFirst.has(wk)) p.claimFirst.set(wk, now); } // the unbacked-claim clock starts when the claim is HEARD
+        if ((verdict.do === 'pull' || verdict.do === 'diverged') && ph.state === 'ok') { if (!p.claimSince.has(wk)) p.claimSince.set(wk, now); } // the unbacked-claim clock starts when the claim is HEARD
         if (verdict.do === 'in-sync' && ph.state === 'ok' && !ph.echo) inSyncPeers++; // an echoed digest is not evidence (review 2, finding 1)
         if (verdict.do === 'ignore-theirs') unsureHolders++; // a peer that is repairing may hold more than it can vouch for: it proves nothing either way
         if (verdict.do === 'pull' && head.lines < (this.erased(wire) ?? Infinity)) pulls.push(p);
@@ -1243,7 +1221,7 @@ export class Replicator {
         // WHY a claim buys a window and no more (review 8, finding 3): a heads frame is a CLAIM; only a signed batch is evidence. A device claiming the missing lines keeps this `refilling` for OWN_LINES_WAIT_MS
         // from its first claim (restarted whenever this copy actually grows, because then something is being delivered); after that it is named as having claimed and not delivered, and counts as no holder.
         const key = `${wk}/${p.hex}`; const hd = await this.#o.store.head(cur.local).catch(() => null /* benign: no head: the window simply starts */); const had = hd?.lines ?? 0; const now = this.#ctx.clock.now();
-        let w = this.#ownClaims.get(key); if (!w || had > w.lines) { w = { since: Math.min(now, p.claimFirst.get(wk) ?? now), lines: had }; this.#ownClaims.set(key, w); }   // (the window starts when the claim was first heard, not when someone first asked for the status)
+        let w = this.#ownClaims.get(key); if (!w || had > w.lines) { w = { since: Math.min(now, p.claimSince.get(wk) ?? now), lines: had }; this.#ownClaims.set(key, w); }   // (the window starts when the claim was first heard, not when someone first asked for the status)
         if (now - w.since >= OWN_LINES_WAIT_MS) claimedOnly.push(hex8(d)); else holders.push(hex8(d));
       } else this.#ownClaims.delete(`${wk}/${p.hex}`);
     }
@@ -1291,9 +1269,8 @@ export class Replicator {
       if (!against) continue;
       // a claim holds appends only while it could still be backed: the clock starts at the first such claim and is reset ONLY by a batch from that device, never by the device changing its claim (finding 6)
       let since = p.claimSince.get(wk);
-      if (since === undefined) { since = now; if (opts.heal) { p.claimSince.set(wk, now); if (!p.claimFirst.has(wk)) p.claimFirst.set(wk, now); } }
-      const first = p.claimFirst.get(wk) ?? since;
-      if (now - since > CLAIM_UNBACKED_MS || now - first > CLAIM_ABSOLUTE_MS) { if (opts.heal) this.#ctx.bump('claim-discounted'); run.discounted = hex8(p.id); continue; }
+      if (since === undefined) { since = now; if (opts.heal) p.claimSince.set(wk, now); }
+      if (now - since > CLAIM_UNBACKED_MS) { if (opts.heal) this.#ctx.bump('claim-discounted'); run.discounted = hex8(p.id); continue; }
       return { reason: h.lines > head.lines ? 'behind-peer-holds-more' : 'diverged-from-peer', device: hex8(p.id) };
     }
     if (!run.evidence && !this.#gate && !this.gateOpen()) return { reason: 'waiting-for-peers' };

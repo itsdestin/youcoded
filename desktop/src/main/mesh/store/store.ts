@@ -1224,19 +1224,6 @@ export class ChatStore {
     });
   }
 
-  /** Bytes of every file under `path` (a file, or a folder walked recursively). */
-  private async bytesUnder(path: string): Promise<number> {
-    let names: string[];
-    try { names = await this.fs.readdir(path); } catch { return await this.tools.fileSize(path).catch(() => 0); }
-    let total = 0;
-    for (const n of names) total += await this.bytesUnder(nodePath.join(path, n));
-    return total;
-  }
-
-  /** Disk used by one version's folder (its lines, index and anything kept beside them). The replicator derives its per-writer byte budget from this at start (review 6, finding 7), so a restart cannot reset it. */
-  versionBytes(version: VersionId): Promise<number> {
-    return this.exclusive(async () => this.bytesUnder(this.vdir(this.keyOf(version))));
-  }
   // ---- control log storage (no interpretation) --------------------------------------------------------
   controlLog(chat: string): Promise<ControlEntry[]> { return this.exclusive(() => this.control.log(chat)); }
   /** Byte ranges of a chat's control log that could not be read and were skipped; the rest of the log is served (N2). Empty when clean. */

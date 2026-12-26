@@ -9,10 +9,6 @@ export const WINDOW_FRAMES = 4;
 export const READ_BUFFER_BUDGET_BYTES = 80 * 1024 * 1024;
 /** One peer may hold this many of the shared serve sessions (F6): one device cannot fill all four. */
 export const MAX_SESSIONS_PER_PEER = 2;
-/** Entries kept per peer for versions it has told me about, and unknown-version announcement requests I will make per peer per period (F6). */
-export const MAX_PEER_HEADS = 20_000;
-export const MAX_INTRO_ASKS_PER_PERIOD = 32;
-export const INTRO_PERIOD_MS = 60_000;
 /** An unfinished reassembly is dropped after this long without a new part (F6). */
 export const REASSEMBLY_IDLE_MS = 30_000;
 /** A version-queue step that has not finished after this long is reported blocked (F8). */
@@ -66,15 +62,8 @@ export const WRITER_ALONE_MS = 5_000;
 
 /** A peer's claim of MORE lines than the writer holds that has stayed the same, unbacked by any batch from that peer, for this long no longer blocks the writer's append (it is counted and named). */
 export const CLAIM_UNBACKED_MS = 10 * 60_000;
-
-/** A claim of more lines ends its hold on the writer after this long since it was FIRST heard, whatever happened in between (review 4, F3). */
-export const CLAIM_ABSOLUTE_MS = 30 * 60_000;
 /** The writer gate waits this long for a device it has heard to send its heads completely, then stops counting it (named, review 4, F4). */
 export const GATE_HEADS_WAIT_MS = 60_000;
-
-/** How many versions ONE other roster device may announce to this device (review 4, F7): each costs store folders, announcement files and table entries here for good, and any roster device may announce a new root.
- *  WHY this high: a person's own computer holds well over a thousand chats, and at 1,000 the rest were never copied. Over the budget an announcement is counted (`intro-over-budget`) and ignored; this device's own chats are not counted. */
-export const MAX_ANNOUNCED_PER_DEVICE = 20_000;
 
 /** WHY (review 5, finding 1): every frame this device sends because a peer sent one is bounded per instant of the clock. A peer's asks are answered at most this fast (a burst of 250, then 100 a second): ordinary
  *  catch-up of a long list asks for a few hundred versions at once and the rest is re-asked by the stall timer, while a flood of asks can no longer be a flood of answers. */
@@ -82,11 +71,6 @@ export const MAX_ANNOUNCED_PER_DEVICE = 20_000;
 export const INTRO_OUT_PER_SECOND = 2;
 export const INTRO_OUT_BURST = 40;
 
-
-/** WHY (review 5, finding 6): the announced-version allowance bounds how MANY versions another device can make here, not how much it writes into them. This process takes in at most this many bytes of lines for the
- *  versions one other device writes (8 GiB; a chat's lines are text, a whole life of chats is far under it); past it the batch is refused by name (`stuck(writer-over-byte-budget)`) and counted. Per run: a restart
- *  starts the count again, so the bound on disk is this much per device per run on top of what is already there. */
-export const MAX_WRITER_BYTES = 8 * 1024 * 1024 * 1024;
 
 /** A copy held under a stale fault repeats its ask to the writer for the writer's signed head at most this often (the writer may have been behind it the first time). */
 export const STALE_ASK_REPEAT_MS = 30_000;
