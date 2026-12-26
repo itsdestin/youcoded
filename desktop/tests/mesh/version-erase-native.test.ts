@@ -107,8 +107,18 @@ describe('delete this version, built-in chat', () => {
     const version = r.versions.find((v) => v.version !== r.mainVersion)!.version;
     const late = sending ? holdSendUntilForgotten() : null;
     if (late) {
-      void B.svc.fetchSideFiles(CHAT, A.svc.status().deviceId);   // B asks A for the photo, so A prepares it (how that ends is not looked at: the delete drops prepared transfers)
-      await W.during(late.holding, 'A preparing the photo for B');
+      // B's copy of the photo is out of the way while it asks, so it has to ask A for it; then it is put back
+      const files = path.join(W.dirs.B, 'mesh', 'side', 'files');
+      const own = path.join(files, fs.readdirSync(files, { recursive: true }).map(String).find((f) => f.endsWith(`${MARK}-photo.png`))!);
+      const bytes = fs.readFileSync(own);
+      // WHY asked again: a copy already on its way can land just after ours is taken away, and then B wants nothing. How a held send ends is not looked at (the delete drops prepared transfers)
+      let answer = 'answered';
+      for (let tries = 0; answer === 'answered' && tries < 10; tries++) {
+        fs.rmSync(own, { force: true });
+        answer = await W.during(Promise.race([late.holding.then(() => 'held'), B.svc.fetchSideFiles(CHAT, A.svc.status().deviceId).then(() => 'answered')]), 'A preparing the photo for B');
+      }
+      expect(answer).toBe('held');
+      fs.writeFileSync(own, bytes);
     }
     expect(await A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
     await W.during(Promise.resolve(late?.written), 'the late note being written');
