@@ -338,7 +338,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (nor is a program that would not end when told: what it holds is a side copy)
       const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
-      if (file && !spare) exited = { d, marks: given(d, file) };
+      // WHY the owner too: a computer the chat was already taken from (and that takes no message) hands nothing over when its program closes. What it wrote must still be kept in a copy ('reply-lost' below).
+      if (file && !spare && !(held(d) && (await hostOf(d)) !== d)) exited = { d, marks: given(d, file) };
       // (a program ended before it said it started has started nothing that could write after it)
       if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { if (app[d].open) return; /* WHY: the chat left and came back within these 3 s, which no person can do */ const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
