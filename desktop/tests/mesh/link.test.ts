@@ -752,4 +752,32 @@ describe('link: nothing is read past that this device does not have', () => {
     expect([...devs.B.got].sort()).toEqual([...all].sort());
     expect(acks.at(-1)).toBe('g:17');
   });
+
+  it('with no server, a message that keeps failing to save shows, and stops showing once it is saved', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'over wifi only');
+    const offer = () => devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'));
+    devs.B.failHandler.on = true;
+    await offer();
+    expect(devs.B.link.stuck).toBe(false);
+    await offer();
+    expect(devs.B.link.stuck).toBe(true);
+    devs.B.failHandler.on = false;
+    expect(await offer()).toBe(true);
+    expect(devs.B.link.stuck).toBe(false);
+  });
+
+  it('with no server, a kept message that failed and is then saved stops showing', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'kept');
+    notYet(devs.B);
+    await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'));
+    devs.B.failHandler.err = undefined; // now saving fails
+    devs.B.link.retryPending();
+    await vi.waitFor(() => expect(devs.B.link.stuck).toBe(true), { timeout: 15_000 });
+    devs.B.failHandler.on = false;
+    await vi.waitFor(() => { expect(devs.B.got).toEqual(['kept']); expect(devs.B.link.stuck).toBe(false); }, { timeout: 30_000 });
+  }, 60_000);
 });

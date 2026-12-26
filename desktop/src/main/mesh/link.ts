@@ -387,8 +387,10 @@ export class Link {
     // WHY not "stored" for another device's frame: it is not ours to keep
     try { const to = peekHeader(wire).to; if (to && !to.equals(this.#o.identity.deviceId)) return false; } catch { /* benign: bytes that are not a frame are refused by take() */ }
     const t = await this.take(group, wire, { seq: 0, since: this.now(), writer: writerHex, keep: 'new' });
+    if (t.is === 'again' && !t.held) this.failedToSave(group);
     if (!t.held) return false;
     await this.persist();
+    if (t.is === 'applied') this.#stuck.delete(group);
     // (a frame refused for good is not held up for ever: the same bytes offered again are a repeat and answered true)
     return t.is !== 'aside';
   }
@@ -732,12 +734,17 @@ export class Link {
       if (!res.more || res.frames.length === 0) { if (!res.more) { this.#atEnd.add(group); this.#readNow.add(group); } return; }
     }
   }
-  private retryLater(group: string): void {
+  private failedToSave(group: string): { tries: number; armed: boolean } {
     const s = this.#stuck.get(group) ?? { tries: 0, armed: false };
+    s.tries++;
     this.#stuck.set(group, s);
-    if (s.armed) return;
+    return s;
+  }
+  private retryLater(group: string): void {
+    if (this.#stuck.get(group)?.armed) return;
+    const s = this.failedToSave(group);
     s.armed = true;
-    this.later(() => { s.armed = false; void this.sync(group); }, Math.min(60_000, 2000 * 2 ** s.tries++));   // (the injected timer, for the same reason as the flush retry above)
+    this.later(() => { s.armed = false; void this.sync(group); }, Math.min(60_000, 2000 * 2 ** (s.tries - 1)));   // (the injected timer, for the same reason as the flush retry above)
   }
   /** A received frame could not be saved, and the next try failed too. */
   get stuck(): boolean { return [...this.#stuck.values()].some((s) => s.tries > 1); }
@@ -782,13 +789,14 @@ export class Link {
   }
   /** Judge every waiting frame of `group` again (each once). True when one of them failed to save. */
   private async drainWaiting(group: string): Promise<boolean> {
-    let failed = false;
+    let failed = false; let saved = false;
     for (const w of this.#waiting.filter((x) => x.group === group)) {
       if (!this.#waiting.includes(w)) continue;
       const t = await this.take(group, w.wire, { seq: w.seq, since: w.since, writer: w.writer, keep: 'kept' });
-      if (t.is !== 'again') this.removeWaiting(w); else if (!t.held) failed = true;
+      if (t.is !== 'again') { this.removeWaiting(w); saved ||= t.is === 'applied'; } else if (!t.held) failed = true;
     }
     if (this.#dirty) await this.persist();
+    if (saved && !failed) this.#stuck.delete(group);
     return failed;
   }
   private removeWaiting(w: Waiting): void {
