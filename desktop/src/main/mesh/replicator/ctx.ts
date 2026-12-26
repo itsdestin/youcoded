@@ -61,8 +61,6 @@ export interface VRun {
   /** When this version began waiting for lines it asked for (cleared when lines arrive or the pull ends): `pull.at` restarts with every ask and the stall timer drops the pull, this does not (review 10, finding 1: a wait is said so) */
   waitingSince: number | null;
   lastHead: { lines: number; incarnation: number };
-  /** When this process last saw this copy's line count change (set by `checkRepair`; 0: never). The start-over leftover waits for the fresh copy to stop growing (replicator.ts `candidateSettled`). */
-  grewAt: number;
   /** When a line was last added here to a chat that already had lines (0 or absent: not in this process). */
   appendedAt?: number; introAlong?: boolean;
   recopies: number;

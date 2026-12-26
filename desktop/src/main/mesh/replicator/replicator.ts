@@ -62,8 +62,6 @@ const saidAs = (e: HeadEntry): string => `${e.lines}/${e.hash.toString('hex')}/$
 const TELL_RECENT_MS = 10 * 60_000;
 const DEFAULT_DISCOVERY_MS = 60_000;
 const DEFAULT_STALL_MS = 20_000;
-/** How long a fresh copy must hold the same number of lines before a leftover is compared with it (see `candidateSettled`). */
-const START_OVER_QUIET_MS = 30_000;
 /** A peer whose last word is older than this is not chosen as a source (its heads may be long out of date). */
 const PEER_FRESH_MS = 10 * 60_000;
 /** A roster device counts as reachable for the writer gate when something from it arrived this recently. */
@@ -102,7 +100,7 @@ export interface ReplicatorOptions {
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
-const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 /** How long an opened chat stays ahead of the rest: longer than any one chat takes to copy. */
 const OPENED_MS = 10 * 60_000;
@@ -536,35 +534,13 @@ export class Replicator {
   }
   /** The local, derived list of store copies no announcement explains (review 7). Computed on every call: nothing here is stored as truth. A copy shown here is, on this device, an ordinary second version of its chat
    *  (the app will show it as such). Identical copies are one entry. Cost: one pass over the candidates and the versions of the SAME chat, not every pair (review 8). */
-  /** WHY a leftover is judged only against a fresh copy that has stopped growing: right after a copy is fetched again the fresh copy is short, so a copy of the old lines looks like "lines nobody has" for a while and would show as a
-   *  second version that then vanishes. While the fresh copy is still arriving (its line count changed within the last START_OVER_QUIET_MS) the leftover is neither shown nor dropped, and the chat says so through `unlistedWaiting`.
-   *  WHY quiet time and not the copy's state: what peers CLAIM must never hide lines. A device that claims lines it will not deliver keeps the copy `pulling` for ever; a state test would then hide the leftover for ever. After the quiet time
-   *  the leftover is compared with what this device really holds (`coveredBy`), so it is shown or dropped on content alone. A copy that is merely damaged in place (first incarnation) is judged at once, as before. */
-  private async candidateSettled(anc: Buffer | null): Promise<boolean> {
-    if (!anc) return true;
-    const cur = await this.#ctx.ids.current(anc).catch(() => null /* benign: unknown incarnation: judged now, as before */);
-    if (!cur || cur.incarnation === 0) return true;
-    // WHY this process's own record of when the copy last grew, not what an earlier look saw: the answer must not depend on how often anyone asked.
-    const last = this.#ctx.runOf(anc).grewAt;
-    return last === 0 || this.#ctx.clock.now() - last >= START_OVER_QUIET_MS;
-  }
-  /** Chats that have a copy waiting to be judged (see `candidateSettled`): the chat list shows these as "checking", never as a second version that may vanish. */
-  async unlistedWaiting(): Promise<Set<string>> {
-    const out = new Set<string>();
-    for (const [xk, c] of this.#candidates) {
-      if (this.#quarantined.has(xk) || out.has(c.chatId)) continue;
-      const hx = await this.#o.store.head(Buffer.from(xk, 'hex')).catch(() => null /* benign: unreadable now: not waiting on it */);
-      if (hx && hx.lines > 0 && !(await this.candidateSettled(c.anc))) out.add(c.chatId);
-    }
-    return out;
-  }
   async unlistedView(): Promise<UnlistedCopy[]> {
     const self = this.#ctx.crypto.self.toString('hex'); const byChat = await this.listedCopiesByChat();
     const cands: Array<{ xk: string; x: Buffer; hx: Head; good: number; c: { chatId: string; anc: Buffer | null } }> = [];
     for (const [xk, c] of [...this.#candidates].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (this.#quarantined.has(xk)) continue;                                                // (a copy taught again has left #candidates: known again, no residue)
       const x = Buffer.from(xk, 'hex'); const hx = await this.#o.store.head(x).catch(() => null /* benign: unreadable now: not shown now */);
-      if (!hx || hx.lines === 0 || !(await this.candidateSettled(c.anc)) || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
+      if (!hx || hx.lines === 0 || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
       // how many of its first lines are good: a longer copy that is damaged, rolled back, partial or being refilled vouches only for the lines before that mark (review 9, finding 4)
       cands.push({ xk, x, hx, c, good: Math.min(hx.lines, repairFrom(hx) ?? Infinity) });
     }

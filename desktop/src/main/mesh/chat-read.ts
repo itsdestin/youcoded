@@ -124,8 +124,6 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
-  // chats with a copy of old lines still waiting to be compared with a fresh copy that is on its way (after "Start this chat over"): shown as `checking`, not as a version that may vanish
-  const leftoverWait = (await d.rep.unlistedWaiting?.()) ?? new Set<string>();   // (optional: a bare read with a minimal replicator has nothing waiting)
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());
@@ -169,7 +167,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     // WHY the facts below describe the copy the chat runs as (review S6/S2), not whichever copy is longest: after a move, an old longer copy of the previous host is listed too
     const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
-    const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
+    const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0));
     const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(typeof dec?.control.settings.note === 'string' && dec.control.settings.note ? { note: dec.control.settings.note } : {}), ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,

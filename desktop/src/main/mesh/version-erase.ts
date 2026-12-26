@@ -400,7 +400,7 @@ export class Eraser {
   async #eraseCopies(chat: string, targets: Set<string>, wires: Buffer[], gone: Set<string>, mark: (l: Uint8Array) => string, step: (n: string) => void): Promise<void> {
     const d = this.#d;
     for (const v of targets) { await d.rep.erase(Buffer.from(v, 'hex'), this.#keep(v, targets, wires)); step('copy-erased'); }
-    // copies the sync no longer lists (a "start this chat over" leftover)
+    // copies the sync no longer lists (a leftover)
     const listed = new Set(wires.flatMap((w) => Array.from({ length: MAX_INCARNATIONS + 1 }, (_, n) => incarnationId(w, n).toString('hex'))));
     for (const x of await d.store.listVersions()) {
       if (x.chatId !== chat || listed.has(x.version.toString('hex')) || x.damaged) continue;
