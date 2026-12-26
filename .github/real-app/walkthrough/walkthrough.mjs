@@ -237,6 +237,12 @@ async function connect() {
   const rlog = fs.createWriteStream(path.join(out, 'renderer.log'), { flags: 'a' });
   page.on('console', (m) => rlog.write(`[${m.type()}] ${m.text()}\n`));
   page.on('pageerror', (e) => rlog.write(`[pageerror] ${e.message}\n`));
+  // The buddy's tour and tips open when they like, sometimes over the very thing a step is about to press. A person closes
+  // them, so this does too, whenever one is showing before a press.
+  for (const name of [WORDS.skipTour, WORDS.tipGotIt]) {
+    const button = page.getByRole('button', { name, exact: true }).first();
+    await page.addLocatorHandler(button, () => button.click({ timeout: 5_000 }).catch(() => {}));
+  }
 }
 // Quit the app the way a user would (closing it), then open it again as the same user.
 async function restart(whileClosed) {
