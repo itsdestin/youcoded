@@ -792,7 +792,13 @@ export class Replicator {
     if (!REPLICATOR_KINDS.has(f.header.kind) || this.#stopped) return;
     const peer = this.peerOf(f.header.from);
     peer.lastSeen = this.#ctx.clock.now();
-    if (f.header.kind === KIND_LINES) { await receiveLines(this.#ctx, peer, parseLinesBody(f.body)); return; }
+    if (f.header.kind === KIND_LINES) {
+      const body = parseLinesBody(f.body);
+      // (an unannounced version has no chat yet: receiveLines makes that frame wait, and it is checked when it returns)
+      const desc = this.#directory.describe(body.version);
+      if (desc && f.group !== chatGroup(this.#o.setId, desc.chatId)) throw new FrameReject('wrong-chat');
+      await receiveLines(this.#ctx, peer, body); return;
+    }
     try {
       // WHY an if-chain, not a `switch`: the channel-table guard (tests/channel-table-complete.test.ts) reads any `case` on an imported
       // name as a possible hand-served app channel. These are mesh message kinds, not app channels; the chain keeps that guard exception-free.

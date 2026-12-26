@@ -127,7 +127,7 @@ describe('a stale fault and a writer that is briefly behind', () => {
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
-      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+      world.devs.A.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
     };
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
@@ -152,7 +152,7 @@ describe('a stale-fault ask that finds the relay budget full is made again, not 
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
-      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+      world.devs.A.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
     };
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
@@ -294,7 +294,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     world.devs.C.rep.stop(); const bId = world.ids.B.deviceId; let introAsks = 0;
     world.devs.C.rep.onFrame = async (f) => { if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (wb.intro) introAsks++; } };
     const h = randomBytes(32);
-    for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
+    for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
     await new Promise((r) => setTimeout(r, 2500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
     expect(introAsks, 'announcement requests sent back at one instant').toBeLessThan(100);
   }, 120_000);
@@ -326,7 +326,7 @@ describe('a continuation ask is bound to progress', () => {
       if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
       if (wb.haveLines > 0 && !wb.haveHash.equals(chainAt[wb.haveLines] ?? Buffer.alloc(32))) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: aId, body: nakBodyOf({ version: V, at: wb.haveLines, why: 'not-a-prefix', hashAtYourCount: chainAt[wb.haveLines] ?? null }) }); return; }
       const end = points.find((q) => q > wb.haveLines); if (end === undefined) return;
-      world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: aId, body: linesBody({ version: V, from: wb.haveLines, lines: all.slice(wb.haveLines, end), head: { lines: end, hash: chainAt[end], sig: signWith(world.ids.A, headMessage(V, end, chainAt[end])) } }) });
+      world.devs.B.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: aId, body: linesBody({ version: V, from: wb.haveLines, lines: all.slice(wb.haveLines, end), head: { lines: end, hash: chainAt[end], sig: signWith(world.ids.A, headMessage(V, end, chainAt[end])) } }) });
     };
     await world.append('A', V, lineSet(2, 'xx', 3));             // A writes at the places where B holds other lines
     world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 8, hash: chainAt[8], conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
@@ -342,7 +342,7 @@ describe('a continuation ask is bound to progress', () => {
     let chain = unhex((await world.devs.A.store.hashAt(await world.local('A', V), 0, 0)) as string); for (let i = 0; i < K; i++) chain = chainStep(chain, ls[i]);
     const sig = signWith(world.ids.A, headMessage(V, K, chain)); const bId = world.ids.B.deviceId;
     world.devs.C.rep.onFrame = async (f) => {
-      if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
+      if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
     };
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     await new Promise((r) => setTimeout(r, 3000));             // settle: real time only: no virtual time passes
