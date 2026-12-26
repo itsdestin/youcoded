@@ -98,6 +98,9 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 export const needsContinue = (mv: { pending?: boolean; host?: unknown; hostRemoved?: string } | null | undefined): 'removed' | 'unsettled' | undefined =>
   mv?.pending ? 'unsettled' : mv && mv.host === null && mv.hostRemoved ? 'removed' : undefined;
 
+/** Is all of this copy here? Lines held against lines known, and nothing else: whatever stopped a copy (a full disk, a device that left), a part is not the whole. */
+export const isWhole = (v: { state: string; behindBy: number }): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));

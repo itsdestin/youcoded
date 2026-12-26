@@ -7,7 +7,7 @@
 //   arriving  it is being copied here from a device that is on (chats-3 D-1: the bar with real numbers);
 //   away      not here and no device that has it is on (chats-3 D-2: "turn it on to open it"; awaiting the owner's confirmation).
 // A chat this device runs itself is always `here`.
-import type { ChatRow } from './chat-read';
+import { isWhole, type ChatRow } from './chat-read';
 import type { MeshChatFact } from '../../shared/mesh-devices-types';
 
 export interface ChatFactsInput {
@@ -40,9 +40,8 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     const readable = !!main && main.state !== 'not-copied-yet';
     let contents: MeshChatFact['contents'];
     if (isThis) contents = 'here';
-    // WHY `pulling`/`refilling` and not "behind by any lines": a chat that another device is typing into is always a few lines ahead of this copy; that is not "still downloading" and must not flicker a bar.
     else if (!readable) contents = holdersOn ? 'arriving' : 'away';
-    else contents = holdersOn && (main.state === 'pulling' || main.state === 'refilling') ? 'arriving' : 'here';
+    else contents = holdersOn && !isWhole(main) ? 'arriving' : 'here';   // (with every holder off, what is here stays readable)
     const bytesHere = main?.bytes ?? 0;
     // WHY an estimate: other devices say how many LINES they hold, never how many bytes. Held bytes scaled by the lines still to come is the closest honest number; null until some lines are here to scale from.
     const bytesTotal = main && main.lines > 0 ? Math.round(bytesHere * (main.lines + main.behindBy) / main.lines) : null;

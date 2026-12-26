@@ -56,9 +56,9 @@ describe('a chat that is not on this device yet', () => {
     const [f] = chatFacts([chat('c1', PHONE, { state: 'not-copied-yet', heldBy: [PHONE, HOME] })], on(HOME));
     expect(f).toMatchObject({ contents: 'arriving', deviceOnline: false });
   });
-  it('a chat a few lines behind (someone is typing into it) is NOT arriving: no bar flickers on a live chat', () => {
+  it('a copy behind by any line while its holder is on is arriving, whatever the copy says of itself', () => {
     const [f] = chatFacts([chat('c1', PHONE, { behindBy: 3, state: 'in-sync' })], on(PHONE));
-    expect(f.contents).toBe('here');
+    expect(f.contents).toBe('arriving');
   });
 });
 

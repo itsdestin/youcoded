@@ -10,7 +10,7 @@ import { defaultChainSeeds } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -1814,7 +1814,7 @@ export class MeshChats {
     const root = this.mesh.o.chatRoots?.find((r) => r.runtime === row?.runtime);
     if (!row || row.deleted || !v || version === row.mainVersion || !root) return { ok: false, why: 'chat-not-found' };
     // never a half-arrived copy as if it were the whole
-    if (v.lines === 0 || (v.behindBy > 0 && (v.state === 'pulling' || v.state === 'refilling'))) return { ok: false, why: 'not-here' };
+    if (v.lines === 0 || !isWhole(v)) return { ok: false, why: 'not-here' };
     const cwd = (row.project ? await this.mesh.localProjectFolder(row.project) : null) ?? null;
     const folder = cwd ? defaultProjectFolder(row.runtime, cwd) : null;
     if (!cwd || !folder || !(await (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(row.project!))) return { ok: false, why: 'project-missing' };
@@ -1876,7 +1876,7 @@ export class MeshChats {
       main: async (chat) => {
         const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat); const dec = await this.hostChange.decision(chat);
         const mv = dec.versions[dec.main];
-        const here = (v: ChatRow['versions'][number]): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+        const here = isWhole;
         const main = row?.versions.find((x) => x.version === row.mainVersion);
         return {
           settled: !!row && row.state !== 'checking' && !mv?.pending,
