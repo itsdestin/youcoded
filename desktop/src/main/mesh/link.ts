@@ -388,7 +388,8 @@ export class Link {
     try { const to = peekHeader(wire).to; if (to && !to.equals(this.#o.identity.deviceId)) return false; } catch { /* benign: bytes that are not a frame are refused by take() */ }
     const t = await this.take(group, wire, { seq: 0, since: this.now(), writer: writerHex, keep: 'new' });
     if (t.is === 'again' && !t.held) this.failedToSave(group);
-    if (!t.held) return false;
+    // WHY stopped counts as no: a stopped link saves nothing, so its sender must keep the frame
+    if (!t.held || this.#stopped) return false;
     await this.persist();
     if (t.is === 'applied') this.#stuck.delete(group);
     // (a frame refused for good is not held up for ever: the same bytes offered again are a repeat and answered true)
@@ -727,6 +728,7 @@ export class Link {
       if (tell || this.#dirty) {
         this.#cursors.set(group, committed);
         await this.persist(); // durable BEFORE the acknowledgement below (a frame still being applied is not in what is saved)
+        if (this.#stopped) return;                                                             // (a stopped link saved nothing: nothing is acknowledged)
         if (tell) { const w = this.roomForMessage(); if (w) await w; } if (tell) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
       }
       if (blocked || failed) this.retryLater(group);

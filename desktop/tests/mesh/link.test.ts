@@ -753,6 +753,21 @@ describe('link: nothing is read past that this device does not have', () => {
     expect(acks.at(-1)).toBe('g:17');
   });
 
+  it('a stop while a message is being told to wait leaves it neither taken nor acknowledged', async () => {
+    const { devs, hub } = await world(['A', 'B']);
+    const stopping = (): void => { devs.B.failHandler.on = true; devs.B.failHandler.err = () => { void devs.B.link.stop(); return new FrameWait('not yet'); }; };
+    stopping();
+    devs.B.carrier.setOnline(false);
+    await send(devs.A, 'over wifi');
+    expect(await devs.B.link.receiveOffered('g', hub.stored[0], devs.A.id.deviceId.toString('hex'))).toBe(false);
+
+    const w = await world(['A', 'B']);
+    const acks = acked(w.devs.B);
+    w.devs.B.failHandler.on = true; w.devs.B.failHandler.err = () => { void w.devs.B.link.stop(); return new FrameWait('not yet'); };
+    await send(w.devs.A, 'from the server'); await settle();
+    expect(acks).toEqual([]);
+  });
+
   it('with no server, a message that keeps failing to save shows, and stops showing once it is saved', async () => {
     const { devs, hub } = await world(['A', 'B']);
     devs.B.carrier.setOnline(false);
