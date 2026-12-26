@@ -50,6 +50,19 @@ describe('an update slower than an hour', () => {
     expect(w.files('B')).toEqual(w.files('A'));                  // the edits made meanwhile follow
   }, 300_000);
 
+  it('a prepared update whose file is gone is cut again, and the other devices are still served', async () => {
+    const w = new FilesWorld(['A', 'B', 'C']); await w.all();
+    w.write('A', 'small.txt', 'x\n'); expect(await w.quiesce()).not.toBeNull();
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), big);
+    for (let i = 0; i < 4; i++) { w.tick++; await slowStep(w, { bytes: 0 }); }   // under way to both, finished for neither
+    const out = path.join(w.devs.get('A')!.root, '.youcoded', 'mesh-files', 'out');
+    const first = w.hexOf('B');   // (B comes first in every round)
+    for (const n of fs.readdirSync(out)) if (n.startsWith(first)) fs.rmSync(path.join(out, n));
+    w.queue = []; w.tick += 60;
+    expect(await w.quiesce({ cap: 200 })).not.toBeNull();
+    for (const n of ['B', 'C']) expect(fs.readFileSync(path.join(w.devs.get(n)!.root, 'big.bin')).equals(big), n).toBe(true);
+  }, 300_000);
+
   it('continues after both apps restarted in the middle', async () => {
     const { w, sent } = await start();
     for (let i = 0; i < 8; i++) { w.tick++; await slowStep(w, sent); }

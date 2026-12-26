@@ -1970,8 +1970,16 @@ export class MeshProject {
       const t = this.out.get(peer);
       // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
       if (t) {
-        if (!t.stopped) { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }   // (which also starts the self-resend again)
-        if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
+        if (!t.stopped) {
+          if (this.now() - t.lastMove < IDLE_RESEND_MS) continue;
+          t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t);
+          // WHY caught here: one device's trouble must not leave the devices after it unserved
+          try { await this.sendPieces(peer, t); continue; }   // (which also starts the self-resend again)
+          catch (e) {
+            cutFailures++; this.log(`could not go on sending to ${peer.slice(0, 8)}: ${(e as Error).message}`);
+            if ((e as NodeJS.ErrnoException).code !== 'ENOENT') continue;   // the prepared file is gone: it is cut again below
+          }
+        } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
         await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
