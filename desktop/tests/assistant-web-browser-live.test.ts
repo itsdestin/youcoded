@@ -578,7 +578,10 @@ describe('Browser, live', { timeout: 60_000 }, () => {
         await page.waitForLoadState('load');
         const cdp = await page.context().browser()!.newBrowserCDPSession();
         const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
-        for (const p of processInfo) if (p.type === 'renderer') process.kill(p.id, 'SIGKILL');
+        for (const p of processInfo) if (p.type === 'renderer') {
+          // One can end by itself between the list and the kill.
+          try { process.kill(p.id, 'SIGKILL'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }
+        }
         return page;
       };
       // A new tab takes seconds on a busy Windows runner; the default one-second wait is not enough there.
