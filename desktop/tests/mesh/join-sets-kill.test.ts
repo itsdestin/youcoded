@@ -38,17 +38,24 @@ async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }
   await W.makeSet('B', 'C');
   const victim = role === 'joiner' ? 'B' : 'C';
   victimDir = path.join(W.devs.get(victim)!.dir, 'mesh');
-  const aSet = await W.setIdOf('A');
+  const aSet = await W.setIdOf('A'); const bSet = await W.setIdOf('B');
   // the window: everything from the code being typed until the victim is in the new set
   armed = true;
   const joined = W.pair('A', 'B', { waitDone: false }).catch(() => undefined);
-  await until(async () => killed || (await W.setIdOf(victim)) === aSet, 'the kill point, or merged', 90_000);
+  // WHY connected too: the new set id shows as soon as the first save lands; the window must stay open until the victim is running on it, after every save of the move
+  await until(async () => killed || ((await W.setIdOf(victim)) === aSet && W.get(victim).status().relay === 'ready'), 'the kill point, or merged and connected', 90_000);
   ended = true;
   await joined;
   if (!killed) return { killed: false };
   await W.stop(victim).catch(() => undefined /* benign (a killed process): its own shutdown may fail on the dead file system */);
   // what the kill left on disk, read the way a restart reads it: the move is decided once the note (or the new set) is saved
   const onDisk = await new MeshKeyStore(victimDir, insecureTestSealer({ testMode: true })).load();
+  // being in the new group is one save with having left the old one (and, for a follower, with who brought it there): never one without the other
+  if (onDisk?.setId?.toString('hex') === aSet) {
+    expect(onDisk.past, `operation ${killAt}: in the new group, the old one is recorded as left`).toContain(bSet);
+    expect(onDisk.roster.some((e) => parseEntry(e).kind === 'moved'), `operation ${killAt}: in the new group, the old list is gone`).toBe(false);
+    if (role === 'companion') expect(onDisk.joined?.by, `operation ${killAt}: in the new group, who brought it there is known`).toBe(W.deviceId('B'));
+  }
   const decided = !!onDisk && (onDisk.setId?.toString('hex') === aSet || onDisk.roster.some((e) => parseEntry(e).kind === 'moved'));
   dead = false; ended = true; // the restarted process is alive again
   await W.boot(victim, { joinCrash: undefined });

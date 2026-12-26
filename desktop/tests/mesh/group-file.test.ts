@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
-import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, parseEntry, seenForNextEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { MeshKeyStore, insecureTestSealer, type MeshKeys } from '../../src/main/mesh/keystore';
 import { adoptPairing } from '../../src/main/mesh/pair-flow';
 import { RosterStore } from '../../src/main/mesh/roster-store';
@@ -62,7 +62,8 @@ describe('one saved group file', () => {
       (s) => {
         const inX = s.setId!.equals(X.setId);
         expect(s.secrets.get(1)![0]).toBe(inX ? 2 : 1);
-        expect(s.roster.length).toBe(2);
+        // both lists are two entries long, so their ids are what tells them apart
+        expect(s.roster.map((b) => parseEntry(b).id.toString('hex'))).toEqual((inX ? X.log : Y.log).map((e) => e.id.toString('hex')));
         expect(s.past).toEqual(inX ? [Y.setId.toString('hex')] : []);
         expect(s.relay.pending.length).toBe(inX ? 1 : 0);
       },
