@@ -6,7 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that ipc/mesh.ts refuses a visiting browser all but the bar over a chat that did not start here.
-import { isWhole } from './chat-read';
+import { restComing } from './chat-read';
 import { randomBytes } from 'crypto';
 import { wordsDoneFlag } from './waiting-words';
 import { newChatWish } from './watch/policy';
@@ -401,7 +401,7 @@ export class MeshDevicesUi {
     const online = new Set(await svc.devicesOnline());
     const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
     // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
-    if (copy !== undefined && !olderPage && version && version.state !== 'not-copied-yet' && !isWhole(version)) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
+    if (copy !== undefined && !olderPage && version && restComing(version, online)) return { waiting: 'arriving' };
     if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
     // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
     if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;

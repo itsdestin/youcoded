@@ -10,7 +10,7 @@ const SELF = 'aa'.repeat(16); const PHONE = 'bb'.repeat(16); const HOME = 'cc'.r
 const names = new Map([[SELF, 'Laptop'], [PHONE, 'Phone'], [HOME, 'Home server']]);
 const on = (...d: string[]) => ({ self: SELF, online: new Set(d), names });
 type V = Partial<ChatRow['versions'][number]>;
-const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, bytes: 30_100_000, heldBy: [PHONE], ...o });
+const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, bytes: 30_100_000, heldBy: [PHONE], moreAt: o.heldBy ?? [PHONE], ...o });
 const chat = (id: string, host: string, v: V | null = {}, o: Partial<ChatRow> = {}): ChatRow => ({
   chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/home/x/proj', model: 'claude-sonnet-4-6', lastUsedMs: 5, hostDevice: host, hostDeviceName: names.get(host) ?? null,
   behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], flags: {}, ...o,
@@ -61,8 +61,8 @@ describe('a chat that is not on this device yet', () => {
     expect(f.contents).toBe('here');
     for (const state of ['comparing', 'serving']) expect(chatFacts([chat('c1', PHONE, { behindBy: 3, state })], on(PHONE))[0].contents, state).toBe('here');
   });
-  it('a copy that stopped part way, or has no line yet, is arriving', () => {
-    for (const state of ['pulling', 'refilling', 'stuck', 'stale']) expect(chatFacts([chat('c1', PHONE, { behindBy: 3, state })], on(PHONE))[0].contents, state).toBe('arriving');
+  it('a copy behind that asked for lines, or has none yet, is arriving', () => {
+    for (const state of ['pulling', 'refilling']) expect(chatFacts([chat('c1', PHONE, { behindBy: 3, state })], on(PHONE))[0].contents, state).toBe('arriving');
     expect(chatFacts([chat('c1', PHONE, { lines: 0, behindBy: 3, state: 'comparing' })], on(PHONE))[0].contents).toBe('arriving');
   });
 });

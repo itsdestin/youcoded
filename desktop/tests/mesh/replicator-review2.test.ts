@@ -262,6 +262,13 @@ describe('claims of a peer that cannot be backed', () => {
     expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
     expect(await st(world, 'A', V)).toMatch(/peer-claim-discounted/);
   });
+  it('a copy waiting for lines that are claimed and never sent says it has stopped, after ten minutes', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r2-never');
+    await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
+    world.devs.A.rep.stop();
+    for (let i = 0; i < 12; i++) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: Buffer.alloc(32, 7), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' }] }) }); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toMatch(/^stuck/);
+  });
   it('a device that comes and goes, claiming the same lines, stops blocking the writer after ten minutes all the same', async () => {
     const { world, V, say } = await liar(); say(50); await world.settle();
     const b = world.devs.B.carrier; const there = async (on: boolean) => { b.setOnline(on); b.announcePresence(); await world.settle(); };

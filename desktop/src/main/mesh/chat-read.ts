@@ -40,6 +40,8 @@ interface ChatVersionRow {
   bytes: number;
   /** Other devices (hex) that last said they hold lines of this copy. WHY: the Resume list tells "arriving" (a holder is on) from "only on a device that is off" (chats-3 D-2). A claim only; never proof. */
   heldBy: string[];
+  /** The devices that say they have more lines of it than are held here. */
+  moreAt: string[];
 }
 /** The control-log flag for a chat that was started for another device and ended before anything was said. */
 /** Set by the device that runs a chat, under its own id, when it stops following the chat's file (chat-feed.ts `maxGenerations`). */
@@ -100,6 +102,9 @@ export const needsContinue = (mv: { pending?: boolean; host?: unknown; hostRemov
 
 /** Is all of this copy here? Lines held against lines known, and nothing else: whatever stopped a copy (a full disk, a device that left), a part is not the whole. */
 export const isWhole = (v: { state: string; behindBy: number }): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+const STOPPED = new Set(['stuck', 'stale', 'faulted', 'diverged']);
+/** A different question: is the rest really on its way (a device that is on says it has more, and the copy has not stopped)? Only then does anyone wait for it. */
+export const restComing = (v: { state: string; behindBy: number; moreAt: readonly string[] }, online: ReadonlySet<string>): boolean => !isWhole(v) && !STOPPED.has(v.state) && v.moreAt.some((d) => online.has(d));
 
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow[]> {
@@ -115,7 +120,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     let announcedLines = 0;
     let local: Buffer | null = null; let held: { local: Buffer; hash: string } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
-    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
+    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer), moreAt: [] }; }
     else {
       // WHY the claims first and what is held last: lines land while a chat is read, and a claim read after the count would make a live chat look behind.
       const peers = d.rep.peerView(wire);
@@ -124,7 +129,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
       announcedLines = Math.max(sum.lines, best);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);
-      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
+      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer), moreAt: peers.filter((p) => p.lines > sum.lines).map((p) => p.peer) };
       held = { local, hash: head.hash };
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs, lineMs: sum.lastLineMs ?? null };
     }

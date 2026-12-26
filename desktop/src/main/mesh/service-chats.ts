@@ -10,7 +10,7 @@ import { defaultChainSeeds } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole, restComing } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -1815,8 +1815,8 @@ export class MeshChats {
     const v = row?.versions.find((x) => x.version === version);
     const root = this.mesh.o.chatRoots?.find((r) => r.runtime === row?.runtime);
     if (!row || row.deleted || !v || version === row.mainVersion || !root) return { ok: false, why: 'chat-not-found' };
-    // never a half-arrived copy as if it were the whole
-    if (v.lines === 0 || !isWhole(v)) return { ok: false, why: 'not-here' };
+    // never a half-arrived copy while its rest is on the way; one nothing can complete is resumed as far as it goes (the rest, if it ever comes, stays listed as a version)
+    if (v.lines === 0 || restComing(v, new Set(await this.mesh.devicesOnline()))) return { ok: false, why: 'not-here' };
     const cwd = (row.project ? await this.mesh.localProjectFolder(row.project) : null) ?? null;
     const folder = cwd ? defaultProjectFolder(row.runtime, cwd) : null;
     if (!cwd || !folder || !(await (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(row.project!))) return { ok: false, why: 'project-missing' };

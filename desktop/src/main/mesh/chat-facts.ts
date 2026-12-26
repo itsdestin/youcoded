@@ -7,7 +7,7 @@
 //   arriving  it is being copied here from a device that is on (chats-3 D-1: the bar with real numbers);
 //   away      not here and no device that has it is on (chats-3 D-2: "turn it on to open it"; awaiting the owner's confirmation).
 // A chat this device runs itself is always `here`.
-import { isWhole, type ChatRow } from './chat-read';
+import { restComing, type ChatRow } from './chat-read';
 import type { MeshChatFact } from '../../shared/mesh-devices-types';
 
 export interface ChatFactsInput {
@@ -45,7 +45,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     let contents: MeshChatFact['contents'];
     if (isThis) contents = 'here';
     else if (!readable) contents = holdersOn ? 'arriving' : 'away';
-    else contents = holdersOn && !isWhole(main) && !(main.lines > 0 && RECEIVING.has(main.state)) ? 'arriving' : 'here';   // (with every holder off, what is here stays readable)
+    else contents = restComing(main, d.online) && !(main.lines > 0 && RECEIVING.has(main.state)) ? 'arriving' : 'here';   // (when nothing more can come, what is here is what there is)
     const bytesHere = main?.bytes ?? 0;
     // WHY an estimate: other devices say how many LINES they hold, never how many bytes. Held bytes scaled by the lines still to come is the closest honest number; null until some lines are here to scale from.
     const bytesTotal = main && main.lines > 0 ? Math.round(bytesHere * (main.lines + main.behindBy) / main.lines) : null;

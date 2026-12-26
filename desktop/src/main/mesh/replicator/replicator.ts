@@ -1367,6 +1367,8 @@ export class Replicator {
       // every device that claims more lines has answered "unavailable" more than once: nothing will arrive without something changing (review 2, finding 3)
       const cands = [...ctx.peers.values()].filter((p) => { const h = p.heads.get(wire.toString('hex')); return h && h.lines > lines && ctx.clock.now() - h.at <= PEER_FRESH_MS; });
       if (desc && desc.writer.equals(ctx.crypto.self) && run.discounted) return mk('pulling', `peer-claim-discounted ${run.discounted}`);
+      // (claims that have brought nothing for as long as one may block the writer are not on their way either)
+      if (cands.length > 0 && cands.every((p) => ctx.clock.now() - (p.claimSince.get(wire.toString('hex')) ?? ctx.clock.now()) > CLAIM_UNBACKED_MS)) return mk('stuck', 'claimed-lines-never-sent');
       if (cands.length > 0 && run.unavailableRounds >= 2 * cands.length && cands.every((p) => run.unavailable.has(p.hex))) return mk('stuck', 'no-peer-can-serve');
       // WHY named (review 10, finding 1): a device that asks for lines and gets neither lines nor a refusal is usually waiting for a turn at a busy peer (a peer serves four devices at a time and the others wait in a queue); after a
       // minute without progress the status says so and names who was asked, instead of a bare `pulling`.
