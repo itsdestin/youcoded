@@ -123,12 +123,12 @@ describe('before an existing chat starts on a computer that just started', () =>
     await waited;
   }, 120_000);
 
-  it('signed in and then silent: the start goes on once the reads ahead of it have timed out, however often another is asked for', async () => {
+  it('signed in and then silent: the first read the server fails to answer ends the wait', async () => {
     const { A } = await movedWhileAway();
     vi.spyOn(A.carrier, 'fetchAfter').mockImplementation(() => new Promise((_, no) => { W.clock.setTimeout(() => no(new Error('timeout')), 15_000); }));
     A.carrier.dialing = false; A.carrier.setOnline(true);
     let done = false; const waited = A.svc.catchUpBeforeStart(CHAT).then(() => { done = true; });
-    for (let i = 0; i < 180 && !done; i++) await W.elapse(1_000, 500);
+    await W.elapse(17_000, 500);
     expect(done).toBe(true);
     await waited;
   }, 120_000);

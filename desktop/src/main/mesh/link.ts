@@ -623,15 +623,16 @@ export class Link {
   readonly #readNow = new Set<string>();
   /** Look again at once: the computer woke, or something is about to depend on the connection. */
   revive(woke = false): void { this.#o.carrier.revive?.(woke); }
-  /** For a program about to start: take in what the server holds about these groups. A connection not signed in within ten seconds counts as offline, and offline does not wait; a signed-in one that
-   *  goes quiet ends with its own request limit. */
+  /** For a program about to start: take in what the server holds about these groups. A connection not signed in within ten seconds counts as offline, and offline does not wait; so does a server that
+   *  fails to answer one read. WHY any read: the ones asked for wait in one line behind the others, a request limit each. */
   async catchUp(groups: string[]): Promise<void> {
     const c = this.#o.carrier;
     c.revive?.();   // a lid shut and opened leaves a dead connection that looks up, or a back-off still counting
     for (let looks = 0; looks < 100 && c.connecting?.(); looks++) await this.pause(100);   // (nothing announces a failed dial, so it is looked at)
     if (!c.connected) return;
     // (only now: a new connection forgets what the old one had read)
-    await Promise.all(groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g))).map((g) => this.sync(g)));
+    const noAnswer = new Promise<void>((heard) => this.#noAnswer.push(heard));
+    await Promise.race([noAnswer, Promise.all(groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g))).map((g) => this.sync(g)))]);
   }
   /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
    *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
@@ -652,15 +653,13 @@ export class Link {
     this.#unread.delete(group);
     const running = this.#syncing.get(group);
     if (running) { this.#again.add(group); return running; }
-    let answered = true;
     const p = (async () => {
       do {
         this.#again.delete(group);
-        try { await this.syncOnce(group); } catch { answered = false; this.log('sync-error', { group }); }
-      } while (answered && this.#again.has(group) && !this.#stopped);
+        try { await this.syncOnce(group); } catch { this.log('sync-error', { group }); }
+      } while (this.#again.has(group) && !this.#stopped);
     // WHY looked at once more: a call that lands after the last pass ended, but before this one is forgotten, was promised a fresh read
-    // WHY not waited for after a failed read: with a server that has gone quiet, each new ask would add another request limit, without end
-    })().finally(() => { this.#syncing.delete(group); const next = this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; return answered ? next : undefined; });
+    })().finally(() => { this.#syncing.delete(group); return this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; });
     this.#syncing.set(group, p);
     return p;
   }
@@ -680,6 +679,8 @@ export class Link {
     return Math.max(this.#soft.get(group) ?? 0, this.#cursors.get(group) ?? 0);
   }
   #pagesOut = 0;
+  /** Starts waiting for reads, to be told the moment the server fails to answer one. */
+  readonly #noAnswer: Array<() => void> = [];
   /** The last reply was next to nothing: most groups a device asks about after joining have nothing, or a line. */
   #pagesSmall = false;
   readonly #pageWaiting: Array<() => void> = [];
@@ -696,7 +697,7 @@ export class Link {
       if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
       this.#pagesSmall = !res.more && bytes <= SMALL_REPLY_BYTES;
       return { cursor, res };
-    } catch (e) { ticket.done(); this.#pagesSmall = false; throw e; }
+    } catch (e) { ticket.done(); this.#pagesSmall = false; for (const heard of this.#noAnswer.splice(0)) heard(); throw e; }
     finally { this.#pagesOut--; for (const next of this.#pageWaiting.splice(0)) next(); }
   }
   private async syncOnce(group: string): Promise<void> {
