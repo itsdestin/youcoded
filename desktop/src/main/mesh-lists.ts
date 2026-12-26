@@ -1,4 +1,6 @@
 // One list of past chats for every screen that shows them: this device's own, plus (with the Mesh on) the other devices' chats, merged the same way.
+import path from 'path';
+import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
 import { listPastSessions } from './session-browser';
 import { activeMeshUi } from './mesh/active';
 import { meshKindOf, providerOfKind } from '../shared/mesh-chat-kind';
@@ -48,8 +50,13 @@ export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySe
       const facts = await ui.chatFacts();
       if (!facts) return list;
       const merged = (await import('./mesh/browse-rows')).mergeMeshRows(await keepTypedNames(list, facts), facts, openIds);
+      // WHY No folder is listed by this device's own path: by each writer's path the list would show a "No folder" group per device
+      const here = await Promise.all(merged.map(async (r) => {
+        const own = r.mesh && r.projectPath ? await ui.localFolder(r.projectPath) : null;
+        return own && own !== r.projectPath && path.basename(own) === NO_FOLDER_DIR_NAME ? { ...r, projectPath: own } : r;
+      }));
       // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
-      const all = await (await import('./mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
+      const all = await (await import('./mesh/project-here')).markMissingProjects(here, Date.now, (d) => ui.localFolder(d));
       return visit ? await forVisit(ui, all) : all;
     } catch (cause) {
       reportFailure({ what: 'add the chats of the other devices to the Resume list (it shows this device\'s own)', cause, where: 'mesh.resume-list' });

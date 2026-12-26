@@ -432,7 +432,7 @@ export function registerIpcHandlers(
     const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: meshKindOf(opts.provider), id: opts.resumeSessionId } : null;
     if (resumed) {
       await meshSettled(10_000);   // WHY: just after launch the log is not loaded yet (the window shows its ordinary "Resuming" meanwhile)
-      const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
+      const elsewhere = await activeMeshUi()?.startGate(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
       await activeMeshUi()?.restoreBeforeStart(resumed.kind, resumed.id);   // local disk only, time-limited, never throws; before anything looks for the chat's file
@@ -455,7 +455,8 @@ export function registerIpcHandlers(
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
-    if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
+    // (compared with the folder itself: a moved or resumed chat arrives already naming it)
+    if ((opts.provider ?? 'claude') === 'claude' && opts.cwd === path.join(app.getPath('userData'), NO_FOLDER_DIR_NAME)) {
       await trustAppOwnedFolder(opts.cwd);
       checkWindow();
     }

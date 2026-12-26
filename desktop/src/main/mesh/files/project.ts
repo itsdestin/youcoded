@@ -38,7 +38,7 @@ import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -123,6 +123,8 @@ export interface ProjectOptions {
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
   windowsNames?: boolean;
+  /** Whether a Windows device of the person's has sync on for this project (only then is a name it cannot write worth saying). */
+  windowsPeer?: () => boolean | Promise<boolean>;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -165,6 +167,8 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** The last few updates taken in ("<sender>:<transfer>"), newest last: a "done" answer that was lost is said again (onChunk). */
+  took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
   toTrash?: Record<string, string>;
   /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
@@ -184,6 +188,8 @@ const RESEND_EVERY_MS = 20_000;
 const IDLE_RESEND_MS = 20_000;
 /** How often an unanswered update is sent again by itself before it is left to the next round or hello. */
 const RESENDS_UNANSWERED = 6;
+/** Finished transfers remembered for a late "are you done": a few per other device is plenty, each sends one at a time. */
+const TOOK_KEPT = 32;
 /** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
@@ -511,7 +517,10 @@ export class MeshProject {
   private async observeHere(head: string | null): Promise<void> {
     if (!head) return;
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
-    await this.here.observe((await this.entriesOf(head)).keys());
+    const names = [...(await this.entriesOf(head)).keys()];
+    await this.here.observe(names);
+    // WHY not awaited: asking another device which projects it has must not hold up this project's own queue
+    void this.noteWindowsName(names).catch((cause) => reportFailure({ what: 'check whether a Windows device can save every file name', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
   private async seenHere(rels: string[]): Promise<void> {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
@@ -983,12 +992,12 @@ export class MeshProject {
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
-  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number; since: number }>();
+  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; to?: string; at: number; since: number }>();
   // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
   /** `device` (the first 8 hex digits of another device's id) is for entries about a device, never a file: screens must not show it as a file name. */
-  noteAttention(reason: string, file?: string, device?: string): void {
+  noteAttention(reason: string, file?: string, device?: string, to?: string): void {
     const k = `${reason}|${file ?? device ?? ''}`; if (this.attention.has(k)) return;
-    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: Date.now(), since: this.now() });
+    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), ...(to ? { to } : {}), at: Date.now(), since: this.now() });
     const wait = SHOWN_ONLY_AFTER_MS[reason];
     if (wait === undefined) { this.o.onAttention?.(); return; }
     // WHY a timer: nothing else changes when the wait ends, and the screens only look again when told
@@ -996,9 +1005,21 @@ export class MeshProject {
   }
   clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
   /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
-  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> {
+  attentionNow(): Array<{ reason: string; path?: string; device?: string; to?: string; at: number }> {
     const t = this.now();
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
+  }
+  /** Says which one file a Windows device cannot save. WHY only when there is exactly one: the screen for many is not decided. */
+  private windowsLook = 0;
+  private async noteWindowsName(names: string[]): Promise<void> {
+    const look = ++this.windowsLook;
+    const bad = this.windowsNames ? [] : names.filter(windowsCannotWrite);
+    const only = bad.length === 1 && (await this.o.windowsPeer?.()) ? bad[0] : null;
+    // a later look has newer names, and speaks instead
+    if (look !== this.windowsLook) return;
+    if (only !== null && this.attention.has(`windows-name|${only}`)) return;
+    if ([...this.attention.keys()].some((k) => k.startsWith('windows-name|'))) this.clearAttention('windows-name');
+    if (only !== null) this.noteAttention('windows-name', only, undefined, windowsName(only, names));
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
@@ -1499,6 +1520,10 @@ export class MeshProject {
       if (!HEX32.test(sender)) return false;
       await this.checkMr();
       let done: Assembled | null = null;
+      // WHY said again, and kept across a restart: the link that carries the last piece often drops the "done". The sender asks by sending pieces again, and "I hold nothing"
+      // reads as a refusal (onHave): the whole project again, and after three the sync stops.
+      const transfer = `${sender}:${c.bundle.toString('hex')}`;
+      if (this.state.took?.includes(transfer)) { this.sendHave(sender, c.bundle, Buffer.alloc(0), true, false); return false; }
       // WHY a refusal, a finish and a failure answer at once and drop the pending progress answer: the sender must hear those without delay
       const reply = (have: Buffer, finished: boolean): void => {
         // WHY forgotten here: a finish or a refusal ends the transfer's answers; nothing about it is kept
@@ -1519,6 +1544,7 @@ export class MeshProject {
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
+        if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
       // WHY at most one answer per quarter second per transfer, all copies together under the connection's own limit (RELAY_ACK_MAX per window), and a late one for the stragglers (review: an answer per piece is one relay message per piece, never refused, on top of the pieces themselves): see relay-limits.ts for the arithmetic.
@@ -2000,7 +2026,8 @@ export class MeshProject {
         if (t.stopped) {
           if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
           await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
-        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
+        // (a round that sends again also starts the self-resend again, which gave up after RESENDS_UNANSWERED)
+        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.unanswered = 0; this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;

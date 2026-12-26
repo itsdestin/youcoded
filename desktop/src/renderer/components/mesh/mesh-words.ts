@@ -269,7 +269,7 @@ export const copyWords = {
 } as const;
 
 /**
- * Sync problems (owner deck project-copy-3 Q-1, picked "a quiet mark under the project, and a list"). Every sentence is a DRAFT for the owner's wording pass except the five drawn ones (title, mark, file over the limit,
+ * Sync problems (owner deck project-copy-3 Q-1, picked "a quiet mark under the project, and a list"). Every sentence is a DRAFT for the owner's wording pass except the drawn ones (title, mark,
  * update not arrived, stopped + button), which are the drawing's own. One plain sentence per reason code; a code the app does not know gets the general line, never an invented cause.
  */
 export const problemWords = {
@@ -282,7 +282,6 @@ export const problemWords = {
   confirmBody: (name: string) => `Sync will be set up again for ${name} from its files as they are on this device.`,
   // DRAFT: when setting it up again did not work
   setUpFailed: "Couldn't set up sync again.",
-  overLimit: 'A file over 50 MB was not synced. It stays on the device it is on.',
   neverArrived: 'An update from another device has not arrived yet. It will carry on by itself.',
   // the drawing's own sentence when the device's name is known (the hex id is never shown)
   neverArrivedFrom: (name: string) => `An update from ${name} has not arrived yet. It will carry on by itself.`,
@@ -293,21 +292,24 @@ export const problemWords = {
   rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
   rootUnreadable: "This project's location cannot be read right now. Sync carries on by itself when it can.",
   rootEmpty: "This project's location is empty, so nothing was synced. This keeps your other devices' files safe.",
-  rootOther: "A different project is at this project's location now, so sync is paused for this one.",
+  rootOther: "A different project is at this project's location now, so this one isn't syncing.",
   refused: 'Another device keeps refusing updates for this project. Sync for it has stopped.',
-  largeDeletion: 'A large deletion was sent after a wait, so your other devices could check it.',
   keptChanging: 'A file kept changing, so it was not synced yet. It will be tried again by itself.',
   // DRAFT: the engine rebuilt a damaged history by itself; it clears itself
   historyRebuilt: 'Sync for this project had a problem and was repaired. It is catching up with your other devices by itself.',
   // DRAFT: a file another device deleted could not be moved to the trash, so it stayed
   trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
+  windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
   general: "This project's sync needs a look.",
 } as const;
-/** The sentence for one reason code. */
-export function problemLine(reason: string, deviceName?: string): string {
+/** Reasons the person need do nothing about, with every file still getting across: the project's label stays as it is and the sentence waits inside its box. */
+export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 'history-rebuilt', 'trash-failed']);
+
+/** The sentence for one reason code. `file` is what the engine named, with the name it suggests. */
+export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }): string {
   const P = problemWords;
+  if (reason === 'windows-name' && file?.path && file.to) return P.windowsName(file.path, file.to);
   if (reason === 'diverged') return sameProjectWords.diverged;
-  if (reason === 'file-over-limit') return P.overLimit;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
   if (reason === 'project-root-gone:history-gone') return P.stopped;
@@ -318,7 +320,6 @@ export function problemLine(reason: string, deviceName?: string): string {
   if (reason === 'history-rebuilt') return P.historyRebuilt;
   if (reason === 'trash-failed') return P.trashFailed;
   if (reason.startsWith('transfer-stopped')) return P.refused;
-  if (reason.startsWith('large-deletion')) return P.largeDeletion;
   if (reason.startsWith('file-kept-changing')) return P.keptChanging;
   return P.general;
 }

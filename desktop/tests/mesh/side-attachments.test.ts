@@ -13,10 +13,10 @@ const open: SideFiles[] = [];
 afterEach(async () => { await Promise.all(open.splice(0).map((s) => s.stop())); });
 function world(chat: string) {
   const l = lane(); const chats: SideChat[] = [{ chat, host: A_HEX, stamp: '1', lastUsedMs: Date.now() }];
-  const device = (hex: string, h: Home, phone = false): SideFiles => {
+  const device = (hex: string, h: Home, phone = false, askWaitMs = 100): SideFiles => {
     const s = new SideFiles({
       dir: tmp('side-att-'), roots: h.roots, self: hex, link: l.link(hex), isMember: () => true, online: (d) => !l.off.has(d), nameOf: () => 'x', running: () => false, phone, superHost: () => null,
-      chats: async () => chats, fileFor: async () => null, folderFor: async () => PROJECT, pauseMs: 0, client: { askWaitMs: 100, askTries: 3, pieceWaitMs: 100, pieceTries: 2 },
+      chats: async (only?: string[]) => (only ? chats.filter((c) => only.includes(c.chat)) : chats), fileFor: async () => null, folderFor: async () => PROJECT, pauseMs: 0, client: { askWaitMs, askTries: 3, pieceWaitMs: 100, pieceTries: 2 },
     });
     open.push(s); l.ends.set(hex, (f) => s.onFrame(f)); return s;
   };
@@ -116,6 +116,18 @@ describe('what is kept and what may be named', () => {
     const fetching = B.fetchAttached(CC_CHAT);
     expect(await B.attachment(sent, { chats: [CC_CHAT], waitMs: 20_000 })).not.toBeNull();
     await fetching;
+  }, 60_000);
+  it.each(['fetchAttached', 'opened'] as const)('a move only pauses an opened chat\'s downloads (%s): they finish after it', async (how) => {
+    const w = world(CC_CHAT); w.chats.push({ chat: NATIVE_CHAT, host: A_HEX, stamp: '1', lastUsedMs: Date.now() });
+    const A = w.device(A_HEX, home()); const B = w.device(B_HEX, home(), true, 2_000);
+    const sent = made('x', 'being-read.txt'); await A.attach(CC_CHAT, [sent]);
+    const answer = w.l.ends.get(A_HEX)!; let asked = 0; w.l.ends.set(A_HEX, () => { asked++; });   // the first question is still unanswered when the move starts
+    const reading = B[how](CC_CHAT);
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    w.l.ends.set(A_HEX, answer);
+    await B.fetchSideFiles(NATIVE_CHAT, A_HEX);
+    await reading;
+    expect(await B.attachment(sent, { chats: [CC_CHAT] })).not.toBeNull();
   }, 60_000);
   it('a phone does not keep a second copy of its own work, and still serves it', async () => {
     const w = world(CC_CHAT); w.chats[0] = { ...w.chats[0], host: B_HEX };

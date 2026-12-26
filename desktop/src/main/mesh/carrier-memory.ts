@@ -79,6 +79,9 @@ export class MemoryCarrier implements Carrier {
   get connected(): boolean {
     return this.online;
   }
+  /** A test's connection that is still being made (see Carrier.connecting). */
+  dialing = false;
+  connecting(): boolean { return this.dialing; }
   setOnline(on: boolean): void {
     this.online = on;
     if (on) this.#conn.forEach((cb) => cb());

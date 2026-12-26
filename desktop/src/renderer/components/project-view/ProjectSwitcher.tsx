@@ -12,6 +12,8 @@ import { syncPillFor, findSpaceFor, type SyncStatusData } from '../sync-dot-stat
 import { useScrollFade } from '../../hooks/useScrollFade';
 import type { MeshOtherProject } from '../../../shared/mesh-devices-types';
 import { awayDevice } from '../../state/away-projects';
+import { pathKey, useSyncProblems } from '../../state/sync-problems';
+import { projectProblems } from '../mesh/SyncProblems';
 import { useCopyVersion, getCopy } from '../../state/project-copy';
 import { BigEnd } from '../mesh/BigFile';
 import { formatFileSize } from '../../../shared/remote-file-limits';
@@ -39,7 +41,9 @@ const nameOf = (x: Item): string => (x.local ?? x.away).name;
 
 /** All together, most recently used first; unknown goes last, in the order they came. */
 function byLastUse(local: CentralIndexProject[], away: MeshOtherProject[]): Item[] {
-  const all: Item[] = [...local.map((p) => ({ local: p })), ...away.map((p) => ({ away: p }))];
+  // a project whose folder is gone here is one row: this device's, which says where it is (matched by the folder main names for that project's id, never by name)
+  const gone = new Set(local.filter((p) => p.missing).map((p) => pathKey(p.path)));
+  const all: Item[] = [...local.map((p) => ({ local: p })), ...away.filter((p) => !(p.here && gone.has(pathKey(p.here)))).map((p) => ({ away: p }))];
   return all.sort((a, b) => ((b.local ?? b.away).usedAt ?? 0) - ((a.local ?? a.away).usedAt ?? 0));
 }
 
@@ -87,6 +91,7 @@ export function ProjectSwitcher({
   away,
   onOpenAway,
 }: ProjectSwitcherProps) {
+  const { projects: troubled, deviceNames } = useSyncProblems();
   useCopyVersion(); // a copy's ring moves in its row
   const reach = useReach();
   const [query, setQuery] = useState('');
@@ -257,7 +262,12 @@ export function ProjectSwitcher({
             const shown = space?.displayName || p.name;
             const desc = space?.description || p.description || null;
             // A missing folder outranks sync state.
-            const sync = p.missing ? null : syncPillFor(p.path, syncStatus ?? null);
+            const there = p.missing ? away?.find((a) => a.here && pathKey(a.here) === pathKey(p.path)) : undefined;
+            const plain = p.missing ? null : syncPillFor(p.path, syncStatus ?? null);
+            // the same label the project's page shows: red when its own list says the person must act
+            const trouble = plain && plain.short !== 'Sync paused' ? projectProblems(troubled, p.path, deviceNames) : null;
+            const sync = trouble?.red ? { tone: 'danger' as const, short: 'Sync problem', detail: trouble.lines.join(' ') } : plain;
+            const missingWords = there ? `Only on ${awayDevice(there)}` : 'Folder missing';
             const files = p.fileCount ?? p.stats.artifactCount;
             const chats = p.conversationCount;
             return (
@@ -268,7 +278,7 @@ export function ProjectSwitcher({
                   type="button"
                   aria-current={isActive ? 'true' : undefined}
                   // Short name for screen readers and saved click paths.
-                  aria-label={[shown, p.missing ? 'Folder missing' : sync?.short].filter(Boolean).join(', ')}
+                  aria-label={[shown, p.missing ? missingWords : sync?.short].filter(Boolean).join(', ')}
                   data-project-row=""
                   className={buttonClass}
                   onClick={() => onSelect(p)}
@@ -277,7 +287,8 @@ export function ProjectSwitcher({
                   <span className="col-span-3 grid grid-cols-subgrid items-center" data-centres-agree="project-row-status">
                     <span className="col-start-1 min-w-0 text-sm font-medium text-fg truncate">{shown}</span>
                     <span className="col-start-3 flex justify-end gap-2 pl-2">
-                      {p.missing && (
+                      {there && <Pill tone="neutral" dot className="min-w-0 shrink!"><span className="truncate">{missingWords}</span></Pill>}
+                      {p.missing && !there && (
                         <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
                           <span className="shrink-0 flex">
                             <Pill tone="warning" dot>Folder missing</Pill>
@@ -295,9 +306,12 @@ export function ProjectSwitcher({
                   </span>
                   {/* The counts sit under the chip; the folder is what shortens. */}
                   <span className="col-span-3 flex items-baseline gap-3 min-w-0 text-2xs text-fg-muted">
-                    <Tooltip text={p.path}>
-                      <span className="min-w-0 flex-1 block font-mono truncate">{p.path}</span>
-                    </Tooltip>
+                    {there ? <span className="flex-1" /> : (
+                      <Tooltip text={p.path}>
+                        <span className="min-w-0 flex-1 block font-mono truncate">{p.path}</span>
+                      </Tooltip>
+                    )}
+                    {there && typeof there.files === 'number' && <Counts files={there.files} more={there.more} chats={there.chats} />}
                     {!p.missing && (
                       <Counts files={files} more={p.fileCountTruncated} chats={chats} />
                     )}

@@ -385,7 +385,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       const id = 'native-session-under-test';
       const file = place(GONE, id); const back = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-mode-')); const second = place(back, id);
       const setSetting = vi.fn(async () => true);
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
       const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
       try {
         const talk = { provider: 'native', resumeSessionId: id, cwd: '/tmp', name: 'x', skipPermissions: false, meshStart: true, talkOnly: { transcriptCwd: GONE }, contextNote: 'N' };
@@ -407,7 +407,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     // WHY (review F3): a mode footer on screen can be a file that merely quotes one.
     it('does not keep a screen reading of Skip permissions for a session started without it', async () => {
       const setSetting = vi.fn(async () => true);
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
       const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
       try {
         await runSessionCreate({ provider: 'claude', name: 'x', cwd: '/tmp', skipPermissions: false });
@@ -435,7 +435,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
     // WHY (re-review N2): the device's default must not be saved as the chat's own mode when the chat's could not be read.
     it('saves no mode at a start that could not read the control log', async () => {
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => { throw new Error('unreadable'); }, settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => { throw new Error('unreadable'); }, settingTimesOf: async () => ({}), setSetting: async () => true } as never);
       try {
         await runSessionCreate({ provider: 'claude', resumeSessionId: 'wire-unread', name: 'x', cwd: '/tmp', skipPermissions: false });
         await new Promise((done) => setTimeout(done, 100));
@@ -463,12 +463,28 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
   });
 
   // Reviewer item 1 + round 4: every start the WINDOW makes itself (Resume list, "Continue here") is decided from the control log in one place.
+  // WHY here: the folder arrives already real (a resume or a move), so the trust question must be judged by the folder itself
+  describe('a "No folder" chat from another device', () => {
+    afterEach(() => setActiveMeshUi(null));
+    const OWN = path.join('/tmp', 'No folder');   // '/tmp' is the fixture's userData
+    const THEIRS = '/home/other/.config/youcoded/No folder';
+    const trusted = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).projects?.[OWN]?.hasTrustDialogAccepted; } catch { return undefined; } };
+    it.each([['resumed', { cwd: THEIRS }], ['moved here', { cwd: OWN, meshStart: true }]])('%s: starts in this device\'s No folder, and Claude Code is not asked to trust it', async (_how, from) => {
+      fs.mkdirSync(OWN, { recursive: true }); fs.rmSync(path.join(os.homedir(), '.claude.json'), { force: true });
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => null, localFolder: async (d: string) => (d === THEIRS ? OWN : d), chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'none-1', name: 'x', skipPermissions: false, ...from });
+      const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(o).toMatchObject({ cwd: OWN, resumeSessionId: 'none-1' }); expect(o).not.toHaveProperty('talkOnly');
+      expect(trusted()).toBe(true);
+    });
+  });
+
   describe('a start the window makes of a talk-only chat', () => {
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
     // the talk-only start needs the app's relay script installed (else it refuses); stage a fake one, but only ever inside a temp home
     const stageRelay = () => { expect(os.homedir()).toBe(process.env.YOUCODED_TEST_HOME); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
-    const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never); return f; };
+    const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never); return f; };
     it('project missing: becomes the talk-only start (scratch folder, project path kept for the transcript, the note)', async () => {
       stageRelay();
       const f = plan({ chatId: 'claude-code:ord-1', talkOnly: true, note: 'TALK' });
@@ -482,7 +498,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     it('chat-only: the chat\'s mode is kept in the control log and the start is not given it; the first full start reads the log, not the transcript', async () => {
       stageRelay();
       const setSetting = vi.fn(async () => true);
-      const ui = (p: unknown, mode?: string) => setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => p, localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => null, settingsOf: async () => (mode ? { permissionMode: mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }), setSetting } as never);
+      const ui = (p: unknown, mode?: string) => setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => p, localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => null, settingsOf: async () => (mode ? { permissionMode: mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }), setSetting } as never);
       const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-chat-only'); const file = path.join(dir, 'ord-11.jsonl');
       fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions"}\n');
       try {
@@ -497,7 +513,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
     it('a chat started here with files attached on another device tells the assistant where they are, keeping the move\'s own note', async () => {
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => ({ note: 'BACK' }), localFolder: async (d: string) => d, attachedNote: async (k: string, id: string) => ({ note: `${k} ${id} files`, dir: '/mesh/att' }) } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => ({ note: 'BACK' }), localFolder: async (d: string) => d, attachedNote: async (k: string, id: string) => ({ note: `${k} ${id} files`, dir: '/mesh/att' }) } as never);
       const { createSession } = await runSessionCreate({ provider: 'native', resumeSessionId: 'att-1', cwd: '/tmp', name: 'x', skipPermissions: false, readDirs: ['/from/a/screen'] });
       expect(createSession.mock.calls.at(-1)![0]).toMatchObject({ contextNote: 'BACK\n\nnative att-1 files', readDirs: ['/mesh/att'] });
     });
@@ -505,7 +521,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     it('a project copied to a different place on this device: the start asks about THAT place (here), and the session opens there, not in the other device\'s path', async () => {
       stageRelay();
       const f = vi.fn(async () => ({ chatId: 'claude-code:ord-7', talkOnly: false, note: 'BACK' }));
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => (d === GONE ? '/tmp' : d) } as never);   // the chat records GONE (the other device's path); the copy is at /tmp here
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => (d === GONE ? '/tmp' : d) } as never);   // the chat records GONE (the other device's path); the copy is at /tmp here
       const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-7', cwd: GONE, name: 'x', skipPermissions: false });
       expect(f).toHaveBeenCalledWith('claude-code', 'ord-7', true);
       expect(createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: '/tmp', contextNote: 'BACK' });
@@ -534,7 +550,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
     it('every resume has the chat\'s files put back before the program is started; a new chat does not ask', async () => {
       const order: string[] = [];
-      setActiveMeshUi({ restoreBeforeStart: async (k: string, id: string) => { order.push(`restore ${k} ${id}`); }, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => { order.push('plan'); return null; }, localFolder: async (d: string) => d } as never);
+      setActiveMeshUi({ restoreBeforeStart: async (k: string, id: string) => { order.push(`restore ${k} ${id}`); }, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => { order.push('plan'); return null; }, localFolder: async (d: string) => d } as never);
       const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-7', cwd: '/tmp', name: 'x', skipPermissions: false });
       expect(order).toEqual(['restore claude-code ord-7', 'plan']);
       expect(createSession).toHaveBeenCalled();
@@ -544,12 +560,12 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
     it('the start gate: a chat another device has is not started, and the refusal names it so the window can open it there', async () => {
       const f = vi.fn(async () => null);
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => 'claude-code:ord-9', sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => 'claude-code:ord-9', sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never);
       await expect(runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-9', cwd: '/tmp', name: 'x', skipPermissions: false })).rejects.toThrow('mesh-chat-elsewhere:claude-code:ord-9');
       expect(f).not.toHaveBeenCalled();
     });
     it('a broken check fails that one start loudly and the next start is not affected', async () => {
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: vi.fn(async () => { throw new Error('boom'); }), localFolder: async (d: string) => d } as never);
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, startGate: async () => null, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: vi.fn(async () => { throw new Error('boom'); }), localFolder: async (d: string) => d } as never);
       await expect(runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-7', cwd: GONE, name: 'x', skipPermissions: false })).rejects.toThrow('mesh-start-check-failed');
       plan(null);
       const r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-8', cwd: GONE, name: 'x', skipPermissions: false });

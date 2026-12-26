@@ -34,4 +34,26 @@ describe('file names Windows cannot write', () => {
     expect(w.read('A', 'CON')).toBe('changed');
     expect(w.events('B').filter((e) => e.type === 'refused' || e.type === 'blocked' || e.type === 'folder-mismatch')).toEqual([]);
   });
+
+  it('one such file is named to the person on the device that has it, with a name Windows can save', async () => {
+    const w = new FilesWorld(['A']);
+    let windowsHasIt = false;
+    await w.device('A', { windowsNames: false, windowsPeer: async () => windowsHasIt });
+    const project = (w as any).devs.get('A').project;
+    const listed = () => project.attentionNow().filter((a: { reason: string }) => a.reason === 'windows-name');
+    w.write('A', 'What? notes.md', 'x');
+    w.write('A', 'What notes.md', 'taken');
+    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    // no Windows device has sync on for this project: nothing to say
+    expect(listed()).toEqual([]);
+    // one turns it on later
+    windowsHasIt = true;
+    w.write('A', 'more.md', 'z');
+    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(listed()).toMatchObject([{ path: 'What? notes.md', to: 'What notes 2.md' }]);
+    // two or more: nothing is said yet
+    w.write('A', 'b: c.md', 'y');
+    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(listed()).toEqual([]);
+  });
 });

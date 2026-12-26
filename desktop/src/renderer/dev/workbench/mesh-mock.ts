@@ -277,7 +277,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
       ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
-      : AWAY_PROJECTS),
+      : awayParam() === 'gone' ? [{ ...AWAY_PROJECTS[0], chatId: 'project:thesis', name: 'Thesis (old copy)', here: '/home/destin/Documents/thesis-old' }] : AWAY_PROJECTS),
     fetchProjectFacts: async (req) => {
       if (req.chatId?.startsWith('project:')) return { ok: true, facts: { ...COPY_FACTS, chat: req.chatId, name: 'Tax return 2026', holderName: 'Laptop', holderNames: ['Laptop'] } };
       const c = copyParam();
@@ -299,14 +299,15 @@ export function createMeshMock(variant: string | null): MeshBridge {
     syncProblems: async () => {
       const v = new URLSearchParams(location.search).get('problems');
       const at = Date.now();
-      if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }], chatIds: [] })) };
+      if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-kept-changing', path: `big-${i}.mov`, at }], chatIds: [] })) };
       if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] }] };
       if (v === 'diverged') return { ok: true as const, canResetup: true, projects: [{ project: 'pd', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'diverged', device: 'phone', at }], chatIds: [] }] };
-      // `here` = the practice workspace's own project, for the mark in Projects
-      if (v === 'here') return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] }] };
+      // the practice workspace's own project, for its label in Projects
+      const here = v === 'here' ? { reason: 'update-never-arrived', device: 'phone', at } : v === 'windows' ? { reason: 'windows-name', path: 'What? notes.md', to: 'What notes.md', at } : v === 'notice' ? { reason: 'trash-failed', path: 'old-notes.txt', at } : null;
+      if (here) return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items: [here], chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [
-        { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] },
+        { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-kept-changing', path: 'raw-video.mov', at }], chatIds: [] },
         { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', device: 'phone', at }, { reason: 'history-rebuilt', at }, { reason: 'trash-failed', path: 'old-notes.txt', at }, { reason: 'repair-postponed', at }], chatIds: [] },
         { project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] },
       ] };
