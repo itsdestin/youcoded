@@ -23,7 +23,7 @@ interface Meta { total: number; sha: string; newTip: string; baseTip: string | n
 export interface Assembled { sender: string; bundleId: string; file: string; newTip: string; baseTip: string | null }
 
 export class Inbox {
-  constructor(private readonly dir: string, private readonly o: { crash?: (point: string) => void } = {}) {}
+  constructor(private readonly dir: string, private readonly o: { maxBytes?: number; crash?: (point: string) => void } = {}) {}
 
   private key(sender: string, id: Buffer): string { return `${sender}-${id.toString('hex')}`; }
 
@@ -41,6 +41,8 @@ export class Inbox {
         throw new InboxRefusal('inconsistent', 'a chunk disagrees with the transfer it belongs to');
       }
     } else {
+      // WHY refused at the first piece: with one unfinished transfer per device, this is what bounds the disk the folder can take
+      if (c.total > (this.o.maxBytes ?? Infinity)) throw new InboxRefusal('size', 'the update is bigger than the limit for one transfer');
       // WHY a late piece of a bundle that is already whole is ignored (review note): it would start a new transfer record, and its first-piece rule would throw away the sender's NEWER unfinished transfer
       if (this.#finished.includes(k) || (await fs.promises.stat(path.join(this.dir, `${k}.bundle`)).then(() => true, () => false /* benign: no assembled file */))) return null;
       // WHY the sender's other unfinished transfers go first (review of the third live run, M1): a sender has one bundle in flight per project, and a newer snapshot REPLACES the old one. This is what bounds the

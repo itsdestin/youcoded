@@ -79,6 +79,11 @@ describe('inbox', () => {
     await ib.accept(SENDER, ps[0]);
     await expect(ib.accept(SENDER, { ...ps[1], sha: Buffer.alloc(32, 1) })).rejects.toBeInstanceOf(InboxRefusal);
   });
+  it('a transfer bigger than the limit is refused at its first piece, and nothing of it is kept', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { maxBytes: CHUNK_BYTES });
+    await expect(ib.accept(SENDER, parts(data)[0])).rejects.toMatchObject({ code: 'size' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
   it('one device cannot add parts to another device\'s transfer', async () => {
     const dir = tmp('inbox-'); const ib = new Inbox(dir);
     const ps = parts(data);

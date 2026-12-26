@@ -258,7 +258,7 @@ export class MeshProject {
     this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
     this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
-    this.inbox = new Inbox(path.join(this.meshDir, 'in'), { crash: o.crash });
+    this.inbox = new Inbox(path.join(this.meshDir, 'in'), { maxBytes: o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'), o.selfId, o.devOf, o.counterDir && path.join(o.counterDir, o.projectId.replace(/[^\w.-]/g, '_')));
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
@@ -1451,7 +1451,7 @@ export class MeshProject {
     this.stepped.delete(sender);   // it does not hold what it was taken to hold
     // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
     const t = this.out.get(sender);
-    if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; return; }
+    if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
     const last = this.lastResend.get(sender) ?? -Infinity;
     if (this.now() - last < RESEND_EVERY_MS) return;
     this.lastResend.set(sender, this.now());
