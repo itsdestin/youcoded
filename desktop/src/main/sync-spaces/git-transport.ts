@@ -270,7 +270,7 @@ export class GitTransport implements SyncTransport {
   /** Remove orphaned git `*.lock` files: a git killed mid-write (timeout, quit, sleep) leaves
    *  one, and every later write then fails. Age-gated, because a fresh lock may belong to a
    *  live second app copy and deleting it would corrupt its write. Sync and best-effort. */
-  private reapStaleLocks(space: SyncSpace): void {
+  reapStaleLocks(space: SyncSpace): void {
     const gd = this.gitDir(space);
     const now = Date.now();
     const reapIfStale = (p: string): void => {
