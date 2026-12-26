@@ -891,7 +891,7 @@ export class BrowserService extends EventEmitter {
     e.inputChain = e.inputChain.then(() => {
       for (const p of e.pages) this.fitToPanel(e, p);
       if (e.typing !== null && e.active) void this.showTypingBox(e.active);
-    }).catch(() => undefined);
+    }).catch(() => undefined); // benign: applySize reports its own failures
     // The default zoom follows the panel's width — the panel's % must too.
     if (this.zoomOf(e) !== autoBefore) this.emitState(sessionId);
   }
@@ -1087,7 +1087,7 @@ export class BrowserService extends EventEmitter {
 
   private async noteTyping(sessionId: string, page: Page): Promise<void> {
     const e = this.entry(sessionId);
-    const typing = await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(isTypingBoxFocused))).catch(() => false);
+    const typing = await within(PICKER_MS, focusedFrame(page).then((f) => f.evaluate(isTypingBoxFocused))).catch(() => false); // benign: a page that cannot say leaves the keyboard down; its button raises it
     if (!typing && e.typing === null) return;
     e.typing = typing ? ++typingSeq : null;
     this.emitState(sessionId);

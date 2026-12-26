@@ -401,13 +401,6 @@ function maybeSendClientReady(): void {
 /** Keeps __PLATFORM__ on the next auth:ok, so a desktop cannot overwrite 'android'. */
 let preservePlatform = false;
 
-/** Shown when voice is refused because this phone is paired to a computer (disconnecting brings the mic
- * back). A plain browser tab never sees it: it has no voice namespace, since browsers give the microphone
- * only to encrypted pages and remote access is plain http. */
-const VOICE_REMOTE_REASON =
-  'Voice typing is off while you are connected to another computer. '
-  + "Disconnect to use this phone's microphone.";
-
 /** The Android app on its own bridge. Both halves matter: `!targetUrl` alone is also true of a plain browser
  * tab, where the mic must not appear. */
 function isAndroidLocal(): boolean {
@@ -957,7 +950,7 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
   // Android's hardware back.
   'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
-  'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
+  'specialists:event', 'agy:side-update', 'social:presence-event',
   // The phone's own backend runs this device's setup.
   'first-run:state',
 ]);
@@ -2187,31 +2180,22 @@ export function installShim(): void {
     // The server reads named fields, never positional arguments.
     chatsearch: shared.chatsearch,
     // Voice typing, the PHONE's half. Written unconditionally at this indentation because the contract scan
-    // (tests/mock-shim-window.test.ts) looks for it; it is DELETED at the end when not on the Android app's own
-    // bridge. No `sendAudio` / `micAccess` on purpose: Android owns the microphone and its permission, so callers
+    // (tests/mock-shim-window.test.ts) looks for it; it is DELETED at the end when not in the Android app. No `sendAudio` / `micAccess` on purpose: Android owns the microphone and its permission, so callers
     // check `typeof bridge.sendAudio` (.claude/rules/ipc-bridge.md).
     voiceVocabulary: {
       get: (): Promise<string[]> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
       save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
-      // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
-      // OFF never is: a box still listening as the phone connects cancels on its way out, after `targetUrl` is set.
-      status: (): Promise<VoiceReadiness> =>
-        targetUrl
-          // Resolve, don't reject: the composer shows the sentence on its card.
-          ? Promise.resolve({ state: 'unavailable', reason: VOICE_REMOTE_REASON })
-          : invokeAndroidHost('voice:status'),
-      download: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download'),
-      cancelDownload: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
-      start: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
+      // The phone's own speech engine through its host object, never the socket: paired to a computer or not, it only
+      // puts words in this screen's message box.
+      status: (): Promise<VoiceReadiness> => invokeAndroidHost('voice:status'),
+      download: (): Promise<void> => invokeAndroidHost('voice:download'),
+      cancelDownload: (): Promise<void> => invokeAndroidHost('voice:download', { cancel: true }),
+      start: (): Promise<void> => invokeAndroidHost('voice:start'),
       stop: (): Promise<void> => invokeAndroidHost('voice:stop'),
       cancel: (): Promise<void> => invokeAndroidHost('voice:cancel'),
       onEvent: (cb: (e: unknown) => void) => {
-        if (targetUrl) return () => {};
         const handler: Callback = (payload: any) => cb(payload);
         addListener('voice:event', handler);
         return () => removeListener('voice:event', handler);
@@ -2515,7 +2499,7 @@ export function installShim(): void {
     // `satisfies`: compile-time check against preload's members (SharedBridge, shared/backend-contract.ts).
   } satisfies RemoteBridge;
 
-  // Voice exists only on Android and desktop. Deleted here, not left unwritten, so the contract scan sees it;
-  // without it a browser draws no mic.
-  if (!isAndroidLocal()) delete window.claude.voice;
+  // Voice exists only in the Android app and on desktop: browsers give the microphone only to encrypted pages, and
+  // remote access is plain http. Deleted here, not left unwritten, so the contract scan sees it.
+  if (!isAndroidAppPage()) delete window.claude.voice;
 }

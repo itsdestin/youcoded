@@ -172,7 +172,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
-    note: 'The phone app uses its own speech engine. A browser reaching a computer has no voice (decided on the voice questions deck, Q-7).' },
+    note: 'The phone app uses its own speech engine, connected to a computer or not. A browser reaching a computer has no voice (decided on the voice questions deck, Q-7).' },
   { id: 'voice-words', name: 'Custom words for voice typing (right-click the microphone)', group: 'Voice',
     channels: ['voice:vocabulary'], apis: ['voiceVocabulary'], doors: { computer: 'works', phoneApp: 'not-yet', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Destin, 2026-11-18 (V-2): hidden on the phone app until the phone\'s own speech engine can use it; kept here as not-yet so it stays on the to-do list.' },

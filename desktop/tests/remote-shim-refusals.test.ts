@@ -588,9 +588,7 @@ describe('remote-shim — phone refusals', () => {
 });
 
 // Voice typing is withheld from the remote-browser client. The namespace is installed only for the
-// Android app on its own bridge (`file:` page AND no remote target; `!targetUrl` alone also matches a
-// browser tab), and every method refuses at call time once a target is set, because pairing does not
-// rebuild `window.claude`.
+// Android app, whose own speech engine does the listening whether or not it is paired to a computer.
 describe('remote-shim — voice gate', () => {
   isolateGlobals();
 
@@ -711,50 +709,29 @@ describe('remote-shim — voice gate', () => {
         expect((window as any).claude.voice).toBe(voice);
       });
 
-      it('status() answers unavailable with the reason, instead of asking the desktop', async () => {
-        const before = FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length;
-        const readiness = await voice.status();
-        expect(readiness.state).toBe('unavailable');
-        // The sentence must address the reader who can actually see it — a PHONE paired
-        // to a desktop, not a browser — and tell them what to do about it.
-        expect(readiness.reason).toMatch(/connected to another computer/);
-        expect(readiness.reason).toMatch(/Disconnect/);
-        expect(readiness.reason).not.toMatch(/encrypted/);
-        // Nothing went over the wire: the refusal is local, so a desktop with no
-        // voice:* handlers is never asked a question it cannot answer.
-        expect(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length).toBe(before);
-      });
-
-      it('start() refuses rather than opening a microphone', async () => {
-        const before = FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length;
-        await expect(voice.start()).rejects.toThrow(/connected to another computer/);
-        expect(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length).toBe(before);
-      });
-
-      it('download() refuses too', async () => {
-        await expect(voice.download()).rejects.toThrow(/connected to another computer/);
-      });
-
-      // Turning the phone's own microphone OFF is never refused (#117): pairing mid-sentence left it open.
-      it('stop() and cancel() still reach the phone, so a mic left open by pairing can be closed', async () => {
+      it('still asks the phone\'s own engine, and sends the computer nothing', () => {
+        const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+        const before = ws.sent.length;
         const calls: string[] = [];
         (window as any).YouCodedHost = { invoke: (_id: string, type: string) => { calls.push(type); } };
         try {
-          void voice.stop();
-          void voice.cancel();
-          expect(calls).toEqual(['voice:stop', 'voice:cancel']);
+          void voice.status(); void voice.start(); void voice.stop(); void voice.cancel();
+          expect(calls).toEqual(['voice:status', 'voice:start', 'voice:stop', 'voice:cancel']);
+          expect(ws.sent.length).toBe(before);
         } finally {
           delete (window as any).YouCodedHost;
         }
       });
 
-      it('onEvent() subscribes to nothing and still returns a usable unsubscribe', async () => {
+      it('hears the phone\'s words, never ones sent by the computer', async () => {
         const seen: unknown[] = [];
         const off = voice.onEvent((e: unknown) => seen.push(e));
         const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
         ws.receive({ type: 'voice:event', payload: { type: 'final', text: 'hello' } });
         expect(seen).toEqual([]);
-        expect(() => off()).not.toThrow();
+        (window as any).__youcodedHost.event('voice:event', JSON.stringify({ type: 'final', text: 'hello' }));
+        expect(seen).toEqual([{ type: 'final', text: 'hello' }]);
+        off();
       });
     });
 
