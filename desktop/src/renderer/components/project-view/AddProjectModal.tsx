@@ -124,7 +124,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     <Dialog
       open
       onClose={onClose}
-      title={existing ? `How should “${existing.baseName}” work?` : 'Add a project'}
+      title={existing ? `Choose how “${existing.baseName}” works` : 'Add a project'}
       onBack={existing ? () => { setError(null); setStep({ kind: 'choose' }); } : undefined}
       size="panel"
       busy={busy}

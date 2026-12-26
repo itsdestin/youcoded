@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatMover } from '../../src/main/mesh/move-chat';
+import { ChatFiles } from '../../src/main/mesh/chat-files';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
@@ -27,7 +28,7 @@ const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId:
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 
 /** Three devices; the chat runs on A (the stand-in for the app and Claude Code: one per world, the chat runs on exactly one device). */
-async function world3() {
+async function world3(onEnd: (a: Dev) => void = () => undefined) {
   W = serviceWorld(['A', 'B', 'C']);
   const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
   await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
@@ -40,7 +41,7 @@ async function world3() {
   bindMoveHost({
     // one stand-in serves every device and a call carries no device: "does THIS device run it" is asked by the leaving side (the stack tells the starting side apart)
     hasSession: (c) => c === CHAT && (/ensureRunning/.test(new Error().stack ?? '') ? false : true), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
-    endSession: async () => ({ windowId: 7 }), canStart: async () => null,
+    endSession: async () => { onEnd(A); return { windowId: 7 }; }, canStart: async () => null,
     startSession: async (a) => { const d = devs.find((x) => fs.existsSync(path.join(x.claudeDir, '-synthetic-project', `${a.sessionId}.jsonl`))); if (d) { runsOn = d; await d.svc.chatFeedPoke(); } return true; },
   });
   const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
@@ -121,5 +122,29 @@ describe('two presses at the same moment, through the real services', () => {
     const [r] = await together([() => uiOf(B).continueHere({ chatId: CHAT })]);
     expect(r).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
     await settle([A, B, C], 'C');
+  }, 600_000);
+});
+
+describe('a move pressed just as the program says which new file it writes', () => {
+  // (a resumed Claude Code session writes a NEW file; the report of it can arrive while the move is ending the program)
+  it('hands over the last lines, written into that new file', async () => {
+    const fresh = '1b2c3d4e-5f60-4a1b-8c2d-9e0f1a2b3c4d';
+    const { A, B } = await world3((a) => {
+      const dir = path.join(a.claudeDir, '-synthetic-project'); const old = path.join(dir, `${SESSION}.jsonl`); const next = path.join(dir, `${fresh}.jsonl`);
+      fs.copyFileSync(old, next);
+      void a.svc.adoptSessionFile(old, next);
+      fs.appendFileSync(next, Buffer.concat([prompt(fresh, 'q3'), reply(fresh, 'a3'), cc.turnDuration()]));
+    });
+    // (the report is followed only once a note of it is on disk: a slow disk here)
+    const intend = ChatFiles.prototype.intend;
+    vi.spyOn(ChatFiles.prototype, 'intend').mockImplementation(async function (this: ChatFiles, ...args) {
+      await new Promise<void>((done) => { (A.svc as unknown as { o: { clock: { setTimeout(fn: () => void, ms: number): void } } }).o.clock.setTimeout(done, 3_000); });
+      return intend.apply(this, args);
+    });
+    const [moved] = await together([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT)]);
+    expect(moved).toMatchObject({ ok: true });
+    await settle([A, B], 'B');
+    const row = (await rowOf(B))!;
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'the lines written on the way out went with the chat').toBe(9);
   }, 600_000);
 });

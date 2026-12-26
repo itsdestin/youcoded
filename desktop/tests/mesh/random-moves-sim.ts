@@ -83,7 +83,7 @@ export type Step =
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
-export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
+export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[]; /** a restarted computer is left a minute before the next step (see `judged`) */ patient?: boolean }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
@@ -332,16 +332,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       emptied(d);
       if (file && !spare) exited = { d, marks: given(d, file) };
       // (a program ended before it said it started has started nothing that could write after it)
-      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
+      if (fault === 'late-write' && file && !a.report) { a.fault = null; W.clock.setTimeout(() => { if (app[d].open) return; /* WHY: the chat left and came back within these 3 s, which no person can do */ const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
     },
     startSession: async (a) => {
       const d = who.getStore()!; if (app[d].fault === 'start' || app[d].fault === 'refuse' || app[d].fault === 'no-model') return false;
-      if (app[d].fault === 'slow-start') { app[d].fault = null; await vsleep(40_000); }
+      const slow = app[d].fault === 'slow-start'; if (slow) app[d].fault = null;
       if (app[d].fault === 'new-drops') drop(d);
       const f = await record(d, a.sessionId); if (!f) return false;
-      await resume(d, f); return true;
+      // (the app has the session from the moment it starts the program, so a slow one can already be ended)
+      await resume(d, f); if (slow) await vsleep(40_000); return true;
     },
   });
   bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => (here()?.open ? `program-${here()!.program ?? 0}` : null),
@@ -524,6 +525,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const gone = (d: string): void => { if (claim?.on === d) claim = null; for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d) && m.on === d) exempt.add(m.id); };
   /** A device whose app was killed during the step is started again from its disk. */
   const revive = async (): Promise<void> => {
+    const restarted = dead.size > 0;
     for (const d of [...dead]) {
       // (the old object is stopped while its writes are still dropped)
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
@@ -531,6 +533,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
+    // WHY only when asked (random-moves.test.ts): waiting hides what a person can do in the first moments, such as start a second program
+    if (restarted && seq.patient) await W.elapse(60_000);
   };
   /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
   const outOfMesh = async (d: string, leave: boolean): Promise<void> => {
@@ -845,8 +849,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     for (const d of live()) {
       trace?.(`--- final Continue here on ${d}`); exited = null; told = null; claim = null; lastPress = null;
       Object.assign(app[d], { open: false, replying: false });   // the window restarts the chat in its tab
-      await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
-      const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
+      // WHY again while it is still arriving: the window goes on asking by itself for ten minutes (continue-wait.ts)
+      type Answer = { ok?: boolean; failure?: { reason: string } } | Error | null;
+      let r = null as Answer;
+      for (let tries = 0; tries < 40; tries++) {
+        await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
+        r = lastPress as Answer;
+        if (!r || r instanceof Error || r.ok || !['chat-arriving', 'chat-checking'].includes(r.failure?.reason ?? '')) break;
+        await W.elapse(15_000); Object.assign(app[d], { open: false, replying: false });
+      }
       if (!r || r instanceof Error || !r.ok) throw new Broken('continue-refused', `all online and quiet, but "Continue here" on ${d} answers ${JSON.stringify(r)}`);
       if (!app[d].open || held(d)) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
       await step({ k: 'say', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); await check(true);

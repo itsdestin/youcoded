@@ -4,7 +4,7 @@
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
 import { setChatStuck } from '../../state/chat-stuck';
-import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
+import { meshChatsContinue, meshChatsFacts, meshChatsVariant, neverAnswers } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
 import { RUN_BOLD, type ScreenRun, type WatchScreen } from '../../../shared/watch-screen';
@@ -79,7 +79,7 @@ function meshVariant(v: string | null): MeshState {
     // design-2 S-4: the same-wifi switch is shown (available), on or off
     case 'direct': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: true, available: true } });
     case 'direct-off': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: false, available: true } });
-    case 'list': case 'chats': case 'chats-flow': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'list': case 'chats': case 'chats-flow': case 'chats-project': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'chats-solo': return base([DESKTOP]);
     // switched on but the engine could not start: `mesh:state` says so and nothing else is filled in
     case 'start-failed': return { on: true, startFailed: true };
@@ -325,7 +325,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
       // `?move=model-resume`: the computer says, at the press, that it cannot run the Claude Code chat's model
       if (new URLSearchParams(location.search).get('move') === 'model-resume' && !req.model) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
-      if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId);
+      if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId, req.binding);
       return { ok: true, sessionId: 'wb-continued', resume: { projectSlug: 'wb-project', projectPath: '/home/workbench/project', provider: 'claude', model: null } };
     },
     // "Run it there" (watching deck 2): `?move=` picks what the practice facts say, `?watch=failed|busy` what the move does. The reply / commands lines come from the practice chat's own state, not from here.
@@ -351,7 +351,11 @@ export function createMeshMock(variant: string | null): MeshBridge {
     onNoticesChanged: () => () => {},
     // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
     chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },
-    openChat: async () => ({ ok: true, sessionId: 'wb-watched' }),
+    openChat: async (chatId: string) => {
+      if (neverAnswers()) return new Promise<never>(() => undefined);
+      return meshChatsVariant() === 'chats-project' && meshChatsFacts('chats-project').some((f) => f.chatId === chatId && !f.deviceOnline) ? { ok: false as const, reason: 'device-offline' } : { ok: true as const, sessionId: 'wb-watched' };
+    },
+    cancelOpenChat: async () => ({ ok: false as const, reason: 'not-wanted' }),
     // Restore from backup (walkthrough-1 Q-1): the practice answer brings 12 chats
     restoreFromGithub: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
     restoreFromBackup: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),

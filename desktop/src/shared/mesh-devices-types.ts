@@ -167,9 +167,9 @@ export interface MeshState {
   needsRepair?: boolean;
   /** Why this device, still listed, must be paired again: 'away' = this device itself was disconnected for longer than the relay keeps things (90 days) and has heard nobody since. */
   pairAgain?: 'away';
-  /** "Enable cloud caching": one value for all the person's devices. */
+  /** "Enable cloud caching?": one value for all the person's devices. */
   cloudCaching?: boolean;
-  /** "Save old chats in full": this computer's own choice. Absent on a phone. */
+  /** "Keep specialists’ work from old chats": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
   /** Stored here for chats that only that switch keeps. Absent: nothing stored, or not measured yet. */
   keepOldChatsBytes?: number;
@@ -481,6 +481,7 @@ export interface MeshChannelTypes {
   'mesh:visit-started': { request: { chatId: string }; response: MeshContinueResult };
   'mesh:visit-send-back': { request: { chatId: string }; response: MeshMoveResult };
   'mesh:open-chat': { request: { chatId: string; look?: boolean }; response: MeshOpenChatResult };
+  'mesh:cancel-open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
   'mesh:resume-second-version': { request: MeshResumePickRequest; response: MeshContinueResult };
@@ -554,6 +555,8 @@ export interface MeshBridge {
   /** Show a chat that runs on another device that is on, in this window. */
   /** `look`: the window shows the chat by itself (after a move), so a chat closed meanwhile is not started again. */
   openChat(chatId: string, look?: boolean): Promise<MeshOpenChatResult>;
+  /** The person closed what they opened it from: an answer that comes later shows no tab. */
+  cancelOpenChat?(chatId: string): Promise<MeshOpenChatResult>;
   /** "Continue here": make this device the chat's device and say which id to resume it under. The caller names the chat by `chatId` (the Resume list) or by the `version` it is watching (the chat view's strip). */
   continueHere(req: MeshContinueRequest): Promise<MeshContinueResult>;
   unsent(req: MeshUnsentRequest): Promise<MeshUnsentRow[]>;

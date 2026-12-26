@@ -234,7 +234,7 @@ describe('setup puts the super-host copy in place', () => {
     const stop = (result: string, code = '', status = '') => execFileSync('/bin/sh', [l.preStart, l.target, l.appDir, 'stopped'], { env: { ...process.env, SERVICE_RESULT: result, EXIT_CODE: code, EXIT_STATUS: status } });
     // the computer's own running time (never the calendar clock): the same number the start script reads
     const uptime = () => Math.floor(Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0]));
-    const up = (secsAgo = 0) => fs.writeFileSync(`${l.appDir}.ready`, `${uptime() - secsAgo}\n`);   // the process says it is up
+    const up = (secsAgo = 0) => fs.writeFileSync(`${l.appDir}.ready`, `${Math.max(1, uptime() - secsAgo)}\n`);   // the process says it is up; never before this computer was switched on
     const healthy = () => sh(l.preStart, l.target, l.appDir, 'healthy');                             // ...and has stayed up two minutes
     /** It was started long ago by the calendar: says nothing about whether it ever came up. */
     const startedLongAgo = () => { const [, id] = fs.readFileSync(`${l.appDir}.started`, 'utf8').trim().split(' '); fs.writeFileSync(`${l.appDir}.started`, `${Math.floor(Date.now() / 1000) - 3600} ${id}\n`); };

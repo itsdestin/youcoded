@@ -1,4 +1,6 @@
 // The Preview / Resume pair shared by every surface, so disabled states read alike.
+import { useOpening } from '../mesh/chat-opening';
+import { meshKindOf } from '../../../shared/mesh-chat-kind';
 import { Button } from '../ui';
 import { COPY, type ResolvedConversation } from '../../../shared/chatsearch-refs';
 import type { ModelBinding } from '../../../shared/provider-types';
@@ -31,6 +33,7 @@ export function requestResume(c: Ok, opts?: ResumeOptions): void {
 export default function SessionRefActions({ conversation, size = 'sm' }: { conversation: Ok; size?: 'sm' | 'md' }) {
   const blocked = resumeBlockedReason(conversation);
   const native = conversation.provider === 'native';
+  const opening = useOpening(`${meshKindOf(conversation.provider)}:${conversation.id}`);
   return (
     <div className="flex items-center gap-1.5 shrink-0">
       <Button
@@ -45,11 +48,11 @@ export default function SessionRefActions({ conversation, size = 'sm' }: { conve
       <Button
         variant="primary"
         size={size}
-        disabled={!!blocked}
+        disabled={!!blocked || opening}
         title={blocked ?? (native ? COPY.resumeNativeHint : COPY.resumeHint)}
         onClick={() => requestResume(conversation)}
       >
-        {native ? COPY.resumeNative : COPY.resume}
+        {opening ? 'Resuming…' : native ? COPY.resumeNative : COPY.resume}
       </Button>
     </div>
   );

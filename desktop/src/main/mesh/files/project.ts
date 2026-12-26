@@ -2161,8 +2161,9 @@ export class MeshProject {
     t.quiet = setTimeout(() => {
       void this.serial(async () => {
         if (this.ackStopped || t.stopped || this.out.get(peer) !== t) return;
-        if (!this.o.peers().includes(peer)) return this.watchSend(peer, t);
+        // WHY a device that is not there counts too: nothing here may tick for as long as the app runs (a phone's battery). Its return brings a round, which sends again.
         if ((t.unanswered = (t.unanswered ?? 0) + 1) > RESENDS_UNANSWERED) return;
+        if (!this.o.peers().includes(peer)) return this.watchSend(peer, t);
         t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t);
       }).catch((cause) => reportFailure({ what: 'send an update to another device again', cause, where: 'mesh.files', scope: this.o.projectId }));
     }, this.o.resendMs ?? IDLE_RESEND_MS); t.quiet.unref?.();

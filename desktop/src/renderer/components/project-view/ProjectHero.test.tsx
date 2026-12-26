@@ -212,12 +212,12 @@ describe('ProjectHero on desktop', () => {
   });
 
   // Copies stay on the other devices, so it never claims "Only on this device".
-  it('once stopped it reads Not synced, offers Enable sync, and never Stop syncing', () => {
+  it('once stopped it reads Sync paused, offers Enable sync, and never Stop syncing', () => {
     const { props } = renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: true },
     });
-    fireEvent.click(screen.getByLabelText('Sync status: Not synced'));
+    fireEvent.click(screen.getByLabelText('Sync status: Sync paused'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
     expect(screen.getByText('Sync stopped. Each device keeps its copy.')).toBeTruthy();
     fireEvent.click(screen.getByText('Enable sync'));

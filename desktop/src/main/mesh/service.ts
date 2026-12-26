@@ -301,6 +301,8 @@ const UNDO = 'u-';
 const SETTLE_MS = 5_000;
 /** A device that sent us data this recently is on, whatever a late presence answer says. */
 const HEARD_MS = 5_000;
+/** While something here waits on a device, who is on is asked again at most this often: the relay only drops a silent device when somebody asks. */
+const ASK_WHILE_WAITING_MS = 15_000;
 /** A question keeps waiting for a device that sent us data this recently: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
 const SENDING_MS = 30_000;
 /** Keep-alives, questions and answers are small; a piece of a copy is at least 31 KiB (bulk-pace.ts). */
@@ -1832,7 +1834,8 @@ export class MeshService {
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
-      client: { reachable: (hex) => this.isOn(hex) },
+      // WHY asked from here: the watching side calls this only while it waits for that computer (no first picture, or late heartbeats)
+      client: { reachable: (hex) => { this.askAgainWhileWaiting(); return this.isOn(hex); } },
     });
     this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
@@ -2569,6 +2572,8 @@ export class MeshService {
   }
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
   async finalTranscriptOf(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
+    // WHY: a program can say which new file it writes just as a move reads; read before it is followed, the last lines are in no copy handed over
+    await this.#following;
     await this.chatFeedPoke();
     const look = async (): Promise<{ v: string; lines: number; hash: string; behind: boolean } | null> => {
       const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
@@ -3694,7 +3699,14 @@ export class MeshService {
    *  WHY: without this the new file was read as a chat of its own, the chat's version stayed at the placed lines, and the next move resumed from those (every turn since was lost). Only while the chat runs here.
    *  `startedOn` is the file the session was started on: it names which chat this is (the chat's bound file, else the file the feed follows for it). */
   #refusedAdopt = new Set<string>();
-  async adoptSessionFile(startedOn: string, file: string): Promise<void> {
+  adoptSessionFile(startedOn: string, file: string): Promise<void> {
+    const done = this.#adopt(startedOn, file);
+    this.#following = Promise.allSettled([this.#following, done]);
+    return done;
+  }
+  /** Reports of a new file still being followed. */
+  #following: Promise<unknown> = Promise.resolve();
+  async #adopt(startedOn: string, file: string): Promise<void> {
     if (!startedOn || startedOn === file) return;
     // WHY the hook's report is checked, never trusted: the new file must sit in the SAME project folder as the file the session was started on, under one of this device's Claude chat folders (a forged or stray path binds nothing) ...
     const root = (this.o.chatRoots ?? []).find((r) => r.runtime === 'claude-code' && path.resolve(file).startsWith(path.resolve(r.dir) + path.sep));
@@ -3847,7 +3859,7 @@ export class MeshService {
     return set(on);
   }
   // ---------------------------------------------------------------- the two switches on the Devices screen
-  /** "Enable cloud caching": the set's value, else what this device's own switch says (on). */
+  /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
   async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
   /** WHY written to the records log first: the switch is one for every device, and it must hold even when the relay is not connected right now. */
   async setCloudCaching(on: boolean): Promise<void> { await this.setSetting(SET_PREFS_KEY, 'cloudCaching', on); await this.applyCloudCaching(); }
@@ -3864,15 +3876,15 @@ export class MeshService {
     if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
     if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
   }
-  /** What this computer stores now for chats that only "Save old chats in full" keeps. Reads many files: never wait for it on a screen. */
+  /** What this computer stores now for chats that only "Keep specialists’ work from old chats" keeps. Reads many files: never wait for it on a screen. */
   async oldChatsBytes(): Promise<number> {
     return oldChatsBytes(path.join(this.dir, 'side'), (await this.chats()).map((r) => ({ chat: r.chatId, lastMs: r.lastMessageMs ?? null })), this.#clock.now());
   }
-  /** "Save old chats in full" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
+  /** "Keep specialists’ work from old chats" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
   async keepsOldChatsInFull(): Promise<boolean> {
     const raw = await readFileIfExists(path.join(this.dir, 'keep-old-chats.json'));
     if (raw) {
-      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Save old chats in full" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
+      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Keep specialists’ work from old chats" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
     }
     return this.holdsRole();
   }
@@ -4270,6 +4282,14 @@ export class MeshService {
   /** When each device last sent us a piece of something big (a copy's piece). Real time: it measures the link. */
   readonly #heardAt = new Map<string, number>();
   private heardFrom(device: string, within: number): boolean { const at = this.#heardAt.get(device); return (at !== undefined && Date.now() - at < within) || !!this.#fetchClient?.sendingUs(device, within); }
+  #askedWaitingAt = -Infinity;
+  /** WHY: a frozen or sleeping computer stays on the relay's list until somebody asks and the relay finds it silent (70 s without a ping). */
+  private askAgainWhileWaiting(): void {
+    const now = this.now();
+    if (now - this.#askedWaitingAt < ASK_WHILE_WAITING_MS || !this.#base?.connected) return;
+    this.#askedWaitingAt = now;
+    this.bg('look again at who is on while waiting for another computer (the next wait asks again)', this.devicesOnline());
+  }
   /** Is that device on, without asking: the relay's list, a same-wifi link, or data it is sending. The one rule `devicesOnline` answers by. */
   isOn(device: string): boolean {
     const c = this.#pathCarrier ?? this.#base;   // (with no connection of our own its list is old news)

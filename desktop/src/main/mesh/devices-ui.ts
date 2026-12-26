@@ -403,12 +403,23 @@ export class MeshDevicesUi {
     if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;
     return { version: version.version, lines: version.lines, project: row.project ? await svc.localProjectFolder(row.project) : null };
   }
+  /** Opens the person called off while the other computer had not answered yet (window and chat). */
+  readonly #calledOff = new Set<string>();
+  /** The person closed what they opened it from. */
+  cancelOpenChat(chatId: string, windowId?: number): MeshOpenChatResult {
+    this.#calledOff.add(`${windowId} ${chatId}`);
+    return { ok: false, reason: 'not-wanted' };
+  }
   /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
    * WHY it asks the facts again: the list may be minutes old; a chat whose device went off meanwhile must not be watched (the person is shown the offline popup instead, `device-offline`).
    */
   async openChat(chatId: string, windowId?: number, replacesTab?: string, stillWanted?: () => boolean, /** the app looking by itself, not the person opening it */ look?: boolean): Promise<MeshOpenChatResult> {
     const svc = this.#svc;
+    const press = `${windowId} ${chatId}`;
+    this.#calledOff.delete(press);
+    // a person's press can be called off while the other computer has not answered; a late answer then shows no tab
+    const wanted = stillWanted ?? (look ? undefined : () => !this.#calledOff.has(press));
     const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
     svc.preferChat?.(chatId);
@@ -424,7 +435,7 @@ export class MeshDevicesUi {
     if (!app) return { ok: false, reason: 'not-available' };
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
-    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
+    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(wanted ? { stillWanted: wanted } : {}) };
     const proxy = look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version);
     const r = await app.show(proxy, o);
     if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };

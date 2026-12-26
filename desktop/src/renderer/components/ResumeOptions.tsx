@@ -1,6 +1,6 @@
 // The relaunch controls (model picker, launch switches, Resume), shared by the Resume browser and
 // the Projects preview so they can't drift.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import type React from 'react';
 import { Button, Toggle } from './ui';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
@@ -14,6 +14,7 @@ import { isClaudeCode } from '../../shared/session-capabilities';
 import { getCapabilities } from '../platform';
 import { noteSkipChoice } from '../state/skip-choice';
 import { holdPick } from './mesh/model-ask';
+import { stopOpening, useOpening } from './mesh/chat-opening';
 import { meshKindOf } from '../../shared/mesh-chat-kind';
 
 /** App's resume entry point. `false` = did not launch; the caller stays open. */
@@ -140,9 +141,15 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   }, [s.sessionId, s.projectPath, s.provider, setOwn]);
   // Never resume native with no model binding.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
-  const busy = options.resumingId === s.sessionId;
+  // the chat's id as the other screens know it
+  const chat = s.mesh?.chatId ?? `${meshKindOf(s.provider)}:${s.sessionId}`;
+  const opening = useOpening(chat);
+  const busy = options.resumingId === s.sessionId || opening;
+  // closing this box (or moving to another chat) calls off a wait that its own button started
+  const pressed = useRef(false);
+  useEffect(() => () => { if (pressed.current) { pressed.current = false; stopOpening(chat); } }, [chat]);
   // WHY here: every screen with a model box resumes through this button, so whatever the resume has to ask next carries the box's pick
-  const press = () => { holdPick(s.mesh?.chatId ?? `${meshKindOf(s.provider)}:${s.sessionId}`, options.pickedFor(s)); onResume(); };
+  const press = () => { pressed.current = true; holdPick(chat, options.pickedFor(s)); onResume(); };
   return (
     <div className={flush ? '' : 'border-t border-edge-dim'}>
       <div className="p-3 flex flex-col gap-2">
