@@ -444,7 +444,7 @@ export class MeshDevices {
       counter: { get: () => this.#k.receiverSaves, set: async (n) => { await this.mesh.keys.update((k) => { k.receiverSaves = Math.max(k.receiverSaves, n); }); } },
       onFrame: (f) => this.mesh.onFrame(f),
       onEvent: (e, info) => {
-        if (e === 'gap' && info.group === GROUP_ROSTER) { this.#rosterGaps++; this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
+        if (e === 'gap' && info.group === GROUP_ROSTER) { this.#rosterGaps++; this.#core?.forgetSaid(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
         // a device that is behind announces its heads at once (at most every 5 s), so the others answer with the proof of what it missed
         if (e === 'waiting' && info.group === GROUP_ROSTER && this.mesh.now() - this.#lastWaitingHeads >= 5_000) { this.#lastWaitingHeads = this.mesh.now(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }
       },

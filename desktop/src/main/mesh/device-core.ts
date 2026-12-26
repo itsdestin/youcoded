@@ -49,6 +49,8 @@ const MAX_PARKED_TOTAL = 1024;
 // WHY these numbers (third review, "heads amplification"): a 14-byte `heads` frame used to make a device send 55-100 KiB back with no limit, and forty of
 // them filled the roster group's quota at the relay. Now each PEER may cost this device at most REPLY_ENTRIES entries and REPLY_FRAMES answer frames per
 // REPLY_WINDOW_MS, whatever it sends, and no single answer carries more than REPLY_ENTRIES_PER_FRAME entries. A long honest catch-up simply takes a few windows.
+/** An unchanged announcement or request is stored again this long after it last was: at most twice a day from one device. */
+const STORE_AGAIN_MS = 12 * 3_600_000;
 const REPLY_WINDOW_MS = 30_000;
 const REPLY_ENTRIES = 512;
 const REPLY_FRAMES = 16;
@@ -493,12 +495,17 @@ export class DeviceCore {
   }
   wantedSent = 0;
   private gensSent = '';
-  private readonly said = new Map<string, string>();
-  /** WHY a repeat is marked: the server keeps a stored message until every device has it and takes only so many from one device, so a device that is off let the repeats use that up and real changes were refused. */
+  /** What was last stored of each kind, and when. */
+  private readonly said = new Map<string, { text: string; at: number }>();
+  /** The server says messages were missed: what was stored may be among them, so the next round stores it again. */
+  forgetSaid(): void { this.said.clear(); }
+  /** WHY a repeat is marked: the server keeps a stored message until every device has it and takes only so many from one device, so a device that is off let the repeats use that up and real changes were refused.
+   *  WHY stored again after a while all the same: what was stored, or its answer, can be lost, and two devices that are never on together have no other way back. */
   private say(kind: string, body: CborValue): Out {
     const text = toHex(encode(body));
-    const again = this.said.get(kind) === text;
-    this.said.set(kind, text);
+    const last = this.said.get(kind);
+    const again = last?.text === text && this.clock - last.at < STORE_AGAIN_MS;
+    if (!again) this.said.set(kind, { text, at: this.clock });
     return { kind, body, ...(again ? { again: true as const } : {}) };
   }
 
