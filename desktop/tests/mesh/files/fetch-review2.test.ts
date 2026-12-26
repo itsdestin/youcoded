@@ -28,17 +28,6 @@ const tempIn = (parent: string): string => path.join(parent, fs.readdirSync(pare
 const keptIndex = (r: Rig): string => path.join(r.world.devs.get('A')!.project.outDir, 'fetch-kept.json');
 const journalOf = (r: Rig): Array<Record<string, unknown>> => JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs;
 
-describe('the holder\'s kept copy leaves on its own timer', () => {
-  it('goes when its time is up, with nobody asking again (the timer path, no sweep)', async () => {
-    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 40, retainMs: 150 } }); big(r); cutter(r, 2);
-    const s = await r.fetcher.start(CHAT); if (!s.ok) throw new Error('start');
-    await until(() => waiting(r.events as Ev[])); await until(() => fs.existsSync(keptIndex(r)));
-    await until(() => !fs.existsSync(keptIndex(r)), 10000);                           // nobody called a sweep: the timer did it
-    expect(fs.readdirSync(r.world.devs.get('A')!.project.outDir).filter((n) => n.endsWith('.bundle'))).toEqual([]);
-    r.fetcher.cancel(s.job); await r.fetcher.idle();
-  }, 40000);
-});
-
 describe('sweepHeld only ever removes its own files', () => {
   it('leaves a look-alike link, a look-alike folder, an unrelated bundle and a user file alone', async () => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x');

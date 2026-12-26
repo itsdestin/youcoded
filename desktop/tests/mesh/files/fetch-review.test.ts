@@ -62,14 +62,17 @@ describe('exactly one final event, whatever goes wrong at the end', () => {
 
 describe('the copy the holder keeps', () => {
   const heldOf = (r: Awaited<ReturnType<typeof jobRig>>): HeldProject => r.chats.get(CHAT) as HeldProject;
-  it('is kept after a cut, never lives inside the project\'s own history, and goes when its time is up', async () => {
+  it('is kept after a cut however long nobody asks, never lives inside the project\'s own history, and goes when the asker leaves the group', async () => {
     let t = 5_000_000;
-    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60, retainMs: 10_000, now: () => t } }); big(r); cutter(r, 2);
+    const r = await jobRig({ ...SLOW, holderOpts: { idleMs: 60, now: () => t } }); big(r); cutter(r, 2);
     await r.fetcher.start(CHAT); await until(() => waiting(r.events));
     await until(() => fs.existsSync(keptIndex(r)));
     const g = (args: string[]) => execFileSync('git', args, { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, GIT_DIR: path.join(r.folderA, '.youcoded', 'sync.git'), GIT_CONFIG_GLOBAL: '/dev/null' } }).toString();
     expect(g(['ls-tree', '-r', '--name-only', 'refs/heads/main']).split('\n').filter((p) => p.startsWith('.youcoded'))).toEqual([]);   // the hidden folder (and the kept file in it) is never part of the project
-    t += 60_000;                                                                                          // past its time
+    t += 30 * 24 * 3600_000;
+    await r.holder.sweepHeld([heldOf(r)]);
+    expect(fs.existsSync(keptIndex(r))).toBe(true);
+    r.members.clear();
     await r.holder.sweepHeld([heldOf(r)]);
     expect(fs.existsSync(keptIndex(r))).toBe(false);
     expect(fs.readdirSync(heldOf(r).project.outDir).filter((n) => n.endsWith('.bundle'))).toEqual([]);
