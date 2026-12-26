@@ -63,7 +63,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   const notes = ['rig-note-alpha-7f3a', 'rig-note-bravo-91c2', 'rig-note-charlie-5d08', 'rig-note-delta-ee14'];
 
   beforeAll(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-rig-'));
+    root = fs.mkdtempSync(path.join(process.env.DIAG_ROOT || os.tmpdir(), 'mesh-rig-'));
     buildDir = process.env.MESH_RIG_BUILD || path.join(root, 'build');
     if (!process.env.MESH_RIG_BUILD) buildBackend(buildDir);
     relay = await startRelay(root);
@@ -126,15 +126,18 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect((await status(devs.D)).keystore).toBe('os-secret-store'); // the headless shim's safeStorage ("Android Keystore" stand-in) was accepted
   }, 60_000);
 
-  it('A creates the set and connects to the real relay', async () => {
+  // A device alone costs the relay nothing: it connects only once "Add a device" is pressed (the next test).
+  it('A creates the set and, being alone, opens no relay connection', async () => {
     await devs.A.control!.post('/create-set');
-    await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay');
-    expect((await status(devs.A)).inSet).toBe(true);
+    const s = await status(devs.A);
+    expect(s.inSet).toBe(true);
+    expect(s.relay).toBe('none');
   }, 60_000);
 
   it('B and C pair to A THROUGH THE RELAY with only the typed code; the matching numbers agree; the meetings are erased once they served', async () => {
     for (const n of ['B', 'C']) {
       const r = await pair(devs.A, devs[n]);
+      await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay');
       expect(r.hostSas).toMatch(/^\d{6}$/);
       expect(r.joinerSas).toBe(r.hostSas);
       expect(r.code.replace(/-/g, '')).toHaveLength(19);
@@ -311,9 +314,10 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   it('after a rename the relay still takes a pairing and a removal (it used to refuse both, silently)', async () => {
     await Promise.all(['P', 'Q', 'R', 'T'].map((n) => startDevice(devs[n], opts[n])));
     await devs.P.control!.post('/create-set');
-    await until(async () => (await status(devs.P)).relay === 'ready', 'P on the relay');
+    expect((await status(devs.P)).relay).toBe('none'); // alone: nothing at the relay yet
     for (const n of ['Q', 'R']) {
       await pair(devs.P, devs[n]);
+      await until(async () => (await status(devs.P)).relay === 'ready', 'P on the relay');
       await until(async () => (await status(devs[n])).relay === 'ready', `${n} on the relay`);
     }
     await devs.P.control!.post('/rename', { name: 'renamed-P' });
@@ -373,10 +377,11 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   it('a host with 240 roster entries (the most one device may sign is 256) still pairs a new device through the relay (the welcome is far above the old 16 KiB limit)', async () => {
     await Promise.all(['V', 'W'].map((n) => startDevice(devs[n], opts[n])));
     await devs.V.control!.post('/create-set');
-    await until(async () => (await status(devs.V)).relay === 'ready', 'V on the relay');
+    expect((await status(devs.V)).relay).toBe('none'); // alone: nothing at the relay yet
     await devs.V.control!.post('/stress-append', { n: 240 });
     expect((await status(devs.V)).rosterCount).toBe(241);
     await pair(devs.V, devs.W);
+    await until(async () => (await status(devs.V)).relay === 'ready', 'V on the relay');
     await until(async () => (await status(devs.W)).rosterCount >= 242, 'W holds the whole roster');
     const re = new RosterStore(path.join(devs.W.userData, 'mesh'));
     await re.load();
@@ -426,10 +431,16 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     // Every device now also receives the others' roster heads and first entries, so each saves a receive position.
     // (relay-sync.json: the host's record of pairings it still has to confirm; join-attempted: a joiner's marker that a second try uses a new identity)
     // devices-seen.json: when this device first saw each other device listed and when it last saw it on (the Devices screens' "last seen" and the 30-day offer)
-    expect(inventory(path.join(devs.A.userData, 'mesh'))).toEqual(['devices-seen.json', 'keys.bin', 'link-state.bin', 'relay-sync.json', 'roster.log']);
+    // Since the one Mesh switch turns on the chat store, the chat feed and project files too, a device in a set also has these. The control log folders are named after random ids.
+    // switchover/import.json is the old-sync import's progress note: it is there only if the run has lasted long enough for a first import pass.
+    const meshFiles = (d: Device): string[] => inventory(path.join(d.userData, 'mesh')).filter((f) => f !== path.join('switchover', 'import.json')).map((f) => f.replace(/[0-9a-f]{64}/, '<id>')).sort();
+    const control = ['anchor.copy', 'anchor.json', 'log.bin'].flatMap((f) => Array<string>(3).fill(`store/control/<id>/${f}`));
+    const every = ['devices-seen.json', 'feed/base-set-id', 'files/seen/personal-files', 'files/seen/personal-pages', 'keys.bin', 'link-state.bin', 'roster.log',
+      ...control, 'store/FORMAT', 'store/LOCK', 'switchover/state.copy.json', 'switchover/state.json'];
+    expect(meshFiles(devs.A)).toEqual([...every, 'relay-sync.json'].sort());
     // removal.json: B was removed earlier in this run and checked the relay's statement of it, so it keeps the note of what it learned (C was not removed)
-    expect(inventory(path.join(devs.B.userData, 'mesh'))).toEqual(['devices-seen.json', 'join-attempted', 'keys.bin', 'link-state.bin', 'removal.json', 'roster.log']);
-    expect(inventory(path.join(devs.C.userData, 'mesh'))).toEqual(['devices-seen.json', 'join-attempted', 'keys.bin', 'link-state.bin', 'roster.log']);
+    expect(meshFiles(devs.B)).toEqual([...every, 'join-attempted', 'removal.json'].sort());
+    expect(meshFiles(devs.C)).toEqual([...every, 'join-attempted'].sort());
   }, 30_000);
 
   it('with the mesh OFF a profile gets exactly the files it got before this change (same set as the pre-change build, when it is available)', async () => {

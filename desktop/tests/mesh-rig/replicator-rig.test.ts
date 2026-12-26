@@ -30,7 +30,7 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
   let root = ''; let relay: Relay; const devs: Record<string, Device> = {}; const opts: Record<string, DeviceOptions> = {};
   let V = randomBytes(32).toString('hex'); // replaced by the DERIVED id the create call returns
   beforeAll(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-rep-rig-'));
+    root = fs.mkdtempSync(path.join(process.env.DIAG_ROOT || os.tmpdir(), 'mesh-rep-rig-'));
     const buildDir = process.env.MESH_RIG_BUILD || path.join(root, 'build');
     if (!process.env.MESH_RIG_BUILD) buildBackend(buildDir);
     relay = await startRelay(root);
@@ -39,7 +39,6 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
     await Promise.all(['A', 'B'].map((n) => startDevice(devs[n], opts[n])));
     // A makes the set; B pairs to A through the relay's meeting point
     await devs.A.control!.post('/create-set');
-    await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay');
     const { code } = await devs.A.control!.post<any>('/pair/open-relay');
     await devs.B.control!.post('/pair/join-relay', { code });
     await until(async () => !!(await devs.A.control!.post<any>('/pair/prompt')).prompt, 'the host prompt');
@@ -49,6 +48,7 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
     await devs.B.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).done === true, 'B joined');
     await until(async () => (await status(devs.B)).relay === 'ready', 'B on the relay');
+    await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay'); // a device alone connects only for pairing
   }, 480_000);
   afterAll(async () => {
     await Promise.all(Object.values(devs).map(stopDevice));
@@ -63,7 +63,7 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
     const watcher = (async () => { for (;;) { const h = await headOf(devs.B, V); const n = h?.lines ?? 0; const t = performance.now(); while (seenAt.length < n) seenAt.push(t); if (n >= 50) return; await sleep(15); } })();
     for (let b = 0; b < 10; b++) {
       const batch = Array.from({ length: 5 }, (_, i) => line(b * 5 + i));
-      const t = Date.now();
+      const t = performance.now(); // the same clock as seenAt, or every latency is a huge negative number that always passes
       await devs.A.control!.post('/rep/append', { version: V, lines: batch });
       for (let i = 0; i < 5; i++) sentAt.push(t);
       await sleep(120); // an assistant reply grows over seconds, not instantly
