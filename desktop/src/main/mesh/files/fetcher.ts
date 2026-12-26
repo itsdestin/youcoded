@@ -246,7 +246,9 @@ export class ProjectFetcher {
   }
   /** Is a copy of another project on its way to this folder (running, or set aside while its device is away: nothing of it is there yet)? */
   #goingThere(dest: string, project: string, waiting: ReadonlyArray<{ dest: string; project: string }> = []): boolean {
-    return [...this.#jobs.values(), ...waiting].some((x) => x.project !== project && path.resolve(x.dest) === path.resolve(dest));
+    // (folded: "Work" and "work" are one folder on the disks most people have)
+    const key = (p: string): string => path.resolve(p).split(path.sep).map(foldComponent).join(path.sep);
+    return [...this.#jobs.values(), ...waiting].some((x) => x.project !== project && key(x.dest) === key(dest));
   }
   #copying(): boolean { return [...this.#jobs.keys()].some((j) => !this.#parked.has(j)); }
   /** Every press takes its turn here, at once when nothing is copying. WHY written down first: quitting the app must not throw a press away. */
