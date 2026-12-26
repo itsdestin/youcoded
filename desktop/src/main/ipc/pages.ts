@@ -8,7 +8,7 @@ import { getPagesService } from '../pages/pages-service';
 import path from 'node:path';
 import { getInboxService } from '../inbox/inbox-service';
 import { inboxForPage } from '../inbox/page-view';
-import { listPickerFolders } from '../folders-service';
+import { readFoldersAsync } from '../saved-folders';
 import { PAGE_INBOX_REFUSED } from '../../shared/pages-types';
 import type { SocketOwner } from '../pages/page-live-socket';
 import { windowOwner, windowOwnerKey, clientOwnerKey, type SenderLike } from '../pages/page-owner';
@@ -198,7 +198,8 @@ export const pagesChannels: MainChannelDef[] = [
     remoteOnError: () => ({ ok: false as const, reason: PAGE_INBOX_REFUSED.unavailable }),
     handler: async (p) => {
       // The project's name as the app shows it: the person's own for the folder, else the folder's.
-      const folders = listPickerFolders();
+      // Never the picker's list: that reads, and on first use writes, while the main process waits.
+      const folders = await readFoldersAsync();
       const named = (cwd: string) => folders.find((f) => f.path === cwd)?.nickname || path.basename(cwd) || cwd;
       return (await getPagesService()?.inbox(str(p?.id), () => {
         const inbox = getInboxService();

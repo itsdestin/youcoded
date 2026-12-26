@@ -859,7 +859,6 @@ export class SessionRecords {
     return { resume: 'events', ...base, events };
   }
 
-  /** Every ask still waiting, as the full events (cards can be drawn from them). */
   /** Open asks with whether Claude Code has let go of each. A helper's kept ask is over with the turn, as in askCount. */
   askEntries(sessionId: string): Array<{ event: unknown; expired: boolean }> {
     const rec = this.records.get(sessionId);
@@ -871,6 +870,7 @@ export class SessionRecords {
   passwordAsksOf(sessionId: string): string[] { return [...(this.records.get(sessionId)?.passwordAsks ?? [])]; }
   /** The most recently started tool still without a result. */
   runningToolOf(sessionId: string): string | undefined { return [...(this.records.get(sessionId)?.runningTools.values() ?? [])].pop() || undefined; }
+  /** Every ask still waiting, as the full events (cards can be drawn from them). */
   openAsks(sessionId: string): unknown[] {
     const rec = this.records.get(sessionId);
     return rec ? [...rec.asks.values()].map((a) => a.event) : [];

@@ -469,6 +469,16 @@ describe('the built-in Inbox', () => {
     expect((await listed(s))!.pinned).toBe(true);
   });
 
+  it('stays unpinned when the Personal folder appears after the person unpinned it', async () => {
+    let ready = false;
+    const s = inbox(() => (ready ? personal : null));
+    await s.list();
+    await s.setPinned(INBOX_PAGE_ID, false);
+    ready = true;
+    expect((await listed(s))!.pinned).toBe(false);
+    expect((await listed(inbox()))!.pinned).toBe(false);
+  });
+
   it('asked for by several screens at once, is pinned once', async () => {
     const s = inbox();
     const lists = await Promise.all([s.list(), s.list(), s.list()]);

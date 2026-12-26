@@ -43,8 +43,8 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
     fetch: (id: string, request: any) => invoke('pages:fetch', { id, request }),
     // Desktop only: a bank sign-in opens a browser.
     plaid: (id: string, request: any) => invoke('pages:plaid', { id, request }),
-    // Desktop only: a program runs with full access.
     inbox: (id: string) => invoke('pages:inbox', { id }),
+    // Desktop only: a program runs with full access.
     runProgram: (id: string, file: string, input: string) => invoke('pages:run-program', { id, file, input }),
     stopPrograms: (id: string) => invoke('pages:stop-programs', { id }),
     socketOpen: async (req) => {

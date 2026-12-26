@@ -597,15 +597,25 @@ export class PagesStore {
     return this.inboxOffer;
   }
 
-  /** The marker names the pins file the Inbox was offered to. A pins file that does not exist yet has no unpin to
-   *  respect (the Personal folder can appear after first run), so it gets the offer too. */
+  /** The marker names the pins file the Inbox was offered to. The pins file can change under it (the Personal folder
+   *  appearing after first run); the new one gets the offer unless the person had unpinned it in the old one. */
   private async pinInboxOnce(): Promise<void> {
     const marker = path.join(this.deps.localFallbackDir(), 'inbox-pin-offered');
     const target = this.pinsPath();
     const offeredTo = await fs.readFile(marker, 'utf8').catch(() => null);
     if (offeredTo !== null && (offeredTo === target || await pathExists(target))) return;
-    await this.editPins(target, (set) => set.size < MAX_PINNED_PAGES && !set.has(INBOX_PAGE_ID) && !!set.add(INBOX_PAGE_ID));
+    if (!(offeredTo && await this.unpinnedIn(offeredTo))) {
+      await this.editPins(target, (set) => set.size < MAX_PINNED_PAGES && !set.has(INBOX_PAGE_ID) && !!set.add(INBOX_PAGE_ID));
+    }
     await atomicWrite(marker, target);
+  }
+
+  /** There was room for the Inbox and it is not there. */
+  private async unpinnedIn(file: string): Promise<boolean> {
+    try {
+      const { pinned } = JSON.parse(await fs.readFile(file, 'utf8')) as { pinned?: unknown };
+      return Array.isArray(pinned) && pinned.length < MAX_PINNED_PAGES && !pinned.includes(INBOX_PAGE_ID);
+    } catch { return false; } // benign: no old choice to read
   }
 
   /** `change` edits the set and says whether to write it. */

@@ -1,5 +1,6 @@
 // The session picker's saved-folder store (~/.claude/youcoded-folders.json), a bare JSON array of SavedFolder.
 // One reader/writer for all of main.
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -26,6 +27,14 @@ function foldersFilePath(): string {
 /** For display: an unreadable list shows as empty. */
 export function readFolders(file: string = foldersFilePath()): SavedFolder[] {
   try { return readFoldersForUpdate(file); } catch { return []; }
+}
+
+/** For a caller that must not hold up the main process. An unreadable list is empty, and nothing is written. */
+export async function readFoldersAsync(file: string = foldersFilePath()): Promise<SavedFolder[]> {
+  try {
+    const list: unknown = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    return Array.isArray(list) ? list as SavedFolder[] : [];
+  } catch { return []; } // benign: callers fall back to the folder's own name
 }
 
 /** Undefined = first use (no list yet, or a damaged one set aside). `[]` = the person emptied it. */

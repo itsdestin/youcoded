@@ -31,9 +31,8 @@ export interface InboxFile {
   /** Claude Code conversations with a reply running now, and since when. What is left at the next start was cut off. */
   working?: Record<string, number>;
   cutOff?: Record<string, number>;
-  // Not written yet, by conversation id unless said otherwise.
+  /** By conversation id. Not written yet. */
   backgrounds?: Record<string, InboxBackground>;
-  jobNames?: string[];
   lastHereAt?: number;
   away?: InboxAway;
 }
