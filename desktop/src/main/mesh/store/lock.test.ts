@@ -32,6 +32,19 @@ describe('the store lock', () => {
     await (await acquireLock(root)).release();
   }, 30_000);
 
+  // a lock file that cannot be written must not let two processes in
+  it('a read-only lock file never lets two processes hold the store', async () => {
+    const file = path.join(root, 'LOCK.db');
+    fs.writeFileSync(file, ''); fs.chmodSync(file, 0o444);
+    const other = await holder().catch(() => null);
+    const mine = await acquireLock(root).catch(() => null);
+    const both = !!other && !!mine;
+    await mine?.release(); await other?.kill(); fs.chmodSync(file, 0o644);
+    expect(both).toBe(false);
+    await (await acquireLock(root)).release();
+    expect(fs.statSync(file).size, 'the lock file stays empty').toBe(0);
+  }, 30_000);
+
   it('a second open in the same process is refused, and is allowed after release', async () => {
     const a = await acquireLock(root);
     await expect(acquireLock(root)).rejects.toMatchObject({ code: 'store-locked' });

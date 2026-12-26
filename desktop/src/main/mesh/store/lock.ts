@@ -26,6 +26,7 @@ function osLock(file: string): () => void {
     db.exec('PRAGMA journal_mode=MEMORY'); // or a journal file appears beside it
     db.exec('PRAGMA locking_mode=EXCLUSIVE');
     db.exec('BEGIN EXCLUSIVE'); // never committed: the transaction IS the lock
+    db.exec('PRAGMA user_version=1'); // or a read-only file locks nothing, and two processes both get it (never committed, so the file stays empty)
   } catch (e) {
     db.close();
     if (((e as { errcode?: number }).errcode ?? 0) % 256 === 5 /* SQLITE_BUSY */) throw new StoreError('store-locked', 'another process holds it');
