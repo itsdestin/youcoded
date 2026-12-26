@@ -67,15 +67,32 @@ export class StopBook {
   private readonly quietSince = new Map<string, number>();
   /** Chats whose next "continue" message is the app's own, not the person's. */
   private readonly ownContinue = new Set<string>();
+  /** Chats whose carrying on the person cancelled. Held per chat: each further failure makes a new record. */
+  private readonly cancelled = new Set<string>();
 
   constructor(private readonly deps: StopBookDeps) {}
 
   get(sessionId: string): StopRecord | undefined { return this.records.get(sessionId); }
   all(): StopRecord[] { return [...this.records.values()]; }
-  byId(id: string): StopRecord | undefined { return this.all().find((r) => r.id === id); }
   get quiet(): boolean { return this.quietSince.size > 0; }
 
+  isCancelled(sessionId: string): boolean { return this.cancelled.has(sessionId); }
+
+  /** The person said no. It stands until they write, arm a wait themselves, or a turn finishes. */
+  cancel(sessionId: string): boolean {
+    this.cancelled.add(sessionId);
+    const record = this.records.get(sessionId);
+    if (record) this.put(record);
+    return !!record;
+  }
+
+  /** For a button that goes through the typing route but is not the person cancelling. */
+  uncancel(sessionId: string): void { this.cancelled.delete(sessionId); }
+
   put(record: StopRecord): void {
+    if (record.held === 'cancelled') this.cancelled.add(record.sessionId);
+    else if (this.cancelled.has(record.sessionId)) record.held = 'cancelled';
+    if (record.held === 'cancelled') delete record.nextAt;
     this.records.set(record.sessionId, record);
     this.deps.changed();
   }
@@ -115,7 +132,7 @@ export class StopBook {
       case 'user-message': {
         if (d.slashCommand) return;
         if (!d.injected && isHumanUserMessage(ev as never)) {
-          if (!(d.text === 'continue' && this.ownContinue.delete(id))) this.deps.fresh(id);
+          if (!(d.text === 'continue' && this.ownContinue.delete(id))) { this.cancelled.delete(id); this.deps.fresh(id); }
         }
         this.failedTurn.delete(id);
         this.open.delete(id);
@@ -138,7 +155,7 @@ export class StopBook {
         return;
       case 'tool-result': this.open.get(id)?.delete(d.toolUseId); this.clear(id); return;
       case 'turn-complete':
-        if (!this.failedTurn.has(id)) { this.deps.fresh(id); this.open.delete(id); this.clear(id); }
+        if (!this.failedTurn.has(id)) { this.cancelled.delete(id); this.deps.fresh(id); this.open.delete(id); this.clear(id); }
         this.quietSince.delete(id);
         return;
       // The person stopped it: nothing waits for them.
@@ -207,11 +224,13 @@ export class StopBook {
     }
     if (!record) { this.record(sessionId, 'limit', { limit: note, midChange: this.midChange(sessionId) }); return; }
     if (record.limit?.phase === 'waiting' && note.phase === 'offer') record.held = 'cancelled';
+    // A cancelled chat is never armed by the app, so a wait here was armed by the person.
+    if (note.phase === 'waiting') this.cancelled.delete(sessionId);
     if (note.phase === 'waiting' || note.phase === 'theirs') delete record.held;
     record.reason = 'limit';
     record.limit = { ...note, resetsAt: note.resetsAt ?? record.limit?.resetsAt };
     delete record.detail;
-    this.deps.changed();
+    this.put(record);
   }
 
   /** The chat was closed by the person, or left the app. */
@@ -219,6 +238,7 @@ export class StopBook {
     this.open.delete(sessionId);
     this.failedTurn.delete(sessionId);
     this.ownContinue.delete(sessionId);
+    this.cancelled.delete(sessionId);
     this.clear(sessionId);
   }
 }

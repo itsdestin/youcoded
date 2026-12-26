@@ -160,6 +160,57 @@ describe('carrying on when the connection returns', () => {
     expect(a.stopped.carryOn).not.toHaveBeenCalled();
   });
 
+  const failures: Array<[string, (a: Awaited<ReturnType<typeof make>>) => void]> = [
+    ['a second failed line', (a) => a.offline('n')],
+    ['work in between and then a failure', (a) => { a.event('n', 'assistant-text', { text: 'ok' }); a.offline('n'); }],
+    ['the plan limit reported after it', (a) => { a.offline('n'); a.service.limitNoted('n', { phase: 'offer', resetsAt: Date.now() + 60_000 }); a.offline('n'); }],
+  ];
+  it.each(failures)('stays cancelled through %s', async (_what, again) => {
+    const a = await make();
+    a.offline('n');
+    await a.service.stoppedAction(a.service.snapshot().items[0].id, 'cancel');
+    again(a);
+    expect(a.stop('n')).toMatchObject({ waits: 'cancelled' });
+    expect(a.service.carry.mayArm('n')).toBe(false);
+    expect(a.service.carry.claim('n', true)).toBeNull();
+    a.net.up = true;
+    await a.pass(10 * 60_000);
+    expect(a.stopped.carryOn).not.toHaveBeenCalled();
+  });
+
+  it.each([['a message from the person', 'user-message'], ['a finished turn', 'turn-complete']])('starts fresh after %s', async (_what, type) => {
+    const a = await make();
+    a.offline('n');
+    await a.service.stoppedAction(a.service.snapshot().items[0].id, 'cancel');
+    a.event('n', 'assistant-text', { text: 'ok' });
+    a.event('n', type, { text: 'try once more' });
+    a.offline('n');
+    a.net.up = true;
+    await a.pass(3 * 60_000);
+    expect(a.stopped.carryOn).toHaveBeenCalledTimes(1);
+  });
+
+  it('arming the wait again is the person lifting their cancel', async () => {
+    const a = await make();
+    a.service.limitNoted('n', { phase: 'waiting', resetsAt: Date.now() + 60_000 });
+    a.service.limitNoted('n', { phase: 'offer', resetsAt: Date.now() + 60_000 }); // Cancel
+    expect(a.service.carry.mayArm('n')).toBe(false);
+    a.service.limitNoted('n', { phase: 'waiting', resetsAt: Date.now() + 60_000 });
+    expect(a.service.carry.mayArm('n')).toBe(true);
+  });
+
+  it('pressing Continue is not cancelling, though it goes through the typing route', async () => {
+    const a = await make();
+    a.stopped.limitTyped.mockImplementation((id: string) => a.service.typed(id));
+    a.event('c', 'session-error', { text: 'cut', errorCode: 'cut-off' });
+    a.stopped.carryOn.mockResolvedValueOnce(false);
+    const id = a.service.snapshot().items[0].id;
+    expect(await a.service.stoppedAction(id, 'continue')).toBe(false);
+    expect(a.service.carry.mayArm('c')).toBe(true);
+    expect(await a.service.stoppedAction(id, 'continue')).toBe(true);
+    expect(a.service.carry.mayArm('c')).toBe(true);
+  });
+
   it('still carries on when the call cut off only looked', async () => {
     const a = await make();
     a.event('n', 'tool-use', { toolUseId: 't', toolName: 'Read' });
@@ -187,8 +238,23 @@ describe('carrying on when the connection returns', () => {
     await a.pass(10);
     const id = a.service.snapshot().items[0].id;
     const both = await Promise.all([a.service.stoppedAction(id, 'retry'), a.service.stoppedAction(id, 'retry')]);
-    expect(both).toEqual([true, false]);
+    expect(both).toEqual([true, true]);
+    expect(await a.service.stoppedAction(id, 'retry')).toBe(true); // a second screen, a moment later
     expect(a.stopped.carryOn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a press that did not send stays pressable, and one never pressed reads as not done', async () => {
+    const a = await make();
+    a.net.up = true;
+    a.stopped.carryOn.mockResolvedValueOnce(false);
+    a.event('n', 'session-error', { text: 'Overloaded', errorKind: 'temporary' });
+    await a.pass(10);
+    const id = a.service.snapshot().items[0].id;
+    expect(await a.service.stoppedAction(id, 'retry')).toBe(false);
+    expect(await a.service.stoppedAction(id, 'retry')).toBe(true);
+    expect(await a.service.stoppedAction('stop:n:1', 'retry')).toBe(false);
+    expect(await a.service.stoppedAction(id, 'cancel')).toBe(false);
+    expect(a.stopped.carryOn).toHaveBeenCalledTimes(2);
   });
 
   it('lets only one of the limit timer and this send for a chat', async () => {
@@ -209,8 +275,8 @@ describe('carrying on when the connection returns', () => {
     a.service.limitNoted('n', { phase: 'missed', resetsAt: Date.now() - 60_000 });
     expect(a.service.snapshot().dot).toBe(true);
     const id = a.service.snapshot().items[0].id;
-    await Promise.all([a.service.stoppedAction(id, 'continue'), a.service.stoppedAction(id, 'continue')]);
-    await a.service.stoppedAction(id, 'continue');
+    expect(await Promise.all([a.service.stoppedAction(id, 'continue'), a.service.stoppedAction(id, 'continue')])).toEqual([true, true]);
+    expect(await a.service.stoppedAction(id, 'continue')).toBe(true);
     expect(a.stopped.limit).toHaveBeenCalledTimes(1);
     expect(a.stopped.carryOn).not.toHaveBeenCalled();
   });
@@ -263,6 +329,50 @@ describe('a chat YouCoded closed while it was working', () => {
   it.each([[true], [null]])('says nothing when the file answers %s', async (finished) => {
     await quitWhileWorking();
     const b = await make({ open: claude, finished });
+    b.service.refresh();
+    await b.pass(200);
+    expect(b.stop('c')).toBeUndefined();
+  });
+
+  it.each([['with its chats still listed', false], ['after the closing window ended its chats', true]])('marks a mid-reply chat when the app quits %s', async (_how, ended) => {
+    const open = [...claude];
+    const a = await make({ open });
+    a.event('c', 'user-message', { text: 'sort the photos' });
+    a.service.refresh();
+    if (ended) { a.records.drop('c'); open.length = 0; }
+    await a.service.stop();
+    const b = await make({ open: claude, finished: false });
+    b.service.refresh();
+    await b.pass(200);
+    expect(b.stop('c')).toMatchObject({ reason: 'cut-off', appClosed: true });
+  });
+
+  it('keeps the mark when the list was redrawn between the window ending its chats and the quit', async () => {
+    const open = [...claude];
+    const a = await make({ open });
+    a.event('c', 'user-message', { text: 'sort the photos' });
+    a.service.refresh();
+    a.records.drop('c');
+    open.length = 0;
+    await a.pass(500);
+    await a.service.stop();
+    const b = await make({ open: claude, finished: false });
+    b.service.refresh();
+    await b.pass(200);
+    expect(b.stop('c')).toMatchObject({ reason: 'cut-off' });
+  });
+
+  it('marks nothing for a chat the person closed while it was working', async () => {
+    const open = [...claude];
+    const a = await make({ open });
+    a.event('c', 'user-message', { text: 'sort the photos' });
+    a.service.refresh();
+    a.records.drop('c');
+    open.length = 0;
+    a.service.chatClosed('c', 'conv');
+    await a.pass(500);
+    await a.service.stop();
+    const b = await make({ open: claude, finished: false });
     b.service.refresh();
     await b.pass(200);
     expect(b.stop('c')).toBeUndefined();

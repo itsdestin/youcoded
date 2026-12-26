@@ -36,6 +36,7 @@ import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
+import { getInboxService } from './inbox/inbox-service';
 import { getPermissionOverrides, setForgetSessionAttention, untrackClosedChat } from './app-signals';
 import { IPC, type SessionOwnershipAcquired } from '../shared/types';
 import { log, rotateLog } from './logger';
@@ -804,6 +805,8 @@ let systemShutdown = false; // the OS is shutting down / logging off (Windows se
 function shutdownApp(): Promise<void> {
   if (shuttingDown) return shuttingDown;
   settlePendingCloseRequests();
+  // Before anything can end a chat: the Inbox records which were mid-reply.
+  void getInboxService()?.stop().catch(() => { /* benign: cleanup stops it again and waits for the save */ });
   shuttingDown = runShutdown().finally(() => { shutdownComplete = true; });
   return shuttingDown;
 }

@@ -924,6 +924,22 @@ describe('Welcome back after a window closed with its chats', () => {
     await resume('conv-2');
     expect(store.track).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps the chat\'s saved questions: only closing the chat itself removes its Inbox card', async () => {
+    const { untrackClosedChat } = await import('../src/main/app-signals');
+    const { setInboxService } = await import('../src/main/inbox/inbox-service');
+    const store = { ready: Promise.resolve(), track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
+    const { handler } = setup({}, store);
+    const inbox = { chatClosed: vi.fn(), schedule: vi.fn() };
+    setInboxService(inbox as never);
+    try {
+      untrackClosedChat('desk-1'); // the window closed with "Resume on Next Launch?" off
+      expect(store.untrack).toHaveBeenCalledWith('desk-1');
+      expect(inbox.chatClosed).not.toHaveBeenCalled();
+      await handler('session:destroy')({ sender: { id: 1 } }, 'desk-1');
+      expect(inbox.chatClosed).toHaveBeenCalledTimes(1);
+    } finally { setInboxService(null); }
+  });
 });
 
 // Mocks wired through the REAL registerIpcHandlers; handler(channel) returns what it registered.

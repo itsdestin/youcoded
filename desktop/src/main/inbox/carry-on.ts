@@ -100,7 +100,7 @@ export class CarryOn {
   claim(sessionId: string, auto: boolean): StopRecord | null {
     const r = this.deps.book.get(sessionId);
     if (this.deps.asking(sessionId)) return null;
-    if (auto && (r?.midChange || r?.held || this.triesOf(sessionId) >= MAX_TRIES || (r && ['stuck', 'crashed', 'cut-off', 'error'].includes(r.reason)))) return null;
+    if (auto && (this.deps.book.isCancelled(sessionId) || r?.midChange || r?.held || this.triesOf(sessionId) >= MAX_TRIES || (r && ['stuck', 'crashed', 'cut-off', 'error'].includes(r.reason)))) return null;
     if (auto) this.deps.tries.set(this.key(sessionId), this.triesOf(sessionId) + 1);
     return this.deps.book.take(sessionId) ?? { id: `stop:${sessionId}:${this.deps.now()}`, sessionId, reason: 'limit', at: this.deps.now() };
   }
@@ -114,7 +114,7 @@ export class CarryOn {
   /** May the plan-limit timer arm itself for this chat? */
   mayArm(sessionId: string): boolean {
     const r = this.deps.book.get(sessionId);
-    return !r?.midChange && !r?.held && this.triesOf(sessionId) < MAX_TRIES;
+    return !this.deps.book.isCancelled(sessionId) && !r?.midChange && !r?.held && this.triesOf(sessionId) < MAX_TRIES;
   }
 
   /** The person pressed the card's button. */
@@ -130,11 +130,8 @@ export class CarryOn {
   }
 
   cancel(sessionId: string): boolean {
-    const r = this.deps.book.get(sessionId);
-    if (!r) return false;
-    r.held = 'cancelled';
-    delete r.nextAt;
-    this.deps.book.put(r);
+    if (!this.deps.book.get(sessionId)) return false;
+    this.deps.book.cancel(sessionId);
     this.watch();
     return true;
   }

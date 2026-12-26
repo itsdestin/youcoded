@@ -859,10 +859,9 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
-  setUntrackClosedChat((id) => { // main.ts's window close (app-signals.ts)
-    untrackWelcomeBack(id);
-    getInboxService()?.chatClosed(id, sessionIdMap.get(id) ?? id);
-  });
+  // main.ts's window close (app-signals.ts). The Inbox is not told: its saved questions and snoozes outlast a window,
+  // whether or not the chat is offered again at launch.
+  setUntrackClosedChat(untrackWelcomeBack);
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),

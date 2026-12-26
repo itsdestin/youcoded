@@ -21,6 +21,11 @@ const CUT_OFF_KEPT_MS = 30 * 86_400_000;
 /** Claude Code's footer while it waits for a limit to reset by itself (2.1.358), and what it says once cancelled. */
 const CC_CARRIES_ON = /(Continuing automatically at [^\n]*?|Continuing shortly)\s*·\s*esc to cancel/i;
 const CC_CANCELLED = /Automatic continue cancelled/i;
+/** How long a sent answer gets to show up in the chat. */
+const CONFIRM_MS = 8_000;
+/** Before this, pressing again only waits: the first copy may still be on its way. */
+const RESEND_AFTER_MS = 60_000;
+const PRESSES_MAX = 100;
 /** setTimeout fires at once above this. */
 const TIMER_MAX_MS = 2_147_483_647;
 
@@ -49,6 +54,7 @@ export interface InboxServiceDeps {
   /** Send a message into an open chat; false = it was not sent. */
   send(sessionId: string, provider: InboxProvider, text: string): Promise<boolean>;
   now?(): number;
+  confirmMs?: number;
   /** Stopped chats. */
   stopped: {
     online(): Promise<boolean>;
@@ -63,6 +69,9 @@ export interface InboxServiceDeps {
     replyFinished(conversationId: string, cwd: string): Promise<boolean | null>;
   };
 }
+
+type SavedDecision = { decision?: { behavior?: string; updatedInput?: { answers?: Record<string, unknown> } } } | null;
+interface SentAnswer { sessionId: string; text: string; at: number; arrived: Promise<void>; arrive(): void; done: boolean }
 
 /** One line: the terminal would read a newline as Enter. */
 const oneLine = (s: unknown): string => String(s ?? '').replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim();
@@ -89,9 +98,16 @@ export class InboxService {
   private readonly liveIn = new Map<string, string>();
   private readonly closed = new Map<string, { as: InboxClosedAs; at: number }>();
   private readonly pressed = new Set<string>();
-  private readonly answering = new Map<string, Promise<boolean>>();
+  /** Saved ask id → the answer being delivered. */
+  private readonly answering = new Map<string, { answer: string; done: Promise<boolean> }>();
+  /** Saved ask id → a message handed to a chat that has not shown it yet. */
+  private readonly sent = new Map<string, SentAnswer>();
+  /** Stopped item id → the button last taken. */
+  private readonly presses = new Map<string, { action: InboxStopAction; done: Promise<boolean> }>();
   readonly stops: StopBook;
   readonly carry: CarryOn;
+  /** Conversation → the chat it was last seen working in. */
+  private readonly workingIn = new Map<string, string>();
   /** Conversations already looked at for a cut-off in this run. */
   private readonly cutChecked = new Set<string>();
 
@@ -151,7 +167,7 @@ export class InboxService {
     this.started = true;
     this.offs = [
       this.deps.records.addSummaryListener(() => this.schedule()),
-      this.deps.records.addNoteListener((_id, type, payload) => this.noted(type, payload)),
+      this.deps.records.addNoteListener((id, type, payload) => this.noted(id, type, payload)),
     ];
     this.schedule();
   }
@@ -181,8 +197,9 @@ export class InboxService {
     this.timer.unref?.();
   }
 
-  private noted(type: string, payload: unknown): void {
-    const ev = payload as { type?: string; kind?: string } | null;
+  private noted(sessionId: string, type: string, payload: unknown): void {
+    const ev = payload as { type?: string; kind?: string; data?: { text?: unknown } } | null;
+    if (type === 'transcript:event' && ev?.type === 'user-message') this.heard(sessionId, ev.data?.text);
     if (type === 'hook:event') {
       const id = payloadOf(payload)._requestId;
       if (typeof id === 'string') {
@@ -220,7 +237,7 @@ export class InboxService {
   /** The person typed, sent or pressed Stop in a chat. */
   typed(sessionId: string): void {
     const r = this.stops.get(sessionId);
-    if (r && !r.held && r.reason !== 'stuck') { r.held = 'cancelled'; delete r.nextAt; this.stops.put(r); }
+    if (r && r.reason !== 'stuck' && !this.stops.isCancelled(sessionId)) this.stops.cancel(sessionId);
   }
 
   interrupted(sessionId: string): void {
@@ -237,17 +254,31 @@ export class InboxService {
       if (!chat) continue;
       if (r.limit?.phase === 'theirs') {
         const screen = this.deps.stopped.screen(r.sessionId) ?? '';
-        if (CC_CANCELLED.test(screen) && !CC_CARRIES_ON.test(screen)) { delete r.limit.resetsAt; r.limit.phase = 'past'; r.held = 'cancelled'; }
+        if (CC_CANCELLED.test(screen) && !CC_CARRIES_ON.test(screen)) { delete r.limit.resetsAt; r.limit.phase = 'past'; this.stops.cancel(r.sessionId); }
       }
       out.push(stopView(r, chat, this.now(), { tries: this.carry.triesOf(r.sessionId), asking: this.asking(r.sessionId) }));
     }
     return out;
   }
 
-  /** The one button of a stopped card. False = nothing was done. A press the card no longer offers does nothing. */
+  /** The one button of a stopped card. False = nothing was done. A press the card no longer offers does nothing;
+   *  a repeat of the one that was taken answers as the first did, so a second screen is not told it failed. */
   async stoppedAction(itemId: string, action: InboxStopAction): Promise<boolean> {
     const view = this.stopList().find((s) => s.id === itemId);
-    if (!view || view.action !== action || this.stopped) return false;
+    if (!view || view.action !== action || this.stopped) {
+      const taken = this.presses.get(itemId);
+      return taken?.action === action ? taken.done : false;
+    }
+    const done = this.act(view, action);
+    const press = { action, done };
+    this.presses.set(itemId, press);
+    if (this.presses.size > PRESSES_MAX) this.presses.delete(this.presses.keys().next().value!);
+    const forget = () => { if (this.presses.get(itemId) === press) this.presses.delete(itemId); };
+    void done.then((ok) => { if (!ok) forget(); }, forget);
+    return done;
+  }
+
+  private async act(view: InboxStop, action: InboxStopAction): Promise<boolean> {
     const { sessionId } = view;
     const record = this.stops.get(sessionId)!;
     const { stopped } = this.deps;
@@ -260,9 +291,8 @@ export class InboxService {
         if (view.carry?.by === 'claude') {
           // Esc only while its own footer offers it: anywhere else the key means something different.
           if (!CC_CARRIES_ON.test(stopped.screen(sessionId) ?? '') || !stopped.escape(sessionId)) return false;
-          record.held = 'cancelled';
           record.limit = { phase: 'past' };
-          this.stops.put(record);
+          this.stops.cancel(sessionId);
           return true;
         }
         return record.reason === 'limit' ? stopped.limit(sessionId, 'cancel') : this.carry.cancel(sessionId);
@@ -279,26 +309,46 @@ export class InboxService {
           if (!sent && !this.stops.get(sessionId)) this.stops.put(record);
           return sent;
         }
-        stopped.limitTyped(sessionId);
+        // Lets the limit timer go, through its typing route, which is not the person cancelling.
+        {
+          const cancelled = this.stops.isCancelled(sessionId);
+          const { held } = record;
+          stopped.limitTyped(sessionId);
+          if (!cancelled) { this.stops.uncancel(sessionId); record.held = held; }
+        }
         return this.carry.continueNow(sessionId);
       default:
         return false;
     }
   }
 
-  /** Claude Code chats: keep the marks a restart turns into cut-off cards, and look at the ones left from last time. */
+  /** Claude Code chats: keep the marks a restart turns into cut-off cards, and look at the ones left from last time.
+   *  A chat that goes away mid-reply without the person closing it keeps its mark: that is how a window closes. */
   private noteCutOffs(sessions: ListSession[]): boolean {
     const data = this.deps.store.data;
     const before = Object.keys(data.working ?? {}).sort().join();
     const working: Record<string, number> = {};
     for (const s of sessions) {
       if (s.provider !== 'claude' || !s.conversationId) continue;
-      if (this.deps.records.facts(s.id)?.working) { working[s.conversationId] = data.working?.[s.conversationId] ?? this.now(); continue; }
+      if (this.deps.records.facts(s.id)?.working) {
+        working[s.conversationId] = data.working?.[s.conversationId] ?? this.now();
+        this.workingIn.set(s.conversationId, s.id);
+        continue;
+      }
       const at = data.cutOff?.[s.conversationId];
       if (at === undefined || this.cutChecked.has(s.conversationId)) continue;
       this.cutChecked.add(s.conversationId);
       void this.lookAtCutOff(s.id, s.conversationId, s.cwd, at);
     }
+    const open = new Set(this.deps.sessions().map((s) => s.id));
+    for (const [conversation, at] of Object.entries(data.working ?? {})) {
+      const holder = this.workingIn.get(conversation);
+      // Still open under another conversation id (/clear): not a chat that went away.
+      if (conversation in working || !holder || open.has(holder)) continue;
+      (data.cutOff ??= {})[conversation] = at;
+      this.cutChecked.delete(conversation);
+    }
+    for (const conversation of this.workingIn.keys()) if (!(conversation in working)) this.workingIn.delete(conversation);
     data.working = working;
     return before !== Object.keys(working).sort().join();
   }
@@ -329,7 +379,8 @@ export class InboxService {
   /** The person closed this chat: what it asked goes with it. */
   chatClosed(sessionId: string, conversationId: string | null): void {
     this.stops.closed(sessionId);
-    const { asks } = this.deps.store.data;
+    const { asks, working, cutOff } = this.deps.store.data;
+    if (conversationId !== null) { delete working?.[conversationId]; delete cutOff?.[conversationId]; }
     for (const a of Object.values(asks)) {
       if (this.liveIn.get(a.id) === sessionId || (conversationId !== null && a.conversationId === conversationId)) this.forget(a.id);
     }
@@ -342,6 +393,7 @@ export class InboxService {
     delete this.deps.store.data.snoozes[id];
     this.liveIn.delete(id);
     this.seen.delete(id);
+    this.sent.delete(id);
   }
 
   /** Gather the facts and bring the saved asks up to date. */
@@ -490,8 +542,11 @@ export class InboxService {
 
   /** An answer for an ask no engine holds any more. null = not a saved ask, so the ordinary path takes it. */
   answerSaved(requestId: string, decision: unknown): Promise<boolean> | null {
+    const d = (decision as SavedDecision)?.decision;
+    const answer = d?.behavior === 'allow' ? answerMessage(d.updatedInput?.answers ?? {}) ?? '' : String(d?.behavior);
     const going = this.answering.get(requestId);
-    if (going) return going;
+    // A different answer was thrown away: false, so that screen looks up what happened and says "Already answered".
+    if (going) return going.answer === answer ? going.done : going.done.then(() => false);
     if (this.stopped || !this.started) return null;
     this.collect();
     const saved = this.deps.store.data.asks[requestId];
@@ -499,24 +554,58 @@ export class InboxService {
     const work = this.deliver(saved, decision)
       .catch(() => false) // benign: the card says the answer did not go, and the question stays
       .finally(() => this.answering.delete(requestId));
-    this.answering.set(requestId, work);
+    this.answering.set(requestId, { answer, done: work });
     return work;
   }
 
   private async deliver(saved: SavedAsk, decision: unknown): Promise<boolean> {
     if (saved.kind !== 'question') return false;
-    const d = (decision as { decision?: { behavior?: string; updatedInput?: { answers?: Record<string, unknown> } } } | null)?.decision;
+    const d = (decision as SavedDecision)?.decision;
     if (d?.behavior === 'allow') {
       const text = answerMessage(d.updatedInput?.answers ?? {});
       if (!text) return false;
       const open = this.deps.sessions().find((s) => s.conversationId === saved.conversationId);
       const sessionId = open?.id ?? await this.deps.reopen(saved);
-      if (!sessionId || !await this.deps.send(sessionId, saved.provider, text)) return false;
+      return sessionId ? this.sendAnswer(saved, sessionId, text) : false;
     }
-    this.forget(saved.id);
-    this.deps.store.save();
-    this.noteAnswered(saved.id);
+    this.settle(saved.id);
     return true;
+  }
+
+  private settle(id: string): void {
+    this.forget(id);
+    this.deps.store.save();
+    this.noteAnswered(id);
+  }
+
+  /** True only once the chat shows the message: a send queue can drop it, and a terminal can withhold its Enter. */
+  private async sendAnswer(saved: SavedAsk, sessionId: string, text: string): Promise<boolean> {
+    let going = this.sent.get(saved.id);
+    if (going && (going.sessionId !== sessionId || this.now() - going.at >= RESEND_AFTER_MS)) going = undefined;
+    if (!going) {
+      // Listening before sending: the built-in assistant records the message during the send itself.
+      let arrive!: () => void;
+      const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+      going = { sessionId, text, at: this.now(), arrived, arrive, done: false };
+      this.sent.set(saved.id, going);
+      const taken = await this.deps.send(sessionId, saved.provider, text).catch(() => false); // benign: reads as not sent
+      if (!taken && !going.done) { this.sent.delete(saved.id); return false; }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, this.deps.confirmMs ?? CONFIRM_MS); });
+    await Promise.race([going.arrived, late]);
+    clearTimeout(timer);
+    return going.done && going.text === text;
+  }
+
+  private heard(sessionId: string, message: unknown): void {
+    const said = oneLine(message);
+    for (const [id, s] of this.sent) {
+      if (s.sessionId !== sessionId || !said.includes(s.text)) continue;
+      s.done = true;
+      this.settle(id);
+      s.arrive();
+    }
   }
 }
 

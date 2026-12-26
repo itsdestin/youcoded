@@ -17,6 +17,7 @@ const askQ = (s: string, id = 'q1', input: unknown = QUESTION) => hook(s, 'Permi
 const askP = (s: string, id = 'p1', command = 'ls') => hook(s, 'PermissionRequest', { _requestId: id, tool_name: 'Bash', tool_input: { command } });
 const answerWith = (answers: Record<string, string>) => ({ decision: { behavior: 'allow', updatedInput: { ...QUESTION, answers } } });
 
+let sentCount = 0;
 async function make(o: { open?: InboxSession[]; now?: number; over?: Partial<InboxServiceDeps> } = {}) {
   const clock = { now: o.now ?? 1000 };
   const records = new SessionRecords({ now: () => clock.now });
@@ -24,18 +25,22 @@ async function make(o: { open?: InboxSession[]; now?: number; over?: Partial<Inb
   for (const s of open) records.begin(s.id);
   const pushed: InboxSnapshot[] = [];
   const store = new InboxStore(path.join(dir, 'inbox.json'));
+  /** What a chat does with a sent message: it appears in its transcript. */
+  const arrive = (sessionId: string, text: string) =>
+    records.note(sessionId, 'transcript:event', { type: 'user-message', sessionId, uuid: `sent-${++sentCount}`, timestamp: clock.now, data: { text } });
   const service = new InboxService({
     records, sessions: () => open, store,
     push: (s) => pushed.push(s),
     reopen: vi.fn(async () => 's9'),
-    send: vi.fn(async () => true),
+    send: vi.fn(async (sessionId: string, _provider: string, text: string) => { arrive(sessionId, text); return true; }),
+    confirmMs: 20,
     now: () => clock.now,
     stopped: { online: async () => true, carryOn: async () => false, interrupt: () => {}, limit: async () => false, limitTyped: () => {}, screen: () => null, escape: () => false, replyFinished: async () => null },
     ...o.over,
   });
   await service.start();
   const note = (s: string, event: any, type = 'hook:event') => records.note(s, type, event);
-  return { clock, records, open, pushed, store, service, note };
+  return { clock, records, open, pushed, store, service, note, arrive };
 }
 /** The app closed and opened again: same file, no chats. */
 async function restart(over: Partial<InboxServiceDeps> = {}, open: InboxSession[] = []) {
@@ -190,9 +195,36 @@ describe('the Inbox service', () => {
     const deps = (b.service as any).deps as InboxServiceDeps;
     const one = b.service.answerSaved('q1', answerWith({ 'Which colour?': 'Blue' }))!;
     const two = b.service.answerSaved('q1', answerWith({ 'Which colour?': 'Red' }))!;
-    await expect(Promise.all([one, two])).resolves.toEqual([true, true]);
+    await expect(Promise.all([one, two])).resolves.toEqual([true, false]);
     expect(deps.reopen).not.toHaveBeenCalled();
     expect(deps.send).toHaveBeenCalledTimes(1);
+    expect(b.service.snapshot().closed).toEqual({ q1: 'answered' }); // so the second screen says "Already answered"
+  });
+
+  it('the same answer pressed twice reads as sent on both', async () => {
+    await askThenQuit();
+    const b = await restart();
+    const press = () => b.service.answerSaved('q1', answerWith({ 'Which colour?': 'Blue' }))!;
+    await expect(Promise.all([press(), press()])).resolves.toEqual([true, true]);
+    expect((b.service as any).deps.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('a send that never shows up in the chat is not counted as sent, and is not typed again at once', async () => {
+    await askThenQuit();
+    const send = vi.fn(async () => true); // queued, or typed with Enter withheld
+    const b = await restart({ send }, [{ id: 's2', conversationId: 'c1', name: 'Paint', cwd: '/p', provider: 'claude' }]);
+    const press = () => b.service.answerSaved('q1', answerWith({ 'Which colour?': 'Red' }))!;
+    await expect(press()).resolves.toBe(false);
+    expect(b.service.snapshot()).toMatchObject({ items: [{ id: 'q1', saved: true }], closed: {} });
+    await expect(press()).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    b.clock.now += 60_000;
+    await expect(press()).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+    // It turns up after all: the card goes, and a press on a stale one is told it was answered.
+    b.arrive('s2', 'Answering a question you asked before the app restarted. "Which colour?" My answer: Red');
+    expect(b.service.snapshot().items.filter((i) => i.saved)).toEqual([]);
+    expect(b.service.snapshot().closed).toEqual({ q1: 'answered' });
   });
 
   it('a failed send keeps the question and says no', async () => {
