@@ -329,3 +329,18 @@ describe('when this device cannot tell who is on', () => {
     expect(within(menu).getAllByText(HERE)).toHaveLength(1);
   });
 });
+
+describe('a chat the other computer could not start', () => {
+  it('says so in the strip, in the watched tab, and Try again asks that computer again', async () => {
+    const openChat = vi.fn(async () => ({ ok: true, sessionId: SID }));
+    (window as any).claude.mesh.openChat = openChat;
+    render(<MeshWatchStripGate sessionId={SID} />);
+    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', chatId: 'claude-code:a', state: 'gone' }); });
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    // the reason arrives after the chat was already shown as gone
+    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', chatId: 'claude-code:a', state: 'gone', didNotStart: 'exit 1' }); });
+    await screen.findByRole('button', { name: 'Try again' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(openChat).toHaveBeenCalledWith('claude-code:a');
+  });
+});

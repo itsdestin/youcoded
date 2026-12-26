@@ -1,10 +1,11 @@
-// "Continue this chat here?" for a chat that is OPEN in this window but may take no message (another device has it, or
-// the device it ran on was removed): the Resume list hides open chats, so the question is asked over the chat itself.
+// "Continue this chat here?" asked over whatever is on screen: for a chat OPEN in this window that may take no message (another device has it, or
+// the device it ran on was removed), and for one opened from another screen whose computer is off (resume-elsewhere.ts).
 import { useEffect, useRef, useState } from 'react';
 import { getWatchState, useWatchState } from '../../state/watch-state';
 import { MeshPromptDialog, continueFailure, resumeRoute, type MeshPrompt } from '../MeshChatBits';
 import { setElsewhereAsker, type ElsewhereQuestion } from './resume-elsewhere';
-import { resumeHere } from './MoveChat';
+import { resumeHere, SignInHere } from './MoveChat';
+import { refusedHere } from './refused-here';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import { continueHereAsking, holdPick, setModelChooser, type ModelPick } from './model-ask';
@@ -13,15 +14,21 @@ import { confirmStarted } from './confirm-started';
 import { continueWhenArrived, stopFlag } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
-import { isWait, startPending, usePending, type PendingAttempt } from './pending-move';
+import { isPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
 import { MoveWaits } from './MoveWaits';
 import { moveWords } from './mesh-words';
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
+type Asked = { sessionId?: string; prompt: MeshPrompt };
+// what one question (and its wait) is about
+const keyOf = (a: Asked): string => a.sessionId ?? a.prompt.fact.chatId;
+
 export default function ContinueAsk() {
-  const [asked, setAsked] = useState<{ sessionId: string; prompt: MeshPrompt } | null>(null);
+  // no sessionId: the chat has no tab here yet
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [signInStop, setSignInStop] = useState<false | 'signed-out' | 'claude-missing'>(false);
   // the project is missing here (or not synced): the same window "Continue here" opens elsewhere
-  const [offer, setOffer] = useState<{ sessionId: string; chatId: string } | null>(null);
+  const [offer, setOffer] = useState<{ sessionId?: string; chatId: string } | null>(null);
   // the one model chooser every "continue here" asks through (model-ask.ts)
   const [choose, setChoose] = useState<{ answer: (b: ModelPick | null) => void; claude: boolean } | null>(null);
   const [binding, setBinding] = useState<ModelBinding | null>(null);
@@ -64,51 +71,41 @@ export default function ContinueAsk() {
     }, () => undefined /* benign: the next Enter asks again */);
   }), []);
   // the chat is restarted in its tab: the program running it holds only what it had before
-  const restart = async (tab: string, chatId: string, r: MeshContinueResult) => {
+  const restart = async (tab: string | undefined, chatId: string, r: MeshContinueResult) => {
     if (!r.ok || !r.resume) return;
     const resume = r.resume;
     if (await resumeHere(r.sessionId, resume, tab)) confirmStarted({ chatId }, r.sessionId, () => resumeHere(r.sessionId, resume));
   };
-  const pending = usePending(asked?.sessionId ?? '');
-  if (choose) {
-    if (choose.claude) {
-      return <ResumeModelDialog layer={3} binding={null} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async () => undefined}
-        claude={{ model, onModel: setModel, onResume: () => { if (model) choose.answer({ model }); } }} />;
-    }
-    return <ResumeModelDialog layer={3} binding={binding} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async (b) => { choose.answer({ binding: b }); }}
-      onManageModels={() => { choose.answer(null); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }} />;
-  }
-  if (offer) {
-    const { sessionId: tab, chatId } = offer;
-    return <TalkOnlyOfferFlow target={{ chatId }} sessionId={tab} onClose={() => setOffer(null)} onStarted={(r) => { void restart(tab, chatId, r); }} onFailed={(failure) => reportContinueFailure(failure, 'ContinueAsk')} />;
-  }
-  if (elsewhere) {
-    return <MeshPromptDialog prompt={{ kind: elsewhere.kind, fact: elsewhere.fact }} onContinue={() => { setElsewhere(null); elsewhere.go(); }} onClose={() => { setElsewhere(null); elsewhere.cancel(); }} />;
-  }
-  if (!asked) return null;
-  const { sessionId, prompt } = asked;
-  // one wait per chat: asked again while it waits, the wait is what shows
-  if (pending && !prompt.busy) return <MoveWaits chatKey={sessionId} title={moveWords.here} onOk={() => setAsked(null)} />;
-  const chat = { chatId: prompt.fact.chatId };
-  const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
+  const pending = usePending(asked ? keyOf(asked) : '');
   // The tries after the first, with no popup: the chat starts by itself, and only a real failure is said.
-  const again = (flag: ReturnType<typeof stopFlag>, wasThere: boolean): PendingAttempt => async () => {
+  const again = (at: Asked, flag: ReturnType<typeof stopFlag>, wasThere: boolean): PendingAttempt => async () => {
+    const { sessionId } = at, chat = { chatId: at.prompt.fact.chatId };
     // a chat that arrived by another route has nothing left to ask
-    if (wasThere && !getWatchState(sessionId)) return 'finished';
+    if (wasThere && sessionId && !getWatchState(sessionId)) return 'finished';
     const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
       flag, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press, look }), waiting: () => undefined,
     });
     if (r === 'stopped' || (r && !r.ok && r.failure.reason === 'cancelled')) return 'finished';
     if (r && !r.ok && isWait(r.failure)) return 'retry';
-    setAsked((a) => (a?.sessionId === sessionId ? null : a));
+    setAsked((a) => (a && keyOf(a) === keyOf(at) ? null : a));
     if (!r?.ok && r?.failure?.reason === 'project-missing') setOffer({ sessionId, chatId: chat.chatId });
     else if (!r?.ok) reportContinueFailure(r?.failure ?? { reason: 'error' }, 'ContinueAsk');
     else await restart(sessionId, chat.chatId, r);
     return 'finished';
   };
-  const go = async () => {
+  const go = async (at: Asked) => {
+    const { sessionId, prompt } = at, chat = { chatId: prompt.fact.chatId };
+    const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
     const mine = press.current = stopFlag();
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
+    // WHY only without a tab: such a chat must not be taken over by a computer that then cannot run it (the Resume list asks the same)
+    const why = sessionId ? null : await refusedHere(chat.chatId);
+    if (mine.stopped) return;
+    if (why) {
+      holdPick(chat.chatId, null); setAsked(null);
+      if (why === 'signed-out' || why === 'claude-missing') setSignInStop(why); else reportContinueFailure({ reason: why as never }, 'ContinueAsk');
+      return;
+    }
     const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
       flag: mine, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press, look }), handedOver: () => setAsked((a) => (a && !a.prompt.tooLate ? { ...a, prompt: { ...a.prompt, tooLate: true } } : a)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
@@ -121,12 +118,37 @@ export default function ContinueAsk() {
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
     if (r && !r.ok && isWait(r.failure)) {
       setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: undefined } });
-      startPending(sessionId, again(mine, !!getWatchState(sessionId)), undefined, () => { mine.stopped = true; holdPick(chat.chatId, null); });
+      startPending(keyOf(at), again(at, mine, !!(sessionId && getWatchState(sessionId))), undefined, () => { mine.stopped = true; holdPick(chat.chatId, null); });
       return;
     }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
     setAsked(null);
     await restart(sessionId, chat.chatId, r);
   };
-  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; holdPick(chat.chatId, null); setAsked(null); }} />;
+  if (choose) {
+    if (choose.claude) {
+      return <ResumeModelDialog layer={3} binding={null} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async () => undefined}
+        claude={{ model, onModel: setModel, onResume: () => { if (model) choose.answer({ model }); } }} />;
+    }
+    return <ResumeModelDialog layer={3} binding={binding} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async (b) => { choose.answer({ binding: b }); }}
+      onManageModels={() => { choose.answer(null); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }} />;
+  }
+  if (offer) {
+    const { sessionId: tab, chatId } = offer;
+    return <TalkOnlyOfferFlow target={{ chatId }} sessionId={tab ?? null} onClose={() => setOffer(null)} onStarted={(r) => { void restart(tab, chatId, r); }} onFailed={(failure) => reportContinueFailure(failure, 'ContinueAsk')} />;
+  }
+  if (elsewhere) {
+    return <MeshPromptDialog prompt={{ kind: elsewhere.kind, fact: elsewhere.fact }} onContinue={() => {
+      const at: Asked = { prompt: { kind: 'offline', fact: elsewhere.fact } };
+      setElsewhere(null); elsewhere.go(); setAsked(at);
+      // already being waited for: the wait is what shows
+      if (!isPending(keyOf(at))) void go(at);
+    }} onClose={() => { setElsewhere(null); elsewhere.cancel(); }} />;
+  }
+  if (signInStop) return <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />;
+  if (!asked) return null;
+  const { prompt } = asked;
+  // one wait per chat: asked again while it waits, the wait is what shows
+  if (pending && !prompt.busy) return <MoveWaits chatKey={keyOf(asked)} title={moveWords.here} onOk={() => setAsked(null)} />;
+  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(asked); }} onClose={() => { press.current.stopped = true; holdPick(prompt.fact.chatId, null); setAsked(null); }} />;
 }

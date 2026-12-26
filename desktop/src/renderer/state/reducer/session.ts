@@ -54,7 +54,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
     case 'SESSION_STATE_MOVE': {
       const moving = next.get(action.from);
       if (!moving) return state;
-      next.delete(action.from);
+      if (!action.keep) next.delete(action.from);
       next.set(action.to, moving);
       return next;
     }

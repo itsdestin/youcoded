@@ -289,8 +289,8 @@ export function withOnDemandStart<P extends {
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
     open: async (v: string, wake?: boolean, old?: boolean, send?: boolean, starting?: () => void) => {
       const c = d.chatOf(v);
-      // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
-      if (c && d.hosted(c) && (send || !d.failed?.(c))) {
+      // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again, a person's open, does)
+      if (c && d.hosted(c) && (send || wake || !d.failed?.(c))) {
         // (said only when a program really has to be started for something a person did)
         if ((wake || send) && !old && base.openKeyOf?.(v) === null) starting?.();
         const a = await d.ensure(c, { act: wake ? 'open' : send ? 'message' : 'look', old });

@@ -8,15 +8,16 @@ import { isRemoteMode } from '../../platform';
 import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore, useRef } from 'react';
-import { Button, Menu, MenuNote, MenuRadioItem, StatusStrip } from '../ui';
+import { Button, Menu, MenuNote, MenuRadioItem, StatusStrip, ErrorState } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
 import { dropEngineStuck, setChatStuck, useChatStuck } from '../../state/chat-stuck';
 import { StuckStrip } from './StuckStrip';
+import { BugReportPopup } from '../development/BugReportPopup';
 import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshChatFact, MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
-import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
+import { watchWords as T, moveWords as M, deviceLabel, failureWords } from './mesh-words';
 import { MoveDialog, SignInHere } from './MoveChat';
 import { SIGN_IN_STOP_EVENT, TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
@@ -173,6 +174,27 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} /> : null;
 }
 
+/** The chat's own computer could not start it: said here too, with that computer asked again by "Try again". */
+function DidNotStart({ host, chatId, detail, onContinueHere }: { host: string; chatId?: string; detail: string; onContinueHere?: () => void }) {
+  const [report, setReport] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const words = failureWords({ reason: 'cannot-start' }, host);
+  const tryAgain = async () => {
+    setBusy(true);
+    // a person opening the chat is what starts it there; a second failure comes back through the chat's own state
+    try { await bridge()?.openChat?.(chatId!); }
+    catch (cause) { console.warn("[mesh] couldn't ask for the chat again:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'WatchChat.didNotStart'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <>
+      <ErrorState variant="inline" detailsUnderRow message={'message' in words ? words.message : ''} details={detail} busy={busy}
+        onRetry={chatId ? () => void tryAgain() : undefined} onReportBug={() => setReport(true)} moreActions={onContinueHere ? [{ label: T.continueHere, onClick: onContinueHere }] : []} />
+      <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Chat', error: detail }} />
+    </>
+  );
+}
+
 function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchState }) {
   const notSent = useNotSent(sessionId);
   const reach = useReach();
@@ -219,6 +241,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
+  if (s === 'gone' && watch.didNotStart) return wrap(<DidNotStart host={host} chatId={watch.chatId} detail={watch.didNotStart} onContinueHere={watch.stays || !thisDevice ? undefined : () => setMoving(true)} />);
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".
   if (notSent && s !== 'live') {
     // DRAFT: "Not sent." alone, and followed by the offline sentence, where naming the other device would be a guess.

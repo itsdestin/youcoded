@@ -35,6 +35,8 @@ export interface HostSessionPort {
   hostEntryOf(version: string): string | null;
   /** Which running session serves this chat now (a new one after any restart, same id or not), or null when none runs. Absent = never changes. */
   openKeyOf?(version: string): string | null;
+  /** Why the last start of this chat here failed; undefined: it did not. */
+  didNotStart?(version: string): string | undefined;
   /** How many messages a person has sent in the open that is running. */
   saidOf?(version: string): number | undefined;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
@@ -268,6 +270,13 @@ export class SessionRouter {
     await this.fill(a.version, [from], a.wake, a.send);
   }
 
+  /** A start of this chat just failed here: tell whoever is watching it or waiting for it (a later asker is told by its own answer). */
+  notStarted(version: string): void {
+    const didNotStart = this.#o.port.didNotStart?.(version);
+    if (!didNotStart) return;
+    for (const d of new Set([...(this.#watchers.get(version) ?? []), ...(this.#waiting.get(version) ?? [])])) this.send(d, K.no, { version, reason: 'gone', didNotStart } satisfies NoBody);
+  }
+
   /** Read the chat once and fill each of `devices` from it. */
   private async fill(version: string, devices: string[], wake?: boolean, send?: boolean): Promise<void> {
     // (read BEFORE the snapshot: a restart during the read is then seen as a change and filled again)
@@ -275,7 +284,8 @@ export class SessionRouter {
     const start = this.starting(version, devices);
     const opened = await this.#o.port.open(version, wake, devices.length === 1 && this.#old.has(devices[0]), send, start.say).finally(start.end);
     const set = this.#watchers.get(version);
-    const no = (reason: NoBody['reason']): void => { for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason } satisfies NoBody); } };
+    // WHY read when sent, not before the open: the start may fail while the open waits for it
+    const no = (reason: NoBody['reason']): void => { const didNotStart = reason === 'gone' ? this.#o.port.didNotStart?.(version) : undefined; for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason, ...(didNotStart ? { didNotStart } : {}) } satisfies NoBody); } };
     const hostEntry = this.#o.port.hostEntryOf(version);
     if (!hostEntry) return no('not-hosted');
     if (!opened.ok) {

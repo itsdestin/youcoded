@@ -136,6 +136,15 @@ describe('after a move, a first message from another device just works', () => {
     expect(host.calls.filter((c) => c.channel === 'session:claude-control')).toHaveLength(1);   // delivered once
     expect(starts).toBe(1);
   });
+  it('a person opening a chat whose last start failed starts it again; a view only looking does not', async () => {
+    const asked: string[] = [];
+    const base = { hostEntryOf: () => 'e', open: async () => ({ ok: true as const, reply: null }), call: async () => null };
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', failed: () => true, ensure: async (_c, by) => { asked.push(by.act); return 'run' as const; } });
+    await (port.open as (v: string, wake?: boolean) => Promise<unknown>)('v', false);
+    expect(asked).toEqual([]);
+    await (port.open as (v: string, wake?: boolean) => Promise<unknown>)('v', true);
+    expect(asked).toEqual(['open']);
+  });
   it('when the target cannot start it the watcher is told the chat is gone, not left waiting', async () => {
     const w = await watchWorld(['target', 'asker']);
     const host = w.devs.target.chat;

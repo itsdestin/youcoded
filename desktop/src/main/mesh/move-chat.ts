@@ -353,6 +353,10 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the owner
   /** Why this device may not give the chat away right now, or null. */
+  /** A chat still starting is moved when the start has ended, either way (it is answered "arrived" before its program is up). */
+  private async started(chat: string): Promise<void> {
+    for (const until = this.now() + SETTLE_LIMIT_MS; this.#o.port.startUnderWay(chat) && this.now() < until && !this.#stopped;) await this.delay(WORKING_STEP_MS);
+  }
   private stays(chat: string): MoveRefusal | null {
     const p = this.#o.port;
     if (p.startUnderWay(chat)) return 'busy';
@@ -428,6 +432,7 @@ export class ChatMover {
   private async giveHeld(id: string, chat: string, check: boolean, wish: MoveWish, g: Giving): Promise<AnswerBody> {
     const p = this.#o.port;
     const to = g.to;
+    await this.started(chat);
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")

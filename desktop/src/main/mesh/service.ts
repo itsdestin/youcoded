@@ -308,6 +308,8 @@ const ASK_WHILE_WAITING_MS = 15_000;
 /** A question keeps waiting for a device that sent us data this recently: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
 const SENDING_MS = 30_000;
 /** Keep-alives, questions and answers are small; a piece of a copy is at least 31 KiB (bulk-pace.ts). */
+/** How often an arriving chat is looked at for its tab. */
+const TAB_STEP_MS = 100;
 const DATA_BYTES = 8 * 1024;
 const carriesData = (v: unknown): boolean => (typeof v === 'string' || v instanceof Uint8Array ? v.length >= DATA_BYTES : !!v && typeof v === 'object' && Object.values(v instanceof Map ? Object.fromEntries(v) : v).some(carriesData));
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
@@ -1837,6 +1839,7 @@ export class MeshService {
     // (and in front of that: a message a watching device sends again is taken once, however often the chat or the app restarted)
     const port = withSendLedger(withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c, by) => this.startForView(c, by), failed: (c) => this.#startFailed.has(c),
       startedAt: (c) => { const app = meshHost(); const id = kindOfChatId(c) === 'claude-code' ? app?.sessionIdForChat(c) : null; return id ? app!.startedAt?.(id) ?? null : null; } }), chatOf, new SendLedger(path.join(this.dir, 'watch-sends.json')));
+    port.didNotStart = (v: string) => { const c = chatOf(v); return c ? this.#startFailed.get(c)?.detail : undefined; };
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
@@ -2026,10 +2029,18 @@ export class MeshService {
     const startUnlessClosed = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
       // (the start is the one this press asked for: a close pressed after it ends it, even one that was on its way while the program came up)
       if (wish.act) meshHost()?.takingOver?.(chat, wish.act);
-      const r = await start(chat, from, wish);
-      if (!r.ok) meshHost()?.takingOver?.(chat, null);
-      if (this.presses.get(wish.press)?.closed && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
-      return r;
+      const run = start(chat, from, wish).then(async (r) => {
+        if (!r.ok) meshHost()?.takingOver?.(chat, null);
+        if (this.presses.get(wish.press)?.closed && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
+        return r;
+      });
+      // WHY answered at the tab and not at the program's first report (DECISIONS round 15, "a moved chat opens right away"): the chat is here and shows that it is starting; a failure is told from the chat's own state
+      let done: PortAnswer | undefined;
+      const ran = run.then((r) => (done = r));
+      while (!done && !moveHost()?.hasSession(chat)) await Promise.race([ran, new Promise<void>((next) => { this.#clock.setTimeout(next, TAB_STEP_MS); })]);
+      if (done) return done;
+      this.bg('start a chat that arrived', ran);
+      return { ok: true };
     };
     const port: MoveTargetPort = {
       hostNow,
@@ -2206,6 +2217,7 @@ export class MeshService {
     const missing = why === 'claude-missing' || why === 'agy-missing' || why === 'agy-signed-out' ? why : undefined;
     this.#startFailed.set(chat, { detail, signedOut: why === 'signed-out', ...(missing ? { missing } : {}), from: from === toHex(this.id.deviceId) ? null : from ?? this.#startFailed.get(chat)?.from ?? null });
     this.o.onChatsChange?.();
+    for (const v of this.watchVersionsOf(chat)) this.#watching?.router.notStarted(v);
   }
   clearStartFailed(chat: string): void { if (this.#startFailed.delete(chat)) this.o.onChatsChange?.(); }
   async startFailedOf(chat: string): Promise<{ version: string; detail: string; signedOut: boolean; missing?: MissingToStart; from: string | null } | null> {
