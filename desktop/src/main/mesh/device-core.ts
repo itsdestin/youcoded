@@ -16,7 +16,7 @@
 //     larger set arrives, and seals nothing new in between (so a removed device never reads anything sent after the removal is known).
 //     Any holder may re-seal the SAME secret to a member the minter did not seal to (a concurrent add), checked by the signed commitment.
 import { toHex } from './crypto/bytes';
-import { asMap } from './crypto/cbor';
+import { asMap, encode } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
@@ -39,6 +39,8 @@ export interface Out {
    *  removal-proof answers to a removed device are wide; everything else is sealed under the secret made for the removals this device knows of, so a
    *  removed device cannot read it (third review, finding 7). */
   wide?: true;
+  /** Says again what was already said: sent only to the devices that are on, never stored. */
+  again?: true;
 }
 export type BundleVerdict = 'accepted' | 'noop' | 'wait' | `reject:${string}`;
 
@@ -482,15 +484,23 @@ export class DeviceCore {
     // WHY also when the set of current secrets changed (third review, finding 7): peers answer a member that lacks the current secret with the removal proof
     // only (they remember which secrets each peer last said it holds), so a device that has just taken the new secret says so at once.
     const gensNow = this.currentLabels().join(',');
-    if (announce || gensNow !== this.gensSent) out.push({ kind: KIND_HEADS, body: headsBody(this.heads(), this.currentLabels()) });
+    if (announce || gensNow !== this.gensSent) out.push(this.say(KIND_HEADS, headsBody(this.heads(), this.currentLabels())));
     this.gensSent = gensNow;
     const wanted = this.wanted();
-    if (wanted.length && (announce || wanted.length !== this.wantedSent)) out.push({ kind: KIND_NEED, body: needBody(wanted) });
+    if (wanted.length && (announce || wanted.length !== this.wantedSent)) out.push(this.say(KIND_NEED, needBody(wanted)));
     this.wantedSent = wanted.length;
     return { out, nextAt: plan.nextAt };
   }
   wantedSent = 0;
   private gensSent = '';
+  private readonly said = new Map<string, string>();
+  /** WHY a repeat is marked: the server keeps a stored message until every device has it and takes only so many from one device, so a device that is off let the repeats use that up and real changes were refused. */
+  private say(kind: string, body: CborValue): Out {
+    const text = toHex(encode(body));
+    const again = this.said.get(kind) === text;
+    this.said.set(kind, text);
+    return { kind, body, ...(again ? { again: true as const } : {}) };
+  }
 
   /** Genesis: the secret made with the set. */
   genesis(): void {

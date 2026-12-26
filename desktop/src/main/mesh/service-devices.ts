@@ -656,8 +656,8 @@ export class MeshDevices {
   }
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
-    // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.mesh.link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.mesh.closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
+    // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat, live
+    for (const o of out) if (o.again) this.mesh.link?.sendLive({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true }); else void this.mesh.link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.mesh.closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it

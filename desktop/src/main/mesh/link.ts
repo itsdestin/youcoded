@@ -14,7 +14,7 @@
 // mechanism, which needs some device that still holds the content to be online together with the device that lacks it. Every durable kind and what repairs it (KIND_HEALS below pins the list: a frame kind
 // without an entry fails tests/mesh/link-kinds.test.ts):
 //   roster / removal        device-list entries and the new-secret bundle: ALWAYS held by the relay (owner's decision), and every device repeats its roster heads (30 s and at connect), asks for what is missing, and any holder answers
-//   heads / need            roster heads and requests: not durable in effect (optional, dropped when no secret), repeated on the 30 s timer
+//   heads / need            roster heads and requests: stored when what they say is new, repeated live on the 30 s timer
 //   rep.lines               chat lines: replicator heads -> want, served by any device that holds the lines (the writer re-reads its own chat file as the last source)
 //   ctl.entries             chat control entries (title, host, delete): ctl.sum (live, repeated) -> ctl.have -> the missing entries
 //   files.bundle-chunk      project-file bundles, now LIVE pieces (never stored at the relay): paced and resumed by the receiver's files.bundle-have; a quiet transfer is offered again after 20 s or at the receiver's next hello; a
