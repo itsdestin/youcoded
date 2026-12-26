@@ -46,7 +46,6 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     for (const n of ['A', 'B']) devs[n] = planDevice(root, n, opts[n]);
     await Promise.all(['A', 'B'].map((n) => startDevice(devs[n], opts[n])));
     await devs.A.control!.post('/create-set');
-    await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay');
     const { code } = await devs.A.control!.post<any>('/pair/open-relay');
     await devs.B.control!.post('/pair/join-relay', { code });
     await until(async () => !!(await devs.A.control!.post<any>('/pair/prompt')).prompt, 'the host prompt');
@@ -56,6 +55,7 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     await devs.B.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).done === true, 'B joined');
     await until(async () => (await status(devs.B)).relay === 'ready', 'B on the relay');
+    await until(async () => (await status(devs.A)).relay === 'ready', 'A on the relay'); // a device alone connects only for pairing
     // let both finish the roster exchange before the measured part, so the measurement is the chat's path and not the pairing's tail
     await until(async () => (await status(devs.A)).rosterCount >= 3 && (await status(devs.B)).rosterCount >= 3, 'both devices know both devices', 60_000);
     file = path.join(devs.A.home, '.claude', 'projects', '-synthetic-project', `${SESSION}.jsonl`);
