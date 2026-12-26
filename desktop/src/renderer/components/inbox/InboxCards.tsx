@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Button, ErrorState, LoadingState, Pill } from '../ui';
 import type { PillTone } from '../ui/Pill';
-import type { InboxItem, InboxStopAction } from '../../../shared/inbox-types';
+import type { InboxItem, InboxProvider, InboxStopAction } from '../../../shared/inbox-types';
 import type { ToolCallState } from '../../../shared/types';
 import { AskFrame } from '../ask-card/AskCard';
 import { KindIcon, type Glyph } from '../ask-card/glyphs';
@@ -17,6 +17,9 @@ import { asString } from '../../utils/tool-input';
 import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine } from './InboxParts';
 import { ageWords, backAtWords, doingWords } from './inbox-words';
 import { carriesWords, stopButton, stopTitle, stopWords } from './stop-words';
+
+/** A Claude Code plan is accepted only in its own menu. */
+const PLAN_ON_CARD: Record<InboxProvider, boolean> = { native: true, claude: false, antigravity: false };
 
 /** An item as a card shows it. */
 export interface Shown { item: InboxItem; project: string }
@@ -121,9 +124,9 @@ export function OpenCard({ item, project, reveal, onOpenChat, onGone }: OpenCard
     return false;
   }, [item, tell, onGone]);
 
-  // A Claude Code plan is accepted only in its own menu, and a saved permission has no chat waiting on it.
+  // A saved permission has no chat waiting on it.
   const here = !!item.ask && (item.kind === 'question'
-    || (!item.saved && (item.kind === 'permission' || (item.kind === 'plan' && item.provider === 'native'))));
+    || (!item.saved && (item.kind === 'permission' || (item.kind === 'plan' && PLAN_ON_CARD[item.provider]))));
   const { whole, failed: unloaded, retry } = useWholeAsk(item);
   const tool = here && whole ? askTool(whole) : null;
 

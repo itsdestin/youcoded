@@ -62,7 +62,7 @@ export function wireInbox(w: InboxWiring): InboxService {
     if (!provider || s.status === 'destroyed') return [];
     // The built-in assistant's and Antigravity's chat ids are their conversation ids.
     const conversationId = w.claudeIds.get(s.id) ?? (provider === 'claude' ? null : s.id);
-    const binding = provider === 'native' ? w.nativeHost.getBinding(s.id) : null;
+    const binding = w.nativeHost.getBinding(s.id); // null for any chat the built-in assistant does not run
     return [{ id: s.id, conversationId, name: s.name, cwd: s.cwd, provider, ...(binding ? { binding: { providerId: binding.providerId, modelId: binding.modelId } } : {}) }];
   });
 

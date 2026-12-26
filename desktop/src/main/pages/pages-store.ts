@@ -602,7 +602,7 @@ export class PagesStore {
   private async pinInboxOnce(): Promise<void> {
     const marker = path.join(this.deps.localFallbackDir(), 'inbox-pin-offered');
     const target = this.pinsPath();
-    const offeredTo = await fs.readFile(marker, 'utf8').catch(() => null);
+    const offeredTo = await fs.readFile(marker, 'utf8').catch(() => null); // benign: no marker means not offered yet
     if (offeredTo !== null && (offeredTo === target || await pathExists(target))) return;
     if (!(offeredTo && await this.unpinnedIn(offeredTo))) {
       await this.editPins(target, (set) => set.size < MAX_PINNED_PAGES && !set.has(INBOX_PAGE_ID) && !!set.add(INBOX_PAGE_ID));

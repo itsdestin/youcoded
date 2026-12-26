@@ -10,7 +10,7 @@ const LISTS: Record<string, Record<string, string>> = {
   'session-manager.ts': { sessions: F, handoffStops: F, handoffStopping: F, ptySizes: F, inputBlocked: F },
   'session-live.ts': { timers: F, lastCompactStart: F, compactsRunning: F, clearTimers: F, lastClearAt: F, popupTimers: F, pendingModel: F, directReceipts: F, outputTails: F, firstOutputAt: F, stopTargets: F },
   'session-screens.ts': { per: F, sizes: F, queueWaiters: F },
-  'session-record.ts': { records: F, gone: 'exempt: tombstones, capped at TOMBSTONES_MAX', extraSummaryListeners: 'exempt: app-wide listeners, not per chat' },
+  'session-record.ts': { records: F, gone: 'exempt: tombstones, capped at TOMBSTONES_MAX', extraSummaryListeners: 'exempt: app-wide listeners, not per chat', noteListeners: 'exempt: app-wide listeners, not per chat' },
   'harness/hosted-shells.ts': { registries: F, sidecars: F, restores: F, draining: 'exempt: emptied when the kill settles' },
   'harness/specialists/parent-deliveries.ts': { pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F, receipts: 'exempt: a local variable inside one function' },
   'harness/specialists/delegations.ts': { unwrittenOutcomes: 'exempt: emptied by its own bounded retries' },

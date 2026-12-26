@@ -66,7 +66,7 @@ export class CarryOn {
       const due = waiting.some((r) => r.nextAt !== undefined && this.deps.now() >= r.nextAt);
       if (waiting.length && (due || this.deps.now() - this.probedAt >= PROBE_EVERY_MS)) {
         this.probedAt = this.deps.now();
-        const up = await this.deps.online().catch(() => false);
+        const up = await this.deps.online().catch(() => false); // benign: a check that fails means "not back yet", and it asks again
         for (const r of waiting) {
           if (this.deps.book.get(r.sessionId) !== r || !this.waiting(r)) continue; // changed while asking
           if (up && r.nextAt !== undefined && this.deps.now() >= r.nextAt) { await this.fire(r.sessionId); continue; }

@@ -3,6 +3,7 @@ import type { SessionSummary } from '../../shared/session-summary-types';
 import type { InboxClosedAs, InboxItem, InboxKind, InboxProvider, InboxSnapshot, InboxStop, InboxBackground } from '../../shared/inbox-types';
 import { describeAsk, describeWait } from '../background-status';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
+import { capsOf } from '../../shared/session-capabilities';
 
 /** The most of any one string in a pushed ask; a whole file can sit in tool_input. */
 const PUSH_STRING_MAX = 4_000;
@@ -139,7 +140,7 @@ export function buildInbox(input: ListInput): InboxSnapshot {
   for (const q of input.saved) {
     add({ id: q.id, kind: q.kind, sessionId: q.sessionId, conversationId: q.conversationId, name: q.name, cwd: q.cwd, provider: q.provider,
       title: q.title, saved: true, ask: askOf(q.id, q.payload), ...(q.binding ? { binding: q.binding } : {}),
-      projectSlug: q.provider === 'native' ? nativeStoreSlug(q.cwd) : ccProjectSlug(q.cwd) }, q.since);
+      projectSlug: capsOf(q.provider).ownsStore ? nativeStoreSlug(q.cwd) : ccProjectSlug(q.cwd) }, q.since);
   }
 
   items.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.waitingSince - b.waitingSince || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

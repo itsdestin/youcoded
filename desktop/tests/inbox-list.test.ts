@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildInbox, capStrings, type ListInput, type ListSession } from '../src/main/inbox/inbox-list';
+import { ccProjectSlug, nativeStoreSlug } from '../src/main/slug-encoding';
 import type { SessionSummary } from '../src/shared/session-summary-types';
 
 const sum = (o: Partial<SessionSummary> = {}): SessionSummary =>
@@ -105,4 +106,12 @@ describe('inbox list', () => {
     const s = build({ saved: [{ id: 'p', conversationId: 'c1', sessionId: null, name: 'Old', cwd: '/home/me/x', provider: 'claude', kind: 'permission', title: 't', since: 7, payload: { tool_name: 'Bash' }, binding: { providerId: 'p1', modelId: 'm1' } }] });
     expect(s.items[0]).toMatchObject({ projectSlug: '-home-me-x', binding: { providerId: 'p1', modelId: 'm1' } });
   });
+
+  it.each([['claude', ccProjectSlug], ['native', nativeStoreSlug], ['antigravity', nativeStoreSlug]] as const)(
+    'a saved %s ask names the folder that kind of chat is kept in', (provider, slugOf) => {
+      const cwd = '/home/me/my_site v1.2';
+      expect(ccProjectSlug(cwd)).not.toBe(nativeStoreSlug(cwd));
+      const s = build({ saved: [{ id: 'q', conversationId: 'c1', sessionId: null, name: 'Old', cwd, provider, kind: 'question', title: 't', since: 7, payload: { tool_name: 'AskUserQuestion' } }] });
+      expect(s.items[0].projectSlug).toBe(slugOf(cwd));
+    });
 });

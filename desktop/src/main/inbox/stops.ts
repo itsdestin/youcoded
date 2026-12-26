@@ -243,6 +243,9 @@ export class StopBook {
   }
 }
 
+/** Only the built-in assistant can redo a failed reply without a made-up message. */
+const FAILED_REPLY: Record<InboxProvider, 'retry' | 'open'> = { native: 'retry', claude: 'open', antigravity: 'open' };
+
 /** A record as the card shows it. `tries` and `asking` are the computer's current facts about that chat. */
 export function stopView(r: StopRecord, chat: StopChat, now: number, facts: { tries: number; asking: boolean }): InboxStop {
   const base = {
@@ -254,7 +257,7 @@ export function stopView(r: StopRecord, chat: StopChat, now: number, facts: { tr
     case 'stuck': return { ...base, action: 'stop' };
     case 'crashed': return { ...base, action: 'open' };
     case 'cut-off': return { ...base, action: sends ? 'continue' : 'open', ...(r.midChange ? { waits: 'mid-change' as const } : {}) };
-    case 'error': return { ...base, action: chat.provider === 'native' ? 'retry' : 'open' };
+    case 'error': return { ...base, action: FAILED_REPLY[chat.provider] };
     case 'offline': {
       const waits = r.held ?? (r.midChange ? 'mid-change' as const : facts.tries >= MAX_TRIES ? 'tried-twice' as const : facts.asking ? 'asking' as const : undefined);
       if (!sends) return { ...base, action: 'open' };
