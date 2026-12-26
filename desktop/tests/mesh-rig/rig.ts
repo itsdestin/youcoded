@@ -10,7 +10,7 @@
 //  * listeners: 127.0.0.1 only, random ports, closed at the end; processes are stopped by the exact pid recorded at spawn;
 //  * the relay runs with a throwaway HOME/XDG folders, telemetry off, no account, no network beyond localhost.
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -113,6 +113,8 @@ export interface Device {
   id: string; token: string; key: string; meshToken: string;
   pid?: number; port?: number; control?: Control; child?: ChildProcess; exited?: { code: number | null; sig: string | null };
   build: string; env: Record<string, string>;
+  /** Set by killDevice: the boot id the device sees from its next start on. */
+  bootId?: string;
 }
 export interface DeviceOptions {
   /** Switch the mesh on (test mode) in this device's profile. Off = a profile exactly as the app had before. */
@@ -186,6 +188,8 @@ function jailArgv(d: Device, env: Record<string, string>): string[] {
   const a = ['--die-with-parent', '--new-session', '--unshare-pid', '--unshare-uts', '--hostname', `rig-${d.name}`, '--unshare-ipc', '--clearenv',
     '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', `/run/user/${UID}`,
     '--bind', d.decoy, REAL_HOME, // the real home is an empty, writable DECOY: any file that appears there is a leak
+    // WHY: a new jail is a new pid namespace, which no real computer gets from a crash; the chat store then refuses its own dead lock. After a power cut a real computer has a new boot id.
+    ...(d.bootId ? ['--ro-bind', path.join(d.dir, 'rig', 'boot_id'), '/proc/sys/kernel/random/boot_id'] : []),
     '--ro-bind', d.build, d.build, '--ro-bind', DESKTOP, DESKTOP, '--bind', d.dir, d.dir, '--chdir', d.home];
   for (const [k, v] of Object.entries(env)) a.push('--setenv', k, v);
   return a;
@@ -259,6 +263,8 @@ export async function killDevice(d: Device): Promise<void> {
   for (const p of all.reverse()) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
   const t0 = performance.now();
   while (!d.exited && performance.now() - t0 < 5000) await sleep(50);
+  d.bootId = randomUUID();
+  fs.writeFileSync(path.join(d.dir, 'rig', 'boot_id'), `${d.bootId}\n`);
 }
 export function pidsOf(d: Device): number[] {
   return d.pid ? [d.pid, ...descendants(d.pid)].filter(alive) : [];
