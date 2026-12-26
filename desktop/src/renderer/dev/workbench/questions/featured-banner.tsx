@@ -59,7 +59,7 @@ const BANNERS: Record<BannerLook, ReactNode> = {
       {PICKS.map((p) => (
         <button key={p.name} type="button" className="shrink-0 w-64 sm:w-auto sm:flex-1 min-w-0 rounded-lg bg-inset/50 border border-edge-card p-4 flex flex-col gap-1 text-left">
           <span className="w-full flex items-center justify-between gap-3"><span className="min-w-0 truncate text-base font-semibold text-fg">{p.name}</span><Arrow /></span>
-          <span className="text-xs text-fg-2 line-clamp-3 sm:line-clamp-2">{p.text}</span>
+          <span className="text-xs text-fg-2 line-clamp-3">{p.text}</span>
         </button>
       ))}
     </div>
