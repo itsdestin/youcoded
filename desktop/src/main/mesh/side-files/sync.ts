@@ -227,13 +227,15 @@ export class SideFiles {
   /** The chat's program is about to start here: from now, nothing but that start's own `placeHere` writes beside it. */
   starting(chat: string): void { this.#starting.set(chat, this.#now() + STARTING_MS); }
   /** These side files were deleted for good (version-erase.ts): no note here keeps their names. */
-  async forget(chat: string, keys: ReadonlySet<string>): Promise<void> {
+  async forget(chat: string, keys: ReadonlySet<string>, remove: () => Promise<void>): Promise<void> {
+    // WHY the files are removed in the same turn as their records: a copy arriving between the two wrote a removed file's name back
     await this.#withChat(chat, async () => {
-      const note = await this.#note(chat); if (!note) return;
+      const note = await this.#note(chat); if (!note) return remove();
       let changed = false;
       for (const k of keys) for (const of of [note.attached, note.seen, note.recs] as Array<Record<string, unknown> | undefined>) if (of && k in of) { delete of[k]; changed = true; }
       if (note.elsewhere?.some((k) => keys.has(k))) { note.elsewhere = note.elsewhere.filter((k) => !keys.has(k)); changed = true; }
       if (changed) await this.#save(note);
+      await remove();
     });
   }
   /** A message with attached files was sent in this chat: copy them into the Mesh's folder now, before the temp folder is swept. They travel like the chat's other side files. */

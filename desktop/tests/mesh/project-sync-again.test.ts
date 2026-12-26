@@ -51,7 +51,13 @@ const shared = (A: Dev, B: Dev, ra: string, rb: string) => W.until(async () => {
 describe('a stopped project synced again', () => {
   it('one press shares it on both; what each changed meanwhile is left alone and asked about', async () => {
     const { A, B, ra, rb } = await pair();
+    // updates on their way in and out are not kept with the set-aside history: nothing would ever remove them there
+    const waiting = ['out', 'in'].map((d) => path.join(rb, '.youcoded', 'mesh-files', d));
+    for (const d of waiting) { fs.mkdirSync(d, { recursive: true }); write(d, 'waiting.bin', 'x'); }
     await stopBoth(A, B, ra, rb);
+    const aside = fs.readdirSync(path.join(rb, '.youcoded')).filter((n) => n.startsWith('sync-stopped-'));
+    expect(aside).toHaveLength(1);
+    expect(fs.readdirSync(path.join(rb, '.youcoded', aside[0], 'mesh-files')).filter((n) => ['in', 'out', 'parked'].includes(n))).toEqual([]);
     write(ra, 'app.py', 'changed on A\n'); write(rb, 'app.py', 'changed on B\n');
     await look(A); await look(B);
     expect(A.svc.projectShared(ra)).toBe(false);   // nothing comes back by itself

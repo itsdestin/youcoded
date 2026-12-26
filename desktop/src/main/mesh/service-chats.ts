@@ -1898,7 +1898,7 @@ export class MeshChats {
         }
         return out;
       },
-      forgetSide: async (chat, keys) => { if (!this.#side) return false; await this.#side.forget(chat, keys); return true; },
+      forgetSide: async (chat, keys, remove) => { if (!this.#side) return false; await this.#side.forget(chat, keys, remove); return true; },
       session: async (chat) => {
         const app = this.mesh.o.sessions ?? moveHost(); if (!app?.hasSession(chat)) return null;
         const dec = await this.hostChange.decision(chat); const host = dec.versions[dec.main]?.host; const self = toHex(this.mesh.id.deviceId);

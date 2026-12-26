@@ -99,7 +99,6 @@ export async function takeBackFromMesh(root: string): Promise<boolean> {
   await fs.promises.mkdir(aside, { recursive: true });
   const move = (from: string, to: string): Promise<void> => fs.promises.rename(from, to).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
   if (older || notes) {
-    await move(path.join(dir, 'mesh-remote.git'), path.join(aside, 'mesh-remote.git'));
     await move(path.join(dir, 'sync.git'), path.join(aside, 'sync.git'));
     if (older) await fs.promises.rename(path.join(dir, older), path.join(dir, 'sync.git'));
   }

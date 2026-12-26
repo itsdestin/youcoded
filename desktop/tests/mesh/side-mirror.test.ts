@@ -31,6 +31,20 @@ const claude = (h: Home): string[] => [...all(path.join(h.projects, PROJECT, CC_
 const result = (h: Home): string => path.join(h.projects, PROJECT, CC_ID, 'tool-results', 'toolu_01.txt');
 
 describe('side files of a chat that does not run here', () => {
+  // a copy arriving between a record's removal and its file's removal wrote the removed file's name back into the chat's note
+  it('forgets files and removes them in one turn: nothing else of the chat runs in between', async () => {
+    const w = world(); const a = home(); claudeChat(a); const A = w.device(A_HEX, a);
+    await A.s.placeHere(CC_CHAT);
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; }); let inside = false; let other = false;
+    const forgot = A.s.forget(CC_CHAT, new Set(['att/x']), async () => { inside = true; await gate; });
+    const later = A.s.placeHere(CC_CHAT).then(() => { other = true; });
+    await expect.poll(() => inside).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(other).toBe(false);
+    release(); await forgot; await later;
+    expect(other).toBe(true);
+  });
+
   it('stay out of the runtime\'s folders until the chat is opened, then all appear there, without being sent again', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home();
     w.device(A_HEX, a); const B = w.device(B_HEX, b);

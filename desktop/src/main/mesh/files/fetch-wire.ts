@@ -31,6 +31,8 @@ export const FETCH_CHUNK_BYTES = 768 * 1024;
 /** The most a holder honours: whatever size is asked is clamped to this, so a sealed frame stays under the relay's 1 MiB with headroom. */
 export const FETCH_CHUNK_MAX = 768 * 1024;
 /** The most a copy may be in bytes (the bundle). Above this the person is told `too-large` with the numbers before anything is sent. WHY a ceiling at all: the count of pieces is read from a stranger's frame. */
+/** How long a copy job is taken up again (fetcher.ts). Past it nobody can still be collecting what was prepared for it (fetch.ts). */
+export const COPY_JOB_MAX_AGE_MS = 7 * 24 * 3600_000;
 export const FETCH_MAX_BYTES = 32 * 1024 * 1024 * 1024;
 export const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / PIECE_SIZES[0]);   // the most pieces an index can name
 

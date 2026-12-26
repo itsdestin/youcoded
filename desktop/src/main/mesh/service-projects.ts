@@ -119,7 +119,7 @@ export class MeshProjects {
   /** One folder watch per shared project: a local save starts a round (files/watcher.ts). */
   readonly #projectWatchers = new Map<string, ProjectWatcher>();
   /** Per folder (by name key): which hidden parts already existed before a request began sharing it (so its undo removes only what the request itself made). */
-  readonly #madeByRequest = new Map<string, { sync: boolean; remote: boolean; files: boolean }>();
+  readonly #madeByRequest = new Map<string, { sync: boolean; files: boolean }>();
   /** The folder's identity (device and file number) when the sharing check looked at it. */
   readonly #verified = new Map<string, { dev: number; ino: number }>();
 
@@ -403,7 +403,7 @@ export class MeshProjects {
     }
     // WHY caught apart: an unreadable project list must not stop the copies below from being swept
     try { await this.reconcileSyncedProjects(); } catch (cause) { reportFailure({ what: 'carry the synced projects over to device sync (the next start tries again)', cause, where: 'mesh.service' }); }
-    // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
+    // WHY after the folders are registered: kept copies are looked for in the shared projects
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
@@ -565,8 +565,6 @@ export class MeshProjects {
       this.lookAtProjects();
       if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.chatOwner.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       await p.hello(); this.armAbsent();
-      // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
-      this.mesh.clock.setTimeout(() => { if (this.mesh.stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
@@ -677,7 +675,7 @@ export class MeshProjects {
     return out;
   }
   /** What needs a person, for EVERY registered project, running or absent (folder renamed away, history lost ...). Reason codes are a closed list: file-over-limit, project-root-gone:<missing|unreadable|empty|other|history-gone>,
-   *  update-never-arrived (with `device`, not `path`), transfer-stopped, large-deletion, file-kept-changing, trash-failed, history-rebuilt, repair-postponed. Memory only; a restart starts empty and the next look refills what still applies. */
+   *  update-never-arrived (with `device`, not `path`), transfer-stopped, large-deletion, file-kept-changing, trash-failed, history-rebuilt. Memory only; a restart starts empty and the next look refills what still applies. */
   async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; to?: string; at: number }> }>> {
     const ids = this.#projectIds; if (!ids) return [];
     // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
@@ -746,17 +744,17 @@ export class MeshProjects {
   /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */
   nudgeProjectWatchers(): void { for (const w of this.#projectWatchers.values()) w.nudge(); if (this.#absent.size) void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })); }
 
-  private async existingHidden(real: string): Promise<{ sync: boolean; remote: boolean; files: boolean }> {
+  private async existingHidden(real: string): Promise<{ sync: boolean; files: boolean }> {
     const has = (n: string): Promise<boolean> => fs.promises.lstat(path.join(real, '.youcoded', n)).then(() => true, () => false /* benign: not there */);
-    return { sync: await has('sync.git'), remote: await has('mesh-remote.git'), files: await has('mesh-files') };
+    return { sync: await has('sync.git'), files: await has('mesh-files') };
   }
-  /** Take out what a request made when it is undone: only mesh's own three parts, and only when the history did not exist before the request. Never anything else in `.youcoded` (comments, notes ...). */
+  /** Take out what a request made when it is undone: only mesh's own two parts, and only when the history did not exist before the request. Never anything else in `.youcoded` (comments, notes ...). */
   private async removeMadeByRequest(folder: string): Promise<void> {
     const real = await realOrResolved(folder); const k = this.foldKey(real);
     const before = this.#madeByRequest.get(k); this.#madeByRequest.delete(k);
     if (!before || before.sync) return;
     const dir = path.join(real, '.youcoded');
-    for (const [name, existed] of [['sync.git', before.sync], ['mesh-remote.git', before.remote], ['mesh-files', before.files]] as const) {
+    for (const [name, existed] of [['sync.git', before.sync], ['mesh-files', before.files]] as const) {
       if (!existed) await fs.promises.rm(path.join(dir, name), { recursive: true, force: true }).catch((cause) => reportFailure({ what: 'remove the hidden history of a project sharing that did not start', cause, where: 'mesh.service' }));
     }
     // the hidden folder itself only when nothing else is in it (a plain rmdir refuses otherwise)
@@ -932,7 +930,9 @@ export class MeshProjects {
     const hidden = path.join(folder, '.youcoded'); const aside = path.join(hidden, `sync-stopped-${this.mesh.now()}`);
     const mark = await fs.promises.readFile(path.join(hidden, 'mesh-files', 'owner'));
     await fs.promises.mkdir(aside);
-    for (const name of ['sync.git', 'mesh-remote.git', 'mesh-files']) await fs.promises.rename(path.join(hidden, name), path.join(aside, name)).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
+    // WHY removed and not set aside: these are updates on their way, not history, and nothing would ever remove them in there
+    for (const name of ['in', 'out', 'parked']) await fs.promises.rm(path.join(hidden, 'mesh-files', name), { recursive: true, force: true });
+    for (const name of ['sync.git', 'mesh-files']) await fs.promises.rename(path.join(hidden, name), path.join(aside, name)).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
     await fs.promises.mkdir(path.join(hidden, 'mesh-files'));
     await writeFileDurable(path.join(hidden, 'mesh-files', 'owner'), mark);
   }
