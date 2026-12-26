@@ -281,7 +281,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     a.report = null; if (a.file && from && a.file !== from) { fs.rmSync(a.file, { force: true }); a.file = from; }
   };
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
-  const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
+  const asleep = new Set<() => void>();
+  const vsleep = (ms: number): Promise<void> => new Promise((r) => { asleep.add(r); W.clock.setTimeout(() => { asleep.delete(r); r(); }, ms); });
   /** A line the program writes on its way out: a last finished reply. */
   const lastWords = async (d: string, file: string): Promise<void> => {
     const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
@@ -873,6 +874,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   } finally {
     hooks.dropped = null;
     HostChange.prototype.handOver = realHandOver;
+    // WHY woken: a program still "coming up" when a run fails would stay coming up into the next seed (one chat id, one list of starts in this process)
+    for (const wake of asleep) wake();
+    await new Promise<void>((r) => setImmediate(r));
     await W.stopAll();
     bindMoveHost(null); bindMeshHost(null); bindMeshWatcher(null); setActiveMeshUi(null);
     for (const d of Object.values(W.dirs)) fs.rmSync(d, { recursive: true, force: true });
