@@ -52,18 +52,6 @@ export class Lineage {
     return run;
   }
 
-  /** Drop what is remembered of these files (they were deleted for good; a key can hold a file's name). */
-  forget(chat: string, keys: ReadonlySet<string>): Promise<void> {
-    const run = this.#turn.then(async () => {
-      const all = this.#read.get(chat) ?? await fsp.readFile(this.#file(chat), 'utf8').then((s) => JSON.parse(s) as Files).catch(() => null /* benign: nothing remembered */);
-      if (!all || !Object.keys(all).some((k) => keys.has(k))) return;
-      for (const k of keys) delete all[k];
-      this.#read.set(chat, all);
-      await writeFileDurable(this.#file(chat), Buffer.from(JSON.stringify(all)));
-    });
-    this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; tried again */);
-    return run;
-  }
   /** Our copy of `key` is `version` now. Answers the versions it grew from. */
   observe(chat: string, key: string, version: string): Promise<string[]> { return this.#change(chat, key, (e) => ({ h: version, past: e ? [...e.past, e.h] : [] })); }
   /** Our copy became `version`, which grew from `older` (and from whatever ours was). */
@@ -78,11 +66,13 @@ export class Lineage {
         all = await fsp.readFile(this.#file(chat), 'utf8').then((s) => JSON.parse(s) as Files).catch(() => ({}) as Files /* benign: none yet, or unreadable: copies then count as changed, and are kept aside */);
         this.#read.set(chat, all);
       }
-      const old = Object.hasOwn(all, key) ? all[key] : undefined;
+      // WHY a fingerprint of the key: a key holds an attached file's name, and this record stays after the file is deleted (a send still being prepared writes it late)
+      const id = createHash('sha256').update(key).digest('hex').slice(0, 16);
+      const old = all[id];
       const e = next(old);
       // newest last, each once, without the current one
       e.past = [...new Set(e.past.reverse())].reverse().filter((v) => v !== e.h).slice(-KEPT);
-      if (JSON.stringify(e) !== JSON.stringify(old)) { all[key] = e; this.#unsaved.add(chat); }
+      if (JSON.stringify(e) !== JSON.stringify(old)) { all[id] = e; this.#unsaved.add(chat); }
       return e.past;
     });
     this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */);
