@@ -134,7 +134,7 @@ export class MeshChats {
   #unsubPublish: (() => void) | null = null;
   #unsubTranscript: (() => void) | null = null;
   #unsubStatus: (() => void) | null = null;
-  /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
+  /** chat id -> the id of the claim that makes THIS device the chat's host; null: it just stopped being the host and the hand-over is not done; no key: not the host. Kept from the control log so the router can ask synchronously. */
   readonly #hostEntries = new Map<string, string | null>();
   #watchOpens: WatchOpens | null = null;
   /** Chats whose summary was owed while the live parts were being restarted: written again once the restart is up. */
@@ -202,9 +202,8 @@ export class MeshChats {
   }
   readonly #pressed = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
-  readonly #movedAway = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
-  private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#movedAway.has(chat); }
+  private runsHere(chat: string): boolean { return this.#hostEntries.has(chat); }
   /** Close marks (`chat|open`) already acted on in this run. */
   readonly #marksHandled = new Set<string>();
   /** Per chat, the latest close read from the control log. */
@@ -245,7 +244,7 @@ export class MeshChats {
   }
   reset(): void {
     this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
-    this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
@@ -603,10 +602,10 @@ export class MeshChats {
   private noteHostRow(chat: string, host: string | null, hostEntry: string | null, moved: boolean): void {
     const mine = host === toHex(this.mesh.id.deviceId) ? hostEntry : null;
     const before = this.#hostEntries.get(chat) ?? null;
-    this.#hostEntries.set(chat, mine);
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
     // WHY forgotten when the chat leaves (review): a native chat keeps its session id across moves, so the NEXT time it comes back the one-tab check must run again
-    if (mine) this.#movedAway.delete(chat); else if (before) this.#movedAway.add(chat);
+    // (a key with no entry is a chat on its way out of here: the hand-over drops it when it is done)
+    if (mine || before) this.#hostEntries.set(chat, mine);
     if (before && !mine) for (const k of [...this.#adopted]) if (k.endsWith(`|${chat}`)) this.#adopted.delete(k);
     if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } }
     // WHY remembered until ANOTHER device is named (found by the random moves test): while two takeovers are being settled the log can name no host for a moment. Ending the session only on a direct
@@ -769,7 +768,7 @@ export class MeshChats {
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       // WHY: without it a delete pressed within FILE_QUIET_MS of the hand-over left the words on disk, taking the app's own last writes for an outside program's
       ended: (chat) => this.sessionClosed(chat),
-      moved: async (chat) => { meshHost()?.forgetOpen?.(chat); this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.mesh.o.log(e, f ?? {}),
+      moved: async (chat) => { meshHost()?.forgetOpen?.(chat); if (this.#hostEntries.get(chat) === null) this.#hostEntries.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.mesh.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
       openWatch: (chat, windowId, endedSessionId) => this.#watchOpens!.open(chat, windowId, endedSessionId), openPending: (chat) => this.#watchOpens?.pending(chat) ?? false,
