@@ -168,6 +168,7 @@ export class JoinFlow {
     // what the new set's relay is owed: the devices this one brought and the removals it wrote (a device added only to be removed is not announced)
     const owed = roster.filter((e) => e.device.equals(me.deviceId) && (e.kind === 'remove' || (e.kind === 'add' && !removed.has(toHex(deviceIdFor((e.body as { signKey: Uint8Array }).signKey)))))).map((e) => toHex(e.id));
     await this.h.quiesce();
+    let saved = false;
     try {
       const cur = (await this.h.keys.load()) as MeshKeys;
       // WHY the version-id base is saved before the set id changes: chats copied from now on must still get ids from the one they had
@@ -181,6 +182,7 @@ export class JoinFlow {
         k.removed = null; k.receiverSaves = 0;
         k.joined = inviter && inviter !== mine ? { by: inviter } : null;
       });
+      saved = true;
       this.h.crash?.('switched');
     } catch (e) {
       // WHY a pause: the restart below looks at the note again at once; a disk that cannot be written would otherwise be tried without rest
@@ -188,9 +190,9 @@ export class JoinFlow {
       throw e;
     } finally {
       // whatever is saved now (the old set if the save failed, the new one otherwise) is what runs
-      await this.h.restartLive();
+      // (the move is done once it is saved, whether or not everything comes up on it)
+      try { await this.h.restartLive(); } finally { if (saved) this.h.switched(); }
     }
-    this.h.switched();
   }
 
   /** Who moved this device into the set it is in now, or null (data only; the notice is the screen's). */

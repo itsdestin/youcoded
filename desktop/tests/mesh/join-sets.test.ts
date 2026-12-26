@@ -250,6 +250,29 @@ describe('a device whose own follow fails once, without a restart', () => {
   }
 });
 
+// ---------------------------------------------------------------- the move is saved, and going live on it again goes wrong once
+describe('the chat side cannot start on the new set, once', () => {
+  it('the device is still connected there, the join is said to be done, and a message for the chat side is refused rather than taken as read', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A'); await W.makeSet('A');
+    await W.boot('B'); await W.makeSet('B');
+    const chats = (W.get('B') as unknown as { chatOwner: { start: (...a: unknown[]) => Promise<void> } }).chatOwner;
+    const real = chats.start.bind(chats);
+    let failed = false;
+    chats.start = async (...a) => { if (!failed) { failed = true; throw new Error('the chat store cannot be opened'); } return real(...a); };
+    const aSet = await W.setIdOf('A');
+    await W.pair('A', 'B', { waitDone: false });
+    await until(() => failed, 'the restart on the new set', 40_000);
+    await until(() => W.get('B').status().relay === 'ready', 'B connected to the server of its new set', 20_000);
+    await until(() => W.get('B').joinStatus().done, 'the join is said to be done', 20_000);
+    expect(await W.setIdOf('B')).toBe(aSet);
+    await W.note('A', 'while the chat side is down');
+    await until(() => W.inboxTexts('B').includes('while the chat side is down'), 'the device side works', 20_000);
+    const forChats = { group: 'chat', header: { kind: 'rep.any', from: Buffer.from(W.deviceId('A'), 'hex') }, body: null };
+    await expect((W.get('B') as unknown as { onFrame(f: unknown): Promise<void> }).onFrame(forChats)).rejects.toThrow('not running');
+  }, 120_000);
+});
+
 // ---------------------------------------------------------------- the old room, and removals around the time of the merge
 describe('the abandoned set', () => {
   it('nobody of the merged set stays connected to the old relay room, and a stranger cannot start that room again', async () => {
