@@ -752,6 +752,8 @@ export class Replicator {
   private async onFrameInner(f: LinkFrame): Promise<void> {
     if (!REPLICATOR_KINDS.has(f.header.kind) || this.#stopped) return;
     const peer = this.peerOf(f.header.from);
+    // WHY a device heard again after a long silence is waited for afresh: the time it was away is not time it failed to send
+    if (this.#ctx.clock.now() - peer.lastSeen > PEER_FRESH_MS) for (const k of peer.heads.keys()) { const r = this.#ctx.runs.get(k); if (r) r.waitingSince = null; }
     peer.lastSeen = this.#ctx.clock.now();
     if (f.header.kind === KIND_LINES) {
       const body = parseLinesBody(f.body);
@@ -1368,6 +1370,9 @@ export class Replicator {
       // every device that claims more lines has answered "unavailable" more than once: nothing will arrive without something changing (review 2, finding 3)
       const cands = [...ctx.peers.values()].filter((p) => { const h = p.heads.get(wire.toString('hex')); return h && h.lines > lines && ctx.clock.now() - h.at <= PEER_FRESH_MS; });
       if (desc && desc.writer.equals(ctx.crypto.self) && run.discounted) return mk('pulling', `peer-claim-discounted ${run.discounted}`);
+      // asked, and nothing for as long as a claim may block the writer: a device that neither sends nor refuses must not be waited for without end
+      const late = (p: PeerInfo): boolean => ctx.clock.now() - Math.max(run.waitingSince ?? ctx.clock.now(), p.claimSince.get(wire.toString('hex')) ?? ctx.clock.now()) > CLAIM_UNBACKED_MS;
+      if (cands.length > 0 && cands.every(late)) return mk('stuck', 'claimed-lines-never-sent');
       if (cands.length > 0 && run.unavailableRounds >= 2 * cands.length && cands.every((p) => run.unavailable.has(p.hex))) return mk('stuck', 'no-peer-can-serve');
       // WHY named (review 10, finding 1): a device that asks for lines and gets neither lines nor a refusal is usually waiting for a turn at a busy peer (a peer serves four devices at a time and the others wait in a queue); after a
       // minute without progress the status says so and names who was asked, instead of a bare `pulling`.

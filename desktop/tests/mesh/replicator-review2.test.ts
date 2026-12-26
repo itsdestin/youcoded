@@ -262,14 +262,30 @@ describe('claims of a peer that cannot be backed', () => {
     expect(world.devs.A.rep.counters()['claim-discounted']).toBeGreaterThanOrEqual(1);
     expect(await st(world, 'A', V)).toMatch(/peer-claim-discounted/);
   });
-  it('a device back after half an hour, still claiming lines not sent yet, is not said to have stopped', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r2-back');
+  const claimer = async (name: string): Promise<{ world: World; V: Buffer; claim: () => void }> => {
+    const world = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); w = world; const V = wireId(name);
     await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
-    world.devs.A.rep.stop();
-    const claim = (): boolean => world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: Buffer.alloc(32, 7), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' }] }) }) as never;
+    world.devs.A.rep.stop();   // (on the connection, saying it has more, and never sending or refusing)
+    return { world, V, claim: () => { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: Buffer.alloc(32, 7), conversationHash: Buffer.alloc(32), stamp: 1, state: 'ok' }] }) }); } };
+  };
+  it('a device that is on, claims lines and never sends them stops being waited for after ten minutes', async () => {
+    const { world, V, claim } = await claimer('r2-faulty');
+    for (let i = 0; i < 8; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toMatch(/^pulling/);
+    for (let i = 0; i < 5; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toMatch(/^stuck\(claimed-lines-never-sent/);
+  }, 120_000);
+  it('a device back after half an hour is waited for afresh', async () => {
+    const { world, V, claim } = await claimer('r2-back');
     claim(); await world.elapse(30 * 60_000, 60_000, true);
     claim(); await world.elapse(5_000, 1_000, true);
-    expect(await st(world, 'B', V)).not.toMatch(/^stuck/);
+    expect(await st(world, 'B', V)).toMatch(/^pulling/);
+  }, 120_000);
+  it('a chat still waiting its turn here after ten minutes is being fetched, not stopped', async () => {
+    const { world, V, claim } = await claimer('r2-queued');
+    vi.spyOn(world.devs.B.link.budget, 'hasMessageRoom').mockReturnValue(false);
+    for (let i = 0; i < 13; i++) { claim(); await world.elapse(60_000, 20_000); }
+    expect(await st(world, 'B', V)).toBe('pulling');
   }, 120_000);
   it('a device that comes and goes, claiming the same lines, stops blocking the writer after ten minutes all the same', async () => {
     const { world, V, say } = await liar(); say(50); await world.settle();
