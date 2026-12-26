@@ -278,6 +278,8 @@ export interface MeshChatFact {
   placedAs?: string;
   /** The ids of OLDER files this device placed for the chat (each move places a fresh file; the chat lives on `placedAs` now). The Resume list hides them while the chat has a row, so a moved chat is one row. */
   leftovers?: string[];
+  /** Conversation ids of older files of this chat that are on this device and cannot be read: they keep their own row. No screen says so yet: the words are not decided. */
+  unreadable?: string[];
   /** This device runs the chat and has NO transcript file for it (checked by the service, never by reading folders on the list's path). Absent otherwise. */
   noFileHere?: true;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */
