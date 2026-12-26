@@ -30,7 +30,7 @@ const share = <Button size="sm" variant="secondary">Share a note</Button>;
 const LOOKS: Record<EmptyLook, ReactNode> = {
   row: (
     <div className="rounded-xl border border-dashed border-edge-card px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <p className="w-max min-w-0 grow-9999 text-sm text-fg-muted text-pretty">{LINE}</p>
+      <p className="w-max min-w-0 grow-9999 text-sm text-fg-muted">{LINE}</p>
       <div className="flex grow *:grow">{share}</div>
     </div>
   ),
