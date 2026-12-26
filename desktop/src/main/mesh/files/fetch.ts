@@ -572,6 +572,8 @@ export async function sha256OfFile(file: string, signal?: AbortSignal): Promise<
 export type AskResult = { ok: true; info: InfoBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; why?: CannotShareWhy };
 export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; need?: number; free?: number; why?: CannotShareWhy };
 export interface ClientOptions {
+  /** When each device was last heard. Passed in by a caller that keeps that record anyway, so there is only one. */
+  heard?: Map<string, number>;
   link: FetchLink;
   /** How long one ask waits for its answer, and how many times it asks (with the SAME id). */
   /** The piece size a new copy asks for (default FETCH_CHUNK_BYTES, 768 KiB). Tests that count pieces in the earlier size set 256 KiB. */
@@ -599,9 +601,9 @@ export class FetchClient {
   readonly #alive = new Set<string>();   // `${holder}:${id}` of questions the holder said it is still working on, since the last look
   readonly #heads = new Map<string, (b: HeadBody) => void>();
   readonly #chunks = new Map<string, (index: number, bytes: Buffer) => void>();
-  constructor(o: ClientOptions) { this.#o = o; }
+  constructor(o: ClientOptions) { this.#o = o; this.#heard = o.heard ?? new Map(); }
 
-  readonly #heard = new Map<string, number>();
+  readonly #heard: Map<string, number>;
   /** Did `from` send anything here lately? WHY 30 s when unsaid: nothing is heard while one big piece is on its way, and on a slow link that takes this long. */
   sendingUs(from: string, within = 30_000): boolean { const at = this.#heard.get(from); return at !== undefined && Date.now() - at < within; }
 

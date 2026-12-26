@@ -37,11 +37,18 @@ describe('file names Windows cannot write', () => {
 
   it('one such file is named to the person on the device that has it, with a name Windows can save', async () => {
     const w = new FilesWorld(['A']);
-    await w.device('A', { windowsNames: false, windowsPeer: () => true });
+    let windowsHasIt = false;
+    await w.device('A', { windowsNames: false, windowsPeer: async () => windowsHasIt });
     const project = (w as any).devs.get('A').project;
     const listed = () => project.attentionNow().filter((a: { reason: string }) => a.reason === 'windows-name');
     w.write('A', 'What? notes.md', 'x');
     w.write('A', 'What notes.md', 'taken');
+    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    // no Windows device has sync on for this project: nothing to say
+    expect(listed()).toEqual([]);
+    // one turns it on later
+    windowsHasIt = true;
+    w.write('A', 'more.md', 'z');
     expect(await w.quiesce({ cap: 40 })).not.toBeNull();
     expect(listed()).toMatchObject([{ path: 'What? notes.md', to: 'What notes 2.md' }]);
     // two or more: nothing is said yet

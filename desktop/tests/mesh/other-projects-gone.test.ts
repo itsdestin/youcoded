@@ -18,3 +18,25 @@ describe('a project whose folder is gone here', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('whether a device has sync on for a project', () => {
+  it('goes by that device’s own list, and follows it when sync is turned on or off there', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'has-'));
+    let listed: Array<{ id: string; name: string; folder: string }> = [{ id: 'other', name: 'Other', folder: '/x/Other' }];
+    let now = 0; let on = true;
+    const list = new OtherProjects({
+      file: path.join(dir, 'other.json'), members: () => [{ id: 'win', name: 'PC' }], online: async () => (on ? ['win'] : []), size: async () => null, hidden: async () => false,
+      list: async () => listed as any,
+    }, () => now);
+    expect(await list.anyHas('notes', ['win'])).toBe(false);
+    listed = [{ id: 'notes', name: 'Notes', folder: '/x/Notes' }]; now += 61_000;
+    expect(await list.anyHas('notes', ['win'])).toBe(true);
+    // off: what it last said stands
+    on = false; listed = []; now += 61_000;
+    expect(await list.anyHas('notes', ['win'])).toBe(true);
+    on = true;
+    expect(await list.anyHas('notes', ['win'])).toBe(false);
+    expect(await list.anyHas('notes', [])).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

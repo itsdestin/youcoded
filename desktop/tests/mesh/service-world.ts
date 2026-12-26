@@ -74,7 +74,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   const logs: string[] = [];
 
   /** Start (or restart, same folders) one device's service. */
-  async function boot(n: string, extra: Partial<ConstructorParameters<typeof MeshService>[0]> = {}): Promise<SDev> {
+  async function boot(n: string, extra: Partial<ConstructorParameters<typeof MeshService>[0]> = {}, signIn = true): Promise<SDev> {
     const dir = dirs[n];
     const claudeDir = path.join(dir, 'home', '.claude', 'projects');
     const nativeDir = path.join(dir, 'home', '.youcoded', 'sessions');
@@ -94,9 +94,11 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       sideFirstAnswerMs: 30_000,
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });
+    // WHY off while starting: the app connects to the relay only once its service is up (relay.start() comes last); connected earlier, frames arrive before anything can take them
+    const wasOnline = carrier.online; carrier.online = false; carrier.dialing = !signIn;
     await svc.start();
     carrier.deviceHex = svc.status().deviceId;           // the relay stamps the sender's id on live frames; the world does it from the identity the service just made
-    carrier.announcePresence();                          // the relay tells the others a device came on
+    if (wasOnline && signIn) carrier.setOnline(true);    // signed in: the relay tells the others a device came on
     const d = { name: n, dir, home: path.join(dir, 'home'), claudeDir, nativeDir, agyDir, carrier, svc };
     devs[n] = d;
     return d;

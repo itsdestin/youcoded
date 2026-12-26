@@ -104,6 +104,8 @@ export class ControlLog {
   }
 
   /** Follow the control group and tell the peers what this device holds. Call once after the link is up. */
+  /** The relay group this log's entries arrive in. */
+  get group(): string { return this.#group; }
   async start(): Promise<void> { this.#o.link.follow(this.#group, !this.#o.scope?.name); await this.announce(); }
 
   // ---------------------------------------------------------------- making entries (the API the service and the host code call)

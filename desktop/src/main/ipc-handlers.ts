@@ -432,7 +432,7 @@ export function registerIpcHandlers(
     const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: meshKindOf(opts.provider), id: opts.resumeSessionId } : null;
     if (resumed) {
       await meshSettled(10_000);   // WHY: just after launch the log is not loaded yet (the window shows its ordinary "Resuming" meanwhile)
-      const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
+      const elsewhere = await activeMeshUi()?.startGate(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
       await activeMeshUi()?.restoreBeforeStart(resumed.kind, resumed.id);   // local disk only, time-limited, never throws; before anything looks for the chat's file

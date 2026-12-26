@@ -86,13 +86,14 @@ describe('a waiting message and a chat continued on another computer', () => {
     await W.until(() => apps.B.mine.has(row.id), 'B keeps it', 60_000);
     apps.B.watched = [];
     await W.stop('B');
-    await W.boot('A', opts('A'));
+    await W.boot('A', opts('A'), false);   // (no relay yet: it cannot have heard)
     await W.elapse(30_000);
     expect(apps.A.mine.has(row.id), 'A has not heard yet').toBe(true);
     bindMoveHost({ ...apps.A, unsent: async () => [...apps.A.mine.values()] } as never);
     const version = (await W.devs.A.svc.chats()).find((c) => c.chatId === CHAT)!.mainVersion!;
     expect(await new MeshDevicesUi(W.devs.A.svc).unsent({ version, drop: row.id })).toEqual([]);
     bindMoveHost(null as never);
+    W.devs.A.carrier.dialing = false; W.devs.A.carrier.setOnline(true);
     await W.boot('B', opts('B'));
     await W.until(() => !apps.B.mine.has(row.id), 'B forgets it too', 120_000, 500);
   }, 600_000);

@@ -85,6 +85,8 @@ export interface Carrier {
   ring(group: string): void;
   onRing(cb: (group: string) => void): void;
   onConnected(cb: () => void): void;
+  /** OPTIONAL: not connected yet, but an attempt is under way (not refused, not waiting to retry). Omitted: no. */
+  connecting?(): boolean;
   /** LIVE lane (never stored, never numbered, no acknowledgement): hand a sealed frame to the other devices that are connected right now.
    *  `to` is 'all' or one device's 32-hex id. Returns false when it could not be handed over (offline): the caller must never treat a pass as delivered. */
   pass(group: string, to: string, frame: Uint8Array): boolean;
@@ -273,7 +275,7 @@ export class Link {
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
     this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
-    this.#o.carrier.onConnected(() => { this.#soft.clear(); void this.flush(); void this.syncAll(); });
+    this.#o.carrier.onConnected(() => { this.#soft.clear(); this.#readNow.clear(); void this.flush(); void this.syncAll(); this.wake(this.#onUp); });
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
   }
   /** Resolves when every save that was started has finished (call it after stop() before another link starts on the same folder). */
@@ -615,6 +617,27 @@ export class Link {
     await this.persist();
     void this.syncAll();
   }
+  /** Groups read to the relay's end since the current connection began. */
+  readonly #readNow = new Set<string>();
+  readonly #onUp = new Set<() => void>();
+  readonly #onPage = new Set<() => void>();
+  private wake(waiters: Set<() => void>): void { const all = [...waiters]; waiters.clear(); for (const f of all) f(); }
+  /** Take in what the relay already holds for these groups. 'current' at once when each was read on this connection and no read is under way.
+   *  WHY limited: offline use is never blocked, so without an answer within `answerMs` the caller goes on as before; once answered, reading gets `capMs`. */
+  async catchUp(groups: string[], answerMs: number, capMs: number): Promise<'current' | 'offline' | 'no-answer' | 'capped'> {
+    const due = groups.filter((g) => this.#cursors.has(g) && (!this.#readNow.has(g) || this.#syncing.has(g)));
+    if (!due.length) return 'current';
+    const late = this.pause(answerMs).then(() => 'late' as const);
+    const c = this.#o.carrier;
+    if (!c.connected) {
+      if (!c.connecting?.()) return 'offline';
+      if ((await Promise.race([new Promise<void>((r) => this.#onUp.add(r)), late])) === 'late') return 'no-answer';
+    }
+    const answered = new Promise<void>((r) => this.#onPage.add(r));
+    const done = Promise.all(due.map((g) => this.sync(g))).then(() => 'current' as const);
+    if ((await Promise.race([done, answered, late])) === 'late') return 'no-answer';
+    return Promise.race([done, this.pause(capMs).then(() => 'capped' as const)]);
+  }
   /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
    *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
   async caughtUp(group: string): Promise<boolean> {
@@ -688,6 +711,7 @@ export class Link {
       { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const { cursor, res } = await this.fetchPage(group);
+      this.wake(this.#onPage);
       if (res.gap) {
         // The relay released frames this device had not collected (it was away more than the relay's keep time).
         // WHY the jump is bounded and only soft (finding 7): `through` is the relay's word; 9e15 once froze a device for good.
@@ -731,7 +755,7 @@ export class Link {
         this.later(() => { void this.sync(group); }, 2000);                  // (the injected timer, for the same reason as the flush retry above)
         return;
       }
-      if (!res.more || res.frames.length === 0) { if (!res.more) this.#atEnd.add(group); return; }
+      if (!res.more || res.frames.length === 0) { if (!res.more) { this.#atEnd.add(group); this.#readNow.add(group); } return; }
     }
   }
   #dirty = false;
