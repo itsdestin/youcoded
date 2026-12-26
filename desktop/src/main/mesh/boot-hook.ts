@@ -213,8 +213,6 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     setMeshStartFailed(true);
     setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
   };
-  // WHY a holder: the screens are told of a failure after start by the same poke as any change, which is made further down
-  let pokeScreens: (() => void) | null = null;
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
     const { MeshService } = await import('./service');
@@ -310,8 +308,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     started = svc;
+    // WHY a promise, acted on only once everything is set up: going live can fail again while the rest of this is still being wired, and the take-down must come after the wiring
+    const wentDown = new Promise<unknown>((resolve) => { svc.onLiveFailed = resolve; });
     await svc.start();
-    svc.onLiveFailed = (cause) => { svc.onLiveFailed = null; if (runningSvc === svc) { running = null; runningSvc = null; } void giveUp(cause).then(() => pokeScreens?.()); };
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
     { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0 }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
@@ -337,7 +336,6 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     // (a computer with windows has no `push`: visiting browsers are poked through the watched tabs they see)
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); if (i.push) i.push(); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(IPC.MESH_NOTICES_CHANGED)).catch(() => undefined /* benign: the page asks again when it next shows the chat */); };
-    pokeScreens = pokeAll;
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
     // WHY progress is thinned to about four a second per copy (review S8): the engine reports after every piece, and each report is a message to every window. A change of phase, the end and a failure are never dropped.
     const lastProgress = new Map<string, { at: number; phase: string }>();
@@ -386,6 +384,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     catch { /* benign: no Electron here (a plain-Node launcher) means nothing to keep awake */ }
     const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
     running = handle; runningSvc = svc;
+    void wentDown.then(async (cause) => { if (runningSvc === svc) { running = null; runningSvc = null; } await giveUp(cause); pokeAll(); });
     return handle;
   } catch (failure) {
     await giveUp(failure);
