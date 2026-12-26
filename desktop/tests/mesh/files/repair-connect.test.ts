@@ -63,6 +63,16 @@ describe('a damaged history is repaired by the next round', () => {
     }, 120_000);
   }
 
+  it('a lock left in the hidden store by a crash is cleared once it is old, and syncing goes on', async () => {
+    const w = await seeded();
+    const locks = ['index.lock', 'HEAD.lock', path.join('refs', 'heads', 'main.lock')].map((n) => path.join(hist(w, 'B'), n));
+    const past = new Date(Date.now() - 3600_000);
+    for (const l of locks) { fs.writeFileSync(l, ''); fs.utimesSync(l, past, past); }
+    await w.device('B'); editB(w);
+    w.write('A', 'later.txt', 'x\n'); await healed(w, 'locks');
+    expect(locks.filter((l) => fs.existsSync(l))).toEqual([]);
+  }, 120_000);
+
   it('a failure that is not damage replaces nothing', async () => {
     const w = await seeded(); const B = w.devs.get('B')!;
     fs.writeFileSync(path.join(hist(w, 'B'), 'index.lock'), '');          // another program holds the history
