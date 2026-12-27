@@ -61,7 +61,7 @@ describe('useModelModes', () => {
     typed('/fast status');
     typed('/fast off');
     typed('/fast ON');
-    expect(sets).toEqual([{ fast: false }, { fast: true }]);
+    expect(sets).toEqual([{ sessionId: 's', fast: false }, { sessionId: 's', fast: true }]);
   });
 
   it('asks for the OPEN chat\'s values, hides the old chat\'s while the new one is read, and shows nothing for a chat with none recorded', async () => {

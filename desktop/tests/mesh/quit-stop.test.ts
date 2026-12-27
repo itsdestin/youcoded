@@ -142,8 +142,11 @@ describe('quitting does not wait on anything it need not', () => {
     await until('A is quiet', () => A.svc.quitPort().waiting() === 0);
     if (what === 'cannot leave') { A.carrier.hold = () => new Promise(() => undefined); A.carrier.passFilter = () => 'drop'; }
     fs.writeFileSync(path.join(folder, 'last-words.txt'), 'saved just now');
-    await new Promise((r) => setTimeout(r, 800));   // (the folder watch has heard of it)
-    expect(await warnAtQuit(A.svc.quitPort(), 10_000)).toBe(what === 'arrives' ? false : 'files');
+    if (what === 'cannot leave') await until('the folder watch has heard of it', () => A.svc.quitPort().waiting() > 0);
+    // settle: once the copy has already gone, nothing says the watch heard of it
+    else await new Promise((r) => setTimeout(r, 800));
+    const warned = await warnAtQuit(A.svc.quitPort(), 10_000);
+    expect(warned).toBe(what === 'arrives' ? false : 'files');
     // (the copy landed in the test run's home, where the next test's copy goes too)
     if (os.homedir().includes('youcoded-vitest-home')) fs.rmSync(path.join(os.homedir(), 'proj'), { recursive: true, force: true });
   }, 200_000);

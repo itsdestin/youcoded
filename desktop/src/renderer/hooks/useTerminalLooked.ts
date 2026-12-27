@@ -17,7 +17,7 @@ export function useTerminalLooked(sessionId: string, visible: boolean): void {
       window.claude.session.terminalLooked?.(sessionId);
     };
     say(); // coming to this terminal is such an action
-    for (const sign of SIGNS_OF_SOMEBODY) window.addEventListener(sign, say, true);
+    for (const sign of SIGNS_OF_SOMEBODY) window.addEventListener(sign, say, { capture: true, passive: true });
     return () => { for (const sign of SIGNS_OF_SOMEBODY) window.removeEventListener(sign, say, true); };
   }, [visible, sessionId]);
 }
