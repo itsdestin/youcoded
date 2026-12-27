@@ -146,10 +146,21 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
             && session.toolCalls.has(pageAction.toolUseId)) continue;
           // Bookkeeping still replays when the live turn already has this marker.
           if (pageAction.type === 'COMPACTION_COMPLETE' && hasMarker(session, pageAction.markerId)) continue;
+          // A move's divider that is new to a screen already holding the message before it goes after that message;
+          // left to the page it would be put above everything on screen.
+          if (ev.type === 'chat-moved' && pageAction.type === 'AGY_NOTE' && predecessorUuid && !hasMarker(session, pageAction.markerId)) {
+            const anchor = markerAnchor(session, predecessorUuid);
+            if (anchor) {
+              const marker = { id: pageAction.markerId, timestamp: pageAction.timestamp, label: pageAction.label, variant: 'info' as const };
+              session = { ...session, ...appendSystemMarker(session, marker, false, anchor) };
+              continue;
+            }
+          }
           scratch = reduce(scratch, pageAction);
         }
         if (!compactEcho) {
-          predecessorUuid = ev.uuid;
+          // (the next move follows this divider, not the message before both)
+          predecessorUuid = ev.type === 'chat-moved' ? `chat-moved-${ev.uuid}` : ev.uuid;
           predecessorToolUseId = ev.type === 'tool-use' || ev.type === 'tool-result' ? ev.data.toolUseId : undefined;
         }
         if (ev.type === 'compact-summary') compactCommand = false;
