@@ -664,6 +664,8 @@ export class AgyManager {
   }
 
   /** Never throws. `attachments` are never part of the line shown. */
+  noteForNextMessage(sessionId: string, note: string): void { this.hosts.get(sessionId)?.noteForNextMessage(note); }
+
   async send(sessionId: string, text: string, attachments: AcpContentBlock[] = [], files: string[] = [], sendId?: string): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'not-sent', reason: 'This Antigravity chat is not running.' };

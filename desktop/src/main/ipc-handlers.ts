@@ -575,7 +575,15 @@ export function registerIpcHandlers(
       } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
-    opts = { ...opts, readDirs: undefined };   // only this function names them: never what a screen sent
+    opts = { ...opts, readDirs: undefined, startNote: undefined };   // only this function names them: never what a screen sent
+    // said once after a chat moved here (main/mesh/move-mark.ts); handed to each assistant beside its conversation, never as typed words
+    let movedNote: string | undefined;
+    if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
+      try { movedNote = await activeMeshUi()?.moveNote(meshKindOf(opts.provider), opts.resumeSessionId); }
+      catch (cause) { log('WARN', 'IPC', 'could not tell the assistant that the chat moved', { error: String(cause) }); }
+      if (movedNote && isClaudeCode(opts.provider)) opts = { ...opts, startNote: movedNote };
+      checkWindow();
+    }
     // WHY after the permission mode is decided: that step reads `contextNote` as "this is a moved or chat-only start", which this note does not make it
     if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
       // a reminder that cannot be made never fails a start
@@ -675,6 +683,7 @@ export function registerIpcHandlers(
           // An effort level picked on an unopened chat applies as it reopens.
           const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ?? ownEffort ? { effort: opts.effort ?? ownEffort } : {}) });
           info.cwd = resumed.cwd; // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
+          if (movedNote) runtime.agy.noteForNextMessage(info.id, movedNote);
         } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
@@ -757,6 +766,7 @@ export function registerIpcHandlers(
             didResume = await nativeHost.resume(opts.resumeSessionId, resolvedCwd, opts.binding, opts.talkOnly || opts.contextNote ? { talkOnly: !!opts.talkOnly, note: opts.contextNote } : undefined);
             // Existence is not readability; false means no harness was started.
             if (!didResume) throw new Error('This conversation could not be resumed — its saved data could not be read.');
+            if (movedNote) nativeHost.noteForNextMessage(info.id, movedNote);
             if (afterStart) void afterStart().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) }));
           } else {
             const resumed = await nativeHost.resume(opts.resumeSessionId, info.cwd, opts.binding);
@@ -1215,7 +1225,8 @@ export function registerIpcHandlers(
     (sessionId) => handoffAttempts?.hasSession(sessionId) ?? false,
     (sessionId) => handoffAttempts?.ended(sessionId));
   const transcriptWatcher = new TranscriptWatcher();
-  const pager = createTranscriptPager({ nativeHost: runtime.nativeHost, agy: runtime.agy, transcriptWatcher, sessionManager });
+  const pager = createTranscriptPager({ nativeHost: runtime.nativeHost, agy: runtime.agy, transcriptWatcher, sessionManager,
+    moveMarks: async (sessionId) => { const conversation = sessionIdMap.get(sessionId); return conversation ? (await activeMeshUi()?.moveMarks(meshKindOf(sessionManager.getSession(sessionId)?.provider), conversation)) ?? [] : []; } });
   // WHY: expected exit removes the map, but a /clear remap (including a
   // round-trip) must permanently invalidate a captured writer generation.
   const writerGenerations = new Map<string, number>();
