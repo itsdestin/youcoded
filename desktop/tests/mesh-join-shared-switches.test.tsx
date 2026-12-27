@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The theme switch is offered only to a paired person, and a project with newer files elsewhere says so.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { ThemeSyncRow, THEME_SYNC_TITLE } from '../src/renderer/components/appearance/ThemeSyncRow';
