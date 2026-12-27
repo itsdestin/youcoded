@@ -408,6 +408,20 @@ describe('copy a chat\'s project through two real services', () => {
     expect(await settle(B.svc.fetchProject(CHAT), 'the refusal')).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
   });
 
+  it('a folder put into YouCoded/Projects by hand is listed on the other device, and Enable sync there brings it', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'by hand\n');
+    const { B, A } = await setup({}, { managedProjects: () => [folderA] });
+    const rows = await settle(B.svc.otherProjects(), 'the list');
+    expect(rows).toMatchObject([{ name: path.basename(folderA), available: true }]);
+    expect(A.svc.projectShared(folderA)).toBe(false);   // listing switches nothing on
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const facts = await settle(B.svc.fetchProjectFacts(rows[0].chatId), 'the question');
+    expect(facts.ok).toBe(true);
+    expect((await settle(B.svc.fetchProject(rows[0].chatId), 'the press')).ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    expect(A.svc.projectShared(folderA)).toBe(true);
+  });
   it('the other device turns sync on and the holder shares it THEN (nothing shared beforehand); looking changes nothing there; edits go both ways', async () => {
     folderA = path.join(path.dirname(folderA), `unshared-proj-${crypto.randomBytes(4).toString('hex')}`);   // WHY unique too: this file also runs inside project-copy-through-helper, at the same time, copying into the same test home
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, '.env'), 'SECRET=1');

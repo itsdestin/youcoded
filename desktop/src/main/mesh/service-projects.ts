@@ -117,6 +117,23 @@ export class MeshProjects {
    * Folders the Mesh carries for the app itself and that are NOT the person's projects (today: the personal Pages folder). They are registered like any shared folder (one carrier, one history), but every list of projects leaves them out:
    * the project lists, "needs attention", "Restore deleted files", the chats-by-project map and what another device may ask to copy. A folder that appeared in those lists would read as a project the person never made.
    */
+  async #unsharedManagedList(ids: ProjectIds): Promise<Array<{ id: string; name: string; folder: string }>> {
+    const out: Array<{ id: string; name: string; folder: string }> = [];
+    for (const folder of this.mesh.o.managedProjects?.() ?? []) {
+      const real = await realOrResolved(folder);
+      if (this.heldAt(real) || !(await projectFolderIsHere(real))) continue;
+      const marked = await this.markedIdFor(real, ids);
+      if (marked && 'duplicate' in marked) continue;
+      const id = marked ? marked.id : await ids.previewFor(real);
+      // stopped or removed here: the stop already says what the others see
+      if ((await this.readStop(id)) !== null) continue;
+      out.push({ id, name: path.basename(real), folder: real });
+    }
+    return out;
+  }
+  async #unsharedManaged(ids: ProjectIds, ref: string): Promise<{ id: string; name: string; folder: string } | null> {
+    return (await this.#unsharedManagedList(ids)).find((p) => p.id === ref.slice(PROJECT_REF.length)) ?? null;
+  }
   #listedProjects(): HeldProject[] { return [...this.#sharedProjects.values()].filter((h) => !INTERNAL_PROJECT_IDS.has(h.id)); }
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
   readonly #sharedFolders = new Set<string>();
@@ -267,7 +284,10 @@ export class MeshProjects {
       link, isMember, online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true, home: home ?? '', log: this.mesh.o.log, workDir: path.join(this.mesh.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
-          if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
+          if (chat.startsWith(PROJECT_REF)) {
+            const held = this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length));
+            return held ?? ((await this.#unsharedManaged(ids, chat)) ? 'not-shared' : 'no-project');
+          }
           const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
@@ -281,9 +301,11 @@ export class MeshProjects {
         },
         projectById: (id) => this.#listedProjects().find((h) => h.id === id) ?? null,
         allProjects: () => this.#listedProjects(),
+        unlisted: () => this.#unsharedManagedList(ids),
         usedAt: (folder) => this.mesh.o.folderUsedAt?.(folder),
         counts: async (folder) => this.mesh.o.folderCounts?.(folder),
         unsharedOfChat: async (chat) => {
+          if (chat.startsWith(PROJECT_REF)) return (await this.#unsharedManaged(ids, chat)) ?? 'no-project';
           const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';

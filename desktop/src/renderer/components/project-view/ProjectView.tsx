@@ -39,7 +39,7 @@ import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
+import { ONLY_HERE, syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
 import { useReach } from '../mesh/reach';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
@@ -792,7 +792,8 @@ export function ProjectView(props: ProjectViewProps) {
   const heroSync = heroDot
     ? {
         dot: heroDot,
-        spaceId: heroSpace?.id ?? (failingSave(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
+        // no id = the box offers Enable sync
+        spaceId: (syncStatus?.devicesSync && heroDot.label === ONLY_HERE ? null : heroSpace?.id) ?? (failingSave(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
         lastSynced: heroSpace ? lastSyncedLabel(heroSpace.id, syncStatus) : null,
         errorMessage: heroDot.color === 'red' && !failingSave(activeProject!.path, syncStatus)
           ? [...(syncStatus?.recentEvents ?? [])].reverse()

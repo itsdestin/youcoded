@@ -177,6 +177,9 @@ export class MeshDevicesUi {
   }
 
   private skewView(rows: MeshDeviceRow[]): Pick<MeshState, 'clockSkew'> {
+    const server = this.#svc.deviceOwner.serverTime();
+    const own = server === null ? 0 : Math.round((Date.now() - server) / 1000);
+    if (Math.abs(own) > 5 * 60) return { clockSkew: { peer: this.#svc.status().deviceId, peerName: null, seconds: own, own: true } };
     const k = this.#svc.directClockSkew();
     return k ? { clockSkew: { peer: k.peer, peerName: rows.find((r) => r.id === k.peer)?.name ?? null, seconds: k.seconds } } : {};
   }

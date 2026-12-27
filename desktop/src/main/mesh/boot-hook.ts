@@ -240,6 +240,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       return { stop: async () => { await trial.stop(); } };
     }
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
+    const { getManagedRoots } = await import('../sync-spaces/service');
     // WHY read before the service is made: `keeper` is an option of the service, fixed for the start. A phone never holds the role, so a saved "on" is ignored there.
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
     // WHY before the Mesh starts: the chats an older app made here are recorded while no file from another device can be among them (agy/store.ts)
@@ -251,6 +252,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // a folder that starts syncing is on this device's project list at the same moment, and the screens are told
       listProject: async (folder) => { const undo = await listSharedFolder(folder); if (undo) projectsNowChanged(); return undo && (() => { undo(); projectsNowChanged(); }); },
       listedFolders: () => listPickerFolders().map((f) => f.path),
+      managedProjects: () => getManagedRoots()?.listProjects().map((p) => p.path) ?? [],
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
       projectNickname: { get: (folder) => readFolders().find((f) => pathKey(f.path) === pathKey(folder))?.nickname, set: (folder, name) => { if (renameFolder(folder, name)) projectsNowChanged(); } },
       folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
