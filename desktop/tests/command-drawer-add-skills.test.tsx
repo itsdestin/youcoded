@@ -226,7 +226,7 @@ describe('CommandDrawer — this project\'s own skills', () => {
     ctx.drawerSkills = [skill('alpha')];
     const context = { skills: [{ id: 'rent-tracker', label: 'rent-tracker', description: 'Track the rent', scope: 'project' }, { id: 'alpha', label: 'alpha', scope: 'global' }] };
     const session = { sessionContext: context };
-    const store = { subscribeSession: () => () => {}, getState: () => new Map([['s1', session]]) } as never;
+    const store = { subscribeSession: () => () => {}, getState: () => new Map([['s1', session]]), getSession: () => session } as never;
     const onSelect = vi.fn();
     render(
       <ChatStoreContext.Provider value={store}>
