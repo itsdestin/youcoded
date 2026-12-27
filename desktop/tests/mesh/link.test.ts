@@ -804,8 +804,8 @@ describe('link: a read the relay answers with "not now"', () => {
   const world2 = async () => {
     const { devs } = await world(['A', 'B']);
     const B = devs.B; const real = B.carrier.fetchAfter.bind(B.carrier);
-    const relay = { busy: true, asked: 0 };
-    B.carrier.fetchAfter = async (...a: Parameters<typeof real>) => { relay.asked++; return relay.busy ? { frames: [], more: false, busy: true } : real(...a); };
+    const relay = { busy: true, asked: 0, fail: 0 };
+    B.carrier.fetchAfter = async (...a: Parameters<typeof real>) => { relay.asked++; if (relay.fail-- > 0) throw new Error('timeout'); return relay.busy ? { frames: [], more: false, busy: true } : real(...a); };
     return { devs, relay };
   };
   it('is asked again by itself, without a ring or a reconnect, and is never counted as a failure to save', async () => {
@@ -817,6 +817,14 @@ describe('link: a read the relay answers with "not now"', () => {
     relay.busy = false;
     await vi.waitFor(() => expect(devs.B.got).toEqual(['stored while the relay was saying no']), { timeout: 15_000 });
     expect(devs.B.link.stuck).toBe(false);
+    await devs.A.link.stop(); await devs.B.link.stop();
+  }, 30_000);
+  it('a retry that fails some other way is followed by another', async () => {
+    const { devs, relay } = await world2();
+    await send(devs.A, 'still waiting');
+    await settle();
+    relay.busy = false; relay.fail = 1;
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['still waiting']), { timeout: 15_000 });
     await devs.A.link.stop(); await devs.B.link.stop();
   }, 30_000);
   it('one read waits at a time however many were refused, and a stopped link asks no more', async () => {

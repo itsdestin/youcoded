@@ -747,8 +747,11 @@ export class Link {
         for (const g of [...this.#refused]) {
           if (this.#stopped) return;
           await this.sync(g);
-          if (this.#refused.has(g)) return;
+          if (this.#refused.has(g)) break;
         }
+        // whatever stopped it (refused again, or a read that failed), ask again while anything waits; without a connection the reconnect reads everything
+        const left = this.#refused.values().next();
+        if (!left.done && !this.#stopped && this.#o.carrier.connected) this.askAgain(left.value);
       })();
     }, Math.min(60_000, 2000 * 2 ** this.#refusals++));
   }
