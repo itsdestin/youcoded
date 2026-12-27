@@ -244,7 +244,7 @@ export const PAGES: readonly ScreenEntry[] = [
   // As a second device sees them: a question waiting on the other one, one turned off here, a conversation out of reach.
   { ...pg('automations#several-devices', 'view', 'automations'), params: { autoRuns: 'mesh' }, newIn: 'after' },
   { ...pg('automations/details#waiting-elsewhere', 'automations'), params: { autoRuns: 'mesh' }, newIn: 'after' },
-  { ...pg('automations/details#unreachable-run', 'automations'), params: { autoView: 'runs', autoRuns: 'mesh' }, open: ['Open conversation'], newIn: 'after' },
+  { ...pg('automations/details#unreachable-run', 'automations', 'dialog'), params: { autoView: 'runs', autoRuns: 'mesh' }, open: ['Open conversation'], newIn: 'after' },
   { ...pg('automations/details#subscription', 'automations'), params: { autoView: 'subscription' } },
   // Plan deck round 2: the lower settings (missed runs, still running when due, runs on).
   { ...pg('automations/details#lower', 'automations'), params: { autoView: 'lower' } },

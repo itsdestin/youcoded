@@ -12,7 +12,7 @@ export function RunConversation({ job, run, onClose }: { job: AutomationSummary;
     return b ? b.transcript(job.id, run.id, before) : { ok: false as const, error: 'Automations are not available here.' };
   }, [job.id, run.id]);
   return (
-    <Dialog noScreen="A past run's conversation, in the preview a past chat already uses (chat/resume)" open onClose={onClose} size="wide" title={`${job.name} · ${run.when}`}>
+    <Dialog screen="automations/details" open onClose={onClose} size="wide" title={`${job.name} · ${run.when}`}>
       <div className="h-[60vh] min-h-0">
         <SessionPreviewPane provider={job.runsOn?.runtime === 'claude' ? 'claude' : 'native'} id={run.id} title={job.name}
           readPage={readPage} subtitle="Read-only" backdrop={false} />
