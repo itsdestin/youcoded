@@ -369,6 +369,9 @@ export class Existing {
   }
   /** The transport reports a closed connection. */
   dropConnection(conn: string): void {
+    const stage = this.#conns.get(conn)?.stage;
+    // the device a person was deciding about went away: said, so the question does not stay up
+    if (stage === 'await-decision' || stage === 'await-agree') this.events.push('guest-gone');
     this.#conns.delete(conn);
   }
 

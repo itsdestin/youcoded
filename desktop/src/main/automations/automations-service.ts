@@ -84,7 +84,7 @@ export class AutomationsService {
     });
     this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now });
     if (deps.mesh) this.mesh = new MeshRuns({
-      mesh: deps.mesh, store: this.store, now: this.now,
+      mesh: deps.mesh, store: this.store, now: this.now, runs: (id) => this.store.runs(id),
       start: (id, reason, extra) => this.runner.start(id, reason, extra),
       noteMissed: (id, dueAt, why) => this.runner.noteMissed(id, dueAt, why),
       running: (id) => this.runner.isRunning(id),
@@ -113,7 +113,10 @@ export class AutomationsService {
   // ---- what the screens call (AutomationsBridge) -------------------------------------------------------------
 
   list(): Promise<AutomationSummary[]> { return this.runner.summaries(); }
-  runs(id: string): Promise<AutomationRun[]> { return this.runner.runs(id); }
+  async runs(id: string): Promise<AutomationRun[]> {
+    const local = await this.runner.runs(id);
+    return this.mesh ? this.mesh.history(id, local) : local;
+  }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
     try { await this.store.save(stored(job)); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }

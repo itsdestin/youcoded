@@ -11,7 +11,7 @@ import { clockWords, nothingToCombine, W } from './mesh-words';
 export interface Screen { title: string; size: 'panel' | 'prompt'; body: ReactNode; destructive?: boolean; onBack?: () => void; footer?: ReactNode }
 
 /** The hosting stages the engine drives: they win over wherever the person was. */
-export const ENGINE_STAGES: ReadonlyArray<MeshHosting['stage']> = ['asking', 'waiting-agree', 'added', 'declined'];
+export const ENGINE_STAGES: ReadonlyArray<MeshHosting['stage']> = ['asking', 'waiting-agree', 'added', 'declined', 'ended'];
 
 /** This device is joining another set. */
 export function joiningScreen(p: {
@@ -40,7 +40,7 @@ export function joiningScreen(p: {
 /** A device typed this device's code. */
 export function hostingScreen(p: {
   hosting: MeshHosting; step: 'number' | 'counts'; busy: boolean;
-  onReport: () => void; onCounts: () => void; onYes: () => void; onNo: () => void; onDone: () => void;
+  onReport: () => void; onCounts: () => void; onYes: () => void; onNo: () => void; onDone: () => void; onRetry: () => void;
 }): Screen {
   const { hosting, busy } = p;
   const who = hosting.who?.name ?? 'The new device';
@@ -55,6 +55,7 @@ export function hostingScreen(p: {
   // WHY the same window while waiting: the person at the new device is comparing against it right now
   if (hosting.stage === 'waiting-agree') return { title: W.askTitle, size: 'prompt', body: <NumberAskBody name={who} number={hosting.number ?? ''} network={hosting.network} waiting /> };
   if (hosting.stage === 'added') return { title: W.addTitle, size: 'prompt', body: <OneJobCard actions={<Button onClick={p.onDone}>{W.done}</Button>}><OneJobText><p>{W.addedNote(who)}</p></OneJobText></OneJobCard> };
+  if (hosting.stage === 'ended') return { title: W.addTitle, size: 'prompt', body: <FailureNotice failure={{ reason: 'meeting-ended' }} onReport={p.onReport} onRetry={p.onRetry} /> };
   return { title: W.addTitle, size: 'prompt', body: <FailureNotice failure={{ reason: 'declined-here' }} onReport={p.onReport} onRetry={p.onDone} /> };
 }
 
