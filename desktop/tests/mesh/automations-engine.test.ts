@@ -23,7 +23,7 @@ function engine(n: string, skew: () => number) {
     mesh, now: () => W.clock.now() + skew(), zone: 'UTC',
     store: { list: async () => [...jobs.values()], get: async (i) => jobs.get(i), save: async (j) => { jobs.set(j.id, j); }, remove: async (i) => { jobs.delete(i); } },
     start: async (id) => { runs.push(`${n} ${id}`); return { started: true, runId: 'r' }; },
-    noteMissed: async () => {}, running: () => false, cannotRun: async () => null, changed: async () => {},
+    noteMissed: async () => {}, running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
     unsent: { list: async () => [...unsent], add: async (i) => { unsent.add(i); }, remove: async (i) => { unsent.delete(i); } },
   });
   return { e, jobs };
