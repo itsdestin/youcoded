@@ -4,12 +4,16 @@
    Guard: tests/design-templates.test.tsx (every selector still finds its component). */
 
 /* Callout, ErrorState: the button is on the words' line when all of it fits. Else it is under them: across a narrow
-   box, at the right of a wide one. The box's own width decides, not the window's. */
+   box, at the right of a wide one. A single button goes across until the box is wide enough for the words' line to
+   hold it. The box's own width decides, not the window's. */
 [data-decided-looks] :has(> [data-parts-agree='notice buttons']) { container-type: inline-size; }
 [data-decided-looks] [data-parts-agree='notice buttons'] { flex: 1 1 auto; margin-left: 0; flex-wrap: wrap-reverse; }
 [data-decided-looks] :has(+ [data-parts-agree='notice buttons']).flex-1 { flex: 9999 1 auto; width: max-content; min-width: 0; }
 @container (max-width: 28rem) {
   [data-decided-looks] [data-parts-agree='notice buttons'] > button { flex: 1 1 auto; }
+}
+@container (max-width: 39.99rem) {
+  [data-decided-looks] [data-parts-agree='notice buttons'] > button:only-child { flex: 1 1 auto; }
 }
 
 /* The same box with a Details row. Details has its own line, across the box. In a wide box the buttons share the line
@@ -42,6 +46,9 @@
 /* Menu, Select, TypeableSelect: the highlight's corner is the menu's corner less the border and the gap. */
 [data-decided-looks] [role='menu'].layer-surface > button { border-radius: calc(var(--radius-xl) - 1px - 0.375rem); }
 [data-decided-looks] [data-select-portal] [role='option'] { border-radius: calc(var(--radius-lg) - 1px - 0.25rem); }
+
+/* SearchFilterPill in a list under its field: as tall as the model menu's, which has a filter button. */
+[data-decided-looks] [data-search-list] > div > div { min-height: 2.375rem; }
 
 /* Pill, PillButton, Chip, TagChip: one height. Facts stay squared; statuses and tags stay round. */
 [data-decided-looks] :is([data-chip], .rounded-full.border.text-3xs.whitespace-nowrap, .rounded-full.border.text-4xs) {

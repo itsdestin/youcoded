@@ -7,6 +7,7 @@ import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from '../templates/names'
 const STEPS: Record<string, ScreenEntry['open']> = {
   'template/one-job-popup-delete': [{ do: 'click', target: { role: 'checkbox', labelStarts: 'I understand' } }],
   'template/dropdown': ['Language'],
+  'template/search-list': [{ do: 'click', target: { role: 'button', label: 'Notebook' } }],
   'template/status-chip-popup': ['2 downloads'],
   'component/form-controls': [{ do: 'click', target: { role: 'combobox', label: 'Folder' } }],
   'component/progress-and-hints': [{ do: 'hover', target: { role: 'button', label: 'Delete download' } }],

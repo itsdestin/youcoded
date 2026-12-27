@@ -2,7 +2,7 @@
 // it without loading what it draws. Guard: tests/component-and-template-list.test.ts.
 export const TEMPLATE_NAMES = [
   'one-job-popup', 'one-job-popup-delete', 'notice', 'button-rows', 'settings-group',
-  'multi-group-popup', 'detail-page', 'card-grid', 'small-menu', 'dropdown', 'quick-picker',
+  'multi-group-popup', 'detail-page', 'card-grid', 'small-menu', 'dropdown', 'search-list', 'quick-picker',
   'first-time', 'nothing-picked', 'loading', 'screen-error', 'empty-list', 'chips-pills-tags',
   'side-panel', 'side-panel-button', 'status-chip-popup', 'full-screen',
 ];

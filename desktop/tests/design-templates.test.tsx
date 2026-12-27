@@ -13,7 +13,7 @@ import { Button, Callout, Chip, Dialog, Menu, MenuItem, Pill, PillButton, Select
 import { TagChip } from '../src/renderer/components/tags/TagChip';
 import { EmptyNotesList, NotesScreenError } from '../src/renderer/dev/workbench/templates/empty-loading-error';
 import { ProfileForm } from '../src/renderer/dev/workbench/templates/form-controls';
-import { NotebookPicker } from '../src/renderer/dev/workbench/templates/menus-and-lists';
+import { NotebookField, NotebookPicker } from '../src/renderer/dev/workbench/templates/menus-and-lists';
 
 afterEach(cleanup);
 const noop = () => {};
@@ -75,6 +75,32 @@ it('quick picker: the arrow keys keep the lit row in view', () => {
   expect(onPick).toHaveBeenCalledWith('b');
 });
 
+describe('search list under its field', () => {
+  const some = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i}`, name: `Notebook ${i}` }));
+  const open = (n: number, onChange = noop as (id: string | null) => void) => {
+    render(<EscCloseProvider><NotebookField notebooks={some(n)} value="n1" onChange={onChange} onManage={noop} /></EscCloseProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Notebook' }));
+  };
+
+  it('has a search box only above five', () => {
+    open(5);
+    expect(screen.queryByLabelText('Search notebooks')).toBeNull();
+    cleanup();
+    open(6);
+    fireEvent.change(screen.getByLabelText('Search notebooks'), { target: { value: '4' } });
+    expect(screen.getAllByRole('button', { name: /^Notebook \d/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'No notebook' })).toBeNull();
+  });
+
+  it('“No notebook” is picked like any other row', () => {
+    const onChange = vi.fn();
+    open(3, onChange);
+    fireEvent.click(screen.getByRole('button', { name: 'No notebook' }));
+    expect(onChange).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole('button', { name: 'No notebook' })).toBeNull();
+  });
+});
+
 // decided-looks.css draws decided looks over the shared components in the pictures. A selector that no longer finds
 // its component leaves the picture showing the old look, with nothing failing.
 describe('the decided looks still find their components', () => {
@@ -95,9 +121,11 @@ describe('the decided looks still find their components', () => {
           <NotesScreenError details="x" onRetry={noop} />
           <Dialog open onClose={noop} title="Popup" noScreen="test">Body</Dialog>
         </div>
+        <NotebookField notebooks={['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: id }))} value="a" onChange={noop} onManage={noop} />
         <Select aria-label="Pick" value="a" onChange={noop} options={[{ value: 'a', label: 'A' }]} />
       </EscCloseProvider>,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Notebook' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
     document.body.setAttribute('data-decided-looks', '');
     expect(selectors.length).toBeGreaterThanOrEqual(20);

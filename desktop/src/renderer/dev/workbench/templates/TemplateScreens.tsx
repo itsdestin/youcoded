@@ -19,7 +19,7 @@ import { RemindersGroup } from './settings-group';
 import { NewBackupPopup } from './multi-group-popup';
 import { VoiceDetailPage } from './detail-page';
 import { VoiceGrid, type Voice } from './card-grid';
-import { LanguageDropdown, NotebookPicker, StatusMenu } from './menus-and-lists';
+import { LanguageDropdown, NotebookField, NotebookPicker, StatusMenu } from './menus-and-lists';
 import { EmptyNotesList, FirstTimeCard, LoadingNotes, NotesScreenError, NotesList, NothingPicked } from './empty-loading-error';
 import { ProjectCard, SearchableProjects, type Project } from './chips-pills-tags';
 import { RemindersPanel } from './side-panel';
@@ -59,6 +59,7 @@ const NOTEBOOKS = [
   { id: 'reading', name: 'Reading list', description: 'Books people told me to read', notes: 31 },
   { id: 'garden', name: 'Garden', description: 'What was planted where', notes: 1 },
 ];
+const MANY_NOTEBOOKS = [...NOTEBOOKS, { id: 'recipes', name: 'Recipes' }, { id: 'gifts', name: 'Gift ideas' }];
 const PROJECTS: Project[] = [
   { name: 'Kitchen plans', status: 'Synced', tone: 'ok', facts: ['9 files', '4 chats', 'Changed today'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'urgent', color: 'tag-red' }] },
   { name: 'Garden', status: 'Sync problem', tone: 'danger', facts: ['212 files', '31 chats', 'Changed yesterday', 'Shared with Theo'], tags: [{ label: 'home', color: 'tag-green' }] },
@@ -162,6 +163,7 @@ const SCENES: Record<string, Scene> = {
   'template/card-grid': inScreen(<div className="p-4 space-y-8"><VoiceGrid title="On this computer" voices={VOICES} onOpen={noop} /><VoiceGrid title="More voices" voices={MORE} onOpen={noop} /></div>, 'Voices'),
   'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="flex-1 text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
   'template/dropdown': panel(card(<div className="min-h-56"><LanguageDropdown /></div>)),
+  'template/search-list': panel(card(<div className="min-h-96"><PickedNotebook /></div>)),
   'template/quick-picker': (_close, name) => <><OverChat popup={(close) => <NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} />} /><ScreenMark name={name} /></>,
   'template/first-time': inScreen(<FirstTimeCard title="Keep your notes in one place" text="Write notes here, or ask the assistant to save one from any conversation." action="Write a note" onStart={noop} />),
   'template/nothing-picked': inScreen(<NothingPicked />, 'Notes', <NotesList notes={NOTES} onPick={noop} />),
@@ -192,6 +194,11 @@ const SCENES: Record<string, Scene> = {
 function PopupFromTopBar() {
   const [open, setOpen] = useState(true);
   return <><ChatFrame reminders />{open && <DontPopupFromTopBar onClose={() => setOpen(false)} />}</>;
+}
+
+function PickedNotebook() {
+  const [id, setId] = useState<string | null>('kitchen');
+  return <NotebookField notebooks={MANY_NOTEBOOKS} value={id} onChange={setId} onManage={noop} />;
 }
 
 /** Comes back each time it goes, so the picture always has it. */

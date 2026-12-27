@@ -32,7 +32,8 @@ export function ErrorNotice({ onRetry }: { onRetry: () => void }) {
 }
 
 /** `details` is the raw failure text. It never goes in the sentence. The box places the rest: Details on its own line, and
- *  the button beside a one-line message in a wide box, else under Details (full width in a narrow box). */
+ *  the button beside a one-line message in a wide box, else under Details: a single button full width unless the box is very wide,
+ *  two buttons full width only in a narrow box. */
 export function ErrorWithDetailsNotice({ details, onRetry }: { details: string; onRetry: () => void }) {
   return <ErrorState message="The backup didn’t finish. Your last backup is still safe." details={details} onRetry={onRetry} />;
 }

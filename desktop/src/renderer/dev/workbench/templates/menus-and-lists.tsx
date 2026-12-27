@@ -1,17 +1,22 @@
 /**
  * @name Menus and pick lists
  * @kind surface template
- * @job Picking one thing: a small menu under a button, a dropdown, or a list you search, with a grey highlight and a centered add row under a thin line at its foot.
- * @picture template/small-menu, template/dropdown, template/quick-picker
- * @instead The browser’s own dropdown, a hand-made popover, a last row that looks like one more choice, a black or outlined highlight in a list you search, a highlight squarer than its menu, or a titled popup around a picker
+ * @job Picking one thing: a small menu under a button, a dropdown, or a list you search, under its field or as a jump popup, with a grey highlight and a centered last row under a thin line.
+ * @picture template/small-menu, template/dropdown, template/search-list, template/quick-picker
+ * @instead The browser’s own dropdown, a hand-made popover, a last row that looks like one more choice, a second line or a tick on the rows of a list under its field, a black or outlined highlight in a list you search, a highlight squarer than its menu, or a titled popup around a picker
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
  * @approved yes
+ * @question Where should the search go in the jump popup (`template/quick-picker`)? Its rows are settled.
  */
 import '../../../components/ui/Dialog.css';
-import { useEffect, useRef, useState } from 'react';
-import { Button, CloseButton, Menu, MenuRadioItem, PillButton, SectionLabel, Select } from '../../../components/ui';
-import { OverlayPanel, Scrim } from '../../../components/overlays/Overlay';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Button, CloseButton, Menu, MenuRadioItem, PillButton, SearchFilterPill, SectionLabel, Select } from '../../../components/ui';
+import { ChevronDown } from '../../../components/ui/ChevronDown';
+import { fieldClasses, FIELD_TRIGGER_STATES } from '../../../components/ui/field';
+import { NoteIcon } from '../../../components/Icons';
+import { OverlayPanel, POPOVER_Z, Scrim } from '../../../components/overlays/Overlay';
 import { SearchIcon, TrashIcon } from '../../../components/project-view/icons';
 import { useEscClose } from '../../../hooks/use-esc-close';
 import { useScrollFade } from '../../../hooks/useScrollFade';
@@ -45,9 +50,98 @@ export function LanguageDropdown() {
   );
 }
 
+/** The last row's line fades out at both ends. A border, because a 1px-high box is two screen pixels thick at some zooms. */
+const FADE = 'linear-gradient(to right, transparent, #000 8%, #000 92%, transparent)';
+const FOOT_LINE = { maskImage: FADE, WebkitMaskImage: FADE };
+/** With more choices than this, the list gets its search box. */
+const SEARCH_ABOVE = 5;
+
+/** A list you search, under its field: the model menu and the folder list. Rows are names only, "none" is a row like
+ *  the others, the picked row is grey, and the last row stays in view while the list scrolls. */
+export function NotebookField({ notebooks, value, onChange, onManage }: {
+  notebooks: Pick<Notebook, 'id' | 'name'>[]; value: string | null; onChange: (id: string | null) => void; onManage: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [place, setPlace] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number } | null>(null);
+  const fieldRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useScrollFade<HTMLDivElement>();
+  useEscClose(open, () => setOpen(false));
+
+  // Drawn on the body, because the card or popup around the field would cut it off.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const field = fieldRef.current?.getBoundingClientRect();
+      if (!field) return;
+      // The keyboard on a phone shrinks only the visual viewport.
+      const view = window.visualViewport;
+      const below = (view ? Math.min(window.innerHeight, view.offsetTop + view.height) : window.innerHeight) - field.bottom - 12;
+      const above = field.top - 12;
+      const up = below < 180 && above > below;
+      const width = Math.min(Math.max(field.width, 320), window.innerWidth - 16);
+      const left = Math.max(8, Math.min(field.left + field.width / 2 - width / 2, window.innerWidth - width - 8));
+      setPlace({ ...(up ? { bottom: window.innerHeight - field.top + 4 } : { top: field.bottom + 4 }), left, width, maxHeight: Math.max(180, up ? above : below) });
+    };
+    const outside = (e: MouseEvent) => {
+      if (!fieldRef.current?.contains(e.target as Node) && !panelRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    window.visualViewport?.addEventListener('resize', measure);
+    document.addEventListener('mousedown', outside);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+      window.visualViewport?.removeEventListener('resize', measure);
+      document.removeEventListener('mousedown', outside);
+    };
+  }, [open]);
+
+  const choices = [{ id: null, name: 'No notebook' }, ...notebooks];
+  const shown = choices.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div>
+      <div className="text-xs font-medium text-fg mb-1.5">Notebook</div>
+      <button ref={fieldRef} type="button" aria-label="Notebook" aria-expanded={open} onClick={() => { setQuery(''); setOpen(!open); }}
+        className={fieldClasses('sm', `w-full text-left flex items-center gap-1.5 ${FIELD_TRIGGER_STATES}`)}>
+        <NoteIcon className="w-3 h-3 shrink-0" />
+        <span className="flex-1 min-w-0 truncate">{choices.find((c) => c.id === value)?.name}</span>
+        <ChevronDown className={`w-3 h-3 shrink-0 text-fg-faint transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && place && createPortal(
+        <div ref={panelRef} className="layer-surface fixed flex flex-col overflow-hidden" style={{ ...place, zIndex: POPOVER_Z }}>
+          {notebooks.length > SEARCH_ABOVE && (
+            <div data-search-list className="p-2 pb-0"><SearchFilterPill value={query} onChange={setQuery} placeholder="Search notebooks…" inputAriaLabel="Search notebooks" /></div>
+          )}
+          <div ref={listRef} className="scroll-mask flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y px-2 py-1.5">
+            {shown.length === 0 && <p className="px-3 py-4 text-sm text-fg text-center">No notebooks match “{query.trim()}”.</p>}
+            {shown.map((c) => (
+              <button key={c.id ?? 'none'} type="button" aria-pressed={c.id === value} style={PICKER_ROW}
+                onClick={() => { onChange(c.id); setOpen(false); fieldRef.current?.focus(); }}
+                className={`w-full flex items-center gap-2 px-2 py-2 text-left text-xs transition-colors ${c.id === value ? 'bg-inset text-fg font-medium' : 'text-fg-2 hover:bg-inset/60'}`}>
+                <NoteIcon className="w-3.25 h-3.25 shrink-0" />
+                <span className="min-w-0 truncate">{c.name}</span>
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={() => { setOpen(false); onManage(); }}
+            className="relative shrink-0 px-2.5 py-2 text-xs text-center text-fg-dim hover:bg-inset hover:text-fg transition-colors">
+            <span aria-hidden className="absolute inset-x-4 top-0 border-t border-edge-card" style={FOOT_LINE} />
+            Manage notebooks…
+          </button>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
 export interface Notebook { id: string; name: string; description: string; notes: number }
 
-/** A list you search: jump to something by typing. The grey highlight rests on the current one and follows the pointer or arrow keys. */
+/** The jump popup: go to something by typing. The grey highlight rests on the current one and follows the pointer or arrow keys. */
 export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, onClose }: {
   notebooks: Notebook[]; currentId: string; onPick: (id: string) => void; onRemove: (id: string) => void; onAdd: () => void; onClose: () => void;
 }) {
@@ -104,7 +198,7 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
         </div>
         <button type="button" onClick={onAdd}
           className="relative flex items-center justify-center px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]">
-          <span aria-hidden className="absolute inset-x-4 top-0 h-px" style={{ background: 'linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent)' }} />
+          <span aria-hidden className="absolute inset-x-4 top-0 border-t border-edge-card" style={FOOT_LINE} />
           Add a notebook
         </button>
       </OverlayPanel>
