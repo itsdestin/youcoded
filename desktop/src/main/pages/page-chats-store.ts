@@ -10,6 +10,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
+import { mayLookAt } from '../peer-folder';
 import type { PageAssistantChat } from '../../shared/pages-types';
 import { notePrefsChanged } from '../synced-prefs/bus';
 import type { SyncedPageChat } from '../synced-prefs/rows';
@@ -146,7 +147,8 @@ export class PageChatsStore {
   /** A page's chats, the one used last first. */
   async list(pageId: string): Promise<PageAssistantChat[]> {
     const chats = await this.load();
-    return chats.filter((c) => c.pageId === pageId)
+    // WHY hidden, not removed: the record may have come from another device, and removing it here would remove it there.
+    return chats.filter((c) => c.pageId === pageId && ((!!c.sessionId && this.live.has(c.sessionId)) || mayLookAt(c.cwd)))
       .sort((a, b) => b.usedAt - a.usedAt)
       .map((c) => ({ ...c, live: !!c.sessionId && this.live.has(c.sessionId) }));
   }

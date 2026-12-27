@@ -132,6 +132,8 @@ export function validateTheme(raw: unknown): ThemeDefinition {
     console.warn(`[theme-validator] theme "${String(t.slug)}": font.google-font-url must be https://fonts.googleapis.com/css2?… — ignored`);
     delete font['google-font-url'];
   }
+  // After the checks above: a required colour that was an address is gone, and the app's own colour shows.
+  cleanTheme(t);
 
   return raw as ThemeDefinition;
 }
@@ -203,6 +205,56 @@ function isSafeCssUrl(decoded: string): boolean {
   return true;   // plain relative address: resolves inside the app's own folder
 }
 
+/** True when the text, on its own, names another computer (`https:`, `file:`, `//host`, `\\host`). */
+function isWebAddress(decoded: string): boolean {
+  return /^(?:(?:https?|wss?|ftps?|file):|[\\/]{2})/i.test(decoded.replace(/[\u0000-\u0020\u007f]/g, ''));
+}
+
+/** CSS escapes and comments taken out, the way a browser reads a value. */
+function decodeCss(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length;) {
+    if (value[i] === '\\') { const e = readEscape(value, i); out += e.ch; i = e.next; }
+    else if (value[i] === '/' && value[i + 1] === '*') { const close = value.indexOf('*/', i + 2); i = close === -1 ? value.length : close + 2; }
+    else out += value[i++];
+  }
+  return out;
+}
+
+/**
+ * THE rule for every theme value that is not the stylesheet (colours, sizes, fonts, picture paths): it names nothing
+ * on the internet. The whole value is judged, not only url(), because some are pasted inside `url("…")`.
+ */
+export function loadsFromInternet(value: string): boolean {
+  // inline data carries `//` in its own letters, and cannot leave the quotes it is put in without one of these
+  if (/^data:[^"'()\\]*$/i.test(value)) return false;
+  const text = decodeCss(value).replace(/theme-asset:\/\//gi, '').replace(/data:[^"')\s]*/gi, '');
+  return /^\s*[\\/]{2}/.test(value) || /(?:https?|wss?|ftps?|file)\s*:/i.test(text) || /(?:^|["'(\s,])[\\/]{2}/.test(text) || sanitizeCSS(value) !== value;
+}
+
+/** Descriptive text the app shows as words and never loads. */
+const WORDS_ONLY = new Set(['name', 'slug', 'description', 'author', 'credits', 'created', 'source', 'version']);
+
+/** Drops every internet address from a theme, in place. The stylesheet is cleaned rule by rule; the one font link is
+ *  Google's and checked on its own. */
+export function cleanTheme(theme: Record<string, unknown>): void {
+  const walk = (node: Record<string, unknown> | unknown[]): void => {
+    for (const [key, value] of Object.entries(node)) {
+      if (node === theme && (WORDS_ONLY.has(key) || key === 'custom_css')) continue;
+      if (key === 'google-font-url') continue;
+      if (typeof value === 'string') {
+        if (!loadsFromInternet(value)) continue;
+        // a required colour must stay a colour (the app computes others from it)
+        if (node === theme.tokens) (node as Record<string, unknown>)[key] = /^(fg|on-)/.test(key) === !!theme.dark ? '#eeeeee' : '#111111';
+        else delete (node as Record<string, unknown>)[key];
+      }
+      else if (value && typeof value === 'object') walk(value as Record<string, unknown>);
+    }
+  };
+  walk(theme);
+  if (typeof theme.custom_css === 'string') theme.custom_css = sanitizeCSS(theme.custom_css);
+}
+
 /** Index just past the ")" that closes the "(" at css[open], skipping strings and escapes. */
 function closeParen(css: string, open: number): number {
   let depth = 0;
@@ -252,7 +304,10 @@ function sanitizeOnce(css: string): string {
     }
     if (c === '"' || c === "'") {
       const s = readString(css, i);
-      if (urlFnDepth > 0 && !isSafeCssUrl(s.value)) out += '""';   // address inside image-set()/src()/…
+      // WHY an internet address is refused in ANY string: a custom property can hand it to image-set(var(--a)) later.
+      // Words shown on screen (`content:`) are only words.
+      const shownAsWords = urlFnDepth === 0 && /(?:^|[;{\s])content\s*:[^;{}]*$/i.test(out.slice(-200));
+      if ((isWebAddress(s.value) && !shownAsWords) || (urlFnDepth > 0 && !isSafeCssUrl(s.value))) out += '""';
       else out += css.slice(i, s.next);
       i = s.next; continue;
     }

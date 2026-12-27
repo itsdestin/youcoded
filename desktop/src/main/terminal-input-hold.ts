@@ -19,6 +19,9 @@ class TerminalInputHold {
     return () => this.drain(sessionId, queue);
   }
 
+  /** True while typing for this chat would be kept for later. */
+  holds(sessionId: string): boolean { return this.held.has(sessionId); }
+
   /** True when `run` was kept for later, so the caller must not run it now. */
   offer(sessionId: string, run: () => void): boolean {
     const queue = this.held.get(sessionId);
