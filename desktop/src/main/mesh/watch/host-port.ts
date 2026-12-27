@@ -191,6 +191,8 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         // a helper is steered by ITS id inside THIS chat (the runtime checks the helper belongs to the session id given)
         'specialists:steer': () => ({ sessionId: id, childId: p.childId, text: p.text }),
         'specialists:interrupt': () => ({ sessionId: id, childId: p.childId }),
+        'session:limit-resume': () => ({ sessionId: id, action: p.action }),
+        'native:set-effort': () => ({ sessionId: id, effort: p.effort }),
         'native:interrupt': () => ({ sessionId: id }),
         'native:retry': () => ({ sessionId: id }),
         'native:continue-turn': () => ({ sessionId: id }),
