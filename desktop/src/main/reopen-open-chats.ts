@@ -40,7 +40,11 @@ export async function reopenOpenChats(
       store.forget([e.conversationId]);
     } catch (cause) {
       const elsewhere = /mesh-chat-elsewhere:([a-z-]+:[A-Za-z0-9_.-]+)/.exec(String(cause))?.[1];
-      if (elsewhere) await deps.showElsewhere(elsewhere).catch((error) => log('WARN', 'Reopen', 'a chat running on another device could not be shown', { error: String(error) }));
+      if (elsewhere) {
+        // No view can be drawn of a chat whose device is off: it stays on the list and the log says why no tab appeared.
+        const shown = await deps.showElsewhere(elsewhere).then((r) => r as { ok?: boolean; reason?: string } | undefined, (error) => ({ ok: false, reason: String(error) }));
+        if (shown?.ok === false && shown.reason !== 'id-clash') log('WARN', 'Reopen', 'a chat running on another device could not be shown', { conversationId: e.conversationId, reason: shown.reason });
+      }
       else log('WARN', 'Reopen', 'a chat was not reopened', { conversationId: e.conversationId, error: String(cause) });
     }
   }));
