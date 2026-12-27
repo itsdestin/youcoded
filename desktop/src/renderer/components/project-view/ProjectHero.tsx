@@ -2,7 +2,7 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
-import { SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
+import { RenameNamesDialog, SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
 import { problemWords, sameProjectWords } from '../mesh/mesh-words';
 import { useSyncProblems } from '../../state/sync-problems';
 import { announce, announceFailed } from '../../utils/announce';
@@ -257,6 +257,7 @@ export function ProjectHero({
   const syncNow = spaceId ? syncMenu.choose(() => onSyncNow(spaceId)) : null;
   const { projects: troubled, deviceNames, canResetup } = useSyncProblems();
   const [setUpFor, setSetUpFor] = useState<MeshSyncProblemProject | null>(null);
+  const [renameFor, setRenameFor] = useState<typeof setUpFor>(null);
   // Stopped on purpose outranks anything the engine remembers.
   const problems = sync?.stopped ? null : projectProblems(troubled, project.path, deviceNames);
   // A missing folder another device still has is not a problem to act on: the label says where the files are.
@@ -292,7 +293,8 @@ export function ProjectHero({
         short: 'Sync problem', tone: 'text-fg-2',
         box: {
           kind: 'problem', message: problems!.lines.join(' '), onStop,
-          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) } : null,
+          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) }
+            : problems!.renames.length > 0 ? { label: problems!.renames.length > 1 ? problemWords.renameAll : problemWords.renameOne, onClick: syncMenu.choose(() => setRenameFor(problems!.project)) } : null,
           onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
         },
       }
@@ -578,6 +580,7 @@ export function ProjectHero({
       )}
 
       {setUpFor && <SetUpQuestion project={setUpFor} onClose={() => setSetUpFor(null)} />}
+      {renameFor && <RenameNamesDialog project={renameFor} onClose={() => setRenameFor(null)} />}
 
       {confirmingStop && (
         // No onEnter: a destructive action takes a click.
