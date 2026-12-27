@@ -100,6 +100,8 @@ export interface ProjectOptions {
   trashMs?: number;
   /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
   onAttention?: () => void;
+  /** Does that device still keep this project? */
+  peerHas?: (deviceHex: string) => Promise<boolean>;
   /** Is the older sync syncing two ways now? Absent: yes. The refusal below applies only then (a push-only backup keeps a remote in the same hidden place and writes no files). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
   deviceName: string;
@@ -2164,6 +2166,8 @@ export class MeshProject {
       const tip = this.state.peerHeads[p];
       if (!head || !tip || /^0+$/.test(tip) || tip === head || this.state.diverged?.[p] || this.state.refused[tip]) continue;
       if (this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
+      // one that no longer keeps the project is not waited for
+      if (this.o.peerHas && !(await this.o.peerHas(p))) continue;
       now.push(p);
     }
     if (now.join() !== this.behind.join()) { this.behind = now; this.o.onAttention?.(); }
@@ -2444,10 +2448,10 @@ export class MeshProject {
       // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
       const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
       await this.noteNewer();
-      await this.noteBehind(head);
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
+      await this.noteBehind(head);   // (outside the queue: it may ask another device which projects it has)
       const sendFailures = await plan.finish();
       return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {

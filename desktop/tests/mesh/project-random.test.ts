@@ -476,6 +476,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     // (typed on a computer that syncs now, so it has had every chance to travel)
     if (!removed.has(t) && synced.includes(t[0] as N) && !r.shot.includes(`${t}\n`) && new Set(rows.map((y) => y.shot)).size === 1) breaks('line-not-everywhere', `${t} is missing on ${r.n}`);
   }
+  // the same files everywhere: nobody is shown as waiting, not even for a computer that no longer keeps the project
+  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); }
   for (const { chat, on } of chats) for (const n of synced) {
     const row = (await s[n].dev.svc.chats()).find((c) => c.chatId === chat);
     if (!row?.project) continue;
@@ -491,6 +493,7 @@ const before: Step[] = [{ k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: '
 const putBack = (d: N, both?: N): Step => (both ? { k: 'old-profile', d, e: both, n: 0 } : { k: 'old-profile', d, n: 1 });
 
 const KEPT: Record<string, Step[]> = {
+  'one computer removes the folder, the other goes on working': [{ k: 'outside', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'remove-here', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 1 }, { k: 'settle', d: 'A', n: 0 }],
   'an old copy of the first computer put back': [...before, putBack('A')],
   'an old copy of the second computer put back': [...before, putBack('B')],
   'old copies put back, first then second': [...before, putBack('A'), putBack('B')],
