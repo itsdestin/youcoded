@@ -239,10 +239,15 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     const m = to("/app/milestone")[1].body;
     expect(m.deviceIdHash).toBe(to("/app/heartbeat")[0].body.deviceIdHash);
 
-    // A later launch remembers what was sent.
+    // A later launch remembers what was sent, once the file does: it is written after the message goes out.
+    const saved = await vi.waitFor(() => {
+      const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+      expect(state.milestones.first_message).toBeTruthy();
+      return state;
+    });
     const again = await importFresh();
     again.noteMilestone("first_message");
-    writeExisting({ ...JSON.parse(fs.readFileSync(STATE_FILE, "utf8")), lastPingedDate: "1970-01-01" });
+    writeExisting({ ...saved, lastPingedDate: "1970-01-01" });
     await again.runAnalyticsOnLaunch();
     expect(to("/app/milestone")).toHaveLength(2);
   });
