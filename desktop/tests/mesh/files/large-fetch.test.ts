@@ -56,8 +56,9 @@ describe('fetching a large file', () => {
     const part = (): number => { const dir = path.join(w.devs.get('B')!.root, '.youcoded', 'mesh-files', 'large'); try { return Math.max(0, ...fs.readdirSync(dir).map((f) => fs.statSync(path.join(dir, f)).size)); } catch { return 0; } };
     await until(w, () => part() > 3_000_000);
     w.devs.get('B')!.transport.large.stop(); w.offline.add('A');
-    const had = part(); expect(had).toBeLessThan(v.length);
     await w.device('B'); await w.quiesce();
+    // read after the restart: a piece that was being written when the fetch was stopped may still land
+    const had = part(); expect(had).toBeLessThan(v.length);
     await w.devs.get('B')!.transport.large.refresh('p1');
     expect(w.devs.get('B')!.transport.large.rows('p1')).toMatchObject([{ path: 'v.mp4', done: had }]);
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);

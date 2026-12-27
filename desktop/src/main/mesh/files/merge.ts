@@ -18,7 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { CarrierGit } from './git-run';
 import { conflictCopyName } from '../../sync-spaces/guards';
-import { isCommentsSidecar, neverSyncRule } from './inbound';
+import { isCommentsSidecar, neverSyncRule, NOTES_DIR, NOTES_INDEX } from './inbound';
 import { mergeCommentSidecars } from '../../doc-comments/merge-sidecars';
 import { Notes } from './large';
 import { isKeynoteBytes } from './keynote';
@@ -176,7 +176,7 @@ export class HistoryRepo {
   }
 
   /** Text merge of one file: the merged blob id, or null when it conflicts, is binary or fails (all of which are a clash). */
-  private async lineMerge(base: string, a: string, b: string): Promise<string | null> {
+  private async lineMerge(base: string, a: string, b: string, how: string[] = []): Promise<string | null> {
     // (the base of a re-joined history can name contents that were lost with the old one: both versions are kept then)
     if ((await this.git.run(['cat-file', '-e', base], { ok: true })).code !== 0) return null;
     // WHY never: two large-file notes blended line by line would name a file that exists nowhere
@@ -186,11 +186,13 @@ export class HistoryRepo {
       const w = async (n: string, oid: string): Promise<string> => { const f = path.join(dir, n); await fs.promises.writeFile(f, (await this.git.bytes(['cat-file', 'blob', oid])).out); return f; };
       const fa = await w('a', a); const fb = await w('b', base); const fc = await w('c', b);
       // WHY no --diff-algorithm: it is newer than the other plumbing used here; git's default keeps older gits working.
-      const r = await this.git.bytes(['merge-file', '-p', '-L', 'x', '-L', 'base', '-L', 'y', fa, fb, fc], { ok: true });
+      const r = await this.git.bytes(['merge-file', '-p', ...how, '-L', 'x', '-L', 'base', '-L', 'y', fa, fb, fc], { ok: true });
       if (r.code !== 0) return null;
       return (await this.git.run(['hash-object', '-w', '--stdin'], { input: r.out })).out.trim();
     } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
   }
+
+  private async emptyBlob(): Promise<string> { return (await this.git.run(['hash-object', '-w', '--stdin'], { input: '' })).out.trim(); }
 
   private async commentMerge(base: string | null, a: string, b: string): Promise<string | null> {
     const text = async (oid: string): Promise<string> => (await this.git.bytes(['cat-file', 'blob', oid])).out.toString('utf8');
@@ -233,6 +235,8 @@ export class HistoryRepo {
       let merged: string | null = null;
       // comments are merged by what they say, never line by line (that could leave a file nothing can read)
       if (isCommentsSidecar(p)) merged = await this.commentMerge(x.base?.oid ?? null, x.next.oid, y.next.oid);
+      // (lower blob id first, so every device joins them in the same order)
+      else if (p === NOTES_DIR + NOTES_INDEX) merged = await this.lineMerge(x.base?.oid ?? await this.emptyBlob(), ...[x.next.oid, y.next.oid].sort() as [string, string], ['--union']);
       else if (x.base !== null) merged = await this.lineMerge(x.base.oid, x.next.oid, y.next.oid);
       if (merged) { upd.set(p, { mode: x.next.mode === '100755' || y.next.mode === '100755' ? '100755' : x.next.mode, oid: merged }); continue; }
       if (forBase) { upd.set(p, null); continue; }
