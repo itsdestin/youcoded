@@ -11,7 +11,7 @@
 import { MeshCryptoError } from '../crypto/errors';
 
 export type SettingValue = string | boolean;
-export type SettingScope = 'chat' | 'tag-def' | 'project' | 'set';
+export type SettingScope = 'chat' | 'tag-def' | 'project' | 'set' | 'pref';
 export interface SettingSpec {
   scope: SettingScope;
   type: 'text' | 'bool';
@@ -59,6 +59,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   cloudCaching: { scope: 'set', type: 'bool', merge: 'newest' },
   // what the super-host says about itself to the others (super-host-projects.ts SuperHostStatus, JSON)
   superHostStatus: { scope: 'set', type: 'text', max: 8000, merge: 'newest' },
+  // one preference of the person's (`rec:pref:<name>:<item>`): JSON text the app reads; '' = removed
+  pref: { scope: 'pref', type: 'text', max: 32_000, allowEmpty: true, merge: 'newest' },
   // a chat's effort level and Fast mode (Claude Code chats only; per chat since 2026-12-18, so they move with the chat and show right on a watching device)
   effort: { scope: 'chat', type: 'text', max: 10, oneOf: EFFORT_LEVELS, merge: 'newest' },
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
@@ -90,6 +92,7 @@ export function scopeOfKey(key: string): SettingScope | null {
   if (key === SET_PREFS_KEY) return 'set';
   if (key.startsWith(RECORD_PREFIX + 'tag-def:') && key.length > RECORD_PREFIX.length + 8) return 'tag-def';
   if (key.startsWith(RECORD_PREFIX + 'project:') && key.length > RECORD_PREFIX.length + 8) return 'project';
+  if (key.startsWith(RECORD_PREFIX + 'pref:') && key.length > RECORD_PREFIX.length + 5) return 'pref';
   return null;
 }
 /** The id or name after the record kind (`rec:tag-def:tag_x` -> `tag_x`), or null for a key that is not a record. */

@@ -1033,6 +1033,7 @@ export class MeshDevicesUi {
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
+  isFirstDeviceOfSet(): boolean { return this.#svc.isFirstDeviceOfSet(); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }
   flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#svc.flagsOf(chat); }
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }

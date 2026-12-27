@@ -535,6 +535,7 @@ export class MeshService {
   flagChat(...a: Parameters<MeshChats['flagChat']>) { return this.chatOwner.flagChat(...a); }
   flagTimesOf(...a: Parameters<MeshChats['flagTimesOf']>) { return this.chatOwner.flagTimesOf(...a); }
   settingsOf(...a: Parameters<MeshChats['settingsOf']>) { return this.chatOwner.settingsOf(...a); }
+  isFirstDeviceOfSet(): boolean { return this.deviceOwner.isFirstDeviceOfSet(); }
   settingTimesOf(...a: Parameters<MeshChats['settingTimesOf']>) { return this.chatOwner.settingTimesOf(...a); }
   flagsOf(...a: Parameters<MeshChats['flagsOf']>) { return this.chatOwner.flagsOf(...a); }
   setSetting(...a: Parameters<MeshChats['setSetting']>) { return this.chatOwner.setSetting(...a); }
