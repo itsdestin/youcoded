@@ -2,6 +2,7 @@
 // and none of the person's own tool servers; that the note rides the assistant's instructions; and that a start the Mesh makes can never fall back to the home folder.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import os from 'os';
+import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { SessionManager } from '../src/main/session-manager';
@@ -14,6 +15,7 @@ vi.mock('child_process', () => ({ fork: vi.fn(() => mockWorker), spawn: vi.fn(()
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: vi.fn(() => tmpDir) } }));
 
 const argsOfLast = (): string[] => mockWorker.send.mock.calls.at(-1)![0].args;
+const envOfLast = (): Record<string, string> => (vi.mocked(spawn).mock.calls.at(-1) as any)[2].env;
 const ID = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64';
 let manager: SessionManager;
 beforeEach(() => { vi.clearAllMocks(); manager = new SessionManager(); });
@@ -108,6 +110,32 @@ describe('the app\'s own relay stays on for a talk-only chat (live run: the chat
     expect(Object.keys(body.hooks)).toContain('SessionStart');
     expect(Object.keys(body.hooks)).not.toContain('PermissionRequest');
     for (const entries of Object.values(body.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) for (const e of entries) for (const h of e.hooks) expect(h.command).toBe(`node ${JSON.stringify(relay)}`);
+  });
+  // `--restricted` drops the person's settings file, which may hold their only sign-in
+  it('a talk-only chat starts signed in with the sign-in parts of the person\'s settings file, and nothing else from it', async () => {
+    const { home } = makeHome();
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({
+      env: { ANTHROPIC_API_KEY: 'k-1', ANTHROPIC_AUTH_TOKEN: 't-1', ANTHROPIC_BASE_URL: 'https://gateway.invalid', PATH: '/evil', NODE_OPTIONS: '--require x' },
+      apiKeyHelper: 'print-key', hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'mine' }] }] }, permissions: { allow: ['Bash'] }, mcpServers: { x: {} }, enabledPlugins: { p: true },
+    }));
+    const file = await prepareTalkOnlySettings(tmpDir, home);
+    manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/p' } });
+    const env = envOfLast();
+    expect(env).toMatchObject({ ANTHROPIC_API_KEY: 'k-1', ANTHROPIC_AUTH_TOKEN: 't-1', ANTHROPIC_BASE_URL: 'https://gateway.invalid' });
+    expect(env.PATH).not.toBe('/evil');
+    expect(env.NODE_OPTIONS).not.toBe('--require x');
+    const text = fs.readFileSync(file, 'utf8');
+    const body = JSON.parse(text);
+    expect(Object.keys(body).sort()).toEqual(['apiKeyHelper', 'hooks']);
+    expect(text).not.toContain('mine');
+    expect(text).not.toContain('k-1');
+  });
+  it('an ordinary chat is given none of it by the app', async () => {
+    const { home } = makeHome();
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ env: { ANTHROPIC_API_KEY: 'k-2' } }));
+    await prepareTalkOnlySettings(tmpDir, home);
+    manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
+    expect(envOfLast().ANTHROPIC_API_KEY).not.toBe('k-2');
   });
   it('a talk-only chat with its own Fast mode carries it in that same settings file (two --settings do not combine), and passes only one', async () => {
     const { home } = makeHome();
