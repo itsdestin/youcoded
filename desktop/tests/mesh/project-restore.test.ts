@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 240_000 });
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
+import { defaultProjectFolder } from '../../src/main/mesh/transcript-place';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -45,6 +46,7 @@ async function copyHere(s: { B: Awaited<ReturnType<ReturnType<typeof serviceWorl
   await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
   stop();
   expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+  expect(events.at(-1)).toMatchObject({ type: 'done', syncing: true });
   return { destination: facts.facts.destination };
 }
 
@@ -90,6 +92,10 @@ describe('Restore on the computer that shared it first', () => {
     const id = Object.keys(ids.projects)[0];
     await copyHere({ B, id });
     await W.elapse(60_000, 5_000);
+    // another computer asking about a chat's project makes this one look at the folder (it ran the chat there); what it saw must not refuse the new copy
+    fs.mkdirSync(path.join(W.dirs.A, 'home', '.youcoded', 'sessions', defaultProjectFolder('native', folderA)!), { recursive: true });
+    const row = { chatId: 'a chat', runtime: 'native', versions: [{ mine: true }], project: folderA } as never;
+    expect(await A.svc.shareVerdict(folderA, row, { ownShared: true })).toMatchObject({ ok: true });
     fs.renameSync(folderA, path.join(homeA, 'moved-out'));
     await W.elapse(150_000, 10_000);
     expect((await copyHere({ B: A, id })).destination).toBe(folderA);

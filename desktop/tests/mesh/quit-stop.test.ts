@@ -2,7 +2,6 @@
 // with something finished that the others do not have yet, the quit wait (quit-sync.ts, 3 s at most) and nothing on top.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
@@ -29,7 +28,8 @@ const until = (what: string, cond: () => boolean | Promise<boolean>): Promise<vo
 async function pair(o: { files?: boolean; homeA?: string; folderA?: string } = {}): Promise<{ A: SDev; B: SDev; folder: string; file: string; say(text: string): void }> {
   W = serviceWorld(['A', 'B'], { real: true, ...(o.files ? { files: true } : {}) });
   const home = o.homeA ?? tmp('quit-home-'); const folder = o.folderA ?? path.join(home, 'proj'); fs.mkdirSync(folder, { recursive: true });
-  const A = await W.boot('A', { homeFolder: home }); const B = await W.boot('B', { homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(folder) });
+  // WHY B has a home of its own: the whole run shares one test home, and a copy left there by an earlier test makes the next press ask "same project?" instead of copying
+  const A = await W.boot('A', { homeFolder: home }); const B = await W.boot('B', { homeFolder: tmp('quit-home-b-'), projectIsHere: async (p) => !p.startsWith(folder) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await until('both know both', () => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3);
   const ids = [A.svc.status().deviceId, B.svc.status().deviceId];
@@ -147,8 +147,6 @@ describe('quitting does not wait on anything it need not', () => {
     else await new Promise((r) => setTimeout(r, 800));
     const warned = await warnAtQuit(A.svc.quitPort(), 10_000);
     expect(warned).toBe(what === 'arrives' ? false : 'files');
-    // (the copy landed in the test run's home, where the next test's copy goes too)
-    if (os.homedir().includes('youcoded-vitest-home')) fs.rmSync(path.join(os.homedir(), 'proj'), { recursive: true, force: true });
   }, 200_000);
   it('the relay allowance used up, idle', async () => { const { A } = await pair(); allowanceUsedUp(); await quit(A, 'allowance used up, idle', AT_ONCE_MS); });
   it('the relay allowance used up, a reply just finished', async () => {
