@@ -1134,8 +1134,12 @@ export const SESSION_FLAG_NAMES: SessionFlagName[] = ['complete', 'priority'];
 export const META_UNSUPPORTED_FALLBACK =
   "Tags and notes aren't available for this session.";
 
-/** A chat that was open when the app last closed: was it running with Skip permissions on at close. */
-export interface ReopenEntry { id: string; skipPermissions: boolean }
+/** A chat that was open at quit and could not start at this launch (session:reopen-list): it keeps its tab. */
+export interface ReopenEntry {
+  id: string; skipPermissions: boolean; provider: Exclude<SessionProvider, 'shell'>; name: string; cwd: string; projectSlug: string;
+  /** Where it sat among the chats open at quit. */ place: number;
+  /** The start's own failure, worded by the window as a failed resume is. */ error: string;
+}
 
 /** session:get-meta result. `supported: false` means writes will be REFUSED for
  *  this session — render the controls disabled rather than accepting edits. */

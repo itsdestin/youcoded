@@ -36,6 +36,9 @@ function withoutArrived(session: SessionChatState, page: TimelineEntry[]): Timel
 
 // Reducer cases for rows that are not turns (prompts, cards, dividers) and older history pages.
 
+/** What the live feed brings after a message: a turn's own events. */
+const REPLY_EVENTS = new Set(['assistant-text', 'assistant-thinking', 'tool-use', 'tool-result', 'turn-complete']);
+
 /** Host and phone clocks are compared (COMPACTION_COMPLETE): a fast phone must not strand its spinner. */
 const CLOCK_SLACK_MS = 120_000;
 
@@ -131,7 +134,13 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       let predecessorUuid: string | undefined;
       let predecessorToolUseId: string | undefined;
       let compactCommand = false;
+      // WHY: a new chat's first page is asked for again as its first line arrives live, so the page can hold the reply before
+      // the live feed does. What follows the newest message on screen comes live; drawn from the page it lands above it.
+      const newest = session.timeline.reduce<string | undefined>((last, e) => (e.kind === 'user' && !e.pending && e.uuid ? e.uuid : last), undefined);
+      let afterNewest = false;
       for (const ev of sources.events) {
+        if (ev.type === 'user-message' && !ev.data.parentAgentToolUseId) afterNewest = ev.uuid === newest;
+        else if (afterNewest && REPLY_EVENTS.has(ev.type)) continue;
         const compactEcho = ev.type === 'user-message' && !ev.data.parentAgentToolUseId && isCompactCommandEcho(ev.data.text);
         if (ev.type === 'user-message' && !ev.data.parentAgentToolUseId) compactCommand = compactEcho;
         // A command followed by its saved summary proves a compaction; a lone resume summary does not.

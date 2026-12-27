@@ -69,7 +69,7 @@ interface Props {
    *  session has no Terminal view. Anything else keeps the pointer. */
   provider?: SessionProvider;
   /** A chat whose program is gone: its two ways out, on the 'session-died' notice. */
-  ended?: { talked: boolean; said?: string; onClose: () => void; onAgain: () => void };
+  ended?: { talked: boolean; said?: string; failed?: string; onClose: () => void; onAgain: () => void };
 }
 
 // Which failures get which button: read from the session-error event's `errorCode`. The field is optional,
@@ -294,12 +294,12 @@ function EndedNotice({ ended, anthropicRequestId }: { ended: NonNullable<Props['
   const [reporting, setReporting] = React.useState(false);
   return (
     <>
-      <ChatNoticeBubble tone="danger" line={COPY['session-died']} details={ended.said}
+      <ChatNoticeBubble tone="danger" line={ended.failed ?? COPY['session-died']} details={ended.said}
         footer={anthropicRequestId ? <div className="text-3xs text-fg-muted font-mono mt-1 select-text">Request ID: {anthropicRequestId}</div> : undefined}
         buttons={<>
-          <Button size="sm" variant="secondary" onClick={() => setReporting(true)}>Report bug</Button>
+          {!ended.failed && <Button size="sm" variant="secondary" onClick={() => setReporting(true)}>Report bug</Button>}
           <Button size="sm" variant="secondary" onClick={ended.onClose}>Close</Button>
-          <Button size="sm" onClick={ended.onAgain}>{ended.talked ? 'Resume' : 'Try again'}</Button>
+          <Button size="sm" onClick={ended.onAgain}>{ended.talked && !ended.failed ? 'Resume' : 'Try again'}</Button>
         </>} />
       <EndedReport open={reporting} onClose={() => setReporting(false)} talked={ended.talked} said={ended.said} />
     </>

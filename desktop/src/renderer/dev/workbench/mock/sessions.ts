@@ -32,6 +32,8 @@ interface UntypedSessionWrites {
   setFlag: (sessionId: string, flag: string, value: boolean) => Promise<{ ok: boolean }>;
   setTag: (sessionId: string, tagId: string, value: boolean) => Promise<{ ok: boolean }>;
   setNote: (sessionId: string, note: string) => Promise<{ ok: boolean }>;
+  reopenList: () => Promise<unknown[]>;
+  forgetReopen: (ids: string[]) => Promise<{ ok: boolean }>;
   getMeta: (sessionId: string) => Promise<{ tags: string[]; note: string; supported: boolean; flags: Record<string, boolean> }>;
   terminalPrograms: () => Promise<Array<{ id: string; name: string }>>;
   // Welcome back.
@@ -268,6 +270,8 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     },
 
     // Live meta, else the `past` row, else empty. `supported: true`, or every tag control renders disabled.
+    reopenList: async () => delay([]),
+    forgetReopen: async () => delay({ ok: true }),
     getMeta: async (sessionId: string) => {
       const st = store.getState();
       const m = st.meta[sessionId];

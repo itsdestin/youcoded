@@ -43,7 +43,7 @@ describe('session channels: what is in the table and who may call it', () => {
     // +1: note-send-refused (one log line when a press of Send goes nowhere).
     // +2 (Mesh): session:replaced and session:watch-state. -2: the Welcome back pair is gone.
     // +1 (Mesh): session:terminal-key, one key pressed in a watched chat; a paired device only.
-    expect(names.length).toBe(35); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    expect(names.length).toBe(37); // +2: reopen-list and forget-reopen, for chats that could not start // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 

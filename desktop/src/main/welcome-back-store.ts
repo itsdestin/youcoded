@@ -1,6 +1,6 @@
 // The chats open in this run, so that the chats open at quit open again at the next launch (reopen-open-chats.ts)
 // (<userData>/welcome-back.json). Per-install and deliberately not synced. fs is injected for tests.
-import type { ReopenEntry, SessionProvider } from '../shared/types';
+import type { SessionProvider } from '../shared/types';
 import path from 'path';
 import { isRecord, keepDamagedCopy, parseStoreText } from './store-file';
 import { log } from './logger';
@@ -124,7 +124,7 @@ export interface WelcomeBackStore {
   /** Only for a deliberate end (X, "don't resume", takeover), never a mere process exit. */
   untrack(desktopId: string): void;
   offerIds(): string[];
-  offerEntries(): ReopenEntry[];
+  offerEntries(): Array<{ id: string; skipPermissions: boolean }>;
   /** The person closed this open of a chat on another device: drop the entries that came from it (this run's strip and the offer). */
   forgetInstance(instance: string): void;
   /** These chats are open again, or the person closed them: they are no longer waiting to reopen. */
@@ -256,9 +256,10 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
       return state.offer.map((entry) => entry.conversationId);
     },
 
-    offerEntries(): ReopenEntry[] {
+    offerEntries(): Array<{ id: string; skipPermissions: boolean }> {
       return state.offer.map((entry) => ({ id: entry.conversationId, skipPermissions: entry.skipPermissions === true }));
     },
+
 
     forgetInstance(instance): void {
       if (!instance) return;
