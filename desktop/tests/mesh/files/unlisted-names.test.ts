@@ -1,6 +1,5 @@
 // Another device's file is never written through a name its folder does not list.
 import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { MeshProject } from '../../../src/main/mesh/files/project';

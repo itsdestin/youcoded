@@ -1,6 +1,5 @@
 // Another device's update may not ask for more listing than a project could need.
 import { execFileSync } from 'child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
