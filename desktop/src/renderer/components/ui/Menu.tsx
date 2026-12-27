@@ -131,7 +131,7 @@ export function Menu({ open, onOpenChange, trigger, align = 'left', side = 'down
       ref={menuRef}
       role="menu"
       aria-label={label}
-      className={`${MENU} ${side === 'up' ? 'fixed overflow-y-auto' : `absolute top-full mt-1 ${align === 'right' ? 'right-0' : 'left-0'}`} ${className}`.trim()}
+      className={`${MENU} ${side === 'up' ? 'fixed overflow-y-auto scroll-mask' : `absolute top-full mt-1 ${align === 'right' ? 'right-0' : 'left-0'}`} ${className}`.trim()}
       style={{ zIndex: 62 }}
     >
       <ChooseContext.Provider value={choose}>{children}</ChooseContext.Provider>

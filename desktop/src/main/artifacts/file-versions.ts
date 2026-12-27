@@ -113,7 +113,7 @@ export function createFileVersions(
     const entries = await Promise.all(names.filter((n) => n.endsWith('.json') && ID_RE.test(n.slice(0, -5))).map(async (name) => {
       try {
         const e = JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')) as Entry;
-        const sound = typeof e?.at === 'number' && typeof e.bytes === 'number' && (e.reason === 'assistant' || e.reason === 'before-restore' || e.reason === 'deleted');
+        const sound = typeof e?.at === 'number' && typeof e.bytes === 'number' && (e.reason === 'assistant' || e.reason === 'before-restore' || e.reason === 'deleted' || e.reason === 'other-device');
         return sound ? { ...e, id: name.slice(0, -5) } : null;
       } catch (e) {
         log('WARN', 'FileVersions', 'an earlier-version record could not be read', { code: (e as NodeJS.ErrnoException).code ?? null });
@@ -159,7 +159,7 @@ export function createFileVersions(
    * Keeps `before`, the content about to be replaced or deleted. Never rejects: the assistant's change must
    * go ahead. True only when a copy that can be put back was written.
    */
-  async function keep(filePath: string, before: Buffer, chatId: string, reason: 'assistant' | 'deleted' = 'assistant'): Promise<boolean> {
+  async function keep(filePath: string, before: Buffer, chatId: string, reason: 'assistant' | 'deleted' | 'other-device' = 'assistant'): Promise<boolean> {
     try {
       const real = await realPathOf(filePath);
       if (neverKept(filePath) || neverKept(real)) return false;
@@ -170,7 +170,7 @@ export function createFileVersions(
       if (reason === 'deleted') return restorable;
       // Office documents have no button for the copy above: the person opens Office's own Versions list.
       // (Ignores other file types itself; Office's next autosave tidies its total size.)
-      await keepOfficeVersion(userData, real, 'assistant', before);
+      await keepOfficeVersion(userData, real, reason, before);
       return restorable;
     } catch (e) {
       log('WARN', 'FileVersions', 'could not keep a copy before a change', { code: (e as NodeJS.ErrnoException).code ?? null, error: String((e as Error).message) });
@@ -320,3 +320,10 @@ export function installFileVersions(userData: string): FileVersionStore {
   return store;
 }
 export function getFileVersions(): FileVersionStore | null { return installed; }
+
+/** A change from another device is about to replace `filePath`: what is here now is kept like any earlier version. Never rejects. */
+export async function keepReplacedByDevice(filePath: string): Promise<void> {
+  // benign: already gone (a large file leaves by the trash first), so there is nothing to keep
+  const before = installed ? await fsp.readFile(filePath).catch(() => null) : null;
+  if (before) await installed!.keep(filePath, before, '', 'other-device');
+}

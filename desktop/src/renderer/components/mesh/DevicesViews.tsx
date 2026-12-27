@@ -80,9 +80,10 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     // WHY the tag sits in the control slot, left of Remove (Destin, approved tag/warn pictures): it is on the RIGHT of the card, and Remove stays the last thing at the edge.
     const tag = d.superHost ? <Pill>{W.superHostTag}</Pill> : null;
     const control = d.isThis
-      ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
-      : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
-    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now, known, catchingUp)} control={control} />;
+      ? (cog || tag ? <span className="ml-auto flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
+      : <span className="ml-auto flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
+    // WHY the holder's row may wrap: its tag and button together leave a long name a few letters wide on a small phone, so they drop under it
+    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} className={d.superHost ? 'flex-wrap [&>div.flex-1]:min-w-36' : ''} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now, known, catchingUp)} control={control} />;
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
     // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
