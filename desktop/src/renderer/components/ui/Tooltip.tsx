@@ -35,6 +35,8 @@ export type TooltipProps = {
   placement?: 'top' | 'bottom';
   /** Place the bubble against the control's PARENT (its whole button group) instead of the control itself, so a hint on one of several stacked buttons hangs outside the group and covers none of their labels. */
   anchorToParent?: boolean;
+  /** A short tap opens the hint too: for a greyed control, where the hint is the only answer a tap can get. */
+  tapOpens?: boolean;
   /** The single control the hint describes. */
   children: React.ReactElement<Record<string, unknown>>;
 };
@@ -49,7 +51,7 @@ function hasTextContent(node: React.ReactNode): boolean {
   return false;
 }
 
-export function Tooltip({ text, placement = 'top', anchorToParent = false, children }: TooltipProps) {
+export function Tooltip({ text, placement = 'top', anchorToParent = false, tapOpens = false, children }: TooltipProps) {
   const [open, setOpen] = useState(false);
   const [byTouch, setByTouch] = useState(false);
   const [pos, setPos] = useState({ left: 0, top: 0 });
@@ -184,9 +186,15 @@ export function Tooltip({ text, placement = 'top', anchorToParent = false, child
     onPointerUp: (e: React.PointerEvent) => {
       pressing.current = false;
       if (e.pointerType === 'mouse') return;
+      // An unfired hold that did not turn into a scroll is a tap.
+      const tapped = !!pressStart.current && !!timer.current;
       pressStart.current = null;
       // Cancel an unfired hold; a shown hint stays until the next tap.
       cancelTimer();
+      if (tapped && tapOpens) {
+        setByTouch(true);
+        setOpen(true);
+      }
     },
     onPointerCancel: () => {
       pressing.current = false;

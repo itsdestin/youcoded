@@ -188,7 +188,7 @@ export function Dialog({
               <div className="flex items-center gap-2 min-w-0">
                 {onBack && <DialogBackButton onClick={onBack} />}
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-fg truncate">{title}</h2>
+                  <h2 className="text-base font-semibold text-fg line-clamp-2 break-words">{title}</h2>
                   {subtitle && <p className="text-3xs text-fg-muted mt-0.5">{subtitle}</p>}
                 </div>
               </div>
