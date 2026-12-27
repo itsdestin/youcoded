@@ -667,7 +667,7 @@ export class MeshProjects {
     const p = files.register(space, { projectId, extra: { claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
-      const had = fs.existsSync(path.join(space.root, '.youcoded', 'sync.git'));
+      const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);
       await p.init();
       // WHY: a first pairing restarts project files while this may still be starting. Remembered, it looked shared but belonged to the closed connection, and the folder never synced until the app was restarted
       if (this.#files !== files) throw new Error('project files restarted while this folder was being shared');
