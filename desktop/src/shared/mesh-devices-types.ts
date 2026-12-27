@@ -60,6 +60,7 @@ export interface MeshFailure {
     | 'code-closed'       // the other device closed it ('closed': used up, timed out or too many wrong tries)
     | 'busy'              // the other device is busy with other pairings
     | 'declined'          // the other device's person said no
+    | 'server-full'       // the chat is only on a device that is off, and our server has no room to have held it
     | 'no-room'           // the computer the chat would run on lacks the disk space; `detail`: bytes free there
     | 'declined-here'     // this device's person said no
     | 'meeting-ended'     // the other device ended the pairing before it finished
