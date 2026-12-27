@@ -46,6 +46,7 @@ import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send
 import { specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
 import { writeOutcome } from '../../utils/tool-group-summary';
+import { useIsWatchedChat } from '../../state/watch-state';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
 // Falls back to a polished raw view for anything we haven't specialized.
@@ -147,6 +148,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
   const onOpenFile = useCompactSurface()?.onOpenFile;
+  const watched = useIsWatchedChat(sessionId);
   // WHY: the session folder lets the matcher reject same-named files elsewhere.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
@@ -198,6 +200,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
           projectPath={projectRoot}
           bgClass="bg-canvas"
           className="w-11 h-11 rounded-md border border-edge shrink-0"
+          skipRead={watched}
         />
         <span className="flex-1 min-w-0">
           <span className="block text-sm-tight font-semibold text-fg truncate">{name}</span>

@@ -23,6 +23,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
+import type { MoveMark } from './move-mark';
 import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
@@ -364,6 +365,7 @@ export class MeshDevicesUi {
     const facts = chatFacts(rows, { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
+      if (svc.chatNotSent(f.chatId)) f.notSentYet = true;
       const unreadable = await svc.unreadableLeftoversOf(f.chatId); if (unreadable.length > 0) f.unreadable = unreadable;
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
       if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.missing ? { missing: failed.missing } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
@@ -387,6 +389,7 @@ export class MeshDevicesUi {
    */
   /** Lines [from, to) of one stored copy, for that preview. */
   readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
+  readonly backupChats = () => this.#svc.chats();
   async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
     const svc = this.#svc;
     if (!svc.inSet()) return null;
@@ -1005,6 +1008,8 @@ export class MeshDevicesUi {
   placedSessionOf(chat: string): string | null { return this.#svc.placedSessionOf(chat); }
   holdsChatFile(chat: string): boolean { return this.#svc.holdsChatFile(chat); }
   syncPersonalFiles(folder: string): Promise<boolean> { return this.#svc.syncPersonalFiles(folder); }
+  syncSpecialists(folder: string): Promise<boolean> { return this.#svc.syncSpecialists(folder); }
+  syncThemes(folder: string, on: boolean): Promise<boolean> { return this.#svc.syncThemes(folder, on); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
@@ -1018,6 +1023,12 @@ export class MeshDevicesUi {
     void this.#svc.fetchAttached(this.chatKeyFor(kind, conversationId)).catch((cause) => reportFailure({ what: 'fetch the files attached in a saved chat (they cannot be opened yet)', cause, where: 'mesh.attachments' }));
   }
   /** For a chat that starts here with files attached on another device (the chat names them by that device's path): what the assistant is told, and the folder it may read. */
+  async moveNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    return this.#svc.inSet() ? (await this.#svc.moveNote(this.chatKeyFor(kind, conversationId))) ?? undefined : undefined;
+  }
+  async moveMarks(kind: MeshChatKind, conversationId: string): Promise<MoveMark[]> {
+    return this.#svc.inSet() ? this.#svc.moveMarks(this.chatKeyFor(kind, conversationId)) : [];
+  }
   async attachedNote(kind: MeshChatKind, conversationId: string): Promise<{ note: string; dir: string | null } | undefined> {
     const chat = this.chatKeyFor(kind, conversationId);
     const files = await this.#svc.attachedElsewhere(chat);
@@ -1032,6 +1043,7 @@ export class MeshDevicesUi {
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
+  isFirstDeviceOfSet(): boolean { return this.#svc.isFirstDeviceOfSet(); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }
   flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#svc.flagsOf(chat); }
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }

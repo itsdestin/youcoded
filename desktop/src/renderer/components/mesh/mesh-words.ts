@@ -186,8 +186,11 @@ export function deviceLabel(d: { name: string; isThis: boolean; offline: boolean
 export const watchWords = {
   // DRAFT: said only when the system itself reports no network (the first half of the pairing code's refusal, on its own).
   offlineHere: 'This device is offline right now.',
+  // the popup before a chat of a device that is off is continued here: one sentence for the Resume list and the offline bar
+  continueOffline: (name: string) => `Continuing here moves it to this device, and anything ${name} has not sent yet shows up as a second version.`,
   chipOffline: (name: string) => `${name} (offline)`,
   offline: (name: string) => `${name} is offline.`,
+  behindOffline: (name: string, lines: number) => `${name} has ${lines} newer ${lines === 1 ? 'line' : 'lines'} and is offline`,
   notSent: (name: string) => `Not sent. ${name} went offline.`,
   notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
   stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,
@@ -589,3 +592,10 @@ export const sameProjectWords = {
   yes: 'Yes, the same project',
   no: 'No or not sure, keep both',
 };
+
+/** DRAFT words, not yet approved. */
+export const chatTroubleWords = {
+  waiting: { line: 'Waiting', chip: 'Waiting' },
+  stopped: { line: 'This chat has stopped syncing.', chip: 'Stopped syncing' },
+  unreadable: { get line() { return `An older copy of this chat on this ${deviceNoun()} can't be read.`; }, chip: "Part can't be read" },
+} as const;

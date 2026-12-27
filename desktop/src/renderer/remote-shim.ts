@@ -1019,7 +1019,7 @@ function routePush(type: string, payload: any): void {
         // What the desktop is showing, for a phone whose conversation went away.
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
         // A crashed chat's ids, so Resume reopens it.
-        ...(payload?.resume ? [payload.resume] : []),
+        ...(typeof payload?.chat === 'string' ? [payload.resume, payload.chat] : payload?.resume ? [payload.resume] : []),
       );
       break;
     case 'session:replaced':

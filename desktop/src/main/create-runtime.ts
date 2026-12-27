@@ -2,6 +2,9 @@
 //
 // main.ts builds it once and gives the SAME result to the window door and the phone door. Plain Node
 // only: host-OS abilities arrive through `platform`. Pinned by tests/create-runtime.test.ts.
+import { registerPrefRows } from './synced-prefs/bus';
+import { namingRow } from './synced-prefs/rows';
+import { ownConversation } from './mesh/active';
 import type { ToolServices } from './harness/tools/types';
 import { createNamingIdentity } from './naming-identity';
 import { returnToApp } from './headless/host-bridge';
@@ -63,6 +66,7 @@ import type { PortableModelRef } from './conversations/store-core';
 import type { SessionInfo } from '../shared/types';
 import type { Platform } from './platform';
 import { createSessionState, type SessionState } from './ipc/session-state';
+import { holdsWaiting } from './ipc/watched';
 import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
@@ -70,7 +74,7 @@ import { AudienceFills } from './audience-fill';
 import { mediaServiceFor } from './media/service';
 import { hostOs } from './headless/host-bridge';
 import { pageToolsService } from './pages/page-tools-native';
-import { ReplyAttention, type ScreenDoor } from './reply-attention';
+import { ReplyAttention, type ScreenDoor, type Unseen } from './reply-attention';
 import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
@@ -134,6 +138,9 @@ interface ReplyScreens {
   /** Computer alerts (system-notifications-desktop.ts). */
   ended(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
   moved(): void;
+  /** A chat waits unread, or was looked at (read-state-wiring.ts). */
+  marked?(sessionId: string, unseen: Unseen): void;
+  seen?(sessionId: string): void;
 }
 
 export interface NativeRuntime {
@@ -381,6 +388,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     () => stepGuardSettings.readSpendPause(),
     () => stepGuardSettings.readAutoCheck(),
   );
+  nativeHost.holdsDelivery = holdsWaiting;
 
   // Admin-password card wiring and teardown; it always settles the capability session creation awaits.
   const stopAdminPassword = startAdminPassword(nativeHost, platform.resolveAskpassPaths,
@@ -404,6 +412,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   // Session naming for both lanes: Off, Basic (quote the opening request) or AI (see session-namer.ts).
   const namingSettings = new NamingSettings(nativeHome);
+  registerPrefRows(namingRow(namingSettings));
 
   /**
    * One-word mode file read by the Auto-Title hook (which cannot ask the app). It lives under userData
@@ -547,7 +556,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const unseenWriter = createDebouncedJsonWriter({ file: unseenFile, getValue: () => replyAttention.snapshot(), delayMs: 250 });
   const replyScreens: ReplyScreens = { showing: () => false, buddySession: () => null, chime: () => {}, ended: () => {}, moved: () => {} };
   const replyAttention: ReplyAttention = new ReplyAttention({
-    conversationOf: (sessionId) => sessionState.sessionIdMap.get(sessionId) ?? sessionId,
+    conversationOf: (sessionId) => ownConversation(sessionState.sessionIdMap.get(sessionId) ?? sessionId),
     reevaluate: (sessionId) => records.reevaluate(sessionId),
     sessionIds: () => records.sessionIds(),
     screenShowing: (door, id) => replyScreens.showing(door, id),
@@ -555,6 +564,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     chime: () => replyScreens.chime(),
     ended: (sessionId, kind) => replyScreens.ended(sessionId, kind),
     moved: () => replyScreens.moved(),
+    marked: (sessionId, unseen) => replyScreens.marked?.(sessionId, unseen),
+    seen: (sessionId) => replyScreens.seen?.(sessionId),
     load: async () => {
       const saved = JSON.parse(await fs.promises.readFile(unseenFile, 'utf8')) as { unseen?: Record<string, number> } | null;
       return saved?.unseen && typeof saved.unseen === 'object' ? saved.unseen : {};

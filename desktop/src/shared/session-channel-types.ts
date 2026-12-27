@@ -1,6 +1,6 @@
 // Request/response rows of the session:*, session-naming:* and transcript:* channels; ChannelTypes extends this.
 import type {
-  SessionInfo, SessionCreateResult, SessionMetaResult, PastSession, ReopenEntry,
+  SessionInfo, SessionCreateResult, SessionMetaResult, PastSession,
   TranscriptPageRequest, TranscriptPageResult,
 } from './types';
 import type { CreateSessionOpts } from '../main/session-manager';
@@ -29,7 +29,7 @@ interface SessionNamingPreference {
 
 /** What a `session:destroy` ends. A built-in chat has ONE id on every device, so the view of it from another device and the chat running here cannot be told apart by id: every caller says which.
  *  `userClose` = the person's own close (tab X, dropdown, phone): whatever the tab shows, and the person's other devices are told. */
-export type SessionEnd = { userClose: true } | { only: 'view' | 'running' };
+export type SessionEnd = { userClose: boolean } | { only: 'view' | 'running' };
 
 export interface SessionChannelTypes {
   // Lifecycle. A phone may create (except a plain terminal), destroy and list — as before.
@@ -83,6 +83,4 @@ export interface SessionChannelTypes {
   // Each row also says whether that session ran with Skip permissions on.
   /** The installed programs a new terminal can start with. The computer's own windows only. */
   'session:terminal-programs': { request: void; response: Array<{ id: string; name: string }> };
-  'session:reopen-list': { request: void; response: ReopenEntry[] };
-  'session:forget-reopen': { request: { ids: string[] }; response: { ok: boolean } };
 }

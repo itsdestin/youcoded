@@ -146,11 +146,7 @@ export interface ReplyState { cand: { n: number; id: string | null } | null }
 export const initialReplyState = (): ReplyState => ({ cand: null });
 
 export interface ReplyEndOptions {
-  /**
-   * Whether a synthetic API-error assistant line counts as a finished reply. The design leaves this to
-   * round-15 C-2 ("proposed no"); the T2 prototype counts it (the app does). Default true = prototype
-   * behaviour; flip here when that decision lands.
-   */
+  /** Whether an error line Claude Code wrote itself counts as a finished reply. Off: the person never got an answer. */
   apiErrorsEndReplies?: boolean;
 }
 
@@ -167,7 +163,7 @@ export function replyEndStep(runtime: RuntimeKind, rs: ReplyState | null, info: 
   opts: ReplyEndOptions = {}): { rs: ReplyState; confirmed: number[] } {
   const state: ReplyState = rs ?? initialReplyState();
   if (writtenByYouCoded(runtime)) return { rs: state, confirmed: info.nativeEnd ? [lineNo] : [] };
-  const apiOk = opts.apiErrorsEndReplies ?? true;
+  const apiOk = opts.apiErrorsEndReplies ?? false;
   const confirmed: number[] = [];
   let cur = state;
   const confirm = () => { if (cur.cand) { confirmed.push(cur.cand.n); cur = { cand: null }; } };

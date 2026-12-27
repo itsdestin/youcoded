@@ -35,6 +35,7 @@ import { bootPreload } from './helpers/preload-vm';
 import { PagesStore } from '../src/main/pages/pages-store';
 import { PageChatsStore } from '../src/main/pages/page-chats-store';
 import { PageVersions } from '../src/main/pages/page-versions';
+import { setActiveMeshUi } from '../src/main/mesh/active';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -152,13 +153,13 @@ describe('an Antigravity chat that stays on its own computer', () => {
   });
 });
 
-describe('Resume on Next Launch', () => {
+describe('the chats to open again at the next launch', () => {
   it('remembers an Antigravity chat once it has a message, under its own id, like any other chat', async () => {
     const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
     const { publishers } = await openChat({ welcomeBack });
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u2', timestamp: Date.now(), data: { text: 'again' } } as never);
-    expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false]]);
+    expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false, expect.any(String), expect.any(String)]]);
   });
 
   // A reopen is remembered as it starts. One that fails (its folder gone, signed out, crashed on start) is not open, or it would come back at
@@ -167,8 +168,27 @@ describe('Resume on Next Launch', () => {
     const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
     const { failed } = await openChat({ welcomeBack, resumeFails: new AgyCreateError('spawn-failed', 'agy could not be started: spawn /x/agy ENOENT') });
     expect(failed).toBeTruthy();
-    expect(welcomeBack.track).toHaveBeenCalledWith(CHAT, CHAT, 'antigravity', false);
+    expect(welcomeBack.track.mock.calls[0]?.slice(0, 4)).toEqual([CHAT, CHAT, 'antigravity', false]);
     expect(welcomeBack.untrack).toHaveBeenCalledWith(CHAT);
+  });
+});
+
+describe('an Antigravity chat with the Mesh on', () => {
+  // A stand-in Mesh that writes down every question it is asked: reopening one asks what an assistant chat's reopening asks.
+  afterEach(() => setActiveMeshUi(null));
+  const standIn = (answers: Record<string, unknown>, asked: unknown[][]) => setActiveMeshUi(new Proxy({}, { get: (_t, name) => (name === 'then' ? undefined : (...args: unknown[]) => { asked.push([String(name), ...args]); return Promise.resolve(answers[String(name)] ?? null); }) }) as never);
+
+  it('is reopened only after asking whether another device has it, under its own kind of id', async () => {
+    const asked: unknown[][] = [];
+    standIn({}, asked);
+    const { failed } = await openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } });
+    expect(failed).toBeUndefined();
+    expect(asked[0]).toEqual(['startGate', 'antigravity', CHAT]);
+  });
+
+  it('is not started here while another device has it', async () => {
+    standIn({ startGate: `antigravity:${CHAT}` }, []);
+    await expect(openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } })).rejects.toThrow(`mesh-chat-elsewhere:antigravity:${CHAT}`);
   });
 });
 

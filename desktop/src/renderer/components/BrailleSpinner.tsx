@@ -1,5 +1,9 @@
+import { createContext, useContext } from 'react';
 import { useOnScreen } from '../state/on-screen-context';
 import { alignToSharedClock } from '../utils/shared-animation-clock';
+
+/** True where nothing is known to be working (a chat whose device cannot be heard): no spinner is drawn. */
+export const StillContext = createContext(false);
 
 interface Props {
   size?: 'xs' | 'sm' | 'base' | 'lg' | '3xl';
@@ -20,8 +24,10 @@ const sizeClass: Record<string, string> = {
  *  timer, render or layout while it turns. */
 export default function BrailleSpinner({ size = 'sm', colorCycle = true, className }: Props) {
   const onScreen = useOnScreen();
+  const still = useContext(StillContext);
   const theme = className ? '' : ` braille-spinner--themed${colorCycle ? ' braille-spinner--cycle' : ''}`;
 
+  if (still) return null;
   return (
     <span
       aria-hidden="true"

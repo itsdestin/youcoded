@@ -176,7 +176,7 @@ export function useSessionAttention(
     const nextMemo = new Map<string, SessionMemo>();
 
     for (const s of sessions) {
-      const chatState = state.get(s.id);
+      const chatState = state.has(s.id) ? store.getSession(s.id) : undefined;
       const quiet = computerWord(summaries?.[s.id]);
       const older = oldFailure(summaries?.[s.id], chatState?.attentionState ?? 'ok');
       if (!chatState) {

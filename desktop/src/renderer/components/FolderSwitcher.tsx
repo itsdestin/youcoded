@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { syncDotFor, findSpaceFor, type SyncStatusData } from './sync-dot-state';
+import { useReach } from './mesh/reach';
 import { fieldClasses, Pill, Tooltip, ErrorState } from './ui';
 import { FIELD_TRIGGER_STATES } from './ui/field';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -22,8 +23,6 @@ interface SavedFolder {
 }
 
 interface Props {
-  // MESH-STANDIN(P9): another device's project folders, for a chat about to run there.
-  hostFolders?: { path: string; nickname: string; exists: boolean; addedAt: number }[];
   /** Currently selected folder path */
   value: string;
   /** Called when user selects a folder */
@@ -38,6 +37,8 @@ interface Props {
   panelMatchesTrigger?: boolean;
   /** Told the chosen folder while it is missing, else null, so a form can hold back Create. */
   onMissing?: (path: string | null) => void;
+  /** Another device's projects: listed in place of this device's, with nothing that opens or adds a folder here. */
+  hostFolders?: SavedFolder[];
 }
 
 // Status colours are theme-independent.
@@ -47,11 +48,13 @@ const DOT_CLASS: Record<'green' | 'red' | 'gray', string> = {
   gray: 'bg-fg-faint',
 };
 
-export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, onMissing }: Props) {
-  const [folders, setFolders] = useState<SavedFolder[]>([]);
+export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, onMissing, hostFolders }: Props) {
+  const [ownFolders, setFolders] = useState<SavedFolder[]>([]);
+  const folders = hostFolders ?? ownFolders;
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  useReach(); // a waiting project's words follow the network
   const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -60,7 +63,9 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   const listRef = useScrollFade<HTMLDivElement>();
   const [panelPos, setPanelPos] = useState<{ top?: number; bottom?: number; left: number; maxHeight: number; width: number } | null>(null);
 
+  const away = !!hostFolders;
   const load = useCallback(async () => {
+    if (away) return;
     try {
       const list = await window.claude.folders.list();
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
@@ -70,7 +75,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
       // Keep any list shown, and say it failed: an empty picker looks like no projects.
       setLoadFailed(true);
     }
-  }, []);
+  }, [away]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -91,19 +96,22 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
 
   // catch → null: hosts with no syncspaces handlers render no dot.
   useEffect(() => {
-    if (!open) return;
+    if (!open || away) return;
     let cancelled = false;
     (window as any).claude.syncSpaces.status()
       .then((s: SyncStatusData) => { if (!cancelled) setSyncStatus(s); })
       .catch(() => { if (!cancelled) setSyncStatus(null); });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, away]);
 
   // Refresh when a project synced from another device appears while open.
   useEffect(() => {
     if (!open) return;
     const unsubscribe = (window as any).claude.syncSpaces.onEvent?.((e: any) => {
-      if (e?.type === 'projects-changed') void load();
+      if (e?.type !== 'projects-changed') return;
+      void load();
+      // the dots too: what a project's sync says may be what changed
+      void (window as any).claude.syncSpaces.status().then((st: SyncStatusData) => setSyncStatus(st), () => { /* benign: the dots stay as they were */ });
     });
     return () => { if (typeof unsubscribe === 'function') unsubscribe(); };
   }, [open, load]);
@@ -327,7 +335,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           )}
 
           {/* The only action: everything else lives in Project View. */}
-          {onManageProjects ? (
+          {away ? null : onManageProjects ? (
             <div className="border-t border-edge">
               <button
                 onClick={() => { setOpen(false); onManageProjects(); }}

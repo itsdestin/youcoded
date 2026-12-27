@@ -182,7 +182,6 @@ export function draftFromProposal(raw: unknown, ctx: ProposalContext): { ok: tru
       // is never allowed; this device runs it; a paid model starts at $5 a month (questions#Q-limit).
       whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
       unlisted: { sites: 'never', commands: 'never' },
-      devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
       notify: { needs: true, news: true, fails: true },
       ...(ctx.model.subscription ? {} : { limit: 5 }),
       // WHY off: only Turn on in the popup switches it on.

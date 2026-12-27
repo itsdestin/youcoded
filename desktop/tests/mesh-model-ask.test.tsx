@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ResumeOptionsForm } from '../src/renderer/components/ResumeOptions';
-import { carryPick, continueHereAsking, holdPick, resumeVersionAsking, setModelChooser } from '../src/renderer/components/mesh/model-ask';
+import { carryPick, continueHereAsking, keepModelPick, resumeVersionAsking, setModelChooser } from '../src/renderer/components/mesh/model-ask';
 
 const missing = { ok: false as const, failure: { reason: 'model-missing' as const } };
 const claude = (continueHere: ReturnType<typeof vi.fn>) => { (window as unknown as { claude: unknown }).claude = { mesh: { continueHere } }; };
@@ -44,7 +44,7 @@ describe('the model picked during one resume', () => {
     let asked = 0; setModelChooser((answer) => { if (answer) { asked++; queueMicrotask(() => answer(mine)); } });
     const has = (r: object) => (kind === 'native' ? 'binding' in r : 'model' in r);
     let step = 0; const call = vi.fn(async (r: object) => (!has(r) ? missingHere : step++ === 0 ? between : done)); claude(call);
-    if (from === 'box') holdPick(chat, mine);
+    if (from === 'box') keepModelPick(chat, mine);
     await continueHereAsking({ chatId: chat });
     const last = await continueHereAsking({ chatId: chat, ...(between === noProject ? { talkOnly: true } : {}) });
     return { asked, last, sent: call.mock.lastCall![0], mine };
@@ -58,9 +58,9 @@ describe('the model picked during one resume', () => {
   });
   it('is forgotten once the chat runs, and when the person backs out', async () => {
     const call = vi.fn().mockResolvedValue(done); claude(call);
-    holdPick('native:a', pick); await continueHereAsking({ chatId: 'native:a' }); await continueHereAsking({ chatId: 'native:a' });
+    keepModelPick('native:a', pick); await continueHereAsking({ chatId: 'native:a' }); await continueHereAsking({ chatId: 'native:a' });
     expect(call).toHaveBeenLastCalledWith({ chatId: 'native:a' });
-    holdPick('native:b', pick); holdPick('native:b', null); await continueHereAsking({ chatId: 'native:b' });
+    keepModelPick('native:b', pick); keepModelPick('native:b', null); await continueHereAsking({ chatId: 'native:b' });
     expect(call).toHaveBeenLastCalledWith({ chatId: 'native:b' });
   });
   it('dies with the press it was picked for: a later press that picks nothing sends nothing', async () => {
@@ -70,7 +70,7 @@ describe('the model picked during one resume', () => {
     expect(call).toHaveBeenLastCalledWith({ chatId: 'native:c', press: '2' });
     // still arriving when its press gave up: the next press starts clean too
     const late = vi.fn().mockResolvedValueOnce(arriving).mockResolvedValue(done); claude(late);
-    holdPick('native:d', pick); await continueHereAsking({ chatId: 'native:d', press: '1' }); await continueHereAsking({ chatId: 'native:d', press: '2' });
+    keepModelPick('native:d', pick); await continueHereAsking({ chatId: 'native:d', press: '1' }); await continueHereAsking({ chatId: 'native:d', press: '2' });
     expect(late).toHaveBeenLastCalledWith({ chatId: 'native:d', press: '2' });
   });
   it('follows a watched version to the chat it turns out to be; another version asks for its own', async () => {
@@ -107,7 +107,7 @@ describe('where the model was picked', () => {
     expect(call).toHaveBeenLastCalledWith({ chatId: chat, ...pick });
   });
   it('a press with an untouched box carries no earlier pick', async () => {
-    holdPick('claude-code:again', { model: 'haiku' }); form('again', 'claude', null);
+    keepModelPick('claude-code:again', { model: 'haiku' }); form('again', 'claude', null);
     const call = vi.fn().mockResolvedValue(done); claude(call);
     await continueHereAsking({ chatId: 'claude-code:again' });
     expect(call).toHaveBeenLastCalledWith({ chatId: 'claude-code:again' });

@@ -6,10 +6,12 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
 import { isRemoteMode } from '../../platform';
-import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserPromptId, useBrowserState } from '../../state/browser-store';
+import { browserSupported, openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserPromptId, useBrowserState } from '../../state/browser-store';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { Button, ErrorState, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
+import { useIsWatchedChat, useWatchedDeviceName } from '../../state/watch-state';
+import { UnconfirmedNote } from '../tool-card/use-permission-respond';
 import { announceFailed } from '../../utils/announce';
 import { AskBox, AskBubble, AskFrame } from '../ask-card/AskCard';
 import { useAskQueuePlace } from '../ask-card/queue-context';
@@ -55,7 +57,7 @@ export function browserCardCopy(p: BrowserPrompt): Copy {
 }
 
 /** The four permission asks: our words, and the answer goes to the browser instead of the session's permission socket. */
-function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer, note?: string) => Promise<void> }) {
+function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer, note?: string) => Promise<void | boolean> }) {
   const host = p.host ?? '';
   const copy = browserCardCopy(p);
   // What "Yes" means differs: a form or final step is one time; a site or home address covers the chat.
@@ -66,8 +68,9 @@ function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string
     answer: async (d: object): Promise<boolean> => {
       const { decision, updatedPermissions } = d as { decision?: { behavior?: string; note?: string }; updatedPermissions?: unknown };
       const remember = Array.isArray(updatedPermissions) && updatedPermissions.length > 0;
-      if (decision?.behavior === 'deny') await answer('no', decision.note);
-      else await answer(remember ? 'allow_always' : yes);
+      const sent = decision?.behavior === 'deny' ? await answer('no', decision.note) : await answer(remember ? 'allow_always' : yes);
+      // false = it did not reach the computer that runs this chat. A throw, not `false`: the card reads `false` as "expired".
+      if (sent === false) throw new Error('not-confirmed');
       return true;
     },
   }), [answer, yes]);
@@ -112,27 +115,41 @@ export function useChatBrowserPrompt(sessionId: string): string | null {
   return expanded || (narrow && paneOpen) ? null : id;
 }
 
+/** Is this chat's browser on this device? A chat another device runs draws what that device published instead. */
+export function useOwnBrowser(sessionId: string): boolean {
+  const watched = useIsWatchedChat(sessionId);
+  return browserSupported() && !watched;
+}
+
 /**
- * The same card on a phone whose computer is too old to show it the Browser: it comes from the conversation's `browserAsk`
+ * The same card for a chat another device runs, and on a phone whose computer is too old to show it the Browser: it comes from the conversation's `browserAsk`
  * fact and the answer goes back over `browser:answer`. A hand-off
  * needs the browser, so it offers only "I can't do this"; "no browser" cannot download from here.
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
   const [sending, setSending] = useState(false);
+  const [unsure, setUnsure] = useState(false);
+  const runsOn = useWatchedDeviceName(sessionId);
   const answer = useCallback(async (a: PromptAnswer, note?: string) => {
-    setSending(true);
-    try { await bridge().answer(sessionId, p.id, a, ...(note ? [note] as const : [])); } finally { setSending(false); }
+    setSending(true); setUnsure(false);
+    try {
+      // Only a chat another device runs answers false: the answer did not get there.
+      const sent: unknown = await bridge().answer(sessionId, p.id, a, ...(note ? [note] as const : []));
+      if (sent === false) setUnsure(true);
+      return sent !== false;
+    } finally { setSending(false); }
   }, [p.id, sessionId]);
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
     return <BrowserPermission key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
   }
   const copy = browserCardCopy(p);
-  const body = p.kind === 'handoff' ? `${copy.body} Do this in the browser on your computer.` : copy.body;
+  const body = p.kind === 'handoff' ? `${copy.body} Do this in the browser on ${runsOn ?? 'your computer'}.` : copy.body;
   return (
     <BrowserNotice title={copy.title} body={body}>
       <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer(p.kind === 'handoff' ? 'cant' : 'no').catch(sayFailed('send your answer'))}>
         {p.kind === 'handoff' ? "I can't do this" : 'Not now'}
       </Button>
+      {unsure && <UnconfirmedNote />}
     </BrowserNotice>
   );
 });

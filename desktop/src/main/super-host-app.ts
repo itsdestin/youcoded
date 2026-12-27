@@ -19,6 +19,9 @@ export function holdOnAllWindowsClosed(): boolean {
   return true;
 }
 
+/** A super-host that stays running after its window closed: a second launch has to make one. */
+export const runsWithoutWindow = (): boolean => !!bg?.holdOnClose();
+
 /** For main.ts before the first window: a hidden start (the login entry's flag or a quiet-update restart), only when the role was saved on. */
 let startedHidden = false;
 export async function superHostStartsHidden(): Promise<boolean> {

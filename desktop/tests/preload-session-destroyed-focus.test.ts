@@ -3,7 +3,6 @@
 // A move now has its OWN event (`session:replaced`: old tab, new tab), because the third value of session:destroyed means the DESKTOP's focus for a phone or the web.
 import { describe, expect, it } from 'vitest';
 import { bootPreload } from './helpers/preload-vm';
-import { tabNamedByDestroy } from '../src/renderer/state/hand-over-follow';
 
 describe('the preload\'s move events', () => {
   it('session:replaced hands the renderer the old tab and the tab that shows the chat now', () => {
@@ -12,13 +11,5 @@ describe('the preload\'s move events', () => {
     api.on.sessionReplaced((...a: unknown[]) => got.push(a));
     ipc.emit('session:replaced', {}, 'old-tab', 'new-watch-tab', 'claude-code:c1');
     expect(got).toEqual([['old-tab', 'new-watch-tab', 'claude-code:c1']]);
-  });
-});
-
-describe('what a session:destroyed third value means', () => {
-  it('a replacement tab on a computer\'s own window; the desktop\'s focus (nothing to do with a move) on a phone or the web', () => {
-    expect(tabNamedByDestroy(false, 'new-tab')).toBe('new-tab');
-    expect(tabNamedByDestroy(false, undefined)).toBeNull();
-    expect(tabNamedByDestroy(true, 'desktop-focus')).toBeNull();
   });
 });

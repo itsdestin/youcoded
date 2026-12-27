@@ -1,4 +1,6 @@
 // chats: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { movesOf, noteGone, noteWords, markWords, lastMessageUuid, type Move, type MoveMark } from './move-mark';
+import { READ_STATE_FIELDS } from './read-state';
 import { derivedId, versionName, writeResumedChat } from './version-resume';
 import { doneFlag, doneLines, stillListed } from './version-done';
 import { StoreError } from './store/errors';
@@ -6,7 +8,7 @@ import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex } from './crypto/bytes';
 import { initAdapterState } from './store/adapter';
-import { defaultChainSeeds } from './store/chain';
+import { defaultChainSeeds, type RuntimeKind } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
@@ -14,7 +16,7 @@ import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG,
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
-import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
+import { defaultProjectFolder, findChatFile, isChatLogKey, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
 import { GROUP_NEW_CHAT, NewChats, type NewChatRecord } from './new-chat';
 import { startNewHere } from './move-follow';
@@ -274,7 +276,7 @@ export class MeshChats {
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
-      scope: { name: '', owns: (k) => !isRecordKey(k) },
+      scope: { name: '', owns: isChatLogKey },
       onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
@@ -1161,6 +1163,30 @@ export class MeshChats {
     if (!row.logicalVersions?.some((v) => v.main && v.talkOnly)) return projectHere ? null : { refuse: true };   // WHY: never the home folder with every tool (reviewer round 5); the screens offer "Continue on this device"
     return projectHere ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(chat, false) } : { talkOnly: true, note: talkOnlyNote(null) };
   }
+  /** The running line's moves, and the lines they are places in. */
+  private async movesNow(chat: string): Promise<{ moves: Move[]; runtime: RuntimeKind; lines: (from: number, to?: number) => Promise<Buffer[]>; name: (d: string) => string } | null> {
+    const ctl = this.#ctl; const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat); const v = row?.versions[0];
+    if (!ctl || !row || !v) return null;
+    const d = await this.hostChange.decision(chat);
+    return { moves: movesOf(await ctl.entries(chat), d.versions[d.main]?.hostEntry ?? null), runtime: row.runtime,
+      lines: (from, to = v.lines) => this.mesh.chatLines(v.version, Math.min(from, v.lines), Math.min(to, v.lines)), name: (dev) => this.mesh.deviceOwner.deviceName(dev) ?? 'another device' };
+  }
+  /** What to tell the assistant at this start, once: the chat moved here and nothing has been said since. Null: nothing. */
+  async moveNote(chat: string): Promise<string | null> {
+    const n = await this.movesNow(chat); const m = n?.moves.at(-1);
+    if (!n || !m || m.to !== toHex(this.mesh.id.deviceId) || noteGone(n.runtime, await n.lines(m.atLines))) return null;
+    return noteWords(m, n.name(m.to), n.name(m.from));
+  }
+  /** Where the chat moved, for its history. */
+  async moveMarks(chat: string): Promise<MoveMark[]> {
+    const n = await this.movesNow(chat); if (!n) return [];
+    const out: MoveMark[] = [];
+    for (const m of n.moves) {
+      const afterUuid = lastMessageUuid(await n.lines(0, m.atLines));
+      if (afterUuid) out.push({ id: m.id, timestamp: m.at, afterUuid, words: markWords(m, n.name(m.to), n.name(m.from)) });
+    }
+    return out;
+  }
   private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }
   /** Write `talk-only on/off` for the chat's running version (named by its stableId, design 5.4 rule 13). */
   private async writeTalkOnly(chat: string, on: boolean): Promise<void> {
@@ -1405,7 +1431,7 @@ export class MeshChats {
         const fresh = row.empty ? this.#fresh.get(c) : undefined;
         return { cwd: await this.mesh.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
       },
-      stillMine: async (c) => { if (this.mesh.removedHere()) return true; try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.mesh.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      stillMine: async (c) => { if (this.mesh.removedHere() || this.mesh.stopped) return true; /* a Mesh that was stopped or turned off has no say over a session */ try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.mesh.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       endedMoved: (c, e) => this.mesh.bg('show a chat that moved while it was starting', this.runsElsewhere(c).then((to) => { this.sessionClosed(c); if (to) this.#handOver?.showWhere(c, to, e.windowId, e.sessionId); })),
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
@@ -1832,7 +1858,7 @@ export class MeshChats {
     });
     await this.chatFeedPoke();
     // the resumed chat keeps the original's settings, tags, model and provider
-    for (const [field, value] of Object.entries(await this.settingsOf(chat))) await this.setSetting(newChat, field, value);
+    for (const [field, value] of Object.entries(await this.settingsOf(chat))) if (!READ_STATE_FIELDS.includes(field)) await this.setSetting(newChat, field, value);
     for (const [name, on] of Object.entries(row.flags)) if (on && (name === 'priority' || name === 'complete' || name.startsWith('tag:'))) await this.flagChat(newChat, name, true);
     const model = pick?.modelId ?? (await this.#modelChoices.get(chat)) ?? row.model; const provider = pick?.providerId ?? await this.#providers.get(chat);
     if (model) await this.#modelChoices.set(newChat, model);

@@ -11,7 +11,7 @@ import { isClaudeCode } from '../../shared/session-capabilities';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from './draft-recovery';
 
 // lastUsedModel is shown on the status bar before the chat is continued.
-export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel' | 'missingProject' | 'notSyncedYet'>;
+export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel' | 'missingProject' | 'notSyncedYet' | 'mesh'>;
 
 const PAST_PREFIX = 'past:';
 /** The renderer-only tab a past chat is read in. */
@@ -27,6 +27,8 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 let opened = 0;
 /** The "previous chats" row was tapped. keepMenu: the app opened it itself. */
 export function openPastChat(chat: PastChat, opts?: { keepMenu?: boolean }): void { asked = chat; if (!opts?.keepMenu) opened += 1; emit(); }
+/** The row led somewhere else (a chat on another device): the phone menu still closes. */
+export function noteLeftForChat(): void { opened += 1; emit(); }
 /** App has opened or dropped the requested tab. */
 export function clearPastChatRequest(): void { if (asked) { asked = null; emit(); } }
 export function usePastChatRequest(): PastChat | null {

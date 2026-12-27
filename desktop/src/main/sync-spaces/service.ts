@@ -21,7 +21,9 @@ import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
-import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { backupRunning, backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { copyHeldChats } from './held-chats';
+import { activeMeshUi, meshSettled } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
@@ -29,6 +31,8 @@ let manager: SpaceManager | null = null;
 let engine: SpaceSyncEngine | null = null;
 let backup: DailyBackup | null = null;
 let backupTimer: ReturnType<typeof setInterval> | null = null;
+let firstBackup: ReturnType<typeof setTimeout> | null = null;
+const FIRST_BACKUP_AFTER_SWITCH_MS = 2 * 60_000;
 let recentEvents: SpaceSyncEvent[] = [];
 // Projects removed from every device's lists. In memory because readers are on click paths;
 // refreshed at startup, on every discovery pass, and on a local remove.
@@ -282,6 +286,7 @@ export async function backupNow(): Promise<BackupNowResult> {
   await started;
   const eng = engine;
   if (!eng || !backupMode) return { ok: false, failure: { reason: 'off' } };
+  await bringHeldChats();
   await syncBackupSpacesNow().catch(() => { /* benign: a space that cannot be added shows up below as its own failure */ });
   const live = new Set(eng.liveSpaceIds());
   const spaces = (await activeSpaces()).filter((sp) => live.has(sp.id));
@@ -320,12 +325,19 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
   backup = new DailyBackup();
   // runIfDue never throws, but resolving targets can; guard the timer.
   const runBackup = async () => {
-    try { await backup!.runIfDue(await activeSpaces(), await getBackupTargets(), logFn); }
+    try {
+      const targets = await getBackupTargets();
+      if (targets.length || backupRunning()) await bringHeldChats();
+      await backup!.runIfDue(await activeSpaces(), targets, logFn);
+    }
     catch (e: any) { logFn(`sync-spaces: daily backup check failed: ${String(e?.message ?? e)}`); }
   };
   backupTimer = setInterval(() => { void runBackup(); }, 60 * 60 * 1000);
   (backupTimer as any).unref?.();
-  void runBackup();
+  // After the switch the first check waits: it would close today's backup before the Mesh, which holds other devices'
+  // chats, has started.
+  if (!oldPullOff) void runBackup();
+  else { firstBackup = setTimeout(() => { void runBackup(); }, FIRST_BACKUP_AFTER_SWITCH_MS); (firstBackup as any).unref?.(); }
 }
 
 /**
@@ -334,8 +346,22 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
  */
 export async function syncSpacesBackupNow(targets: BackupTarget[]): Promise<BackupRunResult> {
   if (!backup) return { ok: false, failures: targets.map((target) => ({ target, message: 'The backup service is still starting up.' })) };
+  await bringHeldChats();
   try { return await backup.runNow(await activeSpaces(), targets, logFn); }
   catch (e: any) { return { ok: false, failures: targets.map((target) => ({ target, message: String(e?.message ?? e) })) }; }
+}
+
+// Both backups copy the Personal folder; chats that only ran on another device are written into it first.
+let bringing: Promise<void> = Promise.resolve();
+function bringHeldChats(): Promise<void> {
+  bringing = bringing.then(async () => {
+    const root = roots?.personalRoot;
+    await meshSettled(60_000); // a Mesh still loading its chats
+    const ui = activeMeshUi();
+    // (through the screens' door, not the boot file: that one brings Electron into the super-host's runtime)
+    if (root && ui) await copyHeldChats({ chats: ui.backupChats, chatLines: ui.copyLines }, path.join(root, 'Conversations'));
+  }).catch((cause) => { reportFailure({ what: "add other devices' chats to the backup", cause, where: 'sync-spaces.backup' }); });
+  return bringing;
 }
 
 // The single place stopped projects are excluded from what the engine runs.
@@ -538,6 +564,7 @@ function teardownHub(): void {
 
 export async function stopSyncSpaces(): Promise<void> {
   if (backupTimer) clearInterval(backupTimer);
+  if (firstBackup) clearTimeout(firstBackup);
   stopBackupSweep();
   teardownHub();
   try {
@@ -724,21 +751,24 @@ export async function syncSpacesStopProject(name: string) {
   return { ok: true as const };
 }
 
-/** The error an enable gets while the old pull is off. WHY an empty message: the Settings panel prints `plainMessage(err)` of a rejected enable, which for an empty message is its own existing "Something went wrong." line, so no new sentence is added; `code` is for code and tests. */
+/** The error an enable gets while the old pull is off and no backup may run either. The empty message makes Settings print
+ *  its own "Something went wrong." line. */
 export class OldSyncPausedError extends Error { readonly code = 'old-sync-paused'; constructor() { super(''); this.name = 'OldSyncPausedError'; } }
 
 export async function syncSpacesEnable(enabled: boolean) {
-  // WHY refused BEFORE anything is saved (review): with the pull off, "on" would be persisted and shown while nothing syncs, and a person would believe chats are backed up. Turning it off stays allowed.
-  if (enabled && oldPullOff) throw new OldSyncPausedError();
+  // After the switch, "on" means the upload-only backup. Refused only where not even that can run: saved "on" with nothing
+  // uploading would look backed up.
+  if (enabled && oldPullOff && !backupMode) throw new OldSyncPausedError();
   if (!manager) throw new Error('Sync is still starting up — try again in a moment');
   manager.setEnabled(enabled);
   // Chained (see `transition`); the .catch keeps one failure from poisoning later toggles.
   const run = transition.catch(() => { /* previous transition already surfaced its error */ }).then(async () => {
-    if (enabled && !engine && !oldPullOff) await startEngine(logFn);
+    if (enabled && !engine && (!oldPullOff || backupMode)) await startEngine(logFn, backupMode);
     if (!enabled && engine) {
       // Null BEFORE stopping so an in-flight boot start sees it was superseded.
       const current = engine;
       engine = null;
+      setBackupRunning(false); stopBackupSweep();
       teardownHub(); // stop cross-device signalling too — the engine is going away
       await current.stop();
       // Refetch status, or stale error dots stay after sync is off.
@@ -800,7 +830,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean>; renamed?(folder: string, name: string): Promise<void> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -822,6 +852,10 @@ export async function syncedProjectFolders(): Promise<{ on: string[]; off: strin
 export async function syncSpacesFolderRemoved(folder: string): Promise<void> {
   if (roots?.listProjects().some((p) => path.resolve(p.path) === path.resolve(folder))) return;
   if (await deviceSync?.stop?.(folder, false)) notifyProjectsChanged();
+}
+/** A folder on the project list was renamed: a synced one outside YouCoded Projects shows that name on every device. Not awaited by the rename itself. */
+export async function syncSpacesFolderRenamed(folder: string, name: string): Promise<void> {
+  await deviceSync?.renamed?.(folder, name)?.catch(deviceSyncFailed);
 }
 /** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
 async function turnOnAfterSwitch(folder: string): Promise<void> {

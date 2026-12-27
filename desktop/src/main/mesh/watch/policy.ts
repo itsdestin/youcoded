@@ -3,6 +3,7 @@
 //   1. PEER_CHANNELS  - the allow-list of what a paired device may ask a host to do. Anything not listed is refused (fails closed).
 //   2. WATCHER_LIMITS - what a device that is only watching cannot do (the phone's limits, on a computer too).
 //   3. peer context   - who a peer is when the host serves its call.
+import { isChatEffort } from '../../../shared/reasoning-types';
 import { byKind, isMeshChatKind } from '../../../shared/mesh-chat-kind';
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
@@ -19,8 +20,19 @@ export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal:
 const BAD_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
 /** The app's permission answer: `{ decision: { behavior: 'allow' | 'deny' }, ...optional extras }` (ToolCard.tsx). A closed list: unknown keys or wrong types make it NOT an app answer. Rebuilt, so nothing extra rides along. */
-const ANSWER_FLAGS = ['allowOutsideCommentsForSession', 'allowEditsForChat'] as const;
+const ANSWER_FLAGS = ['allowOutsideCommentsForSession', 'allowEditsForChat', 'allowExternalEditsForSession'] as const;
 const ANSWER_KEYS = ['decision', 'updatedPermissions', 'adminApprovalScope', 'grantScope', ...ANSWER_FLAGS];
+/** Yes, or No; a No may carry the person's words (a note, or what to change in a plan). Passed on whole: the running device shortens them as it does its own. */
+function answerInner(d: Record<string, unknown>): Record<string, unknown> | null {
+  const { behavior, ...words } = d;
+  const keys = Object.keys(words);
+  if (behavior !== 'allow' && behavior !== 'deny') return null;
+  if (!keys.length) return { behavior };
+  if (behavior !== 'deny' || keys.length !== 1) return null;
+  if (keys[0] === 'note') return text(words.note) ? { behavior, note: words.note } : null;
+  const input = words.updatedInput;
+  return keys[0] === 'updatedInput' && plain(input) && Object.keys(input).length === 1 && text(input.feedback) ? { behavior, updatedInput: { feedback: input.feedback } } : null;
+}
 /** An answer carrying a part this build does not know (a newer device sent it). */
 const newerAnswer = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some((k) => !(ANSWER_KEYS as readonly string[]).includes(k));
 function permissionAnswer(v: unknown): Record<string, unknown> | null {
@@ -28,8 +40,10 @@ function permissionAnswer(v: unknown): Record<string, unknown> | null {
   const o = v as Record<string, unknown>;
   if (newerAnswer(o)) return null;
   const d = o.decision as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).length !== 1 || (d.behavior !== 'allow' && d.behavior !== 'deny')) return null;
-  const out: Record<string, unknown> = { decision: { behavior: d.behavior } };
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  const inner = answerInner(d);
+  if (!inner) return null;
+  const out: Record<string, unknown> = { decision: inner };
   if (o.updatedPermissions !== undefined) {
     // a suggestion list (CC) or the native selector marker: plain JSON, small
     if (!Array.isArray(o.updatedPermissions) || o.updatedPermissions.length > 8 || JSON.stringify(o.updatedPermissions).length > 8192) return null;
@@ -117,12 +131,14 @@ function strMapOf(m: unknown): Record<string, string> | null {
   for (const k of Object.keys(m)) { if (!shortText(k, 1000) || !text(m[k]) || (m[k] as string).length > 8000) return null; out[k] = m[k] as string; }
   return out;
 }
-function orderedOf(v: unknown): Array<{ answer: string; note?: string }> | null {
+function orderedOf(v: unknown): Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> | null {
   if (!Array.isArray(v) || v.length > 8) return null;
-  const out: Array<{ answer: string; note?: string }> = [];
+  const out: Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> = [];
   for (const o of v) {
-    if (!plain(o) || !onlyKeys(o, ['answer', 'note']) || !text(o.answer) || (o.note !== undefined && !text(o.note))) return null;
-    out.push({ answer: o.answer as string, ...(o.note === undefined ? {} : { note: o.note as string }) });
+    if (!plain(o) || !onlyKeys(o, ['answer', 'note', 'picked', 'typed']) || !text(o.answer) || (o.note !== undefined && !text(o.note)) || (o.typed !== undefined && !text(o.typed))) return null;
+    // picked / typed: Antigravity's form takes the ticked options and the typed words apart
+    if (o.picked !== undefined && (!Array.isArray(o.picked) || o.picked.length > 32 || !o.picked.every(text))) return null;
+    out.push({ answer: o.answer, ...(o.note === undefined ? {} : { note: o.note }), ...(o.picked === undefined ? {} : { picked: [...o.picked] as string[] }), ...(o.typed === undefined ? {} : { typed: o.typed }) });
   }
   return out;
 }
@@ -218,6 +234,7 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   },
   'native:set-permission-mode': (p) => (plain(p) && onlyKeys(p, ['mode']) && (p.mode === 'ask' || p.mode === 'auto-edit' || p.mode === 'full-auto') ? { ok: true, payload: { mode: p.mode } } : { ok: false, refusal: 'bad-request' }),
   'native:get-permission-mode': emptyCall,
+  'native:set-effort': (p) => (plain(p) && onlyKeys(p, ['effort']) && isChatEffort(p.effort) ? { ok: true, payload: { effort: p.effort } } : { ok: false, refusal: 'bad-request' }),
   // one press of Claude Code's mode cycle (Shift+Tab), done by the running device the way its own screen does: never raw keys from the peer
   'mode:cycle': emptyCall,
   // /fast and /effort of a Claude Code chat: a closed pair (which setting, one of its fixed values). The running device types the command itself, the way its own screen does.
@@ -242,6 +259,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     return att ? { ok: true, payload: { text: p.text, attachments: att, sendId: p.sendId } } : { ok: false, refusal: 'bad-request' };
   },
   // Stop for a native chat (Claude Code chats stop through the queue's `stop`), retry / continue on an ended step, end a background command, and the native queue's own remove / send-now
+  // "Continue when it resets" on a chat stopped by a plan limit: the running device holds the wait and does the sending
+  'session:limit-resume': (p) => (plain(p) && onlyKeys(p, ['action']) && (p.action === 'arm' || p.action === 'cancel' || p.action === 'continue') ? { ok: true, payload: { action: p.action } } : { ok: false, refusal: 'bad-request' }),
   'native:interrupt': emptyCall,
   'native:retry': emptyCall,
   'native:continue-turn': emptyCall,

@@ -8,7 +8,7 @@ import { COMPACT_CONTROL_TIMEOUT_MS } from './claude-control-types';
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from '../main/marketplace-auth-store';
 import type { ApiResult } from '../main/marketplace-api-handlers';
-import type { PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult } from './types';
+import type { PerformanceConfigSnapshot, SessionMetaResult } from './types';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { AgyAccountStatus } from './agy-account-types';
 import type { AgyReporterResult, AgyReporterStatus } from './agy-notice';
@@ -102,7 +102,7 @@ export function bridgeMethods(wire: BridgeWire) {
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
       limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
       // Only `userClose` tells the person's other devices; the rest are plain local teardowns (SessionEnd).
-      destroy: (sessionId: string, what?: SessionEnd) => {
+      destroy: (sessionId: string, what: SessionEnd) => {
         const w = what as { userClose?: boolean; only?: 'view' | 'running' } | undefined; // tolerant at run time
         return call('session:destroy', { sessionId, userClose: w?.userClose === true, only: w?.only });
       },
@@ -110,6 +110,8 @@ export function bridgeMethods(wire: BridgeWire) {
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
       // A device watching a chat sends its pick for a waiting question to the device that runs it.
       promptAnswer: (sessionId: string, request: Req<'prompt:answer'>['request']) => call('prompt:answer', { sessionId, request }),
+      // Will resuming this Claude Code chat skip permissions, with the switch left alone?
+      resumeMode: (req: Req<'session:resume-mode'>) => call('session:resume-mode', req),
       // includeOpen: also list the chats open now, marked `open` (a page's chat list; a Resume search).
       browse: (opts?: { includeOpen?: boolean }) => call('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
       switch: (sessionId: string) => call('session:switch', { sessionId }),
@@ -118,10 +120,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setTag: (sessionId: string, tagId: string, value: boolean) => call('session:set-tag', { sessionId, tagId, value }),
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
-      // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
       terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
-      reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
-      forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
       // Longer than the usual 30s for a phone or browser: a long chat takes a while to read and send.
       exportDocument: (request: Req<'session:export-document'>) => call('session:export-document', request, { timeoutMs: 120_000 }),
     },

@@ -1,34 +1,5 @@
 {
   "_why": "What the joined Mesh still lacks. A package that fills its stand-in removes the tag in the code and the line here; one that makes a test type-check removes it from pendingTests and from tsconfig.tests.json.",
-  "standins": [
-    "P1 desktop/src/main/artifacts/projects-index.ts",
-    "P4 desktop/src/main/main.ts",
-    "P5 app/src/main/kotlin/com/youcoded/app/bridge/HostJsBridge.kt",
-    "P6 desktop/src/renderer/App.tsx",
-    "P7 desktop/src/renderer/state/submit-outgoing.ts",
-    "P8 desktop/src/renderer/components/StatusBar.tsx",
-    "P9 desktop/src/renderer/components/FolderSwitcher.tsx",
-    "P9 desktop/src/renderer/components/NewSessionForm.tsx",
-    "P9 desktop/src/renderer/components/ResumeModelDialog.tsx",
-    "P9 desktop/src/renderer/components/SessionPreviewPane.tsx",
-    "P12 desktop/src/main/ipc/session.ts"
-  ],
-  "pendingTests": [
-    "src/renderer/components/InputBar.watched.test.tsx",
-    "src/renderer/state/watch-parity-send.test.ts",
-    "tests/agy-host.test.ts",
-    "tests/agy-store.test.ts",
-    "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh-move-draft-app.test.tsx",
-    "tests/mesh-watch-quiet.test.tsx",
-    "tests/mesh-watched-browser-ask.test.tsx",
-    "tests/mesh/close-everywhere.test.ts",
-    "tests/mesh/side-helpers-shown.test.ts",
-    "tests/native-session-host-talk-only.test.ts",
-    "tests/resume-mode.test.ts",
-    "tests/runs-on.test.tsx",
-    "tests/session-browser-talk-only-scratch.test.ts",
-    "tests/session-card-meta-shrink.test.tsx",
-    "tests/session-manager-talk-only.test.ts"
-  ]
+  "standins": [],
+  "pendingTests": []
 }

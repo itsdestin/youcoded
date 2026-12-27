@@ -12,6 +12,7 @@ import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
 import { plainMessage } from '../utils/ipc-error';
+import { getWatchState, useWatchState } from '../state/watch-state';
 import { useAgySide } from '../state/agy-side-store';
 import { useNativeEffort } from '../hooks/useNativeSessionUsage';
 import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
@@ -144,6 +145,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // early return) to keep hook order stable across provider values.
   const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }>>([]);
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
+  // A chat another device runs: the models listed are that device's. Null until it has answered.
+  const watch = useWatchState(sessionId ?? '');
+  const onHost = (isNative || isAgy) && !!watch;
+  const [hostLists, setHostLists] = useState<{ providers: any[]; catalog: any[] } | null>(null);
+  // WHY closed, not shown: with that device off nothing here can be switched (the chip is dimmed; /model lands here too).
+  const hostOff = !!watch && watch.state === 'host-offline';
+  useEffect(() => { if (open && hostOff) onClose(); }, [open, hostOff, onClose]);
   // Inline error when a model swap (setBinding) fails — the popup stays open so
   // the user knows the swap did NOT take effect (don't close as if it succeeded).
   const [nativeError, setNativeError] = useState<string | null>(null);
@@ -182,6 +190,24 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // agy too: its rows come from this catalog, and labelFor() reads it.
   useEffect(() => {
     if (!open || (!isNative && !isAgy)) return;
+    // Destin, watching deck W-13: full parity. A chat another device runs is switched on THAT device, so the list shown is the models that device has (its providers), never this device's own.
+    if (sessionId && getWatchState(sessionId)) {
+      let live = true;
+      let again: ReturnType<typeof setTimeout> | undefined;
+      setHostLists(null);
+      const ask = (): void => void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
+        // no answer = still loading and asked again, never this device's list passed off as the other's
+        if (!live) return;
+        if (!r.ok) { again = setTimeout(ask, 3000); return; }
+        const m = r.result as { native?: Array<{ providerId: string; modelId: string; label: string }>; providerLabels?: Record<string, string>; providerTypes?: Record<string, string>; binding?: { providerId: string; modelId: string } | null } | null;
+        const rows = (m?.native ?? []).map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label }));
+        setCatalog(rows);
+        setNativeBinding(m?.binding ?? null);
+        setHostLists({ catalog: rows, providers: [...new Set(rows.map((x) => x.providerId))].map((id) => ({ id, label: m?.providerLabels?.[id] ?? id, type: m?.providerTypes?.[id] ?? '', ready: true })) });
+      });
+      ask();
+      return () => { live = false; clearTimeout(again); };
+    }
     // The provider list can take a second on first launch, so each part fills in
     // as it arrives; `stale` drops answers for a previous open or chat.
     let stale = false;
@@ -195,7 +221,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setNativeBinding(b && b.providerId && b.modelId ? { providerId: b.providerId, modelId: b.modelId } : null);
     }).catch(() => {});
     return () => { stale = true; };
-  }, [open, provider, sessionId, reload]);
+  }, [open, provider, sessionId, reload, watch?.state]);
 
   // Load persisted state when opening. We don't live-sync with external changes
   // (Claude Code doesn't broadcast these); the popup is the source of truth
@@ -203,12 +229,25 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   useEffect(() => {
     if (!open) return;
     setLoaded(false);
+    // A chat another device runs: Fast mode and effort are THAT device's settings, so the answer comes from it (models:available carries them), never this device's own file.
+    if (sessionId && getWatchState(sessionId)) {
+      let live = true;
+      void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
+        if (!live) return;
+        const m = r.ok ? (r.result as { modes?: { fast?: boolean; effort?: string } } | null)?.modes : undefined;
+        latestFast.current = !!m?.fast; setFast(!!m?.fast);
+        if (m?.effort && (EFFORT_LEVELS as readonly string[]).includes(m.effort)) { latestEffort.current = m.effort as EffortLevel; setEffort(m.effort as EffortLevel); }
+        setLoaded(true);
+      }).catch(() => { if (live) setLoaded(true); });
+      return () => { live = false; };
+    }
     const api = window.claude.modes;
     if (!api) {
       setLoaded(true);
       return;
     }
-    api.get().then((m: { fast?: boolean; effort?: string }) => {
+    // WHY the chat's id: Fast mode and effort are per chat (2026-12-18); without it a chat would show the device's last choice instead of its own.
+    api.get(sessionId ? { sessionId } : undefined).then((m) => {
       latestFast.current = !!m?.fast;
       setFast(!!m?.fast);
       if (m?.effort && (EFFORT_LEVELS as readonly string[]).includes(m.effort)) {
@@ -344,18 +383,28 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setSwitchPrompt(null);
   };
 
+  /** Ask the device running a watched chat to change Fast mode or the effort level. The switch moves only once that device says it did it; a refusal says so and leaves the switch where it was. */
+  const setOnHost = async (setting: 'fast' | 'effort', value: string, onDone: () => void): Promise<void> => {
+    const r = await (window.claude.mesh?.watchCall?.(sessionId!, 'mode:set', { setting, value }) ?? Promise.resolve({ ok: false as const, reason: 'no-answer' })).catch(() => ({ ok: false as const, reason: 'no-answer' }));
+    const out = r.ok ? (r.result as { status?: string; message?: string } | null) : null;
+    if (out?.status === 'done') { onDone(); return; }
+    reportFailure({ what: setting === 'fast' ? 'change Fast mode on the other device' : 'change the effort level on the other device', cause: out?.message ?? (r.ok ? 'refused' : r.reason), where: 'ModelPickerPopup.setOnHost', show: 'toast' });
+  };
+
   const applyFast = (v: boolean) => {
     // Forward to Claude Code via PTY first, guarded (pending-prompt gate) —
     // a raw sendInput while CC shows an interactive prompt would answer the
     // live Ink menu instead of running /fast. Refusing BEFORE the optimistic
     // state writes keeps the toggle truthful when the command never reached
     // CC. Mirrors the guarded /model path in App.onSelectModel.
+    // A chat another device runs: that device types /fast itself (a closed `mode:set` call) and records it in ITS own settings; this device writes nothing of its own.
+    if (sessionId && getWatchState(sessionId)) { void setOnHost('fast', v ? 'on' : 'off', () => { latestFast.current = v; setFast(v); }); return; }
     if (sessionId && !sendPtyCommand(`/fast ${v ? 'on' : 'off'}\r`)) return;
     latestFast.current = v;
     setFast(v);
     const api = window.claude.modes;
     // A failed save rolls the switch back and says so.
-    Promise.resolve(api?.set({ fast: v })).catch((cause: unknown) => {
+    Promise.resolve(api?.set({ fast: v, ...(sessionId ? { sessionId } : {}) })).catch((cause: unknown) => {
       if (latestFast.current === v) {
         latestFast.current = !v; setFast(!v);
         // Claude Code already got `/fast <v>`; send the opposite.
@@ -378,13 +427,14 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const updateEffort = (level: EffortLevel) => {
     // Guarded like applyFast above — don't let /effort answer a live Ink
     // prompt, and don't record a level CC never received.
+    if (sessionId && getWatchState(sessionId)) { void setOnHost('effort', level, () => { latestEffort.current = level; setEffort(level); }); return; }
     if (sessionId && !sendPtyCommand(`/effort ${level}\r`)) return;
     const before = effort;
     latestEffort.current = level;
     setEffort(level);
     const api = window.claude.modes;
     // Roll back and say so, as applyFast.
-    Promise.resolve(api?.set({ effort: level })).catch((cause: unknown) => {
+    Promise.resolve(api?.set({ effort: level, ...(sessionId ? { sessionId } : {}) })).catch((cause: unknown) => {
       if (latestEffort.current === level) {
         latestEffort.current = before; setEffort(before);
         // Put Claude Code back on the level shown.
@@ -476,7 +526,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         style={{ ...menuPos, width: 'min(24rem, 92vw)' }}
       >
         <ScreenMark name="chat/model-picker" />
-        {!loaded ? (
+        {!loaded || (onHost && !hostLists) ? (
           <LoadingState what="models" />
         ) : (
           <>
@@ -492,7 +542,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 defaultOpen
                 layout="flat"
                 hideSearch={!isNative}
-                onManageModels={openModelSettings}
+                onManageModels={onHost ? undefined : openModelSettings}
+                hostLists={onHost ? hostLists! : undefined}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}

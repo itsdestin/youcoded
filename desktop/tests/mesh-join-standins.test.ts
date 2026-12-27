@@ -31,8 +31,7 @@ describe('Mesh join stand-ins', () => {
     expect(excluded.filter((e) => e !== 'node_modules' && e !== 'dist').sort()).toEqual([...pending.pendingTests].sort());
   });
 
-  // Expected to fail until the last package lands: then this and the test above go away with the list.
-  it.fails('no stand-in and no left-out test remains', () => {
+  it('no stand-in and no left-out test remains', () => {
     expect([...pending.standins, ...pending.pendingTests]).toEqual([]);
   });
 });

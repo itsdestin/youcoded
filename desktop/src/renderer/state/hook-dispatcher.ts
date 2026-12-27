@@ -76,7 +76,11 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
     case 'PermissionResolved': {
       const requestId = payload._requestId as string;
       if (!requestId) return null;
-      return { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId, requestId };
+      // Destin, watching deck W-12: a closing event that names the paired device which answered. The shape is checked, never trusted (a device name is shown as text).
+      const from = payload.answeredFrom as { device?: unknown; allowed?: unknown } | undefined;
+      const answeredFrom = from && typeof from.device === 'string' && from.device.length > 0 && from.device.length <= 80 && typeof from.allowed === 'boolean'
+        ? { device: from.device, allowed: from.allowed } : undefined;
+      return { type: 'PERMISSION_RESOLVED_ELSEWHERE', sessionId, requestId, ...(answeredFrom ? { answeredFrom } : {}) };
     }
 
     // Matched to its Bash card by toolUseId directly. The payload never carries a password or tool_input.

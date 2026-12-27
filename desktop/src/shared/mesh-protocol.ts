@@ -24,6 +24,9 @@ export const MAX_HEADER_BYTES = 8 * 1024;
 export const MAX_MESSAGE_BYTES = 4 + MAX_HEADER_BYTES + MAX_FRAME_BYTES;
 /** Per-set storage ceiling: 1 GB per paired set (owner's decision). Needs the paid plan's per-object storage. */
 export const SET_CAP_BYTES = 1024 * 1024 * 1024;
+/** What one stored message is charged on top of its bytes, against the set's ceiling and the relay-wide budget: its row and two index entries.
+ *  Measured: about 350 bytes for small messages; messages of 1.5 to 3 KiB can take up to 1.7 times their charge (page packing). */
+export const FRAME_OVERHEAD_BYTES = 512;
 /** Allowance until a second device has joined the set (T7 abuse protection 1). WHY: a stranger
  *  with no account can create a set; until a second device pairs, nobody but the creator can
  *  benefit from stored data, so the smaller allowance costs real users nothing. */
@@ -33,6 +36,8 @@ export const NEARLY_FULL_FRACTION = 0.9;
 /** A reply to fetch-after carries at most this many frame bytes (less when the request's `max` asks for less; the first frame always goes) before it says `more`. */
 export const FETCH_PAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_GROUPS = 5000;
+/** All project-file groups of one set together (class "files": released first when chats need room, never releasing a chat for itself). */
+export const FILES_CAP_BYTES = 256 * 1024 * 1024;
 export const MAX_DEVICES = 16; // THE set-size number (the app's roster calls it MAX_SET_DEVICES in crypto/limits.ts; a drift test holds them equal): change it here only
 
 // ---- Retention classes and per-writer quotas (review 2, N5/N6) ----
@@ -52,13 +57,13 @@ export const ROSTER_WRITER_MAX_FRAMES = 2048;
 /** Share of the set ceiling that "other control" junk may never occupy, so a removal bundle can always be stored. Chat lines are exempt: they are
  *  released to make room (a roster hold releases them). */
 export const CONTROL_RESERVE_FRACTION = 0.1;
-/** Authenticated connections per set. */
-export const MAX_SOCKETS = 64;
-/** WHY a separate, small cap (review finding 5): sockets that have not proved who they are are the only
- *  thing a stranger who merely knows a room id can hold. They never count against MAX_SOCKETS, and when all
- *  of these slots are taken the OLDEST (past the minimum age) is dropped for a newcomer, so members can always
- *  get in. */
-export const MAX_UNAUTH_SOCKETS = 8;
+/** Signed-in connections per device; a newer one closes its oldest (an app holds one, plus whatever has not yet noticed it is dead). */
+export const MAX_SOCKETS_PER_DEVICE = 4;
+/** WHY small caps (review finding 5): sockets that have not proved who they are are the only thing a stranger who merely knows a room id can
+ *  hold. Each address (IPv6: each /64) gets a couple and all together a few dozen; at either limit the oldest of those (past the minimum age)
+ *  is dropped for a newcomer. */
+export const MAX_UNAUTH_PER_ADDRESS = 2;
+export const MAX_UNAUTH_SOCKETS = 32;
 /** An unauthenticated socket is closed this long after it connects (by an alarm, not only by the next connect). */
 export const UNAUTH_DEADLINE_MS = 10_000;
 /** A newcomer may evict the oldest unauthenticated socket only if it has had this long to answer (so a flood of
@@ -91,7 +96,14 @@ export const SET_IDLE_ERASE_MS = 90 * DAY_MS;
 export const RATE_WINDOW_MS = 10_000;
 /** Beats (one per 10 s), live words (4 a second) and fetch bursts all fit far below this. */
 export const RATE_MAX_MESSAGES = 300;
-export const RATE_MAX_HOLDS = 100;
+
+// ---- What one set may cost: stored messages and holding-switch changes (one unit each) and rows read, all its connections together. Over it, holds and fetches
+// are answered over-limit "rate"; acknowledgements are still taken.
+/** Amount: this many may be spent at once (a first copy of thousands of chats is tens of thousands), and it refills at SET_HOLDS_PER_DAY. */
+export const SET_HOLD_BURST = 200_000;
+export const SET_HOLDS_PER_DAY = 100_000;
+/** Rows the database may read for one set before they cost one unit. */
+export const SET_ROWS_READ_PER_UNIT = 10_000;
 
 // ---- Close codes. 4005 follows shared/fill-protocol.ts (old app refused, "update your app"). ----
 /** A signed-in socket with no ping and no message for this long is not "on". The app pings every 20 s, so this is three missed pings and slack.
@@ -188,7 +200,9 @@ export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired:
 // `id` is an optional caller-chosen correlation string (max 64 chars) echoed in the reply.
 export type MeshClientMessage =
   | { op: "auth"; v: number; dev: string; sig: string; signKey?: string; id?: string }
-  | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; id?: string }       // + payload = sealed frame
+  | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; files?: boolean; id?: string }       // + payload = sealed frame
+  // The sender takes back its OWN frames of a files group below `before` (a newer change has replaced them).
+  | { op: "drop"; g: string; before: number; id?: string }
   | { op: "fetch-after"; g: string; seq: number; max?: number; id?: string }
   | { op: "received"; g: string; through: number; id?: string }
   | { op: "presence"; id?: string }
@@ -212,7 +226,7 @@ export type MeshServerMessage =
   | { op: "version-refused"; min: number; max: number }
   | { op: "stored"; id?: string; g: string; seq: number; fill: MeshFill }
   | { op: "duplicate"; id?: string; g: string; n: number }
-  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer"; fill?: MeshFill }
+  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer" | "files"; fill?: MeshFill }
   | { op: "refused"; id?: string; reason: string }
   | { op: "frame"; id?: string; g: string; seq: number; w?: string | null }                               // + payload; w = the writer, stamped by the relay from its authenticated connection
   | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean; had?: number }   // had: how far the relay has heard this device received

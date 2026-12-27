@@ -157,8 +157,8 @@ const say = async (id: string, text: string) => {
 async function movesAway(screen: Screen, old: string, next: string, provider: 'claude' | 'native', said: string[]) {
   const there = otherDevice(next, said);
   await act(async () => {
-    if (screen === 'computer') fireBridge('sessionDestroyed', old, 0, null, true, CHAT);
-    else { server.handOverOf = () => CHAT; server.onSessionExit(old, 0); }
+    if (screen === 'computer') fireBridge('sessionReplaced', old, '', CHAT);
+    else server.broadcast({ type: 'session:replaced', payload: { oldId: old, newId: '', chatId: CHAT } });
   });
   await app.wait(300);
   expect(box(), 'the chat stays on screen while the view is being fetched').not.toBeNull();

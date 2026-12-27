@@ -16,6 +16,7 @@ import { usePtyReset } from '../hooks/usePtyReset';
 import { createTerminalFeeder, type TerminalFeeder } from '../hooks/terminal-feeder';
 import { noteTerminalShown } from '../state/switch-marks';
 import { registerTerminal, unregisterTerminal, notifyBufferReady, noteAtlasClear } from '../hooks/terminal-registry';
+import { useTerminalLooked } from '../hooks/useTerminalLooked';
 import { createTerminalKeyHandler } from './terminal-key-handler';
 import { useTerminalMenu } from './use-terminal-menu';
 import { terminalFileDrop } from './terminal-file-drop';
@@ -606,6 +607,8 @@ function TerminalView({ sessionId, visible }: Props) {
       terminalRef.current.blur();
     }
   }, [visible, sessionId]);
+
+  useTerminalLooked(sessionId, visible);
 
   // "Start over": the host couldn't resume the remote terminal and resends the whole buffer.
   // ORDER: register before the output listener, whose first registration drains a backlog that

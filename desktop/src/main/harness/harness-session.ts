@@ -193,7 +193,7 @@ export interface HarnessSessionOpts {
   /** Attach no tools from connected (MCP) services. */
   noConnectedServices?: boolean;
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
-  takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
+  takeReadyBusyMessage?: () => ({ id: string; sendId?: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance; input?: unknown }) => Promise<PermissionDecision>;
@@ -231,6 +231,8 @@ export interface HarnessSessionOpts {
   prefillWarningMs?: number;
   /** Absent = CLOUD_DEFAULT. */
   profile?: CapabilityProfile;
+  /** Talk-only (Mesh): the chat's project is on another device. The session NEVER attaches a tool, whatever model is picked later (setBinding re-resolves the profile). */
+  talkOnly?: boolean;
   /** Injected so tests do not scan the real skills folder. */
   skillCatalog?: SkillCatalog;
   /** Path-indexed project rules; absent = no injection. */
@@ -447,6 +449,7 @@ export class HarnessSession extends EventEmitter {
   private get history(): ModelMessage[] { return this.modelHistory.messages; }
   private abort: AbortController | null = null;
   private interrupted = false;
+  private stopRequested = false;
   /** A retried attempt still on screen. See keepDisplaced. */
   private displaced: { drop: () => void; origins: string[]; text: string } | null = null;
   /** The engine refused the last request though our estimate fit. Kept so Summarise can still fall back to the app's
@@ -599,9 +602,12 @@ export class HarnessSession extends EventEmitter {
     });
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
     this.tools = new SessionTools(opts, () => this.profile);
-    this.profile = opts.profile ?? CLOUD_DEFAULT;
+    this.profile = this.noTools(opts.profile ?? CLOUD_DEFAULT);
     this.startedElsewhere = this.profile.runsHere === false;
   }
+
+  /** WHY (Mesh talk-only): every place a profile is taken in goes through here, so a mid-chat model swap cannot hand a talk-only session its tools back. */
+  private noTools(p: CapabilityProfile): CapabilityProfile { return this.opts.talkOnly && p.supportsTools ? { ...p, supportsTools: false } : p; }
 
   /** No seed reconstructs; a seed preserves an exact prefix. */
   seedHistory(messages: ModelMessage[], seed?: AcceptedHistorySeed & {
@@ -707,14 +713,14 @@ export class HarnessSession extends EventEmitter {
     // replay is lost.
     if (changed) this.seededContinuationBinding = undefined;
     if (contextLength !== undefined) this.opts.contextLength = contextLength;
-    if (profile) this.profile = profile;
+    if (profile) this.profile = this.noTools(profile);
     // Only marked: the next request shrinks pictures inside its own turn, so the switch cannot race a send.
     if (profile) this.imagesRefitPending = true;
     // `null` clears an old price; only `undefined` skips.
     if (pricing !== undefined) this.opts.pricing = pricing;
     if (free !== undefined) this.opts.free = free;
     // Persisted, so the chat shows the switch.
-    if (changed) this.emitEvent('model-switch', { model: binding.modelId });
+    if (changed) this.emitEvent('model-switch', { model: binding.modelId, providerId: binding.providerId });
   }
 
   private stripOpenAIContinuation(): void {
@@ -1371,9 +1377,14 @@ export class HarnessSession extends EventEmitter {
     return this.beginTurn(null, () => '');
   }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
   /** Composer text stays byte-identical so the optimistic bubble dedups. */
-  async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): Promise<void> {
+  private nextNote?: string;
+  noteForNextMessage(note: string): void { this.nextNote = note; }
+
+  async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[], sendId?: string): Promise<void> {
+    // (the app's own words beside this one message: kept in the history, never shown as the person's)
+    if (this.nextNote) { this.modelHistory.append(markAppGenerated({ role: 'user', content: this.nextNote }), null); this.capture.mutated(); this.nextNote = undefined; }
     // The model reads the prepared copy; `attachments` keeps the path the screen shows.
-    return this.beginTurn(text, () => this.emitEvent('user-message', userMessageData(text, attachments, modelAttachments)),
+    return this.beginTurn(text, () => this.emitEvent('user-message', userMessageData(text, attachments, modelAttachments, sendId)),
       modelAttachments ?? attachments);
   }
 
@@ -1445,7 +1456,7 @@ export class HarnessSession extends EventEmitter {
     return claimBusyMessage(this.opts.takeReadyBusyMessage, item => {
       this.keepDisplaced();   // words still on screen belong ahead of this message
       return this.acceptUserMessage(item.text, item.modelAttachments ?? item.attachments, () => this.emitEvent('user-message',
-        userMessageData(item.text, item.attachments, item.modelAttachments)));
+        userMessageData(item.text, item.attachments, item.modelAttachments, item.sendId)));
     });
   }
 
@@ -1456,7 +1467,7 @@ export class HarnessSession extends EventEmitter {
     if (this.abort) {
       throw new Error('HarnessSession: a turn is already in flight — callers must serialize send()/runSkill() per session.');
     }
-    this.interrupted = false; this.windowRefused = false;
+    this.interrupted = this.stopRequested; this.stopRequested = false; this.windowRefused = false;
     this._currentUsageProgress = null;
     this.bashOutputReadsThisTurn = 0;   // G-1 (D7): the cap is per TURN, notice turns included
     if (text !== null) this.acceptUserMessage(text, attachments, emit, appGenerated);
@@ -1512,6 +1523,8 @@ export class HarnessSession extends EventEmitter {
     let serviceName: string | undefined;   // an added service, as the person named it
 
     try {
+      // Stopped before it began: the message is on record, and no model is asked.
+      if (this.interrupted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
       // Wait for a background read of the opening rather than read it twice.
       const warm = await this.warmup.beforeTurn(this.abort.signal, () => {
         this.warmupWaiting = true;
@@ -2641,6 +2654,12 @@ export class HarnessSession extends EventEmitter {
       }
     }
   }
+
+  /** Is a turn (or a summary) running right now? */
+  get turnRunning(): boolean { return this.abort !== null; }
+
+  /** A Stop pressed after a turn was claimed and before it began: the next turn records its message and stops. */
+  stopNextTurn(): void { this.stopRequested = true; }
 
   interrupt(): void {
     this.interrupted = true;

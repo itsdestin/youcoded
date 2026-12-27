@@ -8,6 +8,7 @@ import { killTree } from '../agy/kill-tree';
 import { interpreterFor, unrunnableReason } from './page-interpreter';
 import type { PageProgramResult } from '../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT } from '../../shared/pages-types';
+import { scrubAppOnlyEnv } from '../child-env';
 
 /** How long a program may run before it is stopped. */
 const PROGRAM_TIMEOUT_MS = 120_000;
@@ -119,7 +120,7 @@ export class PageProgramRunner {
           cwd: dir,
           // WHY scrubbed for a page that came from someone else: a stranger's program must not read secrets the
           // app was started with. The person's own pages keep today's full environment.
-          env: { ...(opts.scrubEnv ? scrubbedEnv(process.env) : process.env), ...interp.env },
+          env: scrubAppOnlyEnv({ ...(opts.scrubEnv ? scrubbedEnv(process.env) : process.env), ...interp.env }),
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
           // WHY detached on POSIX: its own process group, so killTree() can end a script's children too (Windows: taskkill /T).

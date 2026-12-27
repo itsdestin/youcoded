@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { sendToClaudeCode, settleSavedQueueSends, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
-import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
+import { reusableSend, allUnconfirmedSends } from '../src/renderer/state/unconfirmed-sends';
 import { announce } from '../src/renderer/utils/announce';
 import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING } from '../src/renderer/utils/notice-words';
 
@@ -19,7 +19,7 @@ function queue(handler: (a: any) => any = queued) {
   const sendInput = vi.fn(); (window as any).claude = { session: { queue: { action }, sendInput } }; return { action, sendInput };
 }
 const send = (text: string, extra: Record<string, unknown> = {}, sessionId = 's') => sendToClaudeCode({ sessionId, provider: 'claude', ptyText: text, content: text, paths: [], dispatch: vi.fn(), ...extra } as never);
-const saved = (text: string, paths: string[] = []) => pendingQueueSend('s', text, paths);
+const saved = (text: string, paths: string[] = []) => reusableSend(true, 's', text, paths)?.request;
 const enqueues = (action: { mock: { calls: any[][] } }) => action.mock.calls.filter(([, a]) => a.kind === 'enqueue').map(([, a]) => a);
 /** Listen for the words being put back into the message box; `box()` says whether the box is free to take them. */
 function restoring(box: () => boolean) {
@@ -51,7 +51,7 @@ describe('sending to a Claude Code chat goes through the host queue', () => {
     queue(async a => { requests.push(structuredClone(a)); await new Promise<void>(r => releases.push(r)); return { status: 'queued' }; });
     send('hi', { sessionId: 'rapid' }); await vi.waitFor(() => expect(requests).toHaveLength(1));
     send('hi', { sessionId: 'rapid' }); await vi.waitFor(() => expect(requests).toHaveLength(2));
-    releases.forEach(r => r()); await vi.waitFor(() => expect(pendingQueueSend('rapid')).toBeUndefined());
+    releases.forEach(r => r()); await vi.waitFor(() => expect(allUnconfirmedSends().filter((r) => r.sessionId === 'rapid')).toEqual([]));
     expect(new Set(requests.map(r => r.payload.sendId)).size).toBe(2);
   });
 

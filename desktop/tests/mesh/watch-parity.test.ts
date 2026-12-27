@@ -25,14 +25,15 @@ const UUID_A = '11111111-2222-4333-8444-555555555555';
 const UUID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 const enqueue = (sendId: string, text = 'hello', attachments: string[] = []) => ({ kind: 'enqueue', queueId: UUID_A, payload: { sendEpoch: UUID_B, sendId, originalText: text, displayContent: text, attachments } });
 
-let savedTmp: string | undefined;
+let savedTmp: string | undefined; let savedHome: string | undefined;
 let tmpRoot: string; let project: string;
 beforeEach(() => {
-  // WHY: the upload folder is the system temp folder; the test points it at its own so nothing is ever written to the real one
+  // WHY: the upload folder is under the home folder; each test has its own, so what an earlier one wrote is not counted
   savedTmp = process.env.TMPDIR; tmpRoot = tmp('parity-tmp-'); process.env.TMPDIR = tmpRoot;
+  savedHome = process.env.HOME; process.env.HOME = tmpRoot;
   project = fs.mkdtempSync(path.join(tmpRoot, 'project-'));
 });
-afterEach(() => { bindRemoteChats(null); if (savedTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmp; });
+afterEach(() => { bindRemoteChats(null); if (savedTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmp; process.env.HOME = savedHome; });
 
 /** The host device: the REAL host port over a recording app whose upload code is the REAL one. `reply` scripts what the app answers per channel. */
 async function world(opts: { reply?: (channel: string, payload: any) => unknown | Promise<unknown> } = {}) {
@@ -241,6 +242,19 @@ describe('stop and the other controls from a watching device', () => {
       { kind: 'remove', itemId: 'item-1' }, { kind: 'send-now', itemId: 'item-2' },
       { kind: 'checkout', itemId: 'item-3', token: { checkoutId: 'co-1', sessionId: HOST_SESSION, draftRevision: 2 } },
     ]);
+  });
+  it('the usage-limit buttons (continue at the reset, cancel, continue now) act on the running device\'s chat', async () => {
+    const x = await world({ reply: () => ({ ok: true }) });
+    for (const action of ['arm', 'cancel', 'continue']) expect(await x.rc.hostCall(HOST_SESSION, 'session:limit-resume', { action })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(x.appCalls).toEqual(['arm', 'cancel', 'continue'].map((action) => expect.objectContaining({ channel: 'session:limit-resume', payload: { sessionId: HOST_SESSION, action } })));
+    for (const bad of [{ action: 'now' }, { action: 'arm', sessionId: 'victim' }, {}]) expect(checkPeerCall('session:limit-resume', bad)).toMatchObject({ ok: false });
+  });
+  it('the thinking level of a built-in chat is set on the running device', async () => {
+    const x = await world({ reply: () => ({ status: 'changed' }) });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:set-effort', { effort: 'high' })).toMatchObject({ ok: true, result: { status: 'changed' } });
+    expect(x.appCalls).toEqual([expect.objectContaining({ channel: 'native:set-effort', payload: { sessionId: HOST_SESSION, effort: 'high' } })]);
+    for (const ok of ['auto', 'off', 'minimal', 'max']) expect(checkPeerCall('native:set-effort', { effort: ok })).toMatchObject({ ok: true });
+    for (const bad of [{ effort: 'huge' }, { effort: 'low', sessionId: 'victim' }, {}]) expect(checkPeerCall('native:set-effort', bad)).toMatchObject({ ok: false });
   });
   it('native retry, continue, kill background command and the native queue\'s remove / send-now', async () => {
     const x = await world({ reply: () => true });

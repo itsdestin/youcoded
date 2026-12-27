@@ -6,6 +6,8 @@
 //
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
+import { chatRootDirs } from './chat-roots';
+import { appAutomationMesh } from './automations-port';
 import os from 'os';
 import path from 'path';
 import { meshSwitch, readSuperHostSetting, writeSuperHostSetting } from './config';
@@ -21,8 +23,8 @@ import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
-import { AgyStore, AGY_LANE_DIR } from '../agy/store';
-import { type MeshChatKind, MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
+import { AgyStore } from '../agy/store';
+import type { MeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface MeshBootInput {
   userData: string;
@@ -61,12 +63,6 @@ async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
   return (await (await import('./keystore')).storedKeyKind(path.join(i.userData, 'mesh')).catch(() => null /* benign: a damaged file is reported by the start itself */)) === 'key-file';
 }
 
-/** Where each kind of chat keeps its files under THIS process's home (a dev or rig instance has its own): the folders the app itself reads. */
-const chatRootDirs = (): Array<{ runtime: MeshChatKind; dir: string }> => {
-  const dirs: Record<MeshChatKind, string> = { 'claude-code': path.join(os.homedir(), '.claude', 'projects'), native: path.join(new NativeHome().root, 'sessions'), antigravity: path.join(new NativeHome().root, AGY_LANE_DIR) };
-  return MESH_CHAT_KINDS.map((runtime) => ({ runtime, dir: dirs[runtime] }));
-};
-
 /** The running Mesh of this process (null when off or stopped). WHY here: the desktop's quit sequence has no handle (main.ts keeps none), so it asks this module to stop it. */
 let running: MeshHandle | null = null;
 /** Stop the Mesh at quit, never waiting longer than `ms` (a wedged save must not keep the app from closing). A quit therefore does not land in the middle of a save or a repack by default. */
@@ -79,7 +75,7 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
 }
 
 /** Wait briefly for chat lines on their way; with `ask`, true when the close window should say some did not sync. Never throws, never blocks a quit. */
-export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
+export async function sentBeforeQuit(ask: boolean): Promise<boolean | 'files'> {
   const svc = runningSvc; if (!svc) return false;
   try {
     const q = await import('./quit-sync');
@@ -89,6 +85,10 @@ export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
 }
 /** The running service and the folders the one-time import reads (set while the Mesh runs). WHY here: the switch-over (switchover/boot.ts) starts the Mesh through this file and then imports into it. */
 let runningSvc: import('./service').MeshService | null = null;
+/** The automations engine's view of the Mesh (automations-port.ts). */
+export const automationMesh = (): import('./automations-port').AutomationMesh => appAutomationMesh(() => runningSvc, startAsked);
+let tellStartAsked: (i: MeshBootInput) => void;
+const startAsked = new Promise<MeshBootInput>((resolve) => { tellStartAsked = resolve; });
 export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: MeshChatKind; dir: string }>; oldSyncConversationsDir?: string } | null> => {
   if (!runningSvc) return null;
   const personal = (await import('../sync-spaces/service')).getManagedRoots()?.personalRoot;
@@ -97,6 +97,7 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 
 /** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
 export function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+  tellStartAsked(i);
   const run = startIfSwitchedOn(i); noteMeshStarting(run); return run;
 }
 async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
@@ -233,7 +234,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
     // WHY before the Mesh starts: the chats an older app made here are recorded while no file from another device can be among them (agy/store.ts)
     await new AgyStore(path.dirname(new NativeHome().root)).recordOlderChats();
-    const { listSharedFolder, listPickerFolders, folderUsedAt } = await import('../folders-service');
+    const { listSharedFolder, listPickerFolders, folderUsedAt, renameFolder } = await import('../folders-service');
     const { pathKey, readFolders } = await import('../saved-folders');
     const projectsNowChanged = (await import('../sync-spaces/service')).notifyProjectsChanged;
     const svc = new MeshService({
@@ -241,6 +242,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       listProject: async (folder) => { const undo = await listSharedFolder(folder); if (undo) projectsNowChanged(); return undo && (() => { undo(); projectsNowChanged(); }); },
       listedFolders: () => listPickerFolders().map((f) => f.path),
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
+      projectNickname: { get: (folder) => readFolders().find((f) => pathKey(f.path) === pathKey(folder))?.nickname, set: (folder, name) => { if (renameFolder(folder, name)) projectsNowChanged(); } },
       folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
@@ -312,7 +314,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const wentDown = new Promise<unknown>((resolve) => { svc.onLiveFailed = resolve; });
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
-    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0 }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0, renamed: (f, name) => svc.renameProject(f, name) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');
@@ -325,7 +327,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     try {
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
-      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
+      stopRecords = startRecordsBridge(ui, { prefsDir: svc.dir, personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
         // WHY per chat for notes and flags: the screens already showing that chat update its one row from the event
         if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.title !== undefined ? { title: detail.title } : detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }

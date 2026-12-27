@@ -20,8 +20,8 @@ const NOT_YET = new Set<string>([
   IPC.SESSION_OWNERSHIP_ACQUIRED, IPC.SESSION_OWNERSHIP_LOST, IPC.CROSS_WINDOW_CURSOR,
 ]);
 const PUSHES = new Set<string>([
-  IPC.SESSION_CREATED, IPC.SESSION_DESTROYED, IPC.SESSION_MOVED, IPC.SESSION_RENAMED, IPC.SESSION_META_CHANGED,
-  IPC.TRANSCRIPT_EVENT, IPC.SESSION_REFILL, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
+  IPC.SESSION_CREATED, IPC.SESSION_DESTROYED, IPC.SESSION_REPLACED, IPC.SESSION_MOVED, IPC.SESSION_RENAMED, IPC.SESSION_META_CHANGED,
+  IPC.TRANSCRIPT_EVENT, IPC.SESSION_REFILL, IPC.SESSION_WATCH_STATE, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
 ]);
 
 const desktopCtx = (extra: any = {}): any => ({ door: 'desktop', runtime: null, broadcast: () => {}, ...extra });
@@ -33,20 +33,23 @@ describe('session channels: what is in the table and who may call it', () => {
   it('every session, naming and transcript request name in the contract has an entry, except the desktop window plumbing left for its own group', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
-    // 22 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse
-    //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
+    // 23 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint terminal-looked menu-lock browse
+    //      page open unwatch prompt-report set-flag set-tag set-note get-meta + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: export-document (Session details' "Save as document").
     // +1: terminal-programs (the new-chat form's Terminal).
     // +1: limit-resume ("Continue when it resets" on a chat stopped by a plan limit).
-    expect(names.length).toBe(33); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
+    // +1: note-send-refused (one log line when a press of Send goes nowhere).
+    // +2 (Mesh): session:replaced and session:watch-state. -2: the Welcome back pair is gone.
+    expect(names.length).toBe(34); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use exactly what it could before plus set-flag and Welcome back; the window-only ones stay computer-only', () => {
     const entries = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !NOT_YET.has(d.name));
     const refused = entries.filter((d) => d.desktopOnly || d.remoteAllowed === false).map((d) => d.name).sort();
-    expect(refused).toEqual(['session:selected', 'session:terminal-ack', 'session:terminal-programs', 'session:terminal-ready', 'session:terminal-repaint']);
+    expect(refused).toEqual(['session:note-send-refused', 'session:selected', 'session:terminal-ack', 'session:terminal-looked', 'session:terminal-programs', 'session:terminal-ready', 'session:terminal-repaint']);
   });
 
   it('a phone asking for the refused ones gets what it always got: silence', async () => {
@@ -232,6 +235,14 @@ describe('a phone-side guard is table policy, not a check buried in a handler', 
     expect(guard({ provider: 'shell', cwd: '/' }, phoneCtx)).toMatchObject({ ok: false });
     expect(guard({ provider: 'claude' }, phoneCtx)).toBeUndefined();
     expect(guard(undefined, phoneCtx)).toBeUndefined();
+  });
+
+  it('session:create refuses the Mesh-only start fields from a phone (talk-only, the Mesh start mark, the assistant note)', () => {
+    const guard = findChannel('session:create')!.remoteGuard!;
+    const phoneCtx: any = { door: 'remote', runtime: null, broadcast: () => {} };
+    for (const extra of [{ talkOnly: { transcriptCwd: null } }, { meshStart: true }, { contextNote: 'x' }]) {
+      expect(guard({ provider: 'claude', cwd: '/', ...extra }, phoneCtx)).toEqual({ ok: false, error: 'This kind of start can only be made by the app itself.' });
+    }
   });
 });
 

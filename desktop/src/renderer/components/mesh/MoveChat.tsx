@@ -14,7 +14,7 @@ import { SendAwayOffer } from './SendAwayOffer';
 import { followCopyThere } from './copy-there';
 import { getCopy, setSwitching } from '../../state/project-copy';
 import { deviceNoun } from '../../platform';
-import { continueHereAsking, holdPick } from './model-ask';
+import { continueHereAsking, keepModelPick } from './model-ask';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { StatusStrip } from '../ui/StatusStrip';
@@ -29,11 +29,13 @@ import { backgroundCommandList } from '../../state/background-commands';
 import { useSpecialistSummary } from '../../hooks/useSpecialists';
 import { clearNotSent } from '../../state/watch-not-sent';
 import { getWatchState, type WatchState } from '../../state/watch-state';
+import { shareDraft } from '../../state/chat-draft';
 import { resumeModelArg } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
-import { failureWords, moveLines, moveWords as M, type MoveSituation, stuckWords } from './mesh-words';
+import { failureWords, moveLines, moveWords as M, type MoveSituation, stuckWords, watchWords } from './mesh-words';
+import { useReach } from './reach';
 import { cancelPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
 import { MoveWaits } from './MoveWaits';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
@@ -143,10 +145,12 @@ export interface MoveDialogProps {
   devices: MeshDeviceRow[];
   /** The device the person picked. */
   target: MeshDeviceRow;
+  /** Lines of the chat this device knows it is missing. */
+  behindBy?: number;
   onClose: () => void;
 }
 
-export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveDialogProps) {
+export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClose }: MoveDialogProps) {
   const fromHere = !watch;
   const toHere = target.isThis;
   const running = useRunningFacts(sessionId);
@@ -164,6 +168,9 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const here = wasWatched.current && !watch;
   const fromRow = watch ? devices.find((d) => d.id === watch.hostDevice) : devices.find((d) => d.isThis);
   const fromName = fromHere ? 'this device' : (fromRow?.name ?? 'the other device');
+  // Taking a chat from a device that is off says what that costs. "Is offline" only when this device's own network is known to be up.
+  const reach = useReach();
+  const fromOff = toHere && watch?.state === 'host-offline';
   // A chat the window names by the version it watches, or (a chat that runs here) by the app's own session id.
   const req = useCallback((to: string) => (watch ? { version: watch.version, to } : { sessionId, to }), [watch, sessionId]);
 
@@ -200,7 +207,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     },
     openChat: (chatId) => bridge()!.openChat(chatId, true),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
-    carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
+    carryDraft: (to) => shareDraft(sessionId, to),
     destroyOld: () => { void window.claude.session.destroy(sessionId, { only: watch ? 'view' : 'running' }); },
     oldSessionId: sessionId,
     shown: () => alive.current,
@@ -302,7 +309,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     go();
   };
   // Cancel on the wait reaches a try already out, and drops a model picked for it
-  const giveUp = (): void => { stopWaiting.current.stopped = true; cancelFollow(sessionId); if (watch) holdPick(watch.version, null); };
+  const giveUp = (): void => { stopWaiting.current.stopped = true; cancelFollow(sessionId); if (watch) keepModelPick(watch.version, null); };
   const go = (): void => {
     const attempted = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap
@@ -316,7 +323,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     confirm();
   };
 
-  const title = toHere ? M.here : M.to(target.name);
+  const title = fromOff && reach === 'known' ? (behindBy ? watchWords.behindOffline(fromName, behindBy) : `${fromName} is offline`) : toHere ? M.here : M.to(target.name);
   const asked = step.kind === 'ask' && step.facts?.targetRefuses && !NOT_YET.includes(step.facts.targetRefuses) ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
@@ -405,6 +412,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
           <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
+        ) : fromOff ? (
+          <OneJobText><p>{watchWords.continueOffline(fromName)}</p></OneJobText>
         ) : lines.length === 0 ? null : (
           <OneJobText>
             <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>

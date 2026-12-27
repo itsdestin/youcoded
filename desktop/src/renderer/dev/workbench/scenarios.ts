@@ -64,8 +64,6 @@ export interface MockState {
   tags: TagRecord[];
   defaults: MockDefaults;
   permissions: StoredProject[];
-  /** Ids open at the last shutdown (session.reopenList). */
-  reopen: string[];
 }
 
 const PROJECTS = [
@@ -229,7 +227,6 @@ export function seed(scenario: ScenarioId): MockState {
       // `?startOn=claude`: Claude Code was picked for new chats; unset, they open on a model that can run.
       ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('startOn') === 'claude' ? { startModel: { runtime: 'claude' as const, alias: 'sonnet' } } : {}) },
     permissions: seedPermissions(),
-    reopen: [],
   };
   switch (scenario) {
     case 'empty':
@@ -276,7 +273,6 @@ export function seed(scenario: ScenarioId): MockState {
           r.sessionId === 'wb-past-1' ? { ...r, lastUsedModel: { modelId: 'gpt-5.6-sol', providerType: 'chatgpt', providerLabel: 'ChatGPT Plan' } }
           : r.sessionId === 'wb-past-4' ? { ...r, lastUsedModel: { modelId: 'anthropic/claude-sonnet-4-6', providerType: 'openrouter', providerLabel: 'OpenRouter' } }
           : r),
-        reopen: ['wb-past-0', 'wb-past-1', 'wb-past-2', 'wb-past-4'],
       };
     case 'returning':
       return { ...base, sessions: [] };

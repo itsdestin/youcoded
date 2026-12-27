@@ -37,11 +37,12 @@ import { type Discovery } from './direct/discovery';
 import { FrameReject, Link, type Carrier, type LinkFrame } from './link';
 import { type ChatRoot } from './chat-feed';
 import { GROUP_NEW_CHAT, isNewChatKind } from './new-chat';
+import { AutomationsPort, GROUP_AUTOMATION, isAutomationKind } from './automations-port';
 import { GROUP_MOVE, isMoveKind } from './move-chat';
 import { CONTROL_KINDS } from './control';
 import { type BecomeHostResult, type BesideInfo } from './become-host';
 import { type Fs } from './store/fsio';
-import { realClock, type Clock } from './replicator/ctx';
+import { chatGroup, realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type SecretSealer } from './keystore';
 import { RosterStore } from './roster-store';
 import { ensureDir } from './fs-durable';
@@ -138,6 +139,8 @@ export interface MeshServiceOptions {
   listedFolders?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
   folderUsedAt?: (folder: string) => number | undefined;
+  /** The name this device's project list shows for a folder, and the way to change it. */
+  projectNickname?: { get(folder: string): string | undefined; set(folder: string, name: string): void };
   /** The file and chat numbers on a folder's row, to tell the other devices. */
   folderCounts?: (folder: string) => Promise<{ files: number; more?: true; chats: number } | undefined>;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
@@ -189,6 +192,8 @@ const carriesData = (v: unknown): boolean => (typeof v === 'string' || v instanc
 /** The failures a service that is finishing for good is expected to see (a store or link that was closed under it): not the others, which stay reported. */
 export const endOfService = (cause: unknown): boolean => /\b(closed|stopped|not connected)\b/i.test(cause instanceof Error ? cause.message : String(cause ?? ''));
 
+const NOT_SENT_AFTER_MS = 10_000;
+
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -206,6 +211,8 @@ export class MeshService {
   readonly projectOwner: MeshProjects;
   readonly deviceOwner: MeshDevices;
   readonly chatOwner: MeshChats;
+  /** What the automations engine asks of the Mesh. */
+  readonly automations = new AutomationsPort(this);
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
     this.clock = opts.clock ?? realClock;
@@ -298,8 +305,13 @@ export class MeshService {
   /** What quitting looks at before it goes (quit-sync.ts). */
   quitPort(): import('./quit-sync').QuitSyncPort {
     const carrier = (): Carrier | null => this.deviceOwner.pathCarrier ?? this.deviceOwner.base;
-    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => this.chatFeedPoke(), waiting: () => this.link?.unsentLines() ?? 0, connected: () => carrier()?.connected === true,
+    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), filesLeft: () => this.projectOwner.filesUnsent() > 0, connected: () => carrier()?.connected === true,
       nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
+  }
+  /** Are this chat's newest lines still only on this computer? WHY not at once: a line just written is always on its way for a moment. */
+  chatNotSent(chatId: string): boolean {
+    const setId = this.deviceOwner.k.setId as Buffer | undefined;
+    return !!setId && !!this.link?.unsentFor(chatGroup(setId, chatId), NOT_SENT_AFTER_MS);
   }
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.link?.outboxSize() ?? 0; }
@@ -333,6 +345,7 @@ export class MeshService {
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
     // "run it there" frames (move-chat.ts): own group, own kinds; ignored when watching is not running like any unknown kind
     if (f.group === GROUP_NEW_CHAT && isNewChatKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.newChats?.onFrame(f); return; }
+    if (f.group === GROUP_AUTOMATION && isAutomationKind(f.header.kind)) { this.requireMember(f); await this.automations.onFrame(f); return; }
     if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { this.requireMember(f); await this.chatOwner.watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
@@ -358,6 +371,8 @@ export class MeshService {
   recheckAbsent(...a: Parameters<MeshProjects['recheckAbsent']>) { return this.projectOwner.recheckAbsent(...a); }
   syncPersonalPages(...a: Parameters<MeshProjects['syncPersonalPages']>) { return this.projectOwner.syncPersonalPages(...a); }
   syncPersonalFiles(...a: Parameters<MeshProjects['syncPersonalFiles']>) { return this.projectOwner.syncPersonalFiles(...a); }
+  syncSpecialists(...a: Parameters<MeshProjects['syncSpecialists']>) { return this.projectOwner.syncSpecialists(...a); }
+  syncThemes(...a: Parameters<MeshProjects['syncThemes']>) { return this.projectOwner.syncThemes(...a); }
   registerProject(...a: Parameters<MeshProjects['registerProject']>) { return this.projectOwner.registerProject(...a); }
   resetupProject(...a: Parameters<MeshProjects['resetupProject']>) { return this.projectOwner.resetupProject(...a); }
   onProjectAttention(...a: Parameters<MeshProjects['onProjectAttention']>) { return this.projectOwner.onProjectAttention(...a); }
@@ -379,6 +394,7 @@ export class MeshService {
   switchOnAgain(...a: Parameters<MeshProjects['switchOnAgain']>) { return this.projectOwner.switchOnAgain(...a); }
   stoppedProjectAt(...a: Parameters<MeshProjects['stoppedProjectAt']>) { return this.projectOwner.stoppedProjectAt(...a); }
   syncAgain(...a: Parameters<MeshProjects['syncAgain']>) { return this.projectOwner.syncAgain(...a); }
+  renameProject(...a: Parameters<MeshProjects['renameProject']>) { return this.projectOwner.renameProject(...a); }
   removedProjectAt(...a: Parameters<MeshProjects['removedProjectAt']>) { return this.projectOwner.removedProjectAt(...a); }
   shareFolder(...a: Parameters<MeshProjects['shareFolder']>) { return this.projectOwner.shareFolder(...a); }
   shareVerdict(...a: Parameters<MeshProjects['shareVerdict']>) { return this.projectOwner.shareVerdict(...a); }
@@ -486,6 +502,8 @@ export class MeshService {
   filesInPlace(...a: Parameters<MeshChats['filesInPlace']>) { return this.chatOwner.filesInPlace(...a); }
   talkOnlyPreflight(...a: Parameters<MeshChats['talkOnlyPreflight']>) { return this.chatOwner.talkOnlyPreflight(...a); }
   windowStartPlan(...a: Parameters<MeshChats['windowStartPlan']>) { return this.chatOwner.windowStartPlan(...a); }
+  moveNote(chat: string) { return this.chatOwner.moveNote(chat); }
+  moveMarks(chat: string) { return this.chatOwner.moveMarks(chat); }
   pickedModel(...a: Parameters<MeshChats['pickedModel']>) { return this.chatOwner.pickedModel(...a); }
   bindingHere(...a: Parameters<MeshChats['bindingHere']>) { return this.chatOwner.bindingHere(...a); }
   claudeModelMissing(...a: Parameters<MeshChats['claudeModelMissing']>) { return this.chatOwner.claudeModelMissing(...a); }
@@ -528,6 +546,7 @@ export class MeshService {
   flagChat(...a: Parameters<MeshChats['flagChat']>) { return this.chatOwner.flagChat(...a); }
   flagTimesOf(...a: Parameters<MeshChats['flagTimesOf']>) { return this.chatOwner.flagTimesOf(...a); }
   settingsOf(...a: Parameters<MeshChats['settingsOf']>) { return this.chatOwner.settingsOf(...a); }
+  isFirstDeviceOfSet(): boolean { return this.deviceOwner.isFirstDeviceOfSet(); }
   settingTimesOf(...a: Parameters<MeshChats['settingTimesOf']>) { return this.chatOwner.settingTimesOf(...a); }
   flagsOf(...a: Parameters<MeshChats['flagsOf']>) { return this.chatOwner.flagsOf(...a); }
   setSetting(...a: Parameters<MeshChats['setSetting']>) { return this.chatOwner.setSetting(...a); }

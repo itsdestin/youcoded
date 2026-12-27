@@ -1,6 +1,7 @@
 // Joining two device sets, through REAL services over the stand-in relay (design 2.4, 4.3, 5.1 "Joining two sets", threat model P-7).
 // The rules of the join are in src/main/mesh/join-sets.ts; the crypto-level refusals (device counts, known devices, a lying host) are in join-sets-crypto.test.ts.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from './support/store/fixtures';
@@ -14,6 +15,18 @@ let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
 
 describe('two sets of one join', () => {
+  it('counts this device\'s own project folders for the combine question (not Home, not a folder that is gone)', async () => {
+    W = await new JoinWorld().init();
+    const folders: string[] = [];
+    await W.boot('A', { listedFolders: () => folders });
+    const here = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-proj-'));
+    folders.push(os.homedir(), here, path.join(here, 'gone'));
+    await W.get('A').createSet();
+    await W.get('A').refreshHoldings();
+    fs.rmdirSync(here);
+    expect(W.get('A').holdingCounts()).toEqual({ chats: 0, projects: 1 });
+  });
+
   it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person confirms the number, and they end as ONE set with A\'s identity', async () => {
     W = await new JoinWorld().init();
     await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) });

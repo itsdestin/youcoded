@@ -1,4 +1,5 @@
 // devices: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import os from 'os';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -835,6 +836,8 @@ export class MeshDevices {
   }
 
   // ---------------------------------------------------------------- operations
+  /** Did this device make the set it is in (rather than join it)? False when that cannot be told. */
+  isFirstDeviceOfSet(): boolean { const first = this.mesh.roster.entries[0]; return this.inSet() && !!first && first.device.equals(this.id.deviceId); }
   /** First device: make the set (genesis entry, generation-1 secret). The relay creates the room when this device first connects. */
   async createSet(): Promise<void> {
     if (this.inSet()) throw new Error('already in a set');
@@ -1002,7 +1005,9 @@ export class MeshDevices {
   /** Count what this device holds (chats and projects) for the combine-or-cancel screens of a join. Called before an invite is opened or a code is typed; a direct-carrier caller calls it itself. */
   async refreshHoldings(): Promise<void> {
     try {
-      this.#holdings = this.mesh.o.holdings ? await this.mesh.o.holdings() : { chats: this.mesh.chatOwner.repNow ? (await this.mesh.chats()).length : 0, projects: null };
+      // (Home is on every device's list without anyone having made it a project)
+      const mine = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()) && fs.existsSync(f));
+      this.#holdings = this.mesh.o.holdings ? await this.mesh.o.holdings() : { chats: this.mesh.chatOwner.repNow ? (await this.mesh.chats()).length : 0, projects: mine?.length ?? null };
     } catch (cause) { reportFailure({ what: 'count what this device holds for the join screen (the counts are left out)', cause, where: 'mesh.service' }); this.#holdings = null; }
   }
 

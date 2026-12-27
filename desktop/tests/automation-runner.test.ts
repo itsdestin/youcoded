@@ -24,7 +24,7 @@ const job = (over: Partial<StoredAutomation> = {}): StoredAutomation => ({
   id: 'one', name: 'One', instruction: 'do it', links: [], start: { kind: 'button', label: 'Run' }, model: 'm', subscription: true,
   tools: [{ id: 'send', label: 'Send an email', source: 'Gmail', mode: 'ask', kind: 'service' }],
   whenAsk: 'wait', waitHours: 1, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
-  unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: { needs: false, news: false, fails: false },
+  unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false },
   enabled: true, ...over,
 });
 

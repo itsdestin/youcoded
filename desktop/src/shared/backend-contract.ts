@@ -42,7 +42,7 @@ import type { MeshBridge, MeshChannelTypes } from './mesh-devices-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
   NativeSendResult, SessionContext, SessionContextText,
-  SessionMetaResult, ReopenEntry, HandoffAttemptResult, HandoffCreateParams,
+  SessionMetaResult, HandoffAttemptResult, HandoffCreateParams,
   SpecialistsEvent, ShellEvent,
 } from './types';
 import type { Capabilities } from './capabilities';
@@ -184,8 +184,6 @@ export const IPC = {
   SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // The per-install "open at last shutdown" list. Desktop-only: Android always answers []/{ok:true}.
-  SESSION_REOPEN_LIST: 'session:reopen-list',     // () → string[] (conversation ids)
-  SESSION_FORGET_REOPEN: 'session:forget-reopen', // (ids: string[]) → { ok: true }
   TAGS_LIST: 'tags:list',
   TAGS_CREATE: 'tags:create',           // (label, color)
   TAGS_UPDATE: 'tags:update',           // (id, { label?, color?, archived? })
@@ -1142,7 +1140,7 @@ interface SessionBridge {
   onRefill(cb: (sessionId: string) => void): () => void;
   /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
   onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
-  destroy(sessionId: string, what?: SessionEnd): Promise<boolean>;
+  destroy(sessionId: string, what: SessionEnd): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */
   canSend(): boolean;
@@ -1164,6 +1162,8 @@ interface SessionBridge {
   /** Somebody at the computer is looking at this terminal. Desktop window only. */
   terminalLooked(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
+  /** Will resuming this Claude Code chat skip permissions, with the switch left alone? null = the device default applies. */
+  resumeMode(req: { sessionId: string; projectPath: string }): Promise<{ skipPermissions: boolean | null }>;
   browse(opts?: { includeOpen?: boolean }): Promise<any[]>;
   switch(sessionId: string): Promise<unknown>;
   noteSelected(sessionId: string | null): void;
@@ -1175,10 +1175,7 @@ interface SessionBridge {
   setTag(sessionId: string, tagId: string, value: boolean): Promise<unknown>;
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
-  // Conversation ids open at the last shutdown. Desktop-only (Android answers []/{ok:true}); the renderer skips it off-desktop.
   terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
-  reopenList(): Promise<ReopenEntry[]>;
-  forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
   exportDocument(request: ChatExportRequest): Promise<ChatExportResult>;
 }
 
@@ -1187,7 +1184,7 @@ interface SessionBridge {
  *  return a handle for `off()`. */
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
-  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void): BridgeHandler;
+  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }, chat?: string) => void): BridgeHandler;
   /** `oldId` ended and `newId` is the tab that shows the chat now. */
   sessionReplaced(cb: (oldId: string, newId: string, chatId?: string) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;

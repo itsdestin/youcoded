@@ -1,6 +1,7 @@
 // Marketplace makers hidden on this device (Apple requires a way to block who posted
 // content). Hidden makers leave the lists; what is installed stays in the Library. Matched by
 // listed name, ignoring case and outer spaces; no account needed.
+import { shareSetting, SHARED_SETTING_EVENT } from './shared-settings';
 import { useSyncExternalStore } from 'react';
 
 const KEY = 'youcoded-hidden-makers';
@@ -15,11 +16,16 @@ function read(): string[] {
 }
 
 let cache: string[] | null = null;
+if (typeof window !== 'undefined') window.addEventListener(SHARED_SETTING_EVENT, (e) => {
+  if ((e as CustomEvent).detail !== KEY) return;
+  cache = null;
+  for (const l of listeners) l();
+});
 function current(): string[] { return (cache ??= read()); }
 
 function write(next: string[]): void {
   cache = next;
-  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* benign: the choice still holds until the app closes */ }
+  try { localStorage.setItem(KEY, JSON.stringify(next)); shareSetting(KEY); } catch { /* benign: the choice still holds until the app closes */ }
   for (const l of listeners) l();
 }
 

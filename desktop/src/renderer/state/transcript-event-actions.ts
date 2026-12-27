@@ -3,6 +3,7 @@ import type { ChatAction } from './chat-types';
 import { clearDividerId } from '../../shared/divider-ids';
 import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../shared/model-ids';
 import { nativeModelLabel } from '../../shared/native-model-label';
+import { messageArrived } from './unconfirmed-sends';
 
 /** The divider's model name as the status chip reads it; a model with no alias is already a
  *  name. */
@@ -52,19 +53,24 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
 
   // Switch on `ev.type` itself: only property access narrows `ev.data`.
   switch (ev.type) {
-    case 'user-message':
+    case 'user-message': {
+      // Claude Code's queue names them `attachedFiles`; the other two kinds record what was attached as `attachments`.
+      const files = ev.data.attachedFiles?.length ? ev.data.attachedFiles : ev.data.attachments;
       // No text and no files would draw an empty bubble. A file sent with no words has text ''
       // and must pass, or the sender's bubble is never confirmed.
-      if (!ev.data.text && !ev.data.attachedFiles?.length) return [];
+      if (!ev.data.text && !files?.length) return [];
+      // the chat shows this line now: typing the same words again is a new message (live lines and history both pass here)
+      if (ev.data.sendId) messageArrived(ev.data.sendId);
       return [{
         type: 'TRANSCRIPT_USER_MESSAGE',
         sessionId,
         uuid,
         text: ev.data.text,
         timestamp,
+        ...(ev.data.sendId ? { sendId: ev.data.sendId } : {}),
         // A slash command starts no turn.
         slashCommand: ev.data.slashCommand,
-        ...(ev.data.attachedFiles?.length ? { attachedFiles: ev.data.attachedFiles } : {}),
+        ...(files?.length ? { attachedFiles: files } : {}),
         // Host-injected turn (a delivered specialist report).
         injected: ev.data.injected,
         injectedMeta: ev.data.injectedMeta,
@@ -72,7 +78,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         parentAgentToolUseId: ev.data.parentAgentToolUseId,
         agentId: ev.data.agentId,
       } as ChatAction];
-
+    }
     case 'user-interrupt':
       return [{
         type: 'TRANSCRIPT_INTERRUPT',
@@ -342,6 +348,11 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       }
       return out;
     }
+
+    // a move between computers: the same thin divider, with the computer's own words
+    case 'chat-moved':
+      // (AGY_NOTE is the plain note line: a model marker would replace the one before it, and two moves show two lines)
+      return [{ type: 'AGY_NOTE', sessionId, markerId: `chat-moved-${uuid}`, timestamp, label: ev.data.words }];
 
     default: {
       // A new TranscriptEventType without a case fails the build here.

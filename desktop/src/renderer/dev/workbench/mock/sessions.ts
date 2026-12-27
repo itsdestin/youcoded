@@ -35,8 +35,6 @@ interface UntypedSessionWrites {
   getMeta: (sessionId: string) => Promise<{ tags: string[]; note: string; supported: boolean; flags: Record<string, boolean> }>;
   terminalPrograms: () => Promise<Array<{ id: string; name: string }>>;
   // Welcome back.
-  reopenList: () => Promise<Array<{ id: string; skipPermissions: boolean }>>;
-  forgetReopen: (ids: string[]) => Promise<{ ok: boolean }>;
 }
 
 /** Seeds from a `past` row of the same id so a first write keeps its metadata. */
@@ -150,12 +148,6 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     terminalPrograms: async () => delay([{ id: 'opencode', name: 'OpenCode' }, { id: 'codex', name: 'Codex' }]),
     // The practice app keeps no record of a past chat's mode: the Resume switch shows the default.
     resumeMode: async () => ({ skipPermissions: null }),
-    // Welcome back's per-install list.
-    reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
-    forgetReopen: async (ids: string[]) => {
-      store.setState((s) => ({ ...s, reopen: s.reopen.filter((id) => !ids.includes(id)) }));
-      return delay({ ok: true });
-    },
 
     create: async (opts) => {
       // `?agyNotice=needed`: refused until accepted, as main does.

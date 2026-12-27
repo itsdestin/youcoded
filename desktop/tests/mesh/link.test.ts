@@ -799,3 +799,55 @@ describe('link: a save of its own state that fails', () => {
     expect(devs.B.got).toEqual(['one', 'two']);
   }, 60_000);
 });
+
+describe('link: a read the relay answers with "not now"', () => {
+  const world2 = async () => {
+    const { devs } = await world(['A', 'B']);
+    const B = devs.B; const real = B.carrier.fetchAfter.bind(B.carrier);
+    const relay = { busy: true, asked: 0, fail: 0 };
+    B.carrier.fetchAfter = async (...a: Parameters<typeof real>) => { relay.asked++; if (relay.fail-- > 0) throw new Error('timeout'); return relay.busy ? { frames: [], more: false, busy: true } : real(...a); };
+    return { devs, relay };
+  };
+  it('is asked again by itself, without a ring or a reconnect, and is never counted as a failure to save', async () => {
+    const { devs, relay } = await world2();
+    await send(devs.A, 'stored while the relay was saying no');
+    await settle();
+    expect(devs.B.got).toEqual([]);
+    expect(devs.B.link.stuck).toBe(false);
+    relay.busy = false;
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['stored while the relay was saying no']), { timeout: 15_000 });
+    expect(devs.B.link.stuck).toBe(false);
+    await devs.A.link.stop(); await devs.B.link.stop();
+  }, 30_000);
+  it('a retry that fails some other way is followed by another', async () => {
+    const { devs, relay } = await world2();
+    await send(devs.A, 'still waiting');
+    await settle();
+    relay.busy = false; relay.fail = 1;
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['still waiting']), { timeout: 15_000 });
+    await devs.A.link.stop(); await devs.B.link.stop();
+  }, 30_000);
+  it('a read that keeps failing some other way does not hold back the ones waiting behind it', async () => {
+    const { devs, relay } = await world2();
+    const busy = devs.B.carrier.fetchAfter;
+    devs.B.carrier.fetchAfter = async (...a: Parameters<typeof busy>) => { if (!relay.busy && a[0] === 'bad') throw new Error('timeout'); return busy(...a); };
+    devs.B.link.follow('bad'); await devs.B.link.sync('bad');   // (first in line)
+    await send(devs.A, 'behind it');
+    await settle();
+    relay.busy = false;
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['behind it']), { timeout: 15_000 });
+    await devs.A.link.stop(); await devs.B.link.stop();
+  }, 30_000);
+  it('one read waits at a time however many were refused, and a stopped link asks no more', async () => {
+    const { devs, relay } = await world2();
+    for (let i = 0; i < 20; i++) devs.B.link.follow(`h${i}`);
+    await devs.B.link.syncAll(); await settle();
+    const before = relay.asked;
+    await new Promise((r) => setTimeout(r, 2_500));
+    expect(relay.asked - before).toBe(1);
+    await devs.B.link.stop();
+    await new Promise((r) => setTimeout(r, 4_500));
+    expect(relay.asked - before).toBe(1);
+    await devs.A.link.stop();
+  }, 30_000);
+});

@@ -57,6 +57,8 @@ interface QueuedMessage {
   content: string;
   timestamp: number;
   paused?: boolean;
+  /** The pause can lift by itself. */
+  resumes?: boolean;
   status?: 'waiting' | 'delivering' | 'uncertain';
   editing?: boolean;
   /** Full paths of files waiting with this message (the host keeps them; the strip shows names only). */
@@ -123,7 +125,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
         >
           {/* Sentence case; 3xs is the readable floor. */}
           <div className="text-3xs text-fg-muted select-none shrink-0">
-            {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? 'Paused' : 'Queued'}
+            {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? (q.resumes ? 'Paused' : 'Not sent') : 'Queued'}
           </div>
           <div className={`flex-1 ${hasNote ? 'min-w-48' : 'min-w-0'}`}>
             {/* File chips sit inline after the words; a long message truncates so

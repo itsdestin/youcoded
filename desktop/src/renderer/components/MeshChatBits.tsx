@@ -65,15 +65,10 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
 /** What the preview says where the conversation would be, for a chat that is not all here yet (every other chat is read, from the Mesh when there is no file). */
 export const meshPreviewWords = (f: MeshChatFact): string => (f.contents === 'arriving' ? COPY.meshArriving : COPY.meshAway);
 
-/**
- * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
- * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
- * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the
- * screen closes. Failure words are the existing ones: the offline popup, or the failure toast.
- */
-export type MeshOpenStep = 'close-list' | 'mark-launched' | 'offline-popup' | 'checking' | 'failure';
-export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined, inWelcomeBack: boolean): MeshOpenStep {
-  if (r?.ok) return inWelcomeBack ? 'mark-launched' : 'close-list';
+/** What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device. */
+export type MeshOpenStep = 'close-list' | 'offline-popup' | 'checking' | 'failure';
+export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined): MeshOpenStep {
+  if (r?.ok) return 'close-list';
   if (r?.reason === 'device-offline') return 'offline-popup';
   // WHY its own step: a chat that just moved answers `copy-not-here-yet` until the new device's copy is listed; that is "still checking", said with the existing words, not the generic failure toast
   if (r?.reason === 'copy-not-here-yet') return 'checking';
@@ -126,8 +121,9 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   const runsOn = `This chat runs on ${name}.`;
   const asks = why || (prompt.ask && !away);
   // WHY no "<name> is offline" without knowing: with no network the one true sentence is the title; otherwise the popup's own question, or where the chat runs
-  const title = asks ? 'Continue this chat here?' : reach === 'known' ? `${name} is offline` : reach === 'offline' ? watchWords.offlineHere : away ? runsOn : 'Continue this chat here?';
-  const awayBody = prompt.kind === 'offline' && fact.contents === 'here' ? runsOn : reach === 'known' ? watchWords.storedOffline(name) : null;
+  const title = asks ? 'Continue this chat here?' : reach === 'known' ? (fact.behindBy ? watchWords.behindOffline(name!, fact.behindBy) : `${name} is offline`) : reach === 'offline' ? watchWords.offlineHere : away ? runsOn : 'Continue this chat here?';
+  // (a chat already readable here has nothing to add to the title)
+  const awayBody = !(prompt.kind === 'offline' && fact.contents === 'here') && reach === 'known' ? watchWords.storedOffline(name) : null;
   return (
     <Dialog open onClose={onClose} busy={tooLate} layer={3} size="panel" title={title} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
@@ -141,7 +137,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
             ? awayBody && awayBody !== title && <p>{awayBody}</p>
             : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
-            : <p>Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
+            : <p>{watchWords.continueOffline(name!)}</p>}
         </OneJobText>
         {prompt.waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}

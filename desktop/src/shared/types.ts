@@ -142,6 +142,8 @@ export interface SessionInfo {
   chatId?: string;
   /** The chat's own id, when it runs under another one (a chat that moved back). */
   draftChat?: string;
+  /** The chat's real project when this session runs without it, chat only (its folder here is an empty stand-in). */
+  projectNotHere?: string;
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
@@ -186,6 +188,7 @@ export type TranscriptEventType =
   | 'context-clear'
   // Both runtimes: the "Model switched to …" divider.
   | 'model-switch'
+  | 'chat-moved'
   // Native only: /skill-name. Persisted because the instructions are part of model history (`data.body`); the UI
   // shows only id/name/args as a card, and `skillPath` opens the file.
   | 'skill-invoked'
@@ -1131,7 +1134,7 @@ export const SESSION_FLAG_NAMES: SessionFlagName[] = ['complete', 'priority'];
 export const META_UNSUPPORTED_FALLBACK =
   "Tags and notes aren't available for this session.";
 
-/** A session:reopen-list row (Welcome back): was it running with Skip permissions on at close. */
+/** A chat that was open when the app last closed: was it running with Skip permissions on at close. */
 export interface ReopenEntry { id: string; skipPermissions: boolean }
 
 /** session:get-meta result. `supported: false` means writes will be REFUSED for

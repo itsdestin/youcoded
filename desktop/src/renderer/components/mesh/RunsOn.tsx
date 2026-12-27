@@ -13,6 +13,7 @@ import { deviceNoun } from '../../platform';
 import { MonitorIcon, PhoneIcon } from './MonitorIcon';
 import { deviceLabel, failureWords, watchWords } from './mesh-words';
 import { useReach } from './reach';
+import { followMeshState } from './mesh-state';
 
 const HERE = '';
 /** How long one press keeps trying while the other device is briefly busy or connecting. */
@@ -84,16 +85,10 @@ async function readOffer(device: string): Promise<OfferState> {
 
 function useOtherDevices(): MeshDeviceRow[] {
   const [rows, setRows] = useState<MeshDeviceRow[]>([]);
-  useEffect(() => {
-    let live = true;
-    const ask = () => {
-      void window.claude?.mesh?.state().then((s) => { if (live) setRows(s?.on && s.inSet ? (s.devices ?? []).filter((d) => !d.isThis && !d.pending) : []); })
-        .catch(() => { /* benign: the box stays hidden or keeps the last list */ });
-    };
-    ask();
-    const again = setInterval(() => { if (!document.hidden) ask(); }, 5_000);
-    return () => { live = false; clearInterval(again); };
-  }, []);
+  useEffect(() => followMeshState(
+    (s) => setRows(s?.on && s.inSet ? (s.devices ?? []).filter((d) => !d.isThis && !d.pending) : []),
+    () => { /* benign: the box stays hidden */ },
+  ), []);
   return rows;
 }
 
@@ -124,7 +119,13 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
     const projectName = cwd === NO_FOLDER_CWD ? null : cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
     setTheirs(fitTo(next.offer, projectName, local.current.choice));
   }, []);
-  const pick = (id: string) => { setDevice(id); setFailed(null); asking.current = id; if (id !== HERE) void load(id); };
+  const pick = (id: string) => { chosen.current = true; setDevice(id); setFailed(null); asking.current = id; if (id !== HERE) void load(id); };
+  // On a phone the super-host is offered first and picked while it is on, unless the person has picked.
+  const chosen = useRef(false);
+  const phone = deviceNoun() === 'phone';
+  const home = phone ? others.find((d) => d.superHost) : undefined;
+  const homeOn = home?.online ? home.id : undefined;
+  useEffect(() => { if (homeOn && !chosen.current) pick(homeOn); }, [homeOn]); // eslint-disable-line react-hooks/exhaustive-deps
   // the picked device was removed, or the Mesh switched off: the form goes back to this device
   useEffect(() => { if (away && !picked && !busy) { setDevice(HERE); setFailed(null); } }, [away, picked, busy]);
 
@@ -179,9 +180,11 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   useEffect(() => () => setAway(null), [setAway]);
 
   const icon = (phone: boolean) => <span className="flex w-3 h-3 shrink-0">{phone ? <PhoneIcon /> : <MonitorIcon />}</span>;
+  const deviceOption = (d: MeshDeviceRow) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && reach === 'known' }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') });
   const options = [
-    { value: HERE, label: `This ${deviceNoun()}`, icon: icon(deviceNoun() === 'phone') },
-    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && reach === 'known' }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
+    ...(home ? [deviceOption(home)] : []),
+    { value: HERE, label: `This ${deviceNoun()}`, icon: icon(phone) },
+    ...others.filter((d) => d !== home).map(deviceOption),
   ];
   const offer = state.kind === 'ok' ? state.offer : null;
   const usable = (kind: MeshNewChatWish['kind']) => !!offer?.kinds.some((k) => k.kind === kind && !k.refusal);
@@ -214,7 +217,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
                     catalog: [...offer!.nativeModels.catalog, ...offer!.agyModels.map((m) => ({ id: m.id, providerId: 'antigravity', label: m.label }))],
                   }} />
               </div>
-              {theirs.choice?.runtime === 'claude' && (
+              {theirs.choice?.runtime === 'claude' && form.skipUnlocked && (
                 <>
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-medium text-fg-muted inline-flex items-center">Skip permissions<SkipPermissionsInfoTooltip /></label>

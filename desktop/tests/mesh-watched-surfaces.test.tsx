@@ -77,6 +77,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     cleanup();
     render(<TerminalToolbar sessionId={W} />);
     for (const k of ['Ctrl', 'Esc', 'Tab', 'Enter', 'Space', 'Left', 'Right']) expect(screen.getByRole('button', { name: k })).toBeDisabled();
+    expect(screen.getByText(/not currently supported from a remote client/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Esc' }));
     expect(reads).toEqual([]);
   });
@@ -86,7 +87,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     render(<ExpiredApprovalActions words={{ icon: 'file', title: 'Run a command' }} sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
     // nothing to press but the way out: the answer belongs to the device running the chat
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close this card' }));
     expect(onDismiss).toHaveBeenCalled();
     expect(reads).toEqual([]);
   });

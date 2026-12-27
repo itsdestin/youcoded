@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     /** Raised when the page's process dies: Compose then builds a new WebView and loads it again. */
     private val pageGeneration = mutableIntStateOf(0)
     private lateinit var host: HostJsBridge
-    private val showQr = mutableStateOf<((String?) -> Unit)?>(null)
+    private val showQr = mutableStateOf<Pair<com.youcoded.app.ui.QrScanKind, (String?) -> Unit>?>(null)
     private var pendingMic: ((Boolean?) -> Unit)? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
@@ -159,8 +159,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                         if (failed != null && (setupDone.value || failureAsked.value)) {
                             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Failed(failed.message, failed.outOfSpace) }
                         }
-                        showQr.value?.let { done ->
+                        showQr.value?.let { (kind, done) ->
                             QrScannerOverlay(
+                                kind = kind,
                                 onScanned = { url -> showQr.value = null; done(url) },
                                 onDismiss = { showQr.value = null; done(null) },
                             )
@@ -398,9 +399,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         askForNotifications()
     }
 
-    override fun scanQr(done: (String?) -> Unit) {
-        showQr.value?.invoke(null)
-        showQr.value = done
+    override fun scanQr(kind: String?, done: (String?) -> Unit) {
+        showQr.value?.second?.invoke(null)
+        showQr.value = com.youcoded.app.ui.QrScanKind.fromWire(kind) to done
     }
 
     override fun ensureMicPermission(done: (Boolean?) -> Unit) {
@@ -409,6 +410,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingMic?.invoke(null)
         pendingMic = done
         micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun ensureSavePermission(done: (Boolean) -> Unit) = withStorageAccess {
+        done(Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
     }
 
     override fun pickFiles(done: (List<Uri>) -> Unit) {

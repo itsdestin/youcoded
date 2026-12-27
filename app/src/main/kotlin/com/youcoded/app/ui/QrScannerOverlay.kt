@@ -63,12 +63,31 @@ internal class QrScannerSession(
     }
 }
 
+/**
+ * What a scan is for. WHY (2026-12-07): the scanner only ever accepted codes starting with "http" (the computer-pairing link). The Mesh
+ * "Join" code starts with "youcoded-pair:", so without a kind it would be scanned and then silently ignored. Each kind accepts only its own
+ * shape and has its own words; anything else is never handed to the page. The page still treats what it gets as untrusted text.
+ * Plain enum, no Android types, so a unit test can pin it.
+ */
+enum class QrScanKind(val title: String, val hint: String, private val prefix: String, private val maxLen: Int) {
+    PAIR_COMPUTER("Scan your computer’s QR code", "Point the camera at the QR code in YouCoded’s settings on your computer", "http", 2048),
+    MESH_DEVICE("Scan the code", "Point the camera at the code on your other device", "youcoded-pair:", 512);
+
+    fun accepts(raw: String): Boolean = raw.length <= maxLen && raw.trimStart().startsWith(prefix, ignoreCase = true)
+
+    companion object {
+        /** The page names the kind; anything unknown or missing keeps the old computer-pairing behaviour. */
+        fun fromWire(s: String?): QrScanKind = if (s == "mesh-device") MESH_DEVICE else PAIR_COMPUTER
+    }
+}
+
 /** Full-screen CameraX + ML Kit scanner: onScanned(url) or onDismiss. */
 @SuppressLint("UnsafeOptInUsageError")
 @Composable
 fun QrScannerOverlay(
     onScanned: (String) -> Unit,
     onDismiss: () -> Unit,
+    kind: QrScanKind = QrScanKind.PAIR_COMPUTER,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -166,7 +185,7 @@ fun QrScannerOverlay(
                                             .addOnSuccessListener { barcodes ->
                                                 for (barcode in barcodes) {
                                                     val rawValue = barcode.rawValue
-                                                    if (rawValue != null && rawValue.startsWith("http") && !scanned) {
+                                                    if (rawValue != null && kind.accepts(rawValue) && !scanned) {
                                                         scanned = true
                                                         onScanned(rawValue)
                                                     }
@@ -227,7 +246,7 @@ fun QrScannerOverlay(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Scan your computer’s QR code",
+                        kind.title,
                         fontSize = 16.sp,
                         fontFamily = CascadiaMono,
                         color = Color.White,
@@ -244,7 +263,7 @@ fun QrScannerOverlay(
 
                 // Footer hint
                 Text(
-                    "Point the camera at the QR code in YouCoded’s settings on your computer",
+                    kind.hint,
                     fontSize = 12.sp,
                     fontFamily = CascadiaMono,
                     color = Color.White.copy(alpha = 0.7f),

@@ -24,7 +24,8 @@ describe('what is in the table and who may call it', () => {
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
     // 20 models + 10 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(56);
+    // +1: models:available, only for a paired device watching a chat.
+    expect(names.length).toBe(57);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });
@@ -33,7 +34,8 @@ describe('what is in the table and who may call it', () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
     // Card #333: the three model-folder writes are the computer's alone (a phone cannot reach its drives).
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
+    // models:available is refused for a phone or browser from the start (it is the watching-device call "which models does the device running this chat offer"), so a phone gains nothing and loses nothing.
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:available', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
     // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
     expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
     // Asking for newer Antigravity limits only reads, so a phone may.
@@ -44,6 +46,8 @@ describe('what is in the table and who may call it', () => {
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
     for (const name of refused.filter((n) => !n.startsWith('models:') && !n.startsWith('provider:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    // the watching-device call gets the app's standard "not available over remote access" answer, and never reaches its handler
+    expect(await serve('models:available', { sessionId: 's' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: false, unsupported: true, error: expect.stringContaining('models:available') } });
     expect(signIn).not.toHaveBeenCalled(); // never reached the browser-opening code
     // The computer's own window runs them.
     expect(await call('chatgpt:sign-in', undefined, desktopCtx(rt))).toBe(true);

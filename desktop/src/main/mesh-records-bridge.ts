@@ -9,6 +9,7 @@
 // The personal Pages folder rides along (syncPersonalPages): it is carried as a shared folder, not as records.
 //
 // WHY here and not in mesh/: the Mesh code never reads the app's folders (home-guard); this file is the one place that knows both sides.
+import os from 'node:os';
 import path from 'node:path';
 import { reportFailure } from './report-failure';
 import { onLocalRecordChange, type RecordChange } from './conversations/record-changes';
@@ -18,6 +19,7 @@ import { repoNameForSpace } from './sync-spaces/space-manager';
 import { clampAt } from './mesh/control/clock';
 import { STOP_BY_ID, cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
+import { startPrefsSync } from './synced-prefs/engine';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
 import type { NamingStore } from './conversations/naming-store';
@@ -57,8 +59,16 @@ export interface RecordsMesh {
   syncPersonalPages?(folder: string): Promise<boolean>;
   /** Carry the person's own files in Personal (MeshService.syncPersonalFiles). */
   syncPersonalFiles?(folder: string): Promise<boolean>;
+  /** Carry the person's own specialists (MeshService.syncSpecialists). */
+  syncSpecialists?(folder: string): Promise<boolean>;
+  /** Carry installed themes while "sync theme across devices" is on (MeshService.syncThemes). */
+  syncThemes?(folder: string, on: boolean): Promise<boolean>;
+  /** MeshService.isFirstDeviceOfSet: whose values win when two devices meet with settings of their own. */
+  isFirstDeviceOfSet?(): boolean;
 }
 export interface RecordsBridgeDeps {
+  /** Where the everyday settings' sync keeps what it last agreed on (the Mesh folder). Absent = they are not synced (a test without them). */
+  prefsDir?: string;
   personalRoot(): string | null;
   store(): ConversationStore | null;
   now?: () => number;
@@ -146,7 +156,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   async function applyChatModesOf(chat: string): Promise<void> {
     const p = chatParts(chat); if (!p || p.provider !== 'claude') return;
     const s = await mesh.settingsOf(chat);
-    const effort = typeof s.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(s.effort) ? s.effort : undefined;
+    const effort = typeof s.effort === 'string' && EFFORT_VALUES.includes(s.effort) ? s.effort : undefined;
     await (d.chatModes?.apply ?? applyChatModes)(p.id, { effort, fast: asBool(s.fast) });
     await shareChatModes(chat, p.id);
   }
@@ -311,8 +321,14 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   const shareFiles = (): Promise<void> => enqueue('carry your files in the Personal folder to the other devices (they stay on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalFiles) await mesh.syncPersonalFiles(root);
   });
-  const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages(), shareFiles()]);
+  // Only in the app (prefsDir): a test's two devices share one home folder.
+  const shareSpecialists = (): Promise<void> => enqueue('carry your specialists to the other devices (they stay on this one; the next start tries again)', async () => {
+    if (d.prefsDir) await mesh.syncSpecialists?.(path.join(os.homedir(), '.youcoded', 'specialists'));
+  });
+  const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages(), shareFiles(), shareSpecialists()]);
   // WHY again when the logs start anew: a device pairing for the first time had no set (or its own) when the app started, and must not need a restart. Safe to repeat (see the rule above).
   const offStart = mesh.onLogStart?.(() => { void all(); });
-  return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); }, ready: all().then(() => undefined) };
+  const prefs = d.prefsDir ? startPrefsSync(mesh, { stateFile: path.join(d.prefsDir, 'synced-prefs.json'), replacedFile: path.join(d.prefsDir, 'synced-prefs-replaced.json'),
+    onThemeSwitch: async (on) => (mesh.syncThemes ? mesh.syncThemes(path.join(os.homedir(), '.claude', 'wecoded-themes'), on) : false) }) : null;
+  return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); prefs?.stop(); }, ready: all().then(() => undefined) };
 }

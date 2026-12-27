@@ -5,7 +5,7 @@
 // reopen-a-chat.test.tsx and app-welcome-back-gating.test.tsx,
 // which mount real components against a mocked window.claude.session.
 import { describe, it, expect } from 'vitest';
-import { resolveNativeBinding } from '../src/renderer/state/welcome-back';
+import { resolveNativeBinding } from '../src/renderer/state/native-binding';
 
 describe('resolveNativeBinding', () => {
   const providers = [

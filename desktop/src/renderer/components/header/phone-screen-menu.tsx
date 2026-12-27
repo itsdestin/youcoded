@@ -408,7 +408,7 @@ interface PastRow {
   sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string;
   flags?: { complete?: boolean; priority?: boolean }; tags?: string[]; note?: string;
   lastUsedModel?: PortableModelRef;
-  missingProject?: boolean; notSyncedYet?: boolean;
+  missingProject?: boolean; notSyncedYet?: boolean; mesh?: import('../../../shared/mesh-devices-types').MeshChatFact;
 }
 
 /** Every past chat not open now, newest first, filtered by the search box.
@@ -514,21 +514,23 @@ function shortModelName(id: string | undefined, provider?: string): string | und
 
 const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, actions }: { row: PastRow; tagsById: ReadonlyMap<string, TagRecord>; actions: PhoneCardActions }) {
   const brand = r.lastUsedModel ? resolveModelBrand(r.lastUsedModel.modelId, r.lastUsedModel.providerType) : null;
+  // A chat that lives on another device names it where the model goes, as the Resume list does.
+  const away = r.mesh && !r.mesh.isThisDevice ? r.mesh : undefined;
   const model: PhoneCardModel = {
     id: r.sessionId,
     name: r.name,
     folder: r.projectPath.replace(/\\/g, '/').split('/').pop() ?? '',
     // The same short name open chats' cards use; the raw id only for a model with no short name.
-    model: shortModelName(r.lastUsedModel?.modelId, r.provider),
-    modelIcon: brand?.icon,
-    modelColor: brand?.color,
+    model: away ? away.deviceName : shortModelName(r.lastUsedModel?.modelId, r.provider),
+    modelIcon: away ? undefined : brand?.icon,
+    modelColor: away ? undefined : brand?.color,
     lastModified: r.lastModified,
     pinned: !!r.flags?.priority,
     tags: (r.tags ?? []).map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!r.note,
     complete: !!r.flags?.complete,
     // Resume's own words. A chat that has not synced has nothing to show, so it is not tappable.
-    blocked: r.missingProject ? COPY.resumeMissingProject : r.notSyncedYet ? COPY.resumeNotSynced : undefined,
+    blocked: r.missingProject && !away ? COPY.resumeMissingProject : r.notSyncedYet ? COPY.resumeNotSynced : undefined,
     unopenable: !!r.notSyncedYet,
   };
   return <PhoneSessionCard model={model} actions={actions} />;

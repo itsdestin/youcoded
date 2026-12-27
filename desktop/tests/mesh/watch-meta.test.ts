@@ -158,7 +158,7 @@ describe('on the device running the chat, for a change another device made', () 
       chatKeyFor: (k: string, id: string) => `${k}:${id}`,
       knowsChat: async (c: string) => c === 'claude-code:old-claude-id' || c === 'antigravity:agy-saved' } as never);   // the Mesh knows one saved chat (not live here)
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'desk-1' ? 'claude-code:claude-1' : null) } as never);
-    bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), sessionManager: { getSession: (id: string) => (id === 'agy-saved' ? { provider: 'antigravity' } : undefined) }, nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
+    bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), sessionManager: { getSession: (id: string) => (id === 'agy-saved' ? { provider: 'antigravity' } : undefined) }, nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined, storeIdOf: (id: string) => (id === 'desk-1' ? 'claude-1' : id),
       naming: { rename: async (_id: string, title: string) => ({ ok: true, name: title }) } } as never);
     const h = (name: string) => sessionChannels.find((d) => d.name === name)!.handler as (p: unknown, c: unknown) => Promise<any>;
     return { h, log, done: () => bindSessionOps(null) };

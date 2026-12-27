@@ -54,16 +54,6 @@ export interface AutomationLink {
   icon?: PageIcon;
 }
 
-/** One device that knows about this automation (plan deck Q-devices: every synced device lists
- *  it; each one is switched on or off for running it, with a warning when two are on). */
-export interface AutomationDevice {
-  id: string;
-  name: string;
-  /** This is the device showing the screen. */
-  here: boolean;
-  runs: boolean;
-}
-
 export interface AutomationSummary {
   id: string;
   name: string;
@@ -97,8 +87,6 @@ export interface AutomationSummary {
   overlap: 'skip-new' | 'stop-old' | 'both';
   /** What happens to websites and to commands or files not in `tools` (stored per job). */
   unlisted: { sites: 'never' | 'ask'; commands: 'never' | 'ask' };
-  /** Which devices run it (plan deck Q-devices). */
-  devices: AutomationDevice[];
   /** Q-tell: three kinds, each on or off per job. */
   notify: { needs: boolean; news: boolean; fails: boolean };
   /** The most runs in one day, for a job a button or an event starts (review deck Q-cap: only where it makes
@@ -134,6 +122,8 @@ export interface AutomationRun {
   dollars?: number;
   tokens: number;
   seconds: number;
+  /** With several devices: which one ran it, or why nobody has (automation-words.ts `whereWords`). */
+  where?: { ranOn: string } | { waitingFor: string } | 'unreached';
 }
 
 /** One page of a run's saved conversation (the same shape a past chat is read in), or why there is none. */

@@ -45,3 +45,9 @@ export function scheduleWords(s: AutomationStart): string {
   if (s.every === 'weekday') return `Weekdays at ${s.at ?? '9:00'}`;
   return `Daily at ${s.at ?? '9:00'}`;
 }
+
+// DRAFT words, not yet approved.
+export function whereWords(where: NonNullable<import('../../../shared/automation-types').AutomationRun['where']>): string {
+  if (where === 'unreached') return 'Not run: couldn’t reach your other devices';
+  return 'ranOn' in where ? `Ran on ${where.ranOn}` : `Waiting for ${where.waitingFor} to come back`;
+}
