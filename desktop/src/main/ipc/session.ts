@@ -731,12 +731,15 @@ const sessionEntries: MainChannelDef[] = [
       await store.ready;
       const closed = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
       // Closing a chat that did not reopen is a close like any other: every device hears it, or it starts again from there.
+      // WHY not for one another computer is running (its folder is only there, say): that tab is a leftover here, and the close would end the chat over there.
       const ui = activeMeshUi();
       for (const e of ui ? await store.atLaunch() : []) {
         if (!e.instance || !closed.includes(e.conversationId)) continue;
         const kind = meshKindOf(e.provider);
-        void ui!.userClosedChat(ui!.chatKeyFor(kind, e.conversationId) ?? `${kind}:${e.conversationId}`, e.instance)
-          .catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+        void (async () => {
+          if (await ui!.chatElsewhere(kind, e.conversationId)) return;
+          await ui!.userClosedChat(ui!.chatKeyFor(kind, e.conversationId) ?? `${kind}:${e.conversationId}`, e.instance!);
+        })().catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
       }
       store.forget(closed);
       return { ok: true };
