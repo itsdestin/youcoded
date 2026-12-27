@@ -7,6 +7,7 @@ import android.webkit.JavascriptInterface
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.ShareOut
 import com.youcoded.app.runtime.RuntimeInstaller
+import com.youcoded.app.runtime.DownloadSaver
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
 import com.youcoded.app.runtime.PhoneVoice
@@ -31,9 +32,11 @@ class HostJsBridge(
         /** Run JavaScript in the page (replies and pushes). */
         fun evaluate(js: String)
         /** Show the QR scanner; call [done] with the scanned text, or null when dismissed. */
-        fun scanQr(done: (String?) -> Unit)
+        fun scanQr(kind: String?, done: (String?) -> Unit)
         /** Ask for the microphone if needed; call [done] with whether it may be used (null: nobody could ask). */
         fun ensureMicPermission(done: (Boolean?) -> Unit)
+        /** Ask for leave to write into Downloads where Android needs it (9 only); call [done] with whether it may. */
+        fun ensureSavePermission(done: (Boolean) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
         /** Show the system "save as" box and write [text] there; [done] gets whether it was saved, or why it could not be. */
@@ -77,7 +80,6 @@ class HostJsBridge(
     }
 
     private fun handle(id: String, type: String, p: JSONObject) {
-        // MESH-STANDIN(P5): the Mesh's phone messages (key store, QR pairing, multicast, battery, downloads) are answered here.
         when (type) {
             "android:get-about" -> {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -139,7 +141,7 @@ class HostJsBridge(
                     }
                 }
             }
-            "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
+            "android:scan-qr" -> main.post { ui.scanQr(p.optString("kind").ifEmpty { null }) { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
             // The headless backend has no file dialog, so the app picks and copies files where it can read them.
             "android:pick-files" -> main.post {
                 ui.pickFiles { uris ->
@@ -172,6 +174,19 @@ class HostJsBridge(
                 val files = JSONArray()
                 item.files.forEachIndexed { i, f -> files.put(JSONObject().put("path", f.path).put("name", f.name).put("url", "/shared/${ids[i]}")) }
                 reply(id, JSONObject().put("text", item.text).put("files", files).put("refused", JSONArray(item.refused)))
+            }
+            // Download in the app on its own (DownloadSaver). Answered once the whole file is written.
+            "android:save-download" -> main.post {
+                ui.ensureSavePermission { granted ->
+                    io.launch {
+                        try {
+                            if (!granted) throw SecurityException("not allowed to write into Downloads")
+                            reply(id, JSONObject().put("name", DownloadSaver.save(context, p.optString("url"))))
+                        } catch (e: Exception) {
+                            reply(id, null, "The phone could not save the file.")
+                        }
+                    }
+                }
             }
             // A tapped "needs you" alert: the page asks once for the session to open (and the phone forgets it).
             "android:take-pending-session" -> {
@@ -289,7 +304,7 @@ class HostJsBridge(
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
             "android:get-about", "android:backend-state", "android:retry-backend", "android:show-start-failure", "android:setup-finished", "android:save-last-chat", "android:forget-last-chat", "android:get-paired-devices",
-            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
+            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file", "android:save-download",
             "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",

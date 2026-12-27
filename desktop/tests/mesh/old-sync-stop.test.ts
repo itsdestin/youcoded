@@ -169,4 +169,17 @@ describe('stopping the old sync', () => {
       expect(log.length).toBe(after);
     } finally { await h?.stop(); }
   });
+
+  // WHY: at start-up the Mesh is not up yet. A check made then would skip other devices' chats and still count as today's.
+  it('after the switch the first daily backup check waits, so it cannot run before the Mesh has started', async () => {
+    const { DailyBackup } = await import('../../src/main/sync-spaces/daily-backup');
+    const due = vi.spyOn(DailyBackup.prototype, 'runIfDue').mockResolvedValue();
+    await setOldSyncPullOff(true, true);
+    await start();
+    // settle: a negative check (the start-up check did not run at once)
+    await new Promise((r) => setTimeout(r, 50));
+    expect(due).not.toHaveBeenCalled();
+    await stopSyncSpaces(); await setOldSyncPullOff(false); await start();
+    await vi.waitFor(() => expect(due).toHaveBeenCalled());                                     // without the switch: at once, as ever
+  });
 });
