@@ -1163,10 +1163,17 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     if (!open) return;
     // WHY nothing while hidden (R3, performance rule 2): a poke that arrives while nobody is looking is remembered, and answered when the window shows again
     let pending = false;
-    const off = (window as any).claude.mesh?.onNoticesChanged?.(() => { if (document.hidden) { pending = true; return; } refreshMeshFacts(); });
+    // WHY one more look after a change: a line that has still not left this computer ten seconds on is "Waiting", and nothing announces that moment
+    let later: ReturnType<typeof setTimeout> | null = null;
+    const off = (window as any).claude.mesh?.onNoticesChanged?.(() => {
+      if (document.hidden) { pending = true; return; }
+      refreshMeshFacts();
+      if (later) clearTimeout(later);
+      later = setTimeout(() => { later = null; if (!document.hidden) refreshMeshFacts(); }, 11_000);
+    });
     const shown = (): void => { if (!document.hidden && pending) { pending = false; refreshMeshFacts(); } };
     document.addEventListener('visibilitychange', shown);
-    return () => { if (typeof off === 'function') off(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
+    return () => { if (typeof off === 'function') off(); if (later) clearTimeout(later); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
   }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
