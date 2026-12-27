@@ -206,7 +206,9 @@ export class MeshDevicesUi {
     const st = svc.status();
     // WHY a removed device lands on the not-paired view: it is no longer one of the person's devices, and its list would otherwise show itself and the others as if nothing happened.
     const inSet = svc.inSet() && !svc.removedHere();
-    const online = new Set(inSet ? await svc.devicesOnline() : []);
+    let online = new Set(inSet ? await svc.devicesOnline() : []);
+    // WHY asked for real only here: an offer to remove a device is about to be shown, and the kept list alone must not make one (a connection gone silent looks like everyone being off)
+    if (inSet && this.staleOffer(this.rows(online).rows)) online = new Set(await svc.devicesOnline(true));
     const unusable: Set<string> = new Set([...(svc.unusableDevices?.() ?? []), ...(svc.newerDevices?.() ?? [])]);
     const who = svc.whoIsOn();
     const rows = this.rows(online).rows.map((r): MeshDeviceRow => (unusable.has(r.id) && !r.isThis ? { ...r, updateNeeded: true } : r));
@@ -1072,7 +1074,7 @@ export class MeshDevicesUi {
     if (!this.#svc.isMember(device)) return fail('not-an-active-device');
     if (!remove) { await this.#svc.seen.markOffered(device); return { ok: true }; }
     // WHY looked at again right here (review F3): a popup can be minutes old. A device that is on now, or that no longer qualifies, is never removed from a stale popup.
-    const online = await this.#svc.devicesOnline();
+    const online = await this.#svc.devicesOnline(true);
     if (online.includes(device)) return fail('device-is-on');
     const { rows } = this.rows(new Set(online));
     if (this.staleOffer(rows)?.id !== device) return fail('not-stale-now');

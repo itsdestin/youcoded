@@ -87,6 +87,10 @@ export interface ReplicatorOptions {
   directory?: VersionDirectory;
   sourceRefill?: SourceRefill;
   discoveryMs?: number;
+  /** false: no timer of its own says hello again; the caller does (standing.ts). */
+  repeats?: boolean;
+  /** Lines were added here: the other devices should hear where this one stands even if the push is lost. */
+  onWrote?: () => void;
   stallMs?: number;
   /** How often the replicator scrubs one slice of one version (review 1, F9); 0 turns it off. Default 30 s. */
   scrubEveryMs?: number;
@@ -637,7 +641,14 @@ export class Replicator {
     for (const wire of this.#directory.list()) void this.queue(wire, () => checkRepair(this.#ctx, wire), { hold: true }).catch((e: unknown) => this.#fail({ what: 'look over a chat copy for damage', cause: e, where: 'mesh.replicator' }));
     void this.sendSum().catch((e: unknown) => this.#fail({ what: 'announce what this device holds', cause: e, where: 'mesh.replicator' }));
     this.#discovery?.cancel();
+    if (this.#o.repeats === false) return;
     this.#discovery = this.#ctx.clock.setTimeout(() => this.hello(), this.#o.discoveryMs ?? DEFAULT_DISCOVERY_MS);
+  }
+
+  /** Say what I hold, leaving what is under way as it is (another device appeared, or something changed). */
+  summarise(): void {
+    if (this.#stopped) return;
+    void this.sendSum().catch((e: unknown) => this.#fail({ what: 'announce what this device holds', cause: e, where: 'mesh.replicator' }));
   }
 
   // ------------------------------------------------------------------ what I advertise
@@ -1304,6 +1315,7 @@ export class Replicator {
       return { lines: h.lines, hash: h.hash, result: recorded ? 'saved' as const : 'durable-not-recorded' as const };
     });
     // WHY a microtask: calls made in the same turn become one batch. Nothing is pushed while the record is not saved (the next append, or the scrub tick, retries and then pushes).
+    this.#o.onWrote?.();
     if (out.result !== 'durable-not-recorded') void Promise.resolve().then(() => pushNew(this.#ctx, wire)).catch((e: unknown) => this.#fail({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' }));
     return out;
   }

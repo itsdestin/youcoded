@@ -491,6 +491,7 @@ export class DeviceCore {
     const wanted = this.wanted();
     if (wanted.length && (announce || wanted.length !== this.wantedSent)) out.push(this.say(KIND_NEED, needBody(wanted)));
     this.wantedSent = wanted.length;
+    if (!wanted.length) this.said.delete(KIND_NEED);
     return { out, nextAt: plan.nextAt };
   }
   wantedSent = 0;
@@ -499,6 +500,8 @@ export class DeviceCore {
   private readonly said = new Map<string, { text: string; at: number }>();
   /** The server says messages were missed: what was stored may be among them, so the next round stores it again. */
   forgetSaid(): void { this.said.clear(); }
+  /** Something was last stored long enough ago to be stored again: two devices that are never on together have no other way back. */
+  storeDue(now: number): boolean { return [...this.said.values()].some((s) => now - s.at >= STORE_AGAIN_MS); }
   /** WHY a repeat is marked: the server keeps a stored message until every device has it and takes only so many from one device, so a device that is off let the repeats use that up and real changes were refused.
    *  WHY stored again after a while all the same: what was stored, or its answer, can be lost, and two devices that are never on together have no other way back. */
   private say(kind: string, body: CborValue): Out {

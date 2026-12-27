@@ -131,7 +131,11 @@ export class FakeRelay {
     const ch = verifier.challenge();
     const c: Conn = { ws, dev: null, room: m[1], verifier, nonceHex: ch.nonce.toString('hex') };
     this.conns.add(c);
-    ws.on('close', () => this.conns.delete(c));
+    ws.on('close', () => {
+      this.conns.delete(c);
+      // (the real server: the last socket of a device closing is announced to the others)
+      if (c.dev && ![...this.conns].some((o) => o.dev === c.dev && o.room === c.room)) for (const o of this.conns) if (o.dev && o.room === c.room) this.send(o, { op: 'presence-change', device: c.dev, state: 'off' });
+    });
     this.send(c, { op: 'challenge', aud: ch.aud, nonce: c.nonceHex, v: 1, min: 1 });
     ws.on('message', (data: Buffer, isBinary) => {
       if (!isBinary) { if (data.toString() === 'ping') ws.send('pong'); return; }
