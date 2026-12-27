@@ -9,8 +9,6 @@
   "pendingTests": [
     "tests/agy-host.test.ts",
     "tests/agy-store.test.ts",
-    "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh/close-everywhere.test.ts",
     "tests/mesh/side-helpers-shown.test.ts",
     "tests/native-session-host-talk-only.test.ts",
     "tests/resume-mode.test.ts",
