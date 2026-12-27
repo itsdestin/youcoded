@@ -122,7 +122,7 @@ describe('Desktop CI selected coverage', () => {
     expect(apk.env.CI_ANDROID_SCOPE).toBe('${{ matrix.scope }}');
     expect(step(apk, 'Install runtime build tools').run).toBe('(sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld');
     expect(step(apk, 'Configure APK version comparator').run).toContain('docker pull alpine:3.24');
-    expect(step(apk, 'Cache runtime downloads').with).toEqual({ path: 'app/build/runtime-cache', key: "android-runtime-${{ hashFiles('app/runtime/pins.env') }}" });
+    expect(step(apk, 'Cache runtime downloads').with).toEqual({ path: 'app/build/runtime-cache', key: "android-runtime-${{ hashFiles('app/runtime/pins.env', 'app/runtime/alpine-lock.json') }}" });
     ordered(apk, ['Record current Android input identity', 'Build scoped APK', 'Verify current scoped Android inputs and outputs', 'Upload scoped Android input evidence']);
     for (const name of ['Build scoped APK', 'Verify current scoped Android inputs and outputs']) expect(step(apk, name).if).toBeUndefined();
     const assemble = step(apk, 'Build scoped APK');
