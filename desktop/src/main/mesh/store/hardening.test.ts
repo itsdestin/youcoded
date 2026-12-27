@@ -427,9 +427,9 @@ describe('M5: classifier stamp', () => {
   });
   it('changing the reply-end option changes the stamp (so two settings never silently mix)', async () => {
     const L = ccConversation().lines; await build(t.dir, L);
-    const s = await ChatStore.open(t.dir, { replyEnd: { apiErrorsEndReplies: false } });
+    const s = await ChatStore.open(t.dir, { replyEnd: { apiErrorsEndReplies: true } });
     const h = await s.head(V(1));
-    expect(h.classifierStamp % 2).toBe(0);
+    expect(h.classifierStamp % 2).toBe(1);
     await s.close();
   });
 });

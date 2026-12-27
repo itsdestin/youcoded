@@ -427,7 +427,7 @@ describe('a second copy that was found damaged is repaired when the version load
   it('the stale-chain bit lives in the checkpoint and survives reopening (a rotted line under a changed classifier)', async () => {
     const L = rows(30); await build(t.dir, L);
     flipAt(body0(), lineStart(L, 5) + 4);
-    const o = { replyEnd: { apiErrorsEndReplies: false } };
+    const o = { replyEnd: { apiErrorsEndReplies: true } };
     const s = await ChatStore.open(t.dir, o); expect((await s.head(V(1))).conversationChainStale).toBe(true); await s.close();
     const s2 = await ChatStore.open(t.dir, o); expect((await s2.head(V(1))).conversationChainStale).toBe(true);
     await s2.append(V(1), 0, 5, L.slice(5, 6)); await s2.close();                // the resend heals the line, and the chain is recomputed at the next load
