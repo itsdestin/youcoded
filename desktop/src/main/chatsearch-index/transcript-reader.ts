@@ -7,7 +7,7 @@ import type { ChatsearchProvider, ChatsearchReadRequest, ChatsearchReadResponse 
 import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import { readTranscriptPage } from '../transcript-page';
 
-const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NUL = String.fromCharCode(0);
 /** Enough for a native header line or Claude Code's first message line. */
 const HEAD_BYTES = 64 * 1024;
@@ -26,7 +26,7 @@ function firstParsedLine(head: string, want: (v: any) => boolean): any {
 }
 
 /** A specialist's transcript, spawned by a conversation: nobody talked to it. */
-function isNativeSpecialist(head: string): boolean {
+export function isNativeSpecialist(head: string): boolean {
   const h = firstParsedLine(head, () => true);
   return !!h && typeof h === 'object' && (h.sessionKind === 'specialist' || !!h.parentSessionId);
 }

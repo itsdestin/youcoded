@@ -1,13 +1,18 @@
 // ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
+import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
+import { SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
+import { problemWords, sameProjectWords } from '../mesh/mesh-words';
+import { useSyncProblems } from '../../state/sync-problems';
 import { announce, announceFailed } from '../../utils/announce';
 import { openFile } from '../../utils/open-file';
 import React, { useEffect, useRef, useState } from 'react';
 import { useEscClose } from '../../hooks/use-esc-close';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
-import { type SyncDot } from '../sync-dot-state';
+import { ONLY_HERE, waitingSentence, type SyncDot } from '../sync-dot-state';
+import { useReach } from '../mesh/reach';
 
 // Computed live in ProjectView, not the stored stats.artifactCount.
 interface HeroStats {
@@ -44,7 +49,11 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
-  // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
+  /** The device this project is waiting for; '' when nothing may be said about it. */
+  waitingFor?: string | null;
+  /** Handed to Report bug / Diagnose, never drawn in the box. */
+  reportDetail?: string;
+  // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
   stopped: boolean;
 }
 
@@ -80,6 +89,8 @@ interface ProjectHeroProps {
   onOpenSwitcher: () => void;
   onNewConversation: (cwd: string) => void;
   sync: HeroSync | null;             // null → syncSpaces unavailable: render no sync line
+  /** A device that still has this project while its folder is gone here. */
+  elsewhere?: string | null;
   onTurnOnSync: () => void;
   onSyncNow: (spaceId: string) => void;
   onRenamed: () => void;             // parent refreshes the list after a rename / stop
@@ -99,7 +110,9 @@ export function ChevronDown({ size = 18 }: { size?: number }) {
 
 import { createPortal } from 'react-dom';
 import { FolderIcon, GitHubIcon, CogIcon } from './icons';
-import { Button, Pill, SectionLabel, TextInput, Textarea } from '../ui';
+import { Button, Dialog, Pill, SectionLabel, TextInput, Textarea } from '../ui';
+import { SyncBox, type SyncBoxState } from './SyncBox';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { OverlayPanel } from '../overlays/Overlay';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -107,9 +120,10 @@ import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 // the input's cap in lockstep with the shared type instead of re-typing 200.
 import { PROJECT_DESCRIPTION_MAX } from '../../../shared/artifacts/types';
 import { Tooltip } from '../ui';
+import { useScreenOpen } from '../../shoot-mode';
 
 const MENU_WIDTH = 240;
-const SYNC_POPOVER_WIDTH = 288;
+const SYNC_POPOVER_WIDTH = 320;
 
 /** One cog-menu row. `danger` rows are red at rest. */
 interface MenuItem {
@@ -128,6 +142,7 @@ export function ProjectHero({
   onOpenSwitcher,
   onNewConversation,
   sync,
+  elsewhere,
   onTurnOnSync,
   onSyncNow,
   onRenamed,
@@ -144,6 +159,9 @@ export function ProjectHero({
   const syncedFolderName = sync?.spaceId?.startsWith('project:')
     ? sync.spaceId.slice('project:'.length)
     : null;
+
+  // What Stop syncing names: a synced project's folder name, or `mesh:<folder>` for one kept in step only between the person's devices.
+  const stopName = syncedFolderName ?? (sync?.spaceId?.startsWith('mesh:') ? sync.spaceId : null);
 
   // Inline rename, reset when the project changes so a draft cannot bleed into the next.
   const [renaming, setRenaming] = useState(false);
@@ -197,20 +215,22 @@ export function ProjectHero({
     onRenamed();
   };
 
-  // Stop syncing needs a second click: it detaches every device, keeps local copies, no resume.
+  // Stop syncing asks first: it detaches every device and keeps local copies.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  useReach(); // the waiting sentence is drawn again when the network comes or goes
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
     setConfirmingStop(false);
-    if (!syncedFolderName) return;
-    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(syncedFolderName), false, true);
+    if (!stopName) return;
+    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(stopName), false, true);
     onRenamed(); // optimistic refresh; a Personal `synced` event also refreshes
   };
 
+  useScreenOpen('projects/stop-sync', () => setConfirmingStop(true)); // photo-only build: `shoot` opens it by name
   // Below 640px the management actions collapse behind a cog, or the name is crushed.
   const narrow = useNarrowViewport();
   const menu = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH, 'right');
-  // The sync pill's popover: left-aligned and wider, since it holds a sentence.
+  // The sync pill's popover, left-aligned with it.
   const syncMenu = useAnchoredMenu<HTMLButtonElement>(SYNC_POPOVER_WIDTH, 'left');
 
   // Sync actions live in the pill's popover at every width; the cog is management only.
@@ -225,48 +245,61 @@ export function ProjectHero({
     ...(destructiveAction ? [destructiveAction] : []),
   ];
 
-  // The pill's five states: `short` on the pill, `detail` and `action` in the popover, so no
+  // Try again was pressed for this project and it is still failing.
+  const [retried, setRetried] = useState<string | null>(null);
+  const [report, setReport] = useState<ReportContext | null>(null);
+  useEffect(() => { if (sync?.dot.color === 'green') setRetried(null); }, [sync?.dot.color]);
+
+  // The pill's five states: `short` on the pill, the rest in the box behind it (SyncBox), so no
   // state's action is unreachable. The dot is the one sanctioned status colour (sync-spaces.md).
-  const syncPill: {
-    short: string; tone: string;
-    detail: string; action: { label: string; onClick: () => void } | null;
+  const onStop = stopName && !sync?.stopped ? syncMenu.choose(() => setConfirmingStop(true)) : null;
+  const spaceId = sync?.spaceId ?? null;
+  const syncNow = spaceId ? syncMenu.choose(() => onSyncNow(spaceId)) : null;
+  const { projects: troubled, deviceNames, canResetup } = useSyncProblems();
+  const [setUpFor, setSetUpFor] = useState<MeshSyncProblemProject | null>(null);
+  // Stopped on purpose outranks anything the engine remembers.
+  const problems = sync?.stopped ? null : projectProblems(troubled, project.path, deviceNames);
+  // A missing folder another device still has is not a problem to act on: the label says where the files are.
+  const onlyThere = problems?.missing && elsewhere ? elsewhere : null;
   // A missing folder outranks sync state, as in the project switcher.
-  } | null = !sync || project.missing ? null
+  const plainPill: { short: string; tone: string; box: SyncBoxState } | null = !sync || project.missing ? null
     : sync.dot.color === 'green'
-      ? {
-          short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced',
-          // The dot carries the colour; the words stay text colour.
-          tone: 'text-fg-2',
-          detail: 'Syncs across your devices.',
-          action: sync.spaceId ? { label: 'Sync now', onClick: () => onSyncNow(sync.spaceId!) } : null,
-        }
+      // The dot carries the colour; the words stay text colour.
+      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',
-          // The engine's real error, never a guess.
-          detail: sync.errorMessage
-            ? `Sync isn't working. ${sync.errorMessage}`
-            : "Sync isn't working.",
-          action: sync.spaceId ? { label: 'Try again', onClick: () => onSyncNow(sync.spaceId!) } : null,
+          box: {
+            kind: 'failed', detail: sync.errorMessage ?? null, again: retried === project.path, onStop,
+            onRetry: syncNow && syncMenu.choose(() => { setRetried(project.path); onSyncNow(spaceId!); }),
+            onReport: syncMenu.choose(() => setReport({ surface: 'Projects sync', ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
+            onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
+          },
         }
-    : sync.spaceId && sync.stopped
-      ? {
-          short: 'Sync stopped', tone: 'text-fg-dim',
-          detail: 'Sync stopped — this project stays on your devices but no longer syncs between them.',
-          action: null,  // permanent: no Resume
-        }
-    : sync.spaceId
-      ? {
-          short: 'Sync off', tone: 'text-fg-dim',
-          detail: 'Sync is turned off — this project will sync once you turn it on in Settings.',
-          action: null,  // the global switch lives in Settings
-        }
-      : {
-          // Same wording as the project switcher's pill.
-          short: 'Not synced', tone: 'text-fg-2',
-          detail: 'This project stays on this computer until you turn on sync for it.',
-          action: { label: 'Turn on sync for this project', onClick: onTurnOnSync },
-        };
+    : sync.waitingFor != null
+      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: waitingSentence(sync.waitingFor), onStop } }
+    // Same words as the project switcher's chip.
+    : sync.stopped
+      ? { short: 'Sync paused', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
+    : !sync.spaceId
+      ? { short: ONLY_HERE, tone: 'text-fg-2', box: { kind: 'not-synced', onTurnOn: syncMenu.choose(onTurnOnSync) } }
+      // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.
+      : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
+  const red = !!problems?.red && !onlyThere;
+  const failedBox = plainPill?.box.kind === 'failed';
+  const syncPill: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
+    : red && !failedBox ? {
+        short: 'Sync problem', tone: 'text-fg-2',
+        box: {
+          kind: 'problem', message: problems!.lines.join(' '), onStop,
+          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) } : null,
+          onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
+        },
+      }
+    : plainPill;
+  // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
+  const notices = problems && !onlyThere && syncPill === plainPill ? problems.lines : [];
+  const dot = red ? 'red' : onlyThere ? 'gray' : sync?.dot.color;
 
   return (
         // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
@@ -329,7 +362,7 @@ export function ProjectHero({
               </span>
             </button>
           </Tooltip>
-          {project.missing && (
+          {project.missing && !onlyThere && (
             <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
               <span className="shrink-0 flex">
                 <Pill tone="warning" dot>Folder missing</Pill>
@@ -400,21 +433,6 @@ export function ProjectHero({
           </button>
         )}
 
-        {/* Stop-syncing confirm: the consequence is too long for a menu row. */}
-        {confirmingStop && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-400/40 px-3 py-2">
-            <span className="text-2xs text-fg-dim max-w-[22rem]">
-              Stop syncing “{shownName}”? The folder stays on all your devices, but changes will no longer sync between them. This can’t be undone from here.
-            </span>
-            <Button variant="danger-outline" size="sm" onClick={() => void commitStop()}>
-              Stop syncing
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setConfirmingStop(false)}>
-              Cancel
-            </Button>
-          </div>
-        )}
-
         {/* Counts. */}
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
@@ -474,8 +492,8 @@ export function ProjectHero({
                 {/* Plain dot, as in ProjectSwitcher. */}
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
-                    sync!.dot.color === 'green' ? 'bg-green-400'
-                    : sync!.dot.color === 'red' ? 'bg-red-400'
+                    dot === 'green' ? 'bg-green-400'
+                    : dot === 'red' ? 'bg-red-400'
                     : 'bg-fg-faint'
                   }`}
                 />
@@ -543,53 +561,34 @@ export function ProjectHero({
         document.body,
       )}
 
-      {/* Sync popover, at every width: the only place for the real error and "Turn on sync". */}
+      {/* Sync popover, at every width: the only place for the real error and "Enable sync". On <body>,
+          so the project card never cuts it off. */}
       {syncPill && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className="overlay-no-drag fixed p-3"
-          style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, width: SYNC_POPOVER_WIDTH, borderRadius: 'var(--radius-lg)' }}
+          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length ? 'w-max' : 'w-80'}`}
+          style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
-          <div className="flex items-center gap-1.5 mb-1.5">
-            {/* Same dot as the pill. */}
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                sync!.dot.color === 'green' ? 'bg-green-400'
-                : sync!.dot.color === 'red' ? 'bg-red-400'
-                : 'bg-fg-faint'
-              }`}
-            />
-            <span className={`text-2xs font-semibold ${syncPill.tone}`}>{syncPill.short}</span>
-          </div>
-          <p className="text-xs text-fg-dim leading-snug">{syncPill.detail}</p>
-          {syncPill.action && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="mt-2.5 w-full"
-              onClick={syncMenu.choose(syncPill.action.onClick)}
-            >
-              {syncPill.action.label}
-            </Button>
-          )}
-          {/* Only arms the on-card confirm. Absent once stopped. */}
-          {syncedFolderName && !sync?.stopped && (
-            <>
-              <div className="my-2.5 border-t border-edge-dim" />
-              <Button
-                variant="danger-outline"
-                size="sm"
-                className="w-full"
-                onClick={syncMenu.choose(() => setConfirmingStop(true))}
-              >
-                Stop syncing
-              </Button>
-            </>
-          )}
+          {notices.map((line) => <p key={line} className="text-xs text-fg-2 leading-relaxed mb-2">{line}</p>)}
+          <SyncBox state={syncPill.box} />
         </OverlayPanel>,
         document.body,
       )}
+
+      {setUpFor && <SetUpQuestion project={setUpFor} onClose={() => setSetUpFor(null)} />}
+
+      {confirmingStop && (
+        // No onEnter: a destructive action takes a click.
+        <Dialog open destructive size="prompt" layer={3} title="Stop syncing" screen="projects/stop-sync" onClose={() => setConfirmingStop(false)}>
+          <p className="text-xs text-fg-2 leading-relaxed">The folder stays on all your devices but stops syncing.</p>
+          <div className="flex flex-col gap-2">
+            <Button variant="danger" size="md" className="w-full" onClick={() => void commitStop()}>Stop syncing “{shownName}”</Button>
+            <Button variant="secondary" size="md" className="w-full" onClick={() => setConfirmingStop(false)}>Cancel</Button>
+          </div>
+        </Dialog>
+      )}
+      {report && <BugReportPopup open onClose={() => setReport(null)} context={report} />}
     </div>
   );
 }

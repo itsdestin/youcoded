@@ -5,7 +5,7 @@ import { Button, Dialog, ErrorState } from './ui';
 import { BinaryContent, CenterLoading } from './artifact-views/BinaryContent';
 import { getViewer, rendersFromBytesOnly } from './artifact-views/RendererRegistry';
 import { ViewerErrorBoundary } from './artifact-views/ViewerErrorBoundary';
-import { canDownload, downloadFile } from './artifact-views/download-file';
+import { canDownload, canShare, downloadFile, shareFile } from './artifact-views/download-file';
 import { attachedFile, showAttachedFile, subscribeAttachedFile } from '../state/attached-file-store';
 import { useScreenOpen } from '../shoot-mode';
 
@@ -24,7 +24,12 @@ export function AttachedFileViewer() {
           </ViewerErrorBoundary>
         )}
       </div>
-      {file.path && canDownload() && <div className="shrink-0 px-4 py-3"><Button onClick={() => void downloadFile(file.path!)}>Download</Button></div>}
+      {file.path && (canDownload() || canShare()) && (
+        <div className="shrink-0 flex gap-2 px-4 py-3">
+          {canDownload() && <Button onClick={() => void downloadFile(file.path!)}>Download</Button>}
+          {canShare() && <Button onClick={() => void shareFile(file.path!)}>Share</Button>}
+        </div>
+      )}
     </Dialog>
   );
 }

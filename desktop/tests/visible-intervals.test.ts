@@ -13,6 +13,8 @@ const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInter
 const ALLOWLIST: Record<string, string> = {
   'components/office/EditorFrame.tsx': 'only while a save is finishing: keeps its message true, then stops',
   'components/assistant-settings/AssistantSettings.tsx': 're-renders every 4s only while the Assistant dialog is open',
+  'components/mesh/project-copy-switch.ts': '2s "is the chat tab still there" check, only while a finished copy waits for a reply to end before its chat switches; ends with the wait',
+  'components/mesh/CameraScan.tsx': 'the code-scan tick runs only while the camera view of the Join screen is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
   'components/read-aloud/ReadAloudChip.tsx': 'workbench-only photo helper (card #267): polls for at most 10s, and only with ?readAloudDemo=1; the real reading uses no timer',
   'components/guide/GuideRing.tsx': '250ms anchor re-measure while a first-run tour ring is shown',

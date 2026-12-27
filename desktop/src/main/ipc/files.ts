@@ -4,12 +4,9 @@
 // fs:read-head: cap and deny list live in main/fs-read-head.ts + shared/read-head.ts.
 // file:upload: a phone's attachment, written to the app's own folder on the computer, never a project.
 // Phone only: the computer's windows must not gain a write-to-disk channel.
-import fs from 'fs';
-import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';
-import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, makeUploadRoom, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
-import { ensurePrivateTempDir } from '../private-temp-dir';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, storeUpload } from '../upload-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { findFiles } from '../artifacts/find-files';
 import { savePastedText } from '../pasted-text';
@@ -41,21 +38,8 @@ export const filesChannels: MainChannelDef[] = [
       // Size cap checked BEFORE decoding, so an oversized upload never allocates a buffer.
       if (typeof payload?.data !== 'string') return { error: 'Upload failed' };
       if (Math.floor((payload.data.length * 3) / 4) > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
-      const dir = uploadDir();
-      try {
-        await ensurePrivateTempDir(dir);
-        // Folder ceiling: give up the oldest files rather than refuse the one being attached now.
-        if (!(await makeUploadRoom(Math.floor((payload.data.length * 3) / 4), dir))) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
-        const filePath = path.join(dir, `${Date.now()}-${sanitizeUploadName(payload.name)}`);
-        const buffer = Buffer.from(payload.data, 'base64');
-        if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
-        await fs.promises.writeFile(filePath, buffer, { mode: 0o600 });
-        return { path: filePath };
-      } catch (err) {
-        console.warn('[upload] could not save an attachment:', err);
-        const why = (err as NodeJS.ErrnoException).code === 'ENOSPC' ? ' The computer is out of space.' : '';
-        return { error: `Couldn’t attach ${sanitizeUploadName(payload.name)}.${why}` };
-      }
+      // Destin, watching deck W-13, 2026-12-07: full parity. The write, the folder ceiling and the file mode are one shared function (upload-store.ts storeUpload), also used by a watching device's upload.
+      return storeUpload(payload.name, Buffer.from(payload.data, 'base64'));
     },
   }),
   // The message box's "@" list and long-paste card. The computer's windows only: a phone lists the folder through

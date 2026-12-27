@@ -1,5 +1,6 @@
 // carried-start.ts — the ONE place that decides which permission mode a reopened chat starts in, and applies it to the way it starts.
 // WHY (Destin, 2026-12-21: "yes always reopen with same permissions settings"): every resume (Resume list, Welcome back, buddy, phone, a move) comes back in the mode the chat last had, Skip permissions included. No caps (2026-12-19), no notice, no prompt.
+// One exception (Destin, 2026-12-26: "just disable if its off"): with Skip permissions switched off on THIS device, a reopened or moved chat starts without it.
 // WHY a file of its own: ipc-handlers.ts is already huge, and the rules here (what the device allows) deserve a test with fakes.
 import { chooseStartMode, CLAUDE_ORDER, NATIVE_ORDER, type Carried } from './mesh/carried-mode';
 import { byKind, meshKindOf, travellingKind } from '../shared/mesh-chat-kind';
@@ -8,6 +9,8 @@ export interface CarriedStartDeps {
   /** An assistant chat's remembered mode lives in a per-device file read at resume: set it (a mode) or forget the old one (null). */
   setNativeMode(sessionId: string, mode: string | null): Promise<void>;
   log(what: string, fields?: Record<string, unknown>): void;
+  /** This device's Skip permissions switch in Assistant settings. */
+  skipAllowed(): Promise<boolean>;
 }
 /** The chats that travel between devices (mesh-chat-kind.ts). Shell tabs stay as the app alone would have them. */
 export const sharesWithDevices = (provider: string | undefined): boolean => travellingKind(provider) !== null;
@@ -17,7 +20,7 @@ export const carriesMode = (provider: string | undefined): boolean => {
   return kind !== null && byKind(kind, { 'claude-code': true, native: true, antigravity: false });
 };
 const isAssistant = (provider: string | undefined): boolean => byKind(meshKindOf(provider), { 'claude-code': false, native: true, antigravity: false });
-export interface ResumeStartOpts { provider?: string; resumeSessionId?: string; cwd?: string; skipPermissions?: boolean; skipPermissionsChosen?: boolean; startMode?: string }
+export interface ResumeStartOpts { provider?: string; resumeSessionId?: string; cwd?: string; skipPermissions?: boolean; skipPermissionsChosen?: boolean; startMode?: string; skipHeld?: true }
 
 /** The control log's value and when it was written (the entry's signed time, ms). */
 export interface RecordedMode { mode: string; at?: number }
@@ -71,7 +74,17 @@ export async function lastChatMode(native: boolean, from: ResumeModeSources): Pr
   return mode ? { mode, sealed: false } : null;
 }
 
+/**
+ * The start options of a reopened or moved chat, in the mode it last had. `skipHeld`: it had Skip permissions and this
+ * device has the switch off, so it starts without; the caller must not record that start as the chat's own mode.
+ */
 export async function resolveResumeMode<T extends ResumeStartOpts>(opts: T, from: ResumeModeSources, d: CarriedStartDeps): Promise<T> {
+  const resolved = await carriedStart(opts, from, d);
+  if (!resolved.resumeSessionId || !resolved.skipPermissions || await d.skipAllowed()) return resolved;
+  return { ...resolved, skipPermissions: false, skipHeld: true };
+}
+
+async function carriedStart<T extends ResumeStartOpts>(opts: T, from: ResumeModeSources, d: CarriedStartDeps): Promise<T> {
   if (!carriesMode(opts.provider) || !opts.resumeSessionId) return opts;
   const carried = await lastChatMode(isAssistant(opts.provider), from);
   // WHY nothing found changes nothing: the start stays the caller's (the device's default; Welcome back's own remembered switch; an assistant chat's saved mode on this device).

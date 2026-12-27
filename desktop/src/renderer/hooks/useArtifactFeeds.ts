@@ -8,6 +8,7 @@ import { openFilepath } from './useOpenFilepath';
 import { refreshMissingArtifacts, checkableArtifactIds } from './useMissingArtifacts';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { getPlatform } from '../platform';
+import { isWatchedChat } from '../state/watch-state';
 import { NARROW_VIEWPORT_QUERY } from './use-narrow-viewport';
 import type { SessionRegistry } from './useSessionRegistry';
 import type { ArtifactState } from '../state/artifact-tracker';
@@ -39,6 +40,7 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
         const cwd = registry.get().sessions.find((s) => s.id === sessionId)?.cwd;
         if (cwd) void refreshMissingArtifacts(cwd, checkableArtifactIds(artifacts as ArtifactRecord[]));
       },
+      isWatched: isWatchedChat,
     });
     const artifactToolUseHandler = window.claude.on.transcriptEvent?.((event) => {
       artifactTracker.handle(event);

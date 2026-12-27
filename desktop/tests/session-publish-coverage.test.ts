@@ -50,6 +50,7 @@ const ALLOWED: Array<{ file: string; type: string; scope: 'global' | 'split'; wh
   { file: 'remote-server.ts', type: 'channel', scope: 'global', why: 'a change a phone made through the channel table, handed to every phone (tags and similar)' },
   { file: 'launch-chores.ts', type: "'syncspaces:event'", scope: 'global', why: 'sync state is about the device, not a session' },
   { file: 'headless/headless-boot.ts', type: 'IPC.FIRST_RUN_STATE', scope: 'global', why: 'setup progress is about the app, not a session (the phone backend has no window to send it to)' },
+  { file: 'headless/headless-boot.ts', type: 'channel ?? IPC.MESH_NOTICES_CHANGED', scope: 'global', why: 'the Mesh poke (no payload: a notice may be waiting, which the page then asks for) or, for a project copy, its progress / done / failed event; both are about the person\'s devices and projects, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.TAGS_CHANGED', scope: 'global', why: 'tags are shared by every conversation' },
   { file: 'ipc-handlers.ts', type: 'IPC.THEME_RELOAD', scope: 'global', why: 'a theme file changed on the computer: about looks, not a session' },
   { file: 'status-feed.ts', type: 'SESSION_SUMMARY_CHANNEL', scope: 'global', why: 'the per-session summary goes to everyone by design' },

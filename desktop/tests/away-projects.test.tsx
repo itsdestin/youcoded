@@ -107,7 +107,7 @@ describe('projects that are only on other devices', () => {
     fireEvent.change(within(list).getByPlaceholderText('Jump to project…'), { target: { value: 'tax' } });
     expect(within(list).queryByText('Photo book')).toBeNull();
     fireEvent.click(within(list).getByRole('button', { name: 'Tax return, Only on Laptop' }));
-    expect(await screen.findByText(/are stored only on Laptop\. Enable sync to access project files on this device\./)).toBeInTheDocument();
+    expect(await screen.findByText(/stored only on Laptop/)).toBeInTheDocument();
     expect(screen.queryByText(/needed/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Enable sync and download' })).toBeDisabled();
   });

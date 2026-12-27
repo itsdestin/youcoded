@@ -6,6 +6,7 @@
 //   Import chats               → ImportChatsModal (computer only)
 // New or existing is asked first; the sync decision is its own step with its consequence.
 import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
+import { useMeshPaired } from '../mesh/use-mesh-paired';
 import ImportProjectModal from '../ImportProjectModal';
 import ImportChatsModal from '../ImportChatsModal';
 import { useWorkedFolders } from './use-worked-folders';
@@ -113,9 +114,10 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
   }, [onAdded]);
 
   // The shared notice box.
-  const syncOffNote = syncEnabled === false && (
+  const paired = useMeshPaired(); // paired devices sync without the GitHub switch: the line would be false
+  const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
-      Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
+      Sync is currently turned off. This project will start syncing once you enable Sync in Settings.
     </Callout>
   );
 
@@ -144,7 +146,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
     <Dialog
       open
       onClose={onClose}
-      title={existing ? `How should “${existing.baseName}” work?` : 'Add a project'}
+      title={existing ? `Choose how “${existing.baseName}” works` : 'Add a project'}
       onBack={existing ? () => { setError(null); setStep({ kind: 'choose' }); } : undefined}
       size="panel"
       busy={busy}

@@ -5,6 +5,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { ensurePrivateTempDir } from './private-temp-dir';
+import { clampUploadName } from '../shared/upload-name';
 
 /** The folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
 export const uploadDir = (): string => path.join(os.homedir(), '.cache', 'youcoded', 'uploads');
@@ -15,7 +17,8 @@ export const ATTACHMENT_MAX_AGE_MS = 7 * 24 * 3600_000;
 
 /** Largest phone attachment (shared/upload-limits.ts, which the phone's page also checks). Keeps the base64
  *  form inside the socket's frame limit. */
-export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
+export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE };
 
 /** Cap on the whole folder, so per-file uploads cannot fill the disk. */
 export const MAX_UPLOAD_FOLDER_BYTES = 200 * 1024 * 1024;
@@ -41,20 +44,10 @@ export async function makeUploadRoom(incoming: number, dir = uploadDir(), keepMs
   return total + incoming <= MAX_UPLOAD_FOLDER_BYTES;
 }
 
-/** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
+/** A file name that is safe to use inside the upload folder. The shared clamp, so every end of an upload, on this
+ *  device or a paired one, shortens a long name to the same thing. */
 export function sanitizeUploadName(raw: unknown): string {
-  // eslint-disable-next-line no-control-regex
-  const replaced = String(raw || 'upload').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200);
-  // Linux and macOS cap names at 255 BYTES: trim to 200 bytes without splitting a character.
-  let cleaned = '';
-  let bytes = 0;
-  for (const ch of replaced) {
-    const n = Buffer.byteLength(ch);
-    if (bytes + n > 200) break;
-    cleaned += ch;
-    bytes += n;
-  }
-  return cleaned || 'upload';
+  return clampUploadName(raw);
 }
 
 /**
@@ -76,5 +69,27 @@ export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = ATTACHMENT_M
   return removed;
 }
 
-// MESH-STANDIN(P3): the one upload path a phone's file:upload and a paired device's attachment both end in.
-export async function storeUpload(_name: unknown, _buffer: Buffer): Promise<{ path: string } | { error: string }> { return { error: 'Upload failed' }; }
+/** The one write path for an attachment, from a phone or a paired device: the path, or a sentence to show. */
+export async function storeUpload(name: unknown, buffer: Buffer): Promise<{ path: string } | { error: string }> {
+  if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
+  const dir = uploadDir();
+  try {
+    // Owner-only folder; refused (nothing written) if someone else owns it.
+    await ensurePrivateTempDir(dir);
+    if (!(await makeUploadRoom(buffer.length, dir))) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
+    const base = `${Date.now()}-${sanitizeUploadName(name)}`;
+    // 'wx' and a counter: two devices attaching one name in the same millisecond must not overwrite each other.
+    for (let n = 0; ; n++) {
+      const filePath = path.join(dir, n === 0 ? base : `${n}-${base}`);
+      try {
+        // 0600: the attachment is for this user and the assistant only.
+        await fs.promises.writeFile(filePath, buffer, { mode: 0o600, flag: 'wx' });
+        return { path: filePath };
+      } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 50) throw e; }
+    }
+  } catch (err) {
+    console.warn('[upload] could not save an attachment:', err);
+    const why = (err as NodeJS.ErrnoException).code === 'ENOSPC' ? ' The computer is out of space.' : '';
+    return { error: `Couldn’t attach ${sanitizeUploadName(name)}.${why}` };
+  }
+}
