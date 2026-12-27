@@ -1251,7 +1251,9 @@ export class MeshProjects {
   isHomeFolder(recorded: string): boolean {
     const home = this.mesh.o.homeFolder;
     if (this.mesh.o.platform !== 'android' && home && pathKey(recorded) === pathKey(home)) return true;
-    if (!this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '')) return false;
+    const refs = this.#projectRefs.of(recorded);
+    // (a real home folder is never in a project, so a path that any project is also named for is not one)
+    if (!refs.some((r) => r.id === HOME_PROJECT_ID && r.rel === '') || refs.some((r) => r.id !== HOME_PROJECT_ID)) return false;
     // WHY: another device's mark never turns a project kept here into the home folder, at this computer's path or the other one's
     if (this.#projectIds?.linked(recorded)) return false;
     const kept = [...(this.mesh.o.listedFolders?.() ?? []), ...this.#listedProjects().map((h) => h.folder)];
