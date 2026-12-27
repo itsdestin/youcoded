@@ -36,6 +36,17 @@ describe('InputBar on a chat another device runs', () => {
   };
   const paste = () => act(() => { window.dispatchEvent(new CustomEvent('youcoded:composer-paste-image')); });
 
+  // "Typing in the terminal counts like typing in the chat": the watched picture takes no keys of its own, so they go to the box.
+  it('a letter typed at the watched terminal picture goes into the message box', () => {
+    const picture = document.body.appendChild(document.createElement('div'));
+    picture.setAttribute('data-watched-terminal', '');
+    const box = renderComposer();
+    box.blur();
+    fireEvent.keyDown(picture, { key: 'h' });
+    expect(document.activeElement).toBe(box);
+    picture.remove();
+  });
+
   it('a pasted picture shows "Sending", blocks Send until it is uploaded, then names the path on the OTHER device', async () => {
     saveClipboardImage.mockResolvedValue('/home/me/clip.png');
     let finish!: (v: unknown) => void;
