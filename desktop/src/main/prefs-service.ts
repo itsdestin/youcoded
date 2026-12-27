@@ -6,6 +6,8 @@ import os from 'os';
 import path from 'path';
 import { PERMISSION_OVERRIDES_DEFAULT } from '../shared/types';
 import { atomicWrite, atomicWriteSync } from './atomic-write';
+import { notePrefsChanged, registerPrefRows } from './synced-prefs/bus';
+import { gameRows } from './synced-prefs/rows';
 import { readStoreFile, readStoreFileAsync } from './store-file';
 
 // ─── Session defaults (~/.claude/youcoded-defaults.json) ─────────────────────
@@ -126,6 +128,7 @@ function readGamePrefs(file: string): Record<string, any> {
 function updateGamePrefs(key: string, value: unknown, file: string): boolean {
   try {
     atomicWriteSync(file, JSON.stringify({ ...readStoreFile(file), [key]: value }, null, 2));
+    notePrefsChanged();
     return true;
   } catch { return false; }
 }
@@ -145,3 +148,5 @@ export function getIncognito(file = gamePrefsFilePath()): boolean {
 export function setIncognito(incognito: unknown, file = gamePrefsFilePath()): boolean {
   return updateGamePrefs('incognito', incognito, file);
 }
+
+registerPrefRows(...gameRows({ getFavorites: () => getFavorites(), setFavorites: (v) => setFavorites(v), getIncognito: () => getIncognito(), setIncognito: (v) => setIncognito(v) }));

@@ -1,4 +1,5 @@
 import { workbenchReducedEffects } from '../workbench-mode';
+import { startSharedSettings } from './shared-settings';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 import { validateTheme } from '../themes/theme-validator';
@@ -533,6 +534,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applyIncomingTheme]);
   useEffect(() => { void loadAppearance(); }, [loadAppearance]);
+  useEffect(() => startSharedSettings(), []);
 
   // theme:reload and appearance:sync are one-shot pushes a sleeping phone misses. Themes are
   // re-read first so a newly installed one exists before the saved slug is looked up.

@@ -1,5 +1,6 @@
 // Every status bar widget (name, hint, on by default) and which of them this device shows.
-import { useState, useCallback } from 'react';
+import { shareSetting, SHARED_SETTING_EVENT } from '../../state/shared-settings';
+import { useState, useCallback, useEffect } from 'react';
 import { type WidgetId } from '../../state/status-widgets';
 
 // Widget categories and definitions with info tooltips
@@ -222,11 +223,17 @@ function loadVisibility(): Set<WidgetId> {
 function saveVisibility(visible: Set<WidgetId>) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify([...visible]));
+    shareSetting(STORAGE_KEY);
   } catch { /* ignore */ }
 }
 
 export function useWidgetVisibility() {
   const [visible, setVisible] = useState<Set<WidgetId>>(loadVisibility);
+  useEffect(() => {
+    const again = (e: Event) => { if ((e as CustomEvent).detail === STORAGE_KEY) setVisible(loadVisibility()); };
+    window.addEventListener(SHARED_SETTING_EVENT, again);
+    return () => window.removeEventListener(SHARED_SETTING_EVENT, again);
+  }, []);
 
   const toggle = useCallback((id: WidgetId) => {
     setVisible((prev) => {
