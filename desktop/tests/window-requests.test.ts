@@ -84,6 +84,7 @@ function wire(o: Wire = {}) {
     createSession: vi.fn(), destroySession: vi.fn(() => true), listSessions: vi.fn(() => []), getSession: vi.fn(() => undefined),
     sendInput: vi.fn(), resizeSession: vi.fn(), on: vi.fn(), ...o.manager,
   };
+  manager.isShuttingDown ??= () => false;
   const window: any = o.window ?? { webContents: { send: vi.fn() }, isDestroyed: () => false };
   const skills = o.skills ?? {
     configStore: { getPackages: vi.fn(() => ({})) }, getInstalled: vi.fn(() => []), install: vi.fn(), installMany: vi.fn(),
@@ -338,7 +339,7 @@ describe('reopening a conversation (admission and the sync lease)', () => {
     expect(manager.createSession).toHaveBeenCalledOnce();
   });
 
-  // A session a phone opened has no owning window; a desktop reopen must ask the primary window (only while it lives) to select it.
+  // A registry that names no owner for a session a phone opened; a desktop reopen must ask the primary window (only while it lives) to select it.
   // The leader window (id 7) never lists it and must not be raised.
   it.each([{ mainClosed: false }, { mainClosed: true }])('an ownerless reopened writer focuses the primary window only while it is open (closed: $mainClosed)', async ({ mainClosed }) => {
     const { webContents, BrowserWindow } = await import('electron');
@@ -353,7 +354,8 @@ describe('reopening a conversation (admission and the sync lease)', () => {
     const { handler, manager } = wire({ manager: liveManager(info).manager, registry, remoteServer: remoteStub(),
       window: { webContents: { send: mainSend }, isDestroyed: () => mainClosed } });
     expect(await phoneCreate(resumeOpts('c2'))).toBe(info);
-    expect(registry.assignSession).not.toHaveBeenCalled();
+    // the primary window is given the phone's chat, so closing it asks and its notices are right
+    expect(registry.assignSession).toHaveBeenCalledWith('c2', 7);
     mainSend.mockClear();
     expect(await handler('session:create')(E1, resumeOpts('c2'))).toMatchObject({ ...info, reused: true });
     expect(mainSend.mock.calls.filter((c) => c[0] === 'session:focus-request')).toEqual(mainClosed ? [] : [['session:focus-request', 'c2']]);
