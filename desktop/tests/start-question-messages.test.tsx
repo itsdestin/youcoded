@@ -7,6 +7,8 @@ import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { useStartingSends, cancelStartingSend } from '../src/renderer/state/starting-sends';
 import { readComposerDraft } from '../src/renderer/components/composer-draft-recovery';
+import { keepDraftForChat, claimDraftForChat, draftKeyOf } from '../src/renderer/state/chat-draft';
+import { noteExitChoice } from '../src/renderer/state/declined-exit';
 import { ClaudeQueueRuntime } from '../src/main/claude-queue-runtime';
 import { makeRig, S } from './helpers/screens-rig';
 
@@ -43,14 +45,17 @@ describe('a message sent while the chat is on a start question', () => {
     expect([s.bubbles(), s.enqueued(), s.sendInput.mock.calls.length]).toEqual([1, 1, 0]);
   });
 
-  it('is never typed when the chat ends instead of starting', async () => {
+  it('is never typed when the chat ends instead of starting, and the chat opened again has the words', async () => {
+    keepDraftForChat('claude-code:conv-b', 'b'); // what the closing tab does (use-tab-replaced.ts onEnding)
+    noteExitChoice('b', 'No, exit');
     const state = { reply: starting as any };
     const s = send(state, 'b');
     await vi.advanceTimersByTimeAsync(2000);
     state.reply = { status: 'rejected', message: 'The chat has ended.' };
     await vi.advanceTimersByTimeAsync(2000);
     expect([s.sendInput.mock.calls.length, s.control.mock.calls.length]).toEqual([0, 0]);
-    expect(readComposerDraft('composer:b')?.text).toBe('hello');
+    claimDraftForChat('conv-b', 'b2');
+    expect(readComposerDraft(`composer:${draftKeyOf('b2')}`)?.text).toBe('hello');
   });
 
   it('is typed once when the started chat has no queue of its own', async () => {
