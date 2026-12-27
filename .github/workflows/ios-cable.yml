@@ -95,7 +95,7 @@ jobs:
             const auth = { authorization: "Bearer " + head + "." + body + "." + sig };
             fetch("https://api.appstoreconnect.apple.com/v1/devices?filter[platform]=IOS&filter[status]=ENABLED&limit=200", { headers: auth })
             .then(async (r) => {
-              if (!r.ok) { console.error("Apple refused to list the team's iPhones: HTTP " + r.status); process.exit(1); }
+              if (!r.ok) { console.error("Apple refused to list the registered iPhones: HTTP " + r.status); process.exit(1); }
               const list = await r.json();
               // WHY normalised: Apple may print the ID with or without its hyphen and in either case; a plain === miss would fall through to a 403 registration attempt. Never printed.
               const norm = (u) => String(u ?? "").replace(/-/g, "").toLowerCase();
@@ -150,6 +150,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: cable-copy
+          if-no-files-found: error
           path: ${{ runner.temp }}/cable/YouCoded.ipa.enc
           retention-days: 3
           compression-level: 0

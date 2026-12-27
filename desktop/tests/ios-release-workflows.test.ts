@@ -1,6 +1,7 @@
 /* eslint-disable no-template-curly-in-string -- WHY: assertions check literal GitHub Actions expressions, not JavaScript interpolation. */
 // How the iPhone app is built and handed out (docs/ios-runtime.md, "Signing, TestFlight and the two copies"): triggers
 // must not hang on a deletable branch, and device identifiers stay out of public logs.
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -123,4 +124,9 @@ describe('the Mesh test copy', () => {
     expect(outside).not.toContain('mesh-test-relay');
     expect(outside).not.toContain('YOUCODED_MESH_TRIAL_RELAY');
   });
+});
+
+it('the signing step of the cable build is a script bash can read (a stray apostrophe once ended it early, and it still reported success)', () => {
+  const run = workflow('ios-cable').jobs.build.steps.find((s: { name?: string }) => s.name?.startsWith('Register')).run as string;
+  if (process.platform !== 'win32') expect(spawnSync('bash', ['-n'], { input: run, encoding: 'utf8' }).status).toBe(0);
 });
