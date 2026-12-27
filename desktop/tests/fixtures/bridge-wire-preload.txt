@@ -668,6 +668,7 @@ mesh.noteSwitched | invoke mesh:note-switched {} | = | = | =
 mesh.notices | invoke mesh:notices  | = | = | =
 mesh.onFetchProjectEvent |  | fn | fn | fn
 mesh.onNoticesChanged |  | fn | fn | fn
+mesh.onSettingsArrived |  | fn | fn | fn
 mesh.onStateChanged |  | fn | fn | fn
 mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | invoke mesh:open-chat {"chatId":"<undefined>"} | = | = | =

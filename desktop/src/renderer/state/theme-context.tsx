@@ -1,5 +1,6 @@
 import { workbenchReducedEffects } from '../workbench-mode';
 import { meetSharedSettings, takeSharedSettings } from './shared-settings';
+import { onSettingsArrived } from './settings-arrived';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 import { validateTheme } from '../themes/theme-validator';
@@ -282,6 +283,11 @@ function applyHighlightTheme(dark: boolean) {
   });
 }
 
+const APPEARANCE_ROWS = [
+  'theme', 'themeCycle', 'lookOverrides', 'pagesSeeThrough', 'themeSync', 'showTimestamps', 'showTurnMetadata', 'showDeletedArtifacts', 'contextDisplay',
+  'statusbarWidgets', 'closePromptOff', 'showHiddenFiles', 'fileView', 'modelFavorites', 'hiddenMakers',
+] as const;
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Starts as a guess; the host's recorded answer replaces it in loadAppearance.
   const [defaultKind, setDefaultKind] = useState<ThemeDefaultKind>(() => guessThemeDefault(safeStorage()));
@@ -549,7 +555,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onSync = (window as any).claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
-    const unsub = onSync((prefs: any) => {
+    const take = (prefs: any) => {
       if (!prefs || typeof prefs !== 'object') return;
       takeSharedSettings(prefs);
       if (typeof prefs.theme === 'string' && prefs.theme) {
@@ -591,8 +597,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setLookOverridesState(look);
         try { localStorage.setItem(LOOK_OVERRIDES_KEY, JSON.stringify(look)); } catch {}
       }
+    };
+    const unsub = onSync(take);
+    // What another device sent: only the rows that arrived, so nothing else the person is changing is re-read over.
+    const offArrived = onSettingsArrived(APPEARANCE_ROWS, (rows) => {
+      void (window as any).claude?.appearance?.get?.()?.then((saved: any) => {
+        if (!saved) return;
+        // WHY: a look being dragged right now is newer than what arrived, and is sent over it
+        take(Object.fromEntries([...rows].filter((r) => saved[r] !== undefined && !(r === 'lookOverrides' && pendingLookWrite.current)).map((r) => [r, saved[r]])));
+      }).catch(() => undefined /* benign: read at the next start */);
     });
-    return () => { try { unsub?.(); } catch {} };
+    return () => { offArrived(); try { unsub?.(); } catch {} };
   }, [applyIncomingTheme]);
 
   const [prePreviewSlug, setPrePreviewSlug] = useState<string | null>(null);

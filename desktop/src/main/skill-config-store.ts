@@ -6,6 +6,7 @@ import os from 'os';
 import type { UserSkillConfig, ChipConfig, MetadataOverride, SkillEntry, PackageInfo } from '../shared/types';
 import { atomicWriteSync } from './atomic-write';
 import { readStoreFile } from './store-file';
+import { keptIn } from './synced-prefs/bus';
 
 const CONFIG_PATH = path.join(os.homedir(), '.claude', 'youcoded-skills.json');
 
@@ -91,10 +92,10 @@ export class SkillConfigStore {
 
   /** These settings as synced-prefs reads and writes them (synced-prefs/rows.ts). */
   syncedRows(): PrefRow[] {
-    return skillRows({
+    return keptIn(() => CONFIG_PATH, ...skillRows({
       snapshot: () => { if (!this.configExists()) return null; const c = this.load(); return this.readFailed ? null : c; },
       change: (fn) => { const c = this.load(); if (!this.readFailed && fn(c)) this.save(); },
-    }, { chips: DEFAULT_CHIPS, themes: DEFAULT_THEME_FAVORITES });
+    }, { chips: DEFAULT_CHIPS, themes: DEFAULT_THEME_FAVORITES }));
   }
 
   configExists(): boolean {

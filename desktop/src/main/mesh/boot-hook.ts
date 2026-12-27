@@ -281,6 +281,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
           .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer waking so same-wifi can re-listen', cause, where: 'mesh.boot-hook' })));
         return () => { dead = true; off(); };
       },
+      sleepEvents: (cb) => {
+        let off = (): void => undefined; let dead = false;
+        void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('suspend', cb); off = () => { powerMonitor.removeListener('suspend', cb); }; })
+          .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer going to sleep so project changes are stored first', cause, where: 'mesh.boot-hook' })));
+        return () => { dead = true; off(); };
+      },
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in
@@ -342,7 +348,10 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     try {
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
-      stopRecords = startRecordsBridge(ui, { prefsDir: svc.dir, personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
+      stopRecords = startRecordsBridge(ui, { prefsDir: svc.dir, settingsArrived: (rows) => {
+        pushToWindows(ipcNames.MESH_SETTINGS_ARRIVED, rows);
+        if (i.push) i.push(ipcNames.MESH_SETTINGS_ARRIVED, rows); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(ipcNames.MESH_SETTINGS_ARRIVED)).catch(() => undefined /* benign: the screen reads it when next opened */);
+      }, personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
         // WHY per chat for notes and flags: the screens already showing that chat update its one row from the event
         if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.title !== undefined ? { title: detail.title } : detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }

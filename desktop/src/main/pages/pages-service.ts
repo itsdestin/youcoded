@@ -1,6 +1,6 @@
 // The pages service: one PagesStore, watchers on every Pages/ folder and one debounced `pages:changed`.
 // Desktop and remote both reach it through getPagesService().
-import { registerPrefRows } from '../synced-prefs/bus';
+import { registerPrefRows, keptIn } from '../synced-prefs/bus';
 import { pinsRow, pageChatsRow } from '../synced-prefs/rows';
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
@@ -118,7 +118,7 @@ class PagesService {
     });
     // WHY the app's own folder (userData), like the per-device pins fallback: both are about this computer.
     this.assistantChats = new PageChatsStore(() => path.join(deps.localFallbackDir(), 'page-assistant-chats.json'));
-    registerPrefRows(pinsRow(this.store), pageChatsRow(this.assistantChats));
+    registerPrefRows(...keptIn(() => this.store.pinsFile, pinsRow(this.store)), ...keptIn(() => this.assistantChats.file(), pageChatsRow(this.assistantChats)));
     this.versions = new PageVersions({ root: () => deps.localFallbackDir(), pageDir: (id) => this.store.pageDir(id) });
     this.plaidItems = deps.plaidItems ?? (deps.connections ? new PlaidItemsStore(deps.connections.userDataDir, deps.connections.secrets) : undefined);
     this.sockets = new PageLiveSockets({

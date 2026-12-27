@@ -24,6 +24,8 @@ export interface FilesTransportOptions {
   peers: () => string[];
   /** Is this device connected to the relay right now? Project files are sent only to a connected device. Default: yes. */
   online?: (peer: string) => boolean;
+  /** See ProjectOptions.mayKeep. */
+  mayKeep?: () => boolean | Promise<boolean>;
   /** Link group for a project's frames. The service decides (design 6.3 hides ids behind an HMAC); the default is plain. */
   groupFor?: (projectId: string) => string;
   onEvent?: (e: FilesEvent) => void;
@@ -62,7 +64,7 @@ export class MeshFilesTransport {
   register(space: SyncSpace, r: RegisterOptions): MeshProject {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
-      group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online,
+      group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online, mayKeep: this.o.mayKeep,
       onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, replaced: this.o.replaced, counterDir: this.o.counterDir,
       ...r.extra,
     });
@@ -84,7 +86,9 @@ export class MeshFilesTransport {
   /** The link's onFrame handler for kinds `files.*`. `from` is the VERIFIED sender (the link authenticated and checked the signature).
    *  A body that does not parse is rejected by name; a project this device does not hold is counted and dropped (a device only
    *  downloads a project it turned sync on for). */
-  async handleFrame(f: { header: { kind: string; from: Buffer }; body: unknown }): Promise<void> {
+  async handleFrame(f: { seq?: number; header: { kind: string; from: Buffer }; body: unknown }): Promise<void> {
+    // WHY thrown, so the link holds it and tries again: a STORED frame can be read before its project is registered after a start, and taking it here would have the server drop the only copy
+    if (f.seq && !this.byProjectId.has((f.body as { project?: string }).project ?? '')) throw new Error('the project of a stored change is not registered yet');
     const sender = f.header.from.toString('hex');
     // WHY a round after a piece or an answer is skipped unless a bundle was completed: a 100 MB update is about 430 pieces, and a whole round (snapshot, merge, send) after each one only queued work behind the transfer
     let round = true;
