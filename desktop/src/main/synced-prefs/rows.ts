@@ -2,7 +2,8 @@
 // Untouched defaults read as nothing. What a row cannot accept is dropped, so another device can never put junk into a store here.
 //
 // Waiting, on purpose: "own assistants" (~/.youcoded/assistants/) until the release's Assistant Environments is in.
-// Per device, on purpose: reduced effects and power saving, window and panel sizes, volume and sound files, computer alerts,
+// Waiting for an answer: "always allow" and Claude's project notes.
+// Per device, on purpose: keyboard shortcuts, the picture/video maker, reduced effects and power saving, window and panel sizes, volume and sound files, computer alerts,
 // sign-ins and keys, saved folders, the browser's choices, the update channel, default Skip permissions.
 import type { PrefRow } from './bus';
 import { THEME_SWITCH_ROW } from './engine';
@@ -194,6 +195,40 @@ export function gameRows(prefs: { getFavorites(): unknown[]; setFavorites(v: unk
       apply: async (c) => { if (isBool(c._)) prefs.setIncognito(c._); },
     },
   ];
+}
+
+/** The model new chats start with. A device that cannot use it starts on another and leaves the choice alone (NewSessionForm), and one
+ *  that clears it (setup, remember-setup-choice.ts) clears only its own. */
+export function defaultModelRow(store: { read(): Promise<Record<string, unknown> | null>; write(patch: Record<string, unknown>): Promise<unknown> }): PrefRow {
+  const choice = (v: unknown): Record<string, unknown> | null => {
+    if (!isObj(v)) return null;
+    if (v.runtime === 'claude') return isText(v.alias, 80) ? { runtime: 'claude', alias: v.alias } : null;
+    if (v.runtime === 'antigravity') return v.modelId === undefined ? { runtime: 'antigravity' } : isText(v.modelId) ? { runtime: 'antigravity', modelId: v.modelId } : null;
+    return v.runtime === 'native' && isText(v.providerId) && isText(v.modelId) ? { runtime: 'native', providerId: v.providerId, modelId: v.modelId } : null;
+  };
+  const read = (v: unknown): Record<string, unknown> | null => {
+    if (!isObj(v)) return null;
+    const startModel = choice(v.startModel);
+    if (!startModel) return null;
+    const label = v.startModelLabel;
+    return { startModel, ...(isObj(label) && isText(label.provider) && isText(label.model) ? { startModelLabel: { provider: label.provider, model: label.model } } : {}), ...(isText(v.model, 80) ? { model: v.model } : {}) };
+  };
+  return {
+    name: 'defaultModel',
+    noRemoval: true,
+    read: async () => { const saved = await store.read(); if (!saved) return null; const v = read(saved); return v ? { _: v } : {}; },
+    apply: async (c) => { const v = read(c._); if (v) await store.write(v); },
+  };
+}
+
+/** Only the talking speed: which voice or maker reads can cost money or be missing on another device. */
+export function readAloudSpeedRow(prefs: { get(): Promise<{ readAloud: { speed: number } }>; update(patch: { readAloud: { speed: number } }): Promise<unknown> }, standard: number): PrefRow {
+  return {
+    name: 'readAloudSpeed',
+    defaults: { _: standard },
+    read: async () => ({ _: (await prefs.get()).readAloud.speed }),
+    apply: async (c) => { if (typeof c._ === 'number' && Number.isFinite(c._)) await prefs.update({ readAloud: { speed: c._ } }); },
+  };
 }
 
 export function pinsRow(pages: { pinnedIds(): Promise<string[]>; applyPins(changes: Record<string, boolean>): Promise<void> }): PrefRow {
