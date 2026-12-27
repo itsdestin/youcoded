@@ -17,6 +17,8 @@ import { listProjectsIndex } from '../artifacts/projects-index';
 import { claudeEngine } from './claude-engine';
 import { initAutomationsService, type AutomationsService } from './automations-service';
 import { nativeEngine, type NativeEngineDeps } from './native-engine';
+import { automationMesh } from '../mesh/boot-hook';
+import { cannotRunHere } from './cannot-run';
 
 let noteProposal: (event: TranscriptEvent) => void = () => {};
 /** Called with every step of every chat (both kinds); acts only on a ProposeAutomation step. */
@@ -36,6 +38,8 @@ export function startAutomations(deps: {
     dir: () => dir,
     engineFor: (job) => (job.runsOn?.runtime === 'claude' ? claude : native),
     broadcast: deps.broadcast,
+    mesh: automationMesh(),
+    cannotRun: cannotRunHere,
   });
   const pageDir = async (pageId: string): Promise<string | null> => (await getPagesService()?.store.pageDir(pageId)) ?? null;
   const pagesProgram = (): Promise<string> => writePagesMcpServer(path.join(dir, 'page-tools'));
