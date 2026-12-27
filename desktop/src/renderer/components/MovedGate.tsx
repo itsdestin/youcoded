@@ -55,7 +55,7 @@ export function EndedReport({ open, onClose, talked, said }: { open: boolean; on
 }
 
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
-export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; said?: string; onClose: () => void; onAgain: () => void }) {
+export function EndedGate({ talked, provider, said, failed, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; said?: string; /** It never started at this launch: said instead of "ended". */ failed?: string; onClose: () => void; onAgain: () => void }) {
   // A chat that never started may simply have had no internet. Said only when the app's own connection
   // check confirms it (docs/error-message-standards.md), in the No internet card's words. Only for the chats
   // that need it: a local model or a plain terminal works offline, so its failure is something else.
@@ -73,7 +73,7 @@ export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked
   return (
     <Gate
       buddy
-      title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}
+      title={failed ?? (offline ? 'No internet connection.' : 'Session ended unexpectedly.')}
       // The cover hides the terminal, so the program's own reason is carried onto it.
       below={said && (
         <FoldRow className="mt-4 w-full max-w-sm" title="Details">
@@ -81,14 +81,14 @@ export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked
         </FoldRow>
       )}
     >
-      <Button variant="secondary" size="lg" onClick={() => setReporting(true)}>
+      {!failed && <Button variant="secondary" size="lg" onClick={() => setReporting(true)}>
         Report bug
-      </Button>
+      </Button>}
       <Button variant="secondary" size="lg" onClick={onClose}>
         Close
       </Button>
       <Button size="lg" onClick={onAgain}>
-        {talked ? 'Resume' : 'Try again'}
+        {talked && !failed ? 'Resume' : 'Try again'}
       </Button>
       <EndedReport open={reporting} onClose={() => setReporting(false)} talked={talked} said={said} />
     </Gate>
