@@ -988,7 +988,9 @@ export class SessionRecords {
   readonly #why = new Map<string, string>();
   /** Which of busy()'s reasons held at its last reading, for the log ('' = none). */
   busyWhy(sessionId: string): string { this.busy(sessionId); return this.#why.get(sessionId) ?? ''; }
-  busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean; unsure?: boolean } {
+  /** A message the queue shows as "Unconfirmed": it may have reached the chat, so it cannot go along with a move. */
+  unsure(sessionId: string): boolean { return !!(this.records.get(sessionId)?.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain'); }
+  busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };
     const inFlight = rec.lastSendAt > rec.lastTurnEndAt && now - rec.lastSendAt < SEND_IN_FLIGHT_MS;
@@ -1008,7 +1010,7 @@ export class SessionRecords {
     const unconfirmed = !!(rec.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain');
     const why = Object.entries({ turn: rec.facts.working, 'just-sent': inFlight, 'input-on-its-way': inputOnItsWay, 'handed-over': handedOver && !unconfirmed, sending: rec.sending > 0, question: asking }).filter(([, on]) => on).map(([name]) => name);
     this.#why.set(sessionId, why.join(','));
-    return { reply: why.length > 0, unsure: unconfirmed, waiting: unconfirmed || (this.facts(sessionId)?.queued.some((id) => !notSent.has(id)) ?? false) || stillWaiting };
+    return { reply: why.length > 0, waiting: unconfirmed || (this.facts(sessionId)?.queued.some((id) => !notSent.has(id)) ?? false) || stillWaiting };
   }
 
   facts(sessionId: string): SessionFacts | null {

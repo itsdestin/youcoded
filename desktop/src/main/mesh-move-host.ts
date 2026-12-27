@@ -27,7 +27,7 @@ export interface MoveHostDeps {
   /** This computer's own folders that need no saving: its home and No folder. */
   ownFolders?: string[];
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
-  busy(sessionId: string): { reply: boolean; waiting: boolean; unsure?: boolean };
+  busy(sessionId: string): { reply: boolean; waiting: boolean };
   busyWhy?(sessionId: string): string;
   /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
   liveSessionIds?(): string[];
@@ -38,6 +38,7 @@ export interface MoveHostDeps {
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
   /** The messages still waiting in a session, with their words. */
   holdWaiting?(sessionId: string): Promise<void>;
+  unsure?(sessionId: string): boolean;
   /** Stop sending a session's waiting messages for a move, and undo that (MoveTargetPort). */
   pauseWaiting?(sessionId: string): Promise<string[]>;
   resumeWaiting?(sessionId: string, ids: string[]): Promise<void>;
@@ -178,7 +179,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     replyWhy: (chat) => { const s = sessionOf(chat); return s ? d.busyWhy?.(s) ?? '' : ''; },
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     // (only one that may already have arrived holds a move: the others are paused and go with the chat)
-    messageWaiting: (chat) => { const s = sessionOf(chat); if (!s) return false; const b = d.busy(s); return b.unsure ?? b.waiting; },
+    messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.unsure?.(s) ?? d.busy(s).waiting : false; },
     pauseWaiting: async (chat) => { const s = sessionOf(chat); return s ? (await d.pauseWaiting?.(s)) ?? [] : []; },
     resumeWaiting: async (chat, ids) => { const s = sessionOf(chat); if (s) await d.resumeWaiting?.(s, ids); },
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
