@@ -214,7 +214,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
                     catalog: [...offer!.nativeModels.catalog, ...offer!.agyModels.map((m) => ({ id: m.id, providerId: 'antigravity', label: m.label }))],
                   }} />
               </div>
-              {theirs.choice?.runtime === 'claude' && (
+              {theirs.choice?.runtime === 'claude' && form.skipUnlocked && (
                 <>
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-medium text-fg-muted inline-flex items-center">Skip permissions<SkipPermissionsInfoTooltip /></label>

@@ -1,7 +1,7 @@
 // The start gate's way out (mesh move rebuild, step 2): the app refused to resume a chat because another device has it. It is never a dead end:
 // that device on = the chat opens here as a view of it; off = "<computer> is offline" is asked over whatever is on screen, and ContinueAsk.tsx does the continuing itself.
 // Anything else = the Resume list opens and runs its own Resume for that row.
-import { holdPick } from './model-ask';
+import { keepModelPick } from './model-ask';
 import { beginOpening } from './chat-opening';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 
@@ -23,11 +23,11 @@ export async function openWhereItRuns(chat: string, openChat: ((chat: string) =>
   try {
     const r = await openChat?.(chat).catch(() => undefined /* benign: the list below says why */);
     // 'id-clash': an open of this chat got there first, so it IS open
-    if (r?.ok || r?.reason === 'id-clash') { holdPick(chat, null); leave?.(); return true; }   // opened to watch: that resume is over
+    if (r?.ok || r?.reason === 'id-clash') { keepModelPick(chat, null); leave?.(); return true; }   // opened to watch: that resume is over
     const onward = (): void => { leave?.(); wanted = chat; showList(); listeners.forEach((l) => l()); };
     const fact = asker && !run.stopped ? (await window.claude.mesh?.chats?.(chat).catch(() => undefined /* benign: the list below says why */))?.find((f) => f.chatId === chat) : undefined;
-    if (run.stopped) { holdPick(chat, null); return false; }
-    if (fact && asker?.({ fact, go: () => { leave?.(); }, cancel: () => holdPick(chat, null) }) !== false) return false;
+    if (run.stopped) { keepModelPick(chat, null); return false; }
+    if (fact && asker?.({ fact, go: () => { leave?.(); }, cancel: () => keepModelPick(chat, null) }) !== false) return false;
     onward();
     return false;
   } finally { run.done(); }

@@ -13,7 +13,7 @@ type Request = Parameters<NonNullable<NonNullable<Window['claude']['mesh']>['con
 // A picked model belongs to one press: it goes with that press's tries and with the question that press leads to, and dies with it. Nothing else remembers it here.
 // `press: null` = picked, or handed on by a question, and not sent under a press id yet.
 const held = new Map<string, { pick: ModelPick; press: string | null }>();
-export function holdPick(key: string, pick: ModelPick | null): void { if (pick) held.set(key, { pick, press: null }); else held.delete(key); }
+export function keepModelPick(key: string, pick: ModelPick | null): void { if (pick) held.set(key, { pick, press: null }); else held.delete(key); }
 /** The same resume goes on under another name (a watched version turns out to be a chat). */
 export function carryPick(from: string, to: string): void { const p = held.get(from); if (p) held.set(to, { ...p, press: null }); }
 

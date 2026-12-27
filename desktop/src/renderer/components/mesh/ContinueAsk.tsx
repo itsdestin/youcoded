@@ -8,7 +8,7 @@ import { resumeHere, SignInHere } from './MoveChat';
 import { refusedHere } from './refused-here';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
-import { continueHereAsking, holdPick, setModelChooser, type ModelPick } from './model-ask';
+import { continueHereAsking, keepModelPick, setModelChooser, type ModelPick } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived, stopFlag } from './continue-wait';
@@ -102,7 +102,7 @@ export default function ContinueAsk() {
     const why = sessionId ? null : await refusedHere(chat.chatId);
     if (mine.stopped) return;
     if (why) {
-      holdPick(chat.chatId, null); setAsked(null);
+      keepModelPick(chat.chatId, null); setAsked(null);
       if (why === 'signed-out' || why === 'claude-missing') setSignInStop(why); else reportContinueFailure({ reason: why as never }, 'ContinueAsk');
       return;
     }
@@ -118,7 +118,7 @@ export default function ContinueAsk() {
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
     if (r && !r.ok && isWait(r.failure)) {
       setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: undefined } });
-      startPending(keyOf(at), again(at, mine, !!(sessionId && getWatchState(sessionId))), undefined, () => { mine.stopped = true; holdPick(chat.chatId, null); });
+      startPending(keyOf(at), again(at, mine, !!(sessionId && getWatchState(sessionId))), undefined, () => { mine.stopped = true; keepModelPick(chat.chatId, null); });
       return;
     }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
@@ -150,5 +150,5 @@ export default function ContinueAsk() {
   const { prompt } = asked;
   // one wait per chat: asked again while it waits, the wait is what shows
   if (pending && !prompt.busy) return <MoveWaits chatKey={keyOf(asked)} title={moveWords.here} onOk={() => setAsked(null)} />;
-  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(asked); }} onClose={() => { press.current.stopped = true; holdPick(prompt.fact.chatId, null); setAsked(null); }} />;
+  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(asked); }} onClose={() => { press.current.stopped = true; keepModelPick(prompt.fact.chatId, null); setAsked(null); }} />;
 }

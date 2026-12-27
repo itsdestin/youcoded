@@ -24,6 +24,7 @@ import { useDownloadingModels } from './model/useDownloadingModels';
 import { useAgySetUp } from '../hooks/useAgySetUp';
 import { useEscStackDepth } from '../hooks/use-esc-close';
 import { useOnWindowFocus } from '../hooks/useOnWindowFocus';
+import { MeshRunsOn } from './mesh/mesh-gate';
 
 export { startingModel };
 
@@ -43,6 +44,14 @@ export interface NewSessionPick {
   skipPermissions: boolean;
   /** Claude alias, Antigravity's model id (undefined = its default), or a terminal's program (undefined = none). */
   model: string | undefined;
+}
+
+/** The form is set to another of the person's devices: what Create does then. */
+export interface AwayStart {
+  ready: boolean;
+  busy: boolean;
+  skips: boolean;
+  start: (onStarted?: (sessionId?: string) => void) => Promise<void>;
 }
 
 /** With nothing chosen the form opens on Claude Code. Where that cannot answer (signed out, not installed, or no
@@ -98,6 +107,7 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
   // A new chat there is refused (never moved to Home by itself). A terminal is not: it opens in Home.
   const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
+  const [away, setAway] = useState<AwayStart | null>(null);
   // A model picked from the list this opening: it was usable a moment ago, so it shows while the form's lists load.
   const [listPick, setListPick] = useState<Binding | null>(null);
   const nb = useNativeBinding({ active, runtime, binding, setBinding, listPick });
@@ -117,7 +127,8 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
    *  unchosen, as an unusable model of any other provider is: never a chat that is dead on arrival, and a model
    *  the person named is never swapped. */
   const claudeBlocked = runtime === 'claude' && !(installsClaude && claudeStatus?.state === 'not-installed') ? claudeReason : null;
-  const createBlocked = nb.nativeCreateBlocked || !!claudeBlocked || folderMissing;
+  /** Create cannot be pressed now. On another device, only its own answer counts. */
+  const createBlocked = away ? !away.ready || away.busy : nb.nativeCreateBlocked || !!claudeBlocked || folderMissing;
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
@@ -169,8 +180,10 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
   }, [applyModelChoice]);
 
   /** Run `proceed` with the choices, after the small-model explainer if needed. `agyGate` is the
-   *  host's Antigravity notice, asked before the form closes. */
-  const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
+   *  host's Antigravity notice, asked before the form closes. `startedAway` runs instead of
+   *  `proceed` once a chat has started on another device. */
+  const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void, startedAway?: (sessionId?: string) => void) => {
+    if (away) { void away.start(startedAway); return; }
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
     if (folderMissing || claudeBlocked || (runtime === 'native' && !picked)) return; // Create is disabled for these too
     const go = () => {
@@ -197,15 +210,14 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
   };
 
   return {
-    // MESH-STANDIN(P9): "Runs on" hands the form another device's start.
-    setAway: (_away: { ready: boolean; busy: boolean; skips: boolean; start: () => unknown } | null): void => {},
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,
     nb, preset, setPreset, modelChoice, applyModelChoice, load, create, createBlocked, gateSkip, gateSmallModel,
     claudeBlocked, recheckClaude,
     /** Skip permissions is in force: the Create button says so. */
-    willSkip: dangerous && runtime === 'claude',
+    willSkip: away ? away.skips : dangerous && runtime === 'claude',
+    away, setAway,
     /** The two first-time dialogs. Render outside anything a warning hides. */
     warnings: <>{skipDialog}{smallModelDialog}</>,
   };
@@ -228,7 +240,9 @@ function NoClaudeCode({ children, onManageModels }: { children: React.ReactNode;
 }
 
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
-export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels, notice }: {
+export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels, notice, thisDeviceOnly = false }: {
+  /** For a form that must start its chat here (creating a Page). */
+  thisDeviceOnly?: boolean;
   form: NewSessionFormState;
   /** Off where the chat opened could not show a terminal (the buddy, Make a page). */
   includeTerminal?: boolean;
@@ -239,7 +253,7 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
   notice?: React.ReactNode;
 }) {
   const { nb, runtime } = form;
-  return (
+  const rows = (
     <>
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
@@ -283,4 +297,5 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
       )}
     </>
   );
+  return thisDeviceOnly ? rows : <MeshRunsOn form={form}>{rows}</MeshRunsOn>;
 }
