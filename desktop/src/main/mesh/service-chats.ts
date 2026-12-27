@@ -33,6 +33,7 @@ import type { MissingToStart } from '../../shared/mesh-devices-types';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog } from './control';
+import { controlGroup } from './control/control-log';
 import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
@@ -274,12 +275,19 @@ export class MeshChats {
       sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
     });
     await this.#rep.start();
+    // Values where only the newest counts, kept beside the logs (newest.ts), in the records log's group.
+    this.#newest = new NewestValues({
+      dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: controlGroup(setId, 'records'), signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
+      setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
+      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); },
+    });
+    await this.#newest.start();
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
     const ctl = new ControlLog({
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
-      scope: { name: '', owns: isChatLogKey },
+      scope: { name: '', owns: isChatLogKey }, beside: this.#newest,
       onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
@@ -293,12 +301,6 @@ export class MeshChats {
     this.#ctl = ctl;
     await ctl.start();
     await records.start();
-    // beside the records log, in its group: values where only the newest counts (newest.ts)
-    this.#newest = new NewestValues({
-      dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: records.group, signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
-      setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms), onChange: (key) => this.tellRecordListeners(key),
-    });
-    await this.#newest.start();
     // WHY before anything else reads them: a close saved before this start was made before every press of this run, so it is about none of them
     for (const c of await ctl.chats()) for (const [n, on] of Object.entries((await this.#hostChange.decision(c)).control.flags)) if (on && n.startsWith(CLOSED_PREFIX)) this.#pressesAtClose.set(`${c}|${n}`, []);
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
@@ -354,8 +356,9 @@ export class MeshChats {
     const gone = (this.mesh.roster.verified as import('./crypto/roster').RosterVerifier | null)?.removed;
     for (const e of (await this.#ctl?.entries(chat)) ?? []) {
       newer ||= isNewerEntry(e.entry) && !gone?.has(toHex(e.entry.device));
-      const b = e.body; if (b?.kind === 'summary' && b.projectId && b.projectDir) this.mesh.projectOwner.projectRefs.add(b.projectDir, b.projectId, b.projectRel ?? '');
     }
+    const s = (await this.#ctl?.row(chat))?.summary;
+    if (s?.projectId && s.projectDir) this.mesh.projectOwner.projectRefs.add(s.projectDir, s.projectId, s.projectRel ?? '');
     if (newer) this.#newer.add(chat); else this.#newer.delete(chat);
   }
   /** Name the project of every chat whose folder is in one here and that no summary names yet: a project shared after the chat, and chats recorded before chats named one. Its host's copy of the chat speaks for it. */

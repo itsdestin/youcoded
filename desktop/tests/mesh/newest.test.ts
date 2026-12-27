@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NewestValues } from '../../src/main/mesh/newest';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import type { LinkFrame } from '../../src/main/mesh/link';
+import type { ControlLog } from '../../src/main/mesh/control/control-log';
 import { serviceWorld } from './service-world';
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-newest-'));
@@ -117,5 +118,28 @@ describe('newest-only values between real services', () => {
     const C = await W.boot('C'); await W.pair('A', 'C');
     await W.until(() => C.svc.allNewest(key)[0]?.value === 'run 39', 'the new device gets it', 120_000, 500);
     for (const d of Object.values(W.devs)) expect(fs.readdirSync(path.join(d.svc.dir, 'newest'))).toHaveLength(1);
+  }, 180_000);
+
+  it('what changes at every reply is not added to the log: summaries, unread and read-up-to read the same on every device, and a device added later gets them', async () => {
+    W = serviceWorld(['A', 'B', 'C']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const chat = 'claude-code:1c9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f11';
+    const ctl = (A.svc.chatOwner as unknown as { ctl: ControlLog }).ctl;
+    await ctl.claim(chat, { head: { segment: 0, lines: 0, hash: '0'.repeat(64) }, ranHere: true });
+    for (let i = 1; i <= 30; i++) {
+      await ctl.summary(chat, { title: `Garden ${i}`, lastLineAt: i, lines: i, replyEndLines: i });
+      await W.during(A.svc.setSetting(chat, 'unread', JSON.stringify({ kind: 'reply', at: i })), 'unread');
+    }
+    await W.during(B.svc.setSetting(chat, 'readTo', '20'), 'B reads');
+    await W.during(A.svc.setSetting(chat, 'readTo', '30'), 'A reads further');
+    const C = await W.boot('C'); await W.pair('A', 'C');
+    const see = async (d: typeof A) => { const l = (d.svc.chatOwner as unknown as { ctl: ControlLog | null }).ctl; const r = l && (await l.row(chat)); return r ? { title: r.title, lines: r.summary?.lines, readTo: r.settings.readTo, unread: r.settings.unread } : null; };
+    const want = { title: 'Garden 30', lines: 30, readTo: '30', unread: JSON.stringify({ kind: 'reply', at: 30 }) };
+    for (const d of [A, B, C]) {
+      await W.until(async () => JSON.stringify(await see(d)) === JSON.stringify(want), `${d.name} reads the latest`, 120_000, 500);
+      expect((await (d.svc.chatOwner as unknown as { ctl: ControlLog }).ctl.entries(chat)).map((e) => e.body?.kind)).toEqual(['claim']);
+    }
   }, 180_000);
 });
