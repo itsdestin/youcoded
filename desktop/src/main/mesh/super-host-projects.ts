@@ -9,16 +9,18 @@ import type { ListedProject } from './files/fetch-wire';
 export const PROJECT_REF = 'project:';
 const projectRef = (id: string): string => `${PROJECT_REF}${id}`;
 const LOOK_MS = 60_000;
+// (while catching up: so "done" is said soon after it is true)
+const CATCHING_UP_LOOK_MS = 10_000;
 
 /** `from`: the device that has the project (the "Is this the same project?" question names it). */
 export interface WaitingProject { name: string; reason: FetchFailure['reason']; from: string }
 /** What a super-host tells the group about itself (a screenless one has nobody else to show it to), as one set-wide setting. `by` = its device id: a status left by an earlier super-host is not shown. */
-export interface SuperHostStatus { restartRefused: boolean; waiting: WaitingProject[] }
+export interface SuperHostStatus { restartRefused: boolean; waiting: WaitingProject[]; /** It is still fetching chats or projects. */ catchingUp?: true }
 const STATUS_MAX = 8000;
 export function statusText(by: string, s: SuperHostStatus): string {
   const waiting = [...s.waiting];
   for (;;) {
-    const text = JSON.stringify({ by, restartRefused: s.restartRefused, waiting });
+    const text = JSON.stringify({ by, restartRefused: s.restartRefused, waiting, ...(s.catchingUp ? { catchingUp: true } : {}) });
     if (text.length <= STATUS_MAX || !waiting.length) return text;
     waiting.pop();
   }
@@ -26,9 +28,9 @@ export function statusText(by: string, s: SuperHostStatus): string {
 export function readStatus(text: unknown, holder: string): SuperHostStatus | null {
   if (typeof text !== 'string') return null;
   try {
-    const v = JSON.parse(text) as { by?: unknown; restartRefused?: unknown; waiting?: unknown };
+    const v = JSON.parse(text) as { by?: unknown; restartRefused?: unknown; waiting?: unknown; catchingUp?: unknown };
     if (v.by !== holder || !Array.isArray(v.waiting)) return null;
-    return { restartRefused: v.restartRefused === true, waiting: (v.waiting as WaitingProject[]).filter((w) => typeof w?.name === 'string' && typeof w.reason === 'string' && typeof w.from === 'string') };
+    return { restartRefused: v.restartRefused === true, waiting: (v.waiting as WaitingProject[]).filter((w) => typeof w?.name === 'string' && typeof w.reason === 'string' && typeof w.from === 'string'), ...(v.catchingUp === true ? { catchingUp: true as const } : {}) };
   } catch { return null; /* benign: not ours to read (a newer build's shape) */ }
 }
 export interface SuperHostProjectsPort {
@@ -44,6 +46,7 @@ export interface SuperHostProjectsPort {
   timer(fn: () => void, ms: number): { cancel(): void };
   /** After each look: tell the group how things stand (nothing is sent when it has not changed). */
   publish(waiting: WaitingProject[]): Promise<void>;
+  catchingUp(): boolean;
 }
 
 export class SuperHostProjects {
@@ -64,7 +67,7 @@ export class SuperHostProjects {
   soon(): void { if (!this.#stopped) this.#arm(2_000); }
   #arm(ms: number): void {
     this.#timer?.cancel();
-    this.#timer = this.p.timer(() => { void this.look().finally(() => { if (!this.#stopped) this.#arm(LOOK_MS); }); }, ms);
+    this.#timer = this.p.timer(() => { void this.look().finally(() => { if (!this.#stopped) this.#arm(this.p.catchingUp() ? CATCHING_UP_LOOK_MS : LOOK_MS); }); }, ms);
   }
   /** One look: start the first copy that can start. WHY it then returns: one project at a time; the next look takes the next. */
   look(): Promise<void> {

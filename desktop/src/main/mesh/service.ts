@@ -426,6 +426,7 @@ export class MeshService {
   renameThisDevice(...a: Parameters<MeshDevices['renameThisDevice']>) { return this.deviceOwner.renameThisDevice(...a); }
   waitingFor(...a: Parameters<MeshDevices['waitingFor']>) { return this.deviceOwner.waitingFor(...a); }
   waitingForSuperHost(...a: Parameters<MeshDevices['waitingForSuperHost']>) { return this.deviceOwner.waitingForSuperHost(...a); }
+  serverFull() { return this.deviceOwner.serverFull(); }
   directSetting(...a: Parameters<MeshDevices['directSetting']>) { return this.deviceOwner.directSetting(...a); }
   directAskShown(...a: Parameters<MeshDevices['directAskShown']>) { return this.deviceOwner.directAskShown(...a); }
   setDirectAskShown(...a: Parameters<MeshDevices['setDirectAskShown']>) { return this.deviceOwner.setDirectAskShown(...a); }

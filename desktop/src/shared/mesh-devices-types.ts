@@ -195,6 +195,8 @@ export interface MeshState {
   othersSilentSince?: number;
   /** A device was removed after it had brought others into the group: the removed device, and the devices it listed that are still in. */
   removedInviters?: Array<{ by: MeshDeviceRef; listed: MeshDeviceRef[] }>;
+  /** The super-host is still fetching chats or projects. Only meaningful while its row is online. */
+  superHostCatchingUp?: true;
   /** The super-host will not come back after a restart (it says so to the whole set). */
   superHostRestartRefused?: true;
   /** Projects the super-host could not copy: why, and the device that has each. Read-only on other devices. */
