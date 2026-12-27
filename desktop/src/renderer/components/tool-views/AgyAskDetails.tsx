@@ -3,7 +3,7 @@ import { agyExtras } from '../ask-card/tool-words';
 
 /** Its request ids carry the prefix (main/agy/acp-translator.ts). */
 export function isAgyAsk(tool: ToolCallState): boolean {
-  return tool.status === 'awaiting-approval' && !!tool.requestId?.startsWith('agy:');
+  return tool.status === 'awaiting-approval' && !!tool.requestId?.startsWith('agy-');
 }
 
 /** A sub-agent ask: its conversation id prefixes the call id. */

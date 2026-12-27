@@ -6,11 +6,6 @@
     "P5 app/src/main/kotlin/com/youcoded/app/bridge/HostJsBridge.kt",
     "P6 desktop/src/renderer/App.tsx",
     "P7 desktop/src/renderer/state/submit-outgoing.ts",
-    "P8 desktop/src/renderer/components/StatusBar.tsx",
-    "P9 desktop/src/renderer/components/FolderSwitcher.tsx",
-    "P9 desktop/src/renderer/components/NewSessionForm.tsx",
-    "P9 desktop/src/renderer/components/ResumeModelDialog.tsx",
-    "P9 desktop/src/renderer/components/SessionPreviewPane.tsx",
     "P12 desktop/src/main/ipc/session.ts"
   ],
   "pendingTests": [
@@ -21,14 +16,11 @@
     "tests/app-chat-moves-away-screens.test.tsx",
     "tests/mesh-move-draft-app.test.tsx",
     "tests/mesh-watch-quiet.test.tsx",
-    "tests/mesh-watched-browser-ask.test.tsx",
     "tests/mesh/close-everywhere.test.ts",
     "tests/mesh/side-helpers-shown.test.ts",
     "tests/native-session-host-talk-only.test.ts",
     "tests/resume-mode.test.ts",
-    "tests/runs-on.test.tsx",
     "tests/session-browser-talk-only-scratch.test.ts",
-    "tests/session-card-meta-shrink.test.tsx",
     "tests/session-manager-talk-only.test.ts"
   ]
 }

@@ -4,6 +4,8 @@ import { type ModelAlias } from '../components/StatusBar';
 import { isInteractiveTarget, isTypingTarget } from '../utils/is-typing-target';
 import { focusCameFromPointer } from '../utils/input-modality';
 import { usePopupOpen } from './use-esc-close';
+import { nextPermissionMode } from '../../shared/permission-mode-cycle';
+import { getWatchState } from '../state/watch-state';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock } from '../state/pty-input-gate';
@@ -71,22 +73,22 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     const currentModel = registry.get().models.get(sessionId) ?? 'unknown';
     const currentPermissionMode: PermissionMode | 'unknown' = registry.get().permissionModes.get(sessionId) ?? 'unknown';
     const canAuto = currentModel === 'opus[1m]';
-    const cycle: PermissionMode[] = [
-      'normal',
-      'auto-accept',
-      'plan',
-      ...(canAuto ? ['auto' as PermissionMode] : []),
-      ...(canBypass ? ['bypass' as PermissionMode] : []),
-    ];
-    // 'unknown' gives -1, wrapping to 0.
-    const idx = cycle.indexOf(currentPermissionMode as PermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
+    // WHY shared with the computer (permission-mode-cycle.ts): a step asked for from a watching device is named by the same rule there.
+    const next = nextPermissionMode(currentPermissionMode, { canAuto, canBypass });
     const apply = () => {
       // Again: a card can arrive while the Skip permissions warning is open.
       if (refused()) return;
       toast?.(PERMISSION_MODE_MEANING[next]);
       if (cycleClaudeNow(sessionId, currentPermissionMode, next, refused)) return;
       registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
+      // Destin, watching deck W-13: full parity. A chat another device runs: that device takes the step itself; a refusal puts the chip back (it never claims a mode that was not applied).
+      if (getWatchState(sessionId)) {
+        const putBack = () => registry.dispatch({ type: 'permissionMode', id: sessionId, mode: currentPermissionMode });
+        void window.claude.mesh?.watchCall?.(sessionId, 'mode:cycle').then((r) => {
+          if (!(r.ok && (r.result as { status?: string } | null)?.status === 'done')) putBack();
+        }).catch(putBack);
+        return;
+      }
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };
     // 'bypass' is Skip permissions: same first-time warning as the toggle.

@@ -1,5 +1,7 @@
 // The details / Preview / Resume buttons shared by every search-result surface, so disabled states read alike.
 import { useState } from 'react';
+import { useOpening } from '../mesh/chat-opening';
+import { meshKindOf } from '../../../shared/mesh-chat-kind';
 import { Button } from '../ui';
 import { TagGlyph } from '../tags/glyphs';
 import SessionRefDetails from './SessionRefDetails';
@@ -36,6 +38,7 @@ export default function SessionRefActions({ conversation, size = 'sm', onTags }:
   const [details, setDetails] = useState<'open' | 'closed' | null>(null);
   const blocked = resumeBlockedReason(conversation);
   const native = conversation.provider === 'native';
+  const opening = useOpening(`${meshKindOf(conversation.provider)}:${conversation.id}`);
   return (
     <div className="flex items-center gap-1.5 shrink-0">
       <Button
@@ -61,11 +64,11 @@ export default function SessionRefActions({ conversation, size = 'sm', onTags }:
       <Button
         variant="primary"
         size={size}
-        disabled={!!blocked}
+        disabled={!!blocked || opening}
         title={blocked ?? (native ? COPY.resumeNativeHint : COPY.resumeHint)}
         onClick={() => requestResume(conversation)}
       >
-        {native ? COPY.resumeNative : COPY.resume}
+        {opening ? 'Resuming…' : native ? COPY.resumeNative : COPY.resume}
       </Button>
     </div>
   );

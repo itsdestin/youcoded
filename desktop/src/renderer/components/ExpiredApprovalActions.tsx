@@ -8,6 +8,7 @@ import { type PromptButton } from '../../shared/ink-select-parser';
 import { keptCardButtons } from '../parser/kept-card-binding';
 import { useOnScreen } from '../state/on-screen-context';
 import { openTerminalView } from '../utils/open-terminal-view';
+import { useIsWatchedChat } from '../state/watch-state';
 
 // --- Kept-card actions (a hook socket died, Claude Code's menu may be live) ---
 //
@@ -41,6 +42,8 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
 }) {
   const onScreen = useOnScreen();
   const place = useAskQueuePlace();
+  // A chat another device runs: its terminal menu is on THAT device, so this device reads none and types nothing; the card says where to answer and keeps Dismiss.
+  const watched = useIsWatchedChat(sessionId);
   const [buttons, setButtons] = useState<PromptButton[] | null>(null);
   const [clicked, setClicked] = useState(false);
   const [changed, setChanged] = useState(false);
@@ -50,7 +53,7 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
 
   useEffect(() => {
     // Kept cards stay mounted in hidden chats: don't poll unseen, reread on return.
-    if (!sessionId || !onScreen) return;
+    if (!sessionId || !onScreen || watched) return;
     const read = () => {
       const screen = getVisibleScreenText(sessionId);
       setButtons(keptCardButtons(screen, toolName, inputRef.current, cwd));
@@ -58,12 +61,11 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
     read();
     const poll = setInterval(read, REBIND_POLL_MS);
     return () => clearInterval(poll);
-  }, [sessionId, toolName, cwd, onScreen]);
+  }, [sessionId, toolName, cwd, onScreen, watched]);
   useEffect(() => () => { if (rearm.current) clearTimeout(rearm.current); }, []);
 
   const press = (b: PromptButton) => {
-    if (!sessionId || clicked) return;
-    // Re-read now: the button may be stale.
+    if (!sessionId || clicked || watched) return;
     const fresh = keptCardButtons(getVisibleScreenText(sessionId), toolName, inputRef.current, cwd);
     const same = fresh?.find((f) => f.label === b.label && f.input === b.input);
     setButtons(fresh);
@@ -90,7 +92,7 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
         <>
           {danger}{danger ? ' ' : ''}{words.why}{words.why ? ' ' : ''}
           {standard && `${standard.name} covers ${standard.covers}.`}
-          {!buttons && 'Claude Code is asking this in the terminal. Answer it there.'}
+          {!buttons && (watched ? 'If Claude Code is still waiting, answer on the device running this chat.' : 'Claude Code is asking this in the terminal. Answer it there.')}
           {changed && <span role="alert" className="block pt-1">The terminal&apos;s menu changed before that went through, so nothing was sent.</span>}
         </>
       )}>
@@ -98,7 +100,7 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
       {buttons
         // No before Yes, as on every other card.
         ? <AskFoot lead={drawn.filter((d) => !isPair(d)).map(draw)}>{drawn.filter(isPair).sort((m, n) => m.tone.localeCompare(n.tone)).map(draw)}</AskFoot>
-        : sessionId && <div className="ask-foot"><AskButton tone="quiet" onClick={() => openTerminalView(sessionId)}>Open terminal view</AskButton></div>}
+        : sessionId && !watched && <div className="ask-foot"><AskButton tone="quiet" onClick={() => openTerminalView(sessionId)}>Open terminal view</AskButton></div>}
     </AskFrame>
   );
 }

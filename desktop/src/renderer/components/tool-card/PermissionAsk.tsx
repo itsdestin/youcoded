@@ -19,6 +19,7 @@ import { useAskQueuePlace } from '../ask-card/queue-context';
 import { AdminApprovalChoices, type AdminApprovalScope } from '../permissions/AdminApprovalChoices';
 import { ScopeChoices } from '../permissions/ScopeChoices';
 import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
+import { watchWords } from '../mesh/mesh-words';
 
 const ALLOW = { decision: { behavior: 'allow' } };
 const DENY = { decision: { behavior: 'deny' } };
@@ -123,7 +124,7 @@ export function PermissionAsk(props: PermissionAskProps) {
     await respond(() => (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
   }, [place, onAnswerNow, respond, custom, requestId]);
   const yes = () => void send(ALLOW);
-  const hasNote = (!custom || custom.note === true) && !noNote && !requestId.startsWith('agy:');
+  const hasNote = (!custom || custom.note === true) && !noNote && !requestId.startsWith('agy-');
   const no = () => { if (hasNote) setStep('note'); else void send(DENY); };
   const sayNo = () => {
     const said = note.trim();
@@ -181,7 +182,9 @@ export function PermissionAsk(props: PermissionAskProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [responding, step, keysLive, noKeyboard, blocked, at, popupOpen]);
 
-  const failed = failure?.refusal
+  const failed = failure?.refusal === 'update-needed'
+    ? <p role="alert" className="px-1.5 pt-2 text-xs leading-snug text-fg-2">{watchWords.updateNeeded}</p>
+    : failure?.refusal
     ? <p role="alert" className="px-1.5 pt-2 text-xs leading-snug text-fg-2">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
     : failure || answerUnconfirmed ? <div className="px-1.5 pt-2"><UnconfirmedNote /></div> : null;
 

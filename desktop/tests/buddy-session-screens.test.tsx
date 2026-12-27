@@ -83,7 +83,7 @@ describe('the buddy floater empty screen', () => {
     ]);
     render(<BuddyWelcome onSessionCreated={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Resume Session/i }));
-    await screen.findByText(/on this device/i);
+    await screen.findByText(/not available/i);
     expect(screen.getByText(/synced/i)).toBeInTheDocument();
     // Blocked rows are inert — never a row that opens onto a Resume button that
     // could not work.

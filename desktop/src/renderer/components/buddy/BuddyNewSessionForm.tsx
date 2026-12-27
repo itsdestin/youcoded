@@ -91,8 +91,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   }, [creating, cwd, runtime, nb.effectiveBinding, requestKey, onCreated]);
   // Folder check before the explainer.
   const press = () => {
-    if (!cwd) setError('Pick a project folder first.');
-    else form.create(() => { void submit(); });
+    // On another device the folder is that device's own, and nothing is started here.
+    if (!cwd && !form.away) setError('Pick a project folder first.');
+    else form.create(() => { void submit(); }, undefined, (id) => (id ? onCreated(id, undefined) : onCancel()));
   };
 
   // May only start the chat Create was pressed for; if anything changed, wait for Create again.
@@ -102,7 +103,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <NewSessionFields form={form} onManageProjects={onManageProjects} />
+      <NewSessionFields form={form} onManageProjects={onManageProjects} thisDeviceOnly={initialInput !== undefined} />
       {form.warnings}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
         <Button
@@ -112,7 +113,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
           size={size}
           className="w-full"
         >
-          {creating ? 'Creating…' : willSkip ? 'Create (dangerous)' : 'Create session'}
+          {creating || form.away?.busy ? 'Creating…' : willSkip ? 'Create (dangerous)' : 'Create session'}
         </Button>
         <Button variant="secondary" size={size} className="w-full" onClick={onCancel} disabled={creating}>
           Cancel
