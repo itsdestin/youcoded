@@ -212,6 +212,12 @@ describe('nothing is said or written in a chat while it is being given away', ()
     expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: true });
     expect(w.host).toBe(B);
   });
+  it('pressed on another device while a reply runs: the running device holds what is waiting at once', async () => {
+    const w = new World(); w.add(A, { holdWaiting: async () => { w.events.push('held'); } }); const b = w.add(B);
+    w.replying.add(A);
+    await settle(b.prepare(B, CHAT, { press: 'press-1' }));
+    expect(w.events).toContain('held');
+  });
   it('a reply running, or a message that may have arrived, refuses by name', async () => {
     const { w, a } = two();
     w.replying.add(A); expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'reply-running' });

@@ -570,7 +570,8 @@ export class ChatMover {
       return why ? this.refusal(a.id, a.chat, why) : { id: a.id, ok: true };
     }
     if (a.role === 'prepare') { const why = (await p.prepare?.(a.chat, wish)) ?? null; return why ? no(a.id, why) : { id: a.id, ok: true }; }
-    if (a.role === 'press') return { id: a.id, ok: true };
+    // WHY here too: from another device the first ask is only a check, and a running reply answers it, so the real ask never comes until the reply ends
+    if (a.role === 'press') { if (!this.#presses.refusal(a.press)) await p.holdWaiting?.(a.chat); return { id: a.id, ok: true }; }
     if (a.role === 'cancel') { this.cancelHere(a.chat, wish.press); return { id: a.id, ok: true }; }
     if (a.role === 'yours') return a.entry ? this.answerOf(a.id, await p.yours(a.chat, a.entry, from, wish)) : no(a.id, 'error');
     // take: only a chat no device runs
