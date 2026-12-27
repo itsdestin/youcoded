@@ -853,7 +853,9 @@ function AppInner() {
       const unsent = takeFirstMessage(id);
       if (unsent) {
         dispatch({ type: 'SEND_DISCARD', sessionId: id, sendId: unsent.sendId });
-        if (declined && inputBarRef.current) inputBarRef.current.keepAfterEnd(id, unsent.words, unsent.paths);
+        // The tab goes (declined, or closed), so the box on screen cannot take them. A replaced or refused tab's words move on below.
+        const leaving = !replaced && !unansweredRef.current.has(id) && (declined || exitCode === 0);
+        if (leaving && inputBarRef.current) inputBarRef.current.keepAfterEnd(id, unsent.words, unsent.paths);
         else returnWords(id, unsent);
       }
       const refused = unansweredRef.current.get(id);
