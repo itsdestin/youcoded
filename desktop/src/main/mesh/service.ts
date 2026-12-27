@@ -349,7 +349,12 @@ export class MeshService {
     if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { this.requireMember(f); await this.chatOwner.watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
-    if (MeshFilesTransport.handles(f.header.kind)) { this.requireMember(f); await this.projectOwner.files?.handleFrame(f); return; }
+    if (MeshFilesTransport.handles(f.header.kind)) {
+      this.requireMember(f);
+      // (a stored change read before project files start waits for them)
+      if (!this.projectOwner.files && f.seq && this.o.files) throw new Error('project files are not running yet');
+      await this.projectOwner.files?.handleFrame(f); return;
+    }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
     if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { this.requireMember(f); await this.projectOwner.onFrameFetch(f); this.chatOwner.side?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
@@ -362,6 +367,7 @@ export class MeshService {
   // ---------------------------------------------------------------- projects: what the app and the tests reach on the service
   superHostWaitingProjects(...a: Parameters<MeshProjects['superHostWaitingProjects']>) { return this.projectOwner.superHostWaitingProjects(...a); }
   superHostStatus(...a: Parameters<MeshProjects['superHostStatus']>) { return this.projectOwner.superHostStatus(...a); }
+  newerFilesElsewhere(...a: Parameters<MeshProjects['newerFilesElsewhere']>) { return this.projectOwner.newerFilesElsewhere(...a); }
   filesOffReason(...a: Parameters<MeshProjects['filesOffReason']>) { return this.projectOwner.filesOffReason(...a); }
   largeFiles(...a: Parameters<MeshProjects['largeFiles']>) { return this.projectOwner.largeFiles(...a); }
   missingAt(...a: Parameters<MeshProjects['missingAt']>) { return this.projectOwner.missingAt(...a); }

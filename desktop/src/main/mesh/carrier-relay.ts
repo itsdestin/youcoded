@@ -46,9 +46,9 @@ export function relayCarrier(client: RelayClient): Carrier {
     // ('idle': the service is about to start it)
     revive: (woke?: boolean) => client.revive(woke),
     connecting: () => client.state === 'idle' || client.state === 'connecting' || client.state === 'authenticating',
-    async hold(group, session, n, frame, line) {
-      const r = await client.hold({ group, session, n, frame, ...(line ? { line: true } : {}) });
-      if (r.op === 'stored') return 'stored';
+    async hold(group, session, n, frame, line, files) {
+      const r = await client.hold({ group, session, n, frame, ...(line ? { line: true } : {}), ...(files ? { files: true } : {}) });
+      if (r.op === 'stored') { files?.(r.seq); return 'stored'; }
       if (r.op === 'duplicate') return 'duplicate';
       // the relay's holding switch is off for this set: a named, calm answer (the link keeps the frame and offers it again later), not a failure
       if (r.op === 'refused' && r.reason === 'relay-off') throw new RelayOff();
@@ -58,6 +58,7 @@ export function relayCarrier(client: RelayClient): Carrier {
       if (r.op === 'over-limit' && r.why === 'rate') throw new Error('hold refused: rate');
       throw new HoldRefused(r.op === 'over-limit' ? r.why : r.op === 'refused' ? r.reason : 'unknown');
     },
+    dropKept: (g, before) => client.drop(g, before),
     fetchAfter: (g, seq, max) => client.fetchAfter(g, seq, max),
     received: (g, seq) => client.received(g, seq),
     // Nothing to send: the relay rings the other devices when it stores the frame (see above).

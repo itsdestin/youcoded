@@ -130,7 +130,14 @@ export class MeshProjects {
   filesOffReason(): string | null { return this.#filesOffReason; }
   /** Project changes written here that have not gone: folders with a save no round has taken, and updates on their way to a connected device. */
   filesUnsent(): number { return [...this.#projectWatchers.values()].filter((w) => w.busy).length + [...this.#sharedProjects.values()].filter((h) => h.project.sending).length; }
-  flushFiles(): void { for (const w of this.#projectWatchers.values()) w.flush(); }
+  flushFiles(): void { for (const h of this.#sharedProjects.values()) h.project.keepNow(); for (const w of this.#projectWatchers.values()) w.flush(); }
+  /** Devices that are off and hold newer files of the project at `folder` than this one has (their names): for the screens, and for a chat before the assistant works there. */
+  async newerFilesElsewhere(folder: string): Promise<string[]> {
+    const p = this.#files?.projectHolding(folder);
+    if (!p) return [];
+    const newer = await p.newerElsewhere();
+    return this.mesh.roster.activeDevices().filter((d) => newer.includes(toHex(d.deviceId))).map((d) => d.name);
+  }
   stopTimers(): void {
     this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
   }
@@ -231,6 +238,7 @@ export class MeshProjects {
       peers: () => this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
       online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true,
+      mayKeep: async () => (await this.mesh.deviceOwner.cloudCaching()) && !this.mesh.deviceOwner.keepers().some((h) => h === selfHex || (this.mesh.deviceOwner.onNow()?.includes(h) ?? false)),
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
     });

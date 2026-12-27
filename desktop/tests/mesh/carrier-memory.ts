@@ -28,6 +28,8 @@ export class MemoryHub {
   holdingOn = true;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
   readonly floor = new Map<string, number>();
+  /** The highest number each group has given out (removed messages do not free theirs). */
+  readonly used = new Map<string, number>();
   releaseThrough(group: string, seq: number): void {
     this.floor.set(group, Math.max(this.floor.get(group) ?? 0, seq));
     this.groups.set(group, (this.groups.get(group) ?? []).filter((f) => f.seq > seq));
@@ -101,7 +103,12 @@ export class MemoryCarrier implements Carrier {
   onPresence(cb: () => void): void { this.#presence.push(cb); }
   async setHolding(on: boolean): Promise<string> { if (!this.online) throw new Error('offline'); this.hub.holdingOn = on; return 'ok'; }
   holding(): boolean { return this.hub.holdingOn; }
-  async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean): Promise<'stored' | 'duplicate'> {
+  async dropKept(group: string, before: number): Promise<void> {
+    if (!this.online) throw new Error('offline');
+    if (this.count(false, 'drop') === 'closed') throw new Error('offline');
+    this.hub.groups.set(group, (this.hub.groups.get(group) ?? []).filter((f) => f.from !== this.dev || f.seq >= before));
+  }
+  async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean, files?: (seq: number) => void): Promise<'stored' | 'duplicate'> {
     if (!this.online) throw new Error('offline');
     { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
     // the device-list group is always held (same rule as the Worker): a removal must reach a device that sleeps through it
@@ -116,9 +123,11 @@ export class MemoryCarrier implements Carrier {
     const list = this.hub.groups.get(group) ?? [];
     if (this.hub.groupQuotaBytes !== null && !_line && !isControlGroup(group) && list.reduce((n, f) => n + f.bytes.length, 0) + frame.length > this.hub.groupQuotaBytes) throw new HoldRefused('group');
     // WHY the next sequence number counts released frames too: the relay never reuses a number
-    const nextSeq = (): number => Math.max(this.hub.floor.get(group) ?? 0, list.length ? list[list.length - 1].seq : 0) + 1;
+    const nextSeq = (): number => Math.max(this.hub.floor.get(group) ?? 0, this.hub.used.get(group) ?? 0, list.length ? list[list.length - 1].seq : 0) + 1;
     for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) list.push({ seq: nextSeq(), bytes: Buffer.from(frame), from: this.dev });
     this.hub.groups.set(group, list);
+    this.hub.used.set(group, list[list.length - 1].seq);
+    files?.(list[list.length - 1].seq);
     this.hub.stored.push(Buffer.from(frame));
     return 'stored';
   }
