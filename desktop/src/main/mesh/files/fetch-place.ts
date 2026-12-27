@@ -1,7 +1,7 @@
 // Where a copied project goes on this device, whether it fits, and what stays behind. Pure or async; nothing here blocks the main process.
 //
 // WHERE (owner decision): the same place relative to the home folder as on the device that has it ("~/Documents/Thesis" stays "~/Documents/Thesis"). A folder that was not under the other
-// device's home goes under "<home>/YouCoded Projects/<name>". Every part of the path is checked, because the other device chose it: nothing named "..", nothing git or this app reads
+// device's home goes under "<home>/YouCoded Projects/<name>", and so does one that would land where things run by themselves. Every part of the path is checked, because the other device chose it: nothing named "..", nothing git or this app reads
 // as its own, nothing a file system on any of the three platforms refuses.
 import fs from 'fs';
 import path from 'path';
@@ -28,13 +28,20 @@ const segmentOk = (s: string): boolean => {
   return f !== '.git' && f !== '.youcoded' && f !== '' && !/^git~\d/.test(f);
 };
 
+/** Places (from home) whose contents a system runs by itself, and on Windows any short name, which may stand for one. */
+const RUNS_BY_ITSELF: Partial<Record<NodeJS.Platform, RegExp>> = {
+  win32: /^(appdata|(onedrive[^/]*\/)?documents\/(windows)?powershell)(\/|$)|~\d/i,
+  darwin: /^(library\/launchagents|bin)(\/|$)/i,
+  linux: /^bin(\/|$)/,
+};
+
 /** The folder on THIS device for a project that lives at `srcFolder` on a device whose home folder is `srcHome`. Always inside `myHome`. */
-export function destinationFor(srcFolder: string, srcHome: string, myHome: string, name: string): string {
+export function destinationFor(srcFolder: string, srcHome: string, myHome: string, name: string, on: NodeJS.Platform = process.platform): string {
   const f = parts(srcFolder); const h = parts(srcHome);
   const inside = h.segs.length > 0 && f.segs.length > h.segs.length && h.segs.every((s, i) => sameSeg(s, f.segs[i], f.win));
   if (inside) {
     const rel = f.segs.slice(h.segs.length);
-    if (rel.every(segmentOk)) return path.join(myHome, ...rel);
+    if (rel.every(segmentOk) && !RUNS_BY_ITSELF[on]?.test(rel.join('/'))) return path.join(myHome, ...rel);
   }
   // WHY the last part of the path and not the project's display name: the name is only a label; this is a folder name that already existed on the other device
   const last = f.segs[f.segs.length - 1] ?? name;

@@ -17,6 +17,19 @@ describe('destinationFor: nothing hidden, nothing that acts on its own', () => {
   it.each(['.ssh/keys', '.config/autostart/app', '.claude/plugins/x', '.local/bin/tool', 'Docs/.hidden/proj'])('a dot-prefixed part (%s) falls back to the projects folder', (rel) => {
     expect(destinationFor(`${SRC}/${rel}`, SRC, HOME, 'proj')).toBe(fallback(path.basename(rel)));
   });
+  it.each([
+    ['win32', 'Documents/PowerShell'], ['win32', 'documents/windowspowershell/Modules'], ['win32', 'OneDrive - Work/Documents/PowerShell'],
+    ['win32', 'AppData/Roaming/thing'], ['win32', 'SSH~1'], ['win32', 'Docs/PROJEC~2/x'],
+    ['darwin', 'Library/LaunchAgents'], ['darwin', 'library/launchagents/x'], ['darwin', 'bin'], ['linux', 'bin/tools'],
+  ] as const)('on %s, %s runs by itself or is a short name: the projects folder instead', (on, rel) => {
+    expect(destinationFor(`${SRC}/${rel}`, SRC, HOME, 'proj', on)).toBe(fallback(path.basename(rel)));
+  });
+  it.each([
+    ['linux', 'Documents/PowerShell'], ['linux', 'Library/LaunchAgents'], ['linux', 'notes~1'], ['darwin', 'Library/Mobile Documents/Thesis'],
+    ['win32', 'Documents/bins'], ['win32', 'Code/AppData'], ['linux', 'Code/bin'], ['win32', 'a ~ b'],
+  ] as const)('on %s, %s is an ordinary place and is kept', (on, rel) => {
+    expect(destinationFor(`${SRC}/${rel}`, SRC, HOME, 'proj', on)).toBe(path.join(HOME, ...rel.split('/')));
+  });
   it('the final name itself may not start with a dot: the dots are dropped', () => {
     expect(destinationFor(`${SRC}/.stuff`, SRC, HOME, 'proj')).toBe(fallback('stuff'));
     expect(destinationFor('/elsewhere/..hidden', SRC, HOME, 'proj')).toBe(fallback('hidden'));
