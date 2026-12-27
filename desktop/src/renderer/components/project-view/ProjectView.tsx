@@ -225,7 +225,7 @@ export function ProjectView(props: ProjectViewProps) {
   // Shared only when the person chooses: the save above also runs at first draw, which would push this screen's default to the others.
   const chooseFileView = useCallback((next: FileViewMode) => {
     setFileView(next);
-    try { localStorage.setItem(FILE_VIEW_KEY, next); shareSetting(FILE_VIEW_KEY); } catch { /* storage blocked */ }
+    try { localStorage.setItem(FILE_VIEW_KEY, next); shareSetting(FILE_VIEW_KEY); } catch { /* benign: storage blocked */ }
   }, []);
   // Click-outside is handled here, with a ref around both trigger and popover; inside the popover
   // it would race the trigger's click and re-open.

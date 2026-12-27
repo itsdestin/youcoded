@@ -7,7 +7,7 @@ const file = (...comments: unknown[]) => JSON.stringify({ version: 1, comments }
 const merged = (base: string | null, a: string, b: string) => {
   const one = mergeCommentSidecars(base, a, b)!;
   expect(mergeCommentSidecars(base, b, a)).toBe(one);
-  return JSON.parse(one).comments as Array<ReturnType<typeof c> & { replies: Array<{ id: string; text: string }> }>;
+  return JSON.parse(one).comments as Array<{ id: string; text: string; resolved: boolean; replies: Array<{ id: string; text: string }> }>;
 };
 
 describe('two devices and one comments file', () => {

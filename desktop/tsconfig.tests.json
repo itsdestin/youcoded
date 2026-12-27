@@ -41,8 +41,6 @@
   "include": ["src/**/*", "tests/**/*", "vitest.config.ts", "vite.config.ts"],
   "exclude": [
     "node_modules",
-    "dist",
-    // MESH JOIN, temporary: tests that wait for a later package, matched to tests/mesh-join-pending.json by
-    // tests/mesh-join-standins.test.ts. This list only ever shrinks, and goes when the join is done.
+    "dist"
   ]
 }

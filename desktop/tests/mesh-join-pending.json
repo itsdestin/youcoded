@@ -1,5 +1,0 @@
-{
-  "_why": "What the joined Mesh still lacks. A package that fills its stand-in removes the tag in the code and the line here; one that makes a test type-check removes it from pendingTests and from tsconfig.tests.json.",
-  "standins": [],
-  "pendingTests": []
-}
