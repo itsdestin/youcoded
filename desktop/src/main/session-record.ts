@@ -988,6 +988,8 @@ export class SessionRecords {
   readonly #why = new Map<string, string>();
   /** Which of busy()'s reasons held at its last reading, for the log ('' = none). */
   busyWhy(sessionId: string): string { this.busy(sessionId); return this.#why.get(sessionId) ?? ''; }
+  /** A message the queue shows as "Unconfirmed": it may have reached the chat, so it cannot go along with a move. */
+  unsure(sessionId: string): boolean { return !!(this.records.get(sessionId)?.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain'); }
   busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };
@@ -1002,8 +1004,8 @@ export class SessionRecords {
     // line arrives. Handed over and not yet recorded counts from the moment it was handed over, within the same cap; one still waiting for its turn is "waiting", as a native chat's queued message is.
     const handedOver = rec.queueDelivered > 0 && now - rec.queueDeliveredAt < SEND_IN_FLIGHT_MS;
     const stillWaiting = (Number((rec.queueSnapshot as { pending?: { waiting?: number } } | undefined)?.pending?.waiting) || 0) > 0;
-    // WHY "not sent" does not count: it is on its way nowhere. A built-in chat marks it `paused`; Claude Code's queue says `takenBack` (its `paused` also means the whole queue is stopped).
-    const notSent = new Set(((rec.queueSnapshot as { queue?: Array<{ queueId: string; status?: string; paused?: boolean; takenBack?: boolean }> } | undefined)?.queue ?? []).filter((q) => q.takenBack || (q.status === undefined && q.paused)).map((q) => q.queueId));
+    // WHY "not sent" does not count: it is on its way nowhere. A built-in chat marks it `paused`; Claude Code's queue says `held` (its `paused` also means the whole queue is stopped).
+    const notSent = new Set(((rec.queueSnapshot as { queue?: Array<{ queueId: string; status?: string; paused?: boolean; held?: boolean }> } | undefined)?.queue ?? []).filter((q) => q.held || (q.status === undefined && q.paused)).map((q) => q.queueId));
     // WHY no time limit (mesh move rebuild, step 3): a message the queue shows as "Unconfirmed" stays not proven until it is found or the person presses Check Delivery or Dismiss on that row. It used to stop counting after 10 s.
     const unconfirmed = !!(rec.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain');
     const why = Object.entries({ turn: rec.facts.working, 'just-sent': inFlight, 'input-on-its-way': inputOnItsWay, 'handed-over': handedOver && !unconfirmed, sending: rec.sending > 0, question: asking }).filter(([, on]) => on).map(([name]) => name);

@@ -38,6 +38,10 @@ export interface MoveHostDeps {
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
   /** The messages still waiting in a session, with their words. */
   holdWaiting?(sessionId: string): Promise<void>;
+  unsure?(sessionId: string): boolean;
+  /** Stop sending a session's waiting messages for a move, and undo that (MoveTargetPort). */
+  pauseWaiting?(sessionId: string): Promise<string[]>;
+  resumeWaiting?(sessionId: string, ids: string[]): Promise<void>;
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
@@ -174,8 +178,10 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
     replyWhy: (chat) => { const s = sessionOf(chat); return s ? d.busyWhy?.(s) ?? '' : ''; },
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
-    messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
-    holdWaiting: async (chat) => { const s = sessionOf(chat); if (s) await d.holdWaiting?.(s); },
+    // (only one that may already have arrived holds a move: the others are paused and go with the chat)
+    messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.unsure?.(s) ?? d.busy(s).waiting : false; },
+    pauseWaiting: async (chat) => { const s = sessionOf(chat); return s ? (await d.pauseWaiting?.(s)) ?? [] : []; },
+    resumeWaiting: async (chat, ids) => { const s = sessionOf(chat); if (s) await d.resumeWaiting?.(s, ids); },
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
     modeOf: (chat) => { const s = sessionOf(chat); return s ? d.modeOf?.(s) ?? null : null; },
     async endSession(chat) {

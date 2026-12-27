@@ -239,7 +239,7 @@ export class ClaudeQueueRuntime {
    return undefined;
   };
   this.options.publish(id, { kind: 'queue', queueIdentity: { queueId: r.queueId, sendEpoch: r.sendEpoch }, paused: r.paused,
-   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: held(i) || (r.paused && !i.pauseBypass), ...(!held(i) && pauseEndsByItself(r, i) ? { resumes: true as const } : {}), ...(held(i) && i.status === 'waiting' ? { takenBack: true as const } : {}), ...(notice ? { notice } : {}) }; }),
+   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: held(i) || (r.paused && !i.pauseBypass), ...(!held(i) && pauseEndsByItself(r, i) ? { resumes: true as const } : {}), ...(held(i) && i.status === 'waiting' ? { held: true as const, ...(i.stopped ? { takenBack: true as const } : {}) } : {}), ...(notice ? { notice } : {}) }; }),
    // Which transcript line each recent send became, so every screen can show what the person typed instead of the
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.
@@ -486,6 +486,17 @@ export class ClaudeQueueRuntime {
   const { queue } = await this.get();
   await queue.takeIn({ provider: 'claude', conversationId }, rows);
  }
+ async pause(id: string): Promise<string[]> {
+  const b = this.bindings.get(id); if (!b?.queueId || !this.service) return [];
+  return (await this.service).queue.pause(b.queueId);
+ }
+ async resume(id: string, ids: string[]): Promise<void> {
+  if (!this.service) return;
+  const s = await this.service; const root = this.bindings.get(id)?.queueId;
+  if (root) s.queue.stopPausing(root);
+  await s.queue.unpause(ids);
+  s.transport.requestIdle(id);
+ }
  async hold(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b?.queueId || !this.service) return;
   await (await this.service).queue.holdAll(b.queueId);
@@ -497,7 +508,7 @@ export class ClaudeQueueRuntime {
   const timer = this.republishTimers.get(id); if (timer) { clearTimeout(timer); this.republishTimers.delete(id); }
   const settle = this.settleTimers.get(id); if (settle) { clearTimeout(settle); this.settleTimers.delete(id); }
   try {
-   if (this.service) { const s = await this.service; await s.transport.unbind(id); if (b.queueId) {
+   if (this.service) { const s = await this.service; if (b.queueId) s.queue.stopPausing(b.queueId); await s.transport.unbind(id); if (b.queueId) {
      const r=s.queue.snapshot(b.queueId);
      // Closing a fully resolved queue can retire its old namespace; stale queueId/epoch requests cannot recreate it.
      // Best effort: a failed tidy-up must not skip close(), or the conversation stays marked live and cannot be relinked.

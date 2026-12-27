@@ -39,6 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
+import { settleNotes, type NotesRecord } from './claude-notes';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
@@ -86,6 +87,8 @@ export type FilesEvent =
 export interface ProjectOptions {
   space: SyncSpace;
   projectId: string;
+  /** Claude Code's folder of per-project folders (the chat root): with it, Claude's notes about this project travel with it. */
+  claudeProjects?: string;
   /**
    * Start this project's history from a root commit that is the SAME on every device (an empty folder, a fixed author and date), when it has no history yet. WHY: a project that every device creates for itself (the personal Pages folder) would otherwise start with
    * a different root on each device, and the carrier ignores a tip that shares no root with its own history ("diverged"). With one shared root, each device's first save sits on top of it, and the first meeting of two devices is an ordinary merge from an empty base:
@@ -181,6 +184,7 @@ interface State {
   sharedBase?: string;
   /** The newest commit of ours each device was seen to hold, and what is stored at the server for the ones that are off (files/keep.ts). */
   lastHeld?: Record<string, string>;
+  notes?: NotesRecord;
   kept?: Kept;
   /** Versions named by the lists of what both devices held (agreed.ts) that belonged to a history since replaced. */
   older?: string[];
@@ -293,7 +297,7 @@ export class MeshProject {
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: async () => [...await commentsToSave(this.root), ...await this.settleNotes()], deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
@@ -500,6 +504,15 @@ export class MeshProject {
 
   /** GitTransport's own stage-and-commit: with no remote configured its push() does exactly "stage everything, keep secrets and over-cap
    *  files out, commit" and returns. Reusing it keeps one set of staging rules (the guards, the lock handling, the corruption classifier). */
+  /** Claude's notes about this project (claude-notes.ts). Only for a project of the person's. */
+  private async settleNotes(): Promise<Array<{ path: string }>> {
+    const claudeProjects = this.o.claudeProjects;
+    if (!claudeProjects) return [];
+    await this.loadState();
+    return settleNotes({ root: this.root, claudeProjects, get: () => this.state.notes, set: async (r) => { this.state.notes = r; await this.saveState(); } })
+      .catch((e) => { this.log(`Claude's notes about this project were left as they are (${(e as Error).message.slice(0, 80)})`); return []; });
+  }
+
   private async snapshot(): Promise<{ commit?: string; oversize: string[]; braked?: number; held?: number }> {
     const before = await this.head();
     // WHY first: a folder that is gone (an unmounted disk, a move, a failed unpack) must never become "every file deleted" in the history and then on every other device
@@ -1922,6 +1935,7 @@ export class MeshProject {
     }
     if (!(await this.hasRoomFor(head, r.head))) return { updated: false, copies: [] };
     const placed = await this.apply(head, r.head);
+    await this.settleNotes();
     for (const p of this.o.peers()) if (this.state.peerHeads[p]) this.owe.add(p);   // our head moved: each device hears where this one stands
     for (const [peer, tip] of Object.entries(this.state.peerHeads)) await this.noteAgreed(peer, tip);
     // WHY here and not when a tip became a candidate (review S2): a merge that failed or was refused left `rejoined` set, our unrelated root went out and the peer marked us diverged for good. Once another device's history is really taken in, ours is no longer a stranger there and may be sent.

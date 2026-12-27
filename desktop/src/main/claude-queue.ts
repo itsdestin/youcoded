@@ -38,6 +38,8 @@ export const dispatchable = (r: QueueJournal, i: QueueItem): boolean => i.status
 /** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */
 export class ClaudeQueue {
   private records = new Map<string, QueueJournal>();
+  /** Queues held back for a move: nothing is claimed from them. Memory only. */
+  private readonly moving = new Set<string>();
   private restored = false;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly maxItems: number;
@@ -278,7 +280,8 @@ export class ClaudeQueue {
       this.live(r, incarnation); if (r.clear && r.clear.phase !== 'rebound') throw Error('Clear is still frozen');
       if (r.quarantines.length) throw Error('Composer quarantine remains unresolved');
       const i = this.waiting(r, itemId); if (i.checkout) throw Error('Item reserved for checkout');
-      delete i.held; // Send now on this very message is the person asking for it after all
+      this.moving.delete(id);
+      delete i.stopped; delete i.held; // Send now on this very message is the person asking for it after all
       r.items.splice(r.items.indexOf(i), 1); r.items.unshift(i); r.paused = false; delete r.pauseCause;
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
@@ -349,6 +352,23 @@ export class ClaudeQueue {
     });
   }
   /** Every waiting message becomes "not sent": it stays listed and goes only when the person presses Send now. */
+  pause(id: string): string[] {
+    this.moving.add(id);
+    return this.get(id).items.filter(i => i.status === 'waiting' && !i.held).map(i => i.queueItemId);
+  }
+  stopPausing(id: string): void { this.moving.delete(id); }
+  /** The move did not happen. `ids` may have come back "not sent" from a closed and reopened chat. */
+  async unpause(ids: string[]): Promise<void> {
+    for (const r of [...this.records.values()]) {
+      if (!r.items.some(i => ids.includes(i.queueItemId))) continue;
+      this.moving.delete(r.queueId);
+      await this.transition(r.queueId, next => {
+        const back = next.items.filter(i => i.held && ids.includes(i.queueItemId));
+        for (const i of back) delete i.held;
+        return back.length ? true : null;
+      });
+    }
+  }
   holdAll(id: string): Promise<void> {
     return this.transition(id, r => {
       const waiting = r.items.filter(i => i.status === 'waiting' && !i.held);
@@ -363,6 +383,7 @@ export class ClaudeQueue {
     if (this.options.muted?.(id, structuredClone(token))) return this.holdAll(id).then(() => null);
     return this.transition(id, r => {
       validAlias(token.alias);
+      if (this.moving.has(id)) return null;
       if (!identity(token.boundaryId) || !Number.isSafeInteger(token.boundarySeq) || token.boundarySeq < 1 || !/^[a-f0-9]{64}$/.test(token.wireHash)) throw Error('Invalid claim token');
       const head = r.items.find(i => dispatchable(r, i));
       if ((r.paused && !head?.pauseBypass) || r.quarantines.length > 0 || !r.live || r.live.incarnation !== token.incarnation || !sameAlias(r.alias, token.alias)
@@ -508,7 +529,7 @@ export class ClaudeQueue {
       for (const a of revoked) this.stoppedClaims.add(a.attemptId);
       for (const i of [...r.items]) {
         // WHY marked on the item and saved, whatever its state: a restart must not forget that the person stopped it.
-        if (takeBack.includes(i.queueItemId)) { i.held = true; delete i.immediate; delete i.pauseBypass; }
+        if (takeBack.includes(i.queueItemId)) { i.held = i.stopped = true; delete i.immediate; delete i.pauseBypass; }
         if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
       }
       return revoked;

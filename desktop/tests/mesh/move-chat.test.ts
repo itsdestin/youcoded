@@ -204,7 +204,7 @@ describe('moving a chat to another device', () => {
 
 describe('nothing is said or written in a chat while it is being given away', () => {
   it('a move waits for the running reply only: what is waiting is held at the press and goes with the chat', async () => {
-    const w = new World(); const a = w.add(A, { holdWaiting: async () => { w.events.push('held'); w.waiting.delete(A); } }); w.add(B);
+    const w = new World(); const a = w.add(A, { pauseWaiting: async () => { w.events.push('held'); w.waiting.delete(A); return ['m1']; }, resumeWaiting: async () => { w.events.push('sent on'); } }); w.add(B);
     w.replying.add(A); w.waiting.add(A);
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'reply-running' });
     expect(w.events).toEqual(['held']);
@@ -213,10 +213,25 @@ describe('nothing is said or written in a chat while it is being given away', ()
     expect(w.host).toBe(B);
   });
   it('pressed on another device while a reply runs: the running device holds what is waiting at once', async () => {
-    const w = new World(); w.add(A, { holdWaiting: async () => { w.events.push('held'); } }); const b = w.add(B);
+    const w = new World(); w.add(A, { pauseWaiting: async () => { w.events.push('held'); return ['m1']; } }); const b = w.add(B);
     w.replying.add(A);
     await settle(b.prepare(B, CHAT, { press: 'press-1' }));
     expect(w.events).toContain('held');
+  });
+  it('a Cancel, or a move that fails, lets what was held be sent; a move that happens does not', async () => {
+    const sentOn: string[][] = [];
+    const port = { pauseWaiting: async () => ['m1', 'm2'], resumeWaiting: async (_c: string, ids: string[]) => { sentOn.push(ids); } };
+    const w = new World(); const a = w.add(A, port); w.add(B);
+    w.replying.add(A);
+    await settle(a.move(B, CHAT, false, { press: 'press-1' }));
+    await settle(a.cancel(B, CHAT, 'press-1'));
+    expect(sentOn).toEqual([['m1', 'm2']]);
+    w.replying.clear(); w.ready[B] = async () => 'project-missing';
+    await settle(a.move(B, CHAT, false, { press: 'press-2' }));
+    expect(sentOn).toHaveLength(2);
+    delete w.ready[B];
+    expect(await settle(a.move(B, CHAT, false, { press: 'press-3' }))).toMatchObject({ ok: true });
+    expect(sentOn).toHaveLength(2);
   });
   it('a reply running, or a message that may have arrived, refuses by name', async () => {
     const { w, a } = two();

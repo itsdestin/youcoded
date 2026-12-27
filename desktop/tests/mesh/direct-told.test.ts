@@ -14,6 +14,40 @@ describe('devices told where each other are through the relay', () => {
     await W.until(() => A.svc.status().directPeers.length === 1 && B.svc.status().directPeers.length === 1, 'connected directly', 30_000);
     for (const f of W.hub.stored) expect(f.includes(Buffer.from('127.0.0.1'))).toBe(false);
   }, 120_000);
+  it('find each other again from the last told address when the server is gone, and a removed device is not called', async () => {
+    W = serviceWorld(['A', 'B'], { direct: 'told' });
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    const connected = () => A.svc.status().directPeers.length === 1 && B.svc.status().directPeers.length === 1;
+    await W.until(connected, 'connected directly', 30_000);
+    A.carrier.online = false; B.carrier.online = false;   // the server is unreachable for both
+    A.svc.directCut(); B.svc.directCut();
+    await W.until(() => A.svc.status().directPeers.length === 0, 'cut', 30_000);
+    // (the world's clock passes a minute; the carrier looks at it on its own real 5 s tick)
+    await W.elapse(65_000);
+    await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(); }, 'connected again with no server', 600_000, 1_000);
+    expect(A.carrier.online || B.carrier.online).toBe(false);
+    // a removed device stays out: the link goes and the minute's calls do not bring it back
+    await A.svc.removeDevice(B.svc.status().deviceId);
+    await W.until(() => A.svc.status().directPeers.length === 0, 'removed device dropped', 60_000);
+    for (let i = 0; i < 2; i++) { await W.elapse(65_000); await new Promise((r) => setTimeout(r, 5_500)); }
+    expect(A.svc.status().directPeers).toEqual([]);
+  }, 120_000);
+  it('keeps the last told address across a restart with the server gone', async () => {
+    W = serviceWorld(['A', 'B'], { direct: 'told' });
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    const connected = (x: typeof A, y: typeof B) => x.svc.status().directPeers.length === 1 && y.svc.status().directPeers.length === 1;
+    await W.until(() => connected(A, B), 'connected directly', 30_000);
+    // (loopback has no firewall to open, so the call that works here is the one to the listener: each comes back on its old port)
+    const same = (d: typeof A) => ({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'], tell: true, port: d.svc.directPort() as number } });
+    const [a, b] = [same(A), same(B)];
+    await W.stopAll();
+    const A2 = await W.boot('A', a, false); const B2 = await W.boot('B', b, false);   // not signed in to the server
+    await W.elapse(65_000);
+    await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(A2, B2); }, 'connected after the restart', 100_000, 1_000);
+    expect(A2.carrier.online || B2.carrier.online).toBe(false);
+  }, 120_000);
   it('only an address inside one of my own networks is ever called', () => {
     const ifaces = { lan0: [{ family: 'IPv4', address: '192.168.4.46', netmask: '255.255.252.0' }] } as never;
     const pair = (t: string) => sameNetworkPair(['192.168.4.46'], [t], false, ifaces)?.remote ?? null;

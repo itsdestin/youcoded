@@ -25,8 +25,12 @@ export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-
 const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error', 'update-needed', 'cancelled', 'no-room'];
 /** `give` = asker to owner; `ready` and `yours` = owner to target; `take` = asker to target when no device runs the chat, so there is nobody to give it.
  *  `prepare` = asker to target, before any `give`: fetch the chat's files while it stays usable. `cancel` = asker to owner and target. An older build answers both `update-needed`. */
-type MoveRole = 'give' | 'ready' | 'yours' | 'take' | 'prepare' | 'cancel' | 'press';
-const ROLES: readonly string[] = ['give', 'ready', 'yours', 'take', 'prepare', 'cancel', 'press'];
+type MoveRole = 'give' | 'ready' | 'yours' | 'take' | 'prepare' | 'cancel' | 'press' | 'release';
+const ROLES: readonly string[] = ['give', 'ready', 'yours', 'take', 'prepare', 'cancel', 'press', 'release'];
+/** How long waiting messages are held back with no word from the move's asker (it asks again every few seconds). */
+const PAUSE_LEASE_MS = 60_000;
+/** Refusals after which the same press asks again. */
+const WAITS: readonly string[] = ['reply-running', 'message-waiting', 'chat-arriving'];
 /** The answer to a repeat of a request that is still being worked on. */
 const WORKING = 'working';
 /** How long a move's number is good for, by the owner's own clock: a request that arrives later does nothing. */
@@ -137,8 +141,10 @@ export interface MoveTargetPort {
   replyWhy?(chat: string): string;
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
-  /** Mark what is still waiting "not sent", so none of it starts here and it goes with the chat. */
-  holdWaiting?(chat: string): Promise<void>;
+  /** Stop sending what is waiting, without changing it, and name it. A real move marks it "not sent" when it ends the session. */
+  pauseWaiting?(chat: string): Promise<string[]>;
+  /** The move did not happen: those are sent as they would have been, in their old order (also after the chat was closed and reopened). */
+  resumeWaiting?(chat: string, ids: string[]): Promise<void>;
   providerOf(chat: string): string | null;
   /** The provider this device last ran the chat on, for a chat not open here. */
   savedProvider?(chat: string): Promise<string | null>;
@@ -231,7 +237,35 @@ export class ChatMover {
   private now(): number { return (this.#o.now ?? Date.now)(); }
   private newId(): string { return (this.#o.newId ?? (() => randomBytes(12).toString('hex')))(); }
   #stopped = false;
-  stop(): void { this.#stopped = true; }
+  stop(): void { this.#stopped = true; for (const chat of [...this.#paused.keys()]) this.forgetPause(chat); }
+  /** Chats whose waiting messages this device holds back for a move. */
+  readonly #paused = new Map<string, { ids: Set<string>; timer?: { cancel(): void } }>();
+  private async pauseFor(chat: string): Promise<void> {
+    const ids = await this.#o.port.pauseWaiting?.(chat);
+    if (!ids) return;
+    const held = this.#paused.get(chat) ?? { ids: new Set<string>() };
+    for (const id of ids) held.ids.add(id);
+    this.#paused.set(chat, held);
+    this.lease(chat);
+  }
+  // WHY a time limit: the computer that pressed may sleep or lose the network, and its retries are the only sign it still wants the move
+  private lease(chat: string): void {
+    const held = this.#paused.get(chat); if (!held) return;
+    held.timer?.cancel();
+    held.timer = this.#o.setTimeout(() => { if (this.#busy.has(chat)) this.lease(chat); else void this.letGo(chat); }, PAUSE_LEASE_MS);
+  }
+  private forgetPause(chat: string): void { this.#paused.get(chat)?.timer?.cancel(); this.#paused.delete(chat); }
+  private async letGo(chat: string): Promise<void> {
+    const held = this.#paused.get(chat); if (!held) return;
+    this.forgetPause(chat);
+    try { await this.#o.port.resumeWaiting?.(chat, [...held.ids]); } catch { this.#o.log?.('move-resume-failed'); /* benign: they stay listed, each with its send button */ }
+  }
+  /** The asker gave up for a reason the running device never hears: let what is waiting there go. */
+  async release(chat: string): Promise<void> {
+    const owner = await this.#o.port.hostNow(chat).catch(() => null /* benign: the time limit lets go */);
+    if (owner === this.#o.self) await this.letGo(chat);
+    else if (owner && owner !== 'pending') await this.call(owner, { id: this.newId(), chat, role: 'release', check: false, wish: { model: null, prov: null, talk: false, start: false } }, { tries: 2 });
+  }
   private delay(ms: number): Promise<void> { return new Promise((r) => { this.#o.setTimeout(r, ms); }); }
 
   /** Is `chat` being moved away from here right now? null = no, otherwise the name to say ("Moving this chat to Desktop"). */
@@ -314,6 +348,7 @@ export class ChatMover {
   private cancelHere(chat: string, press: string | undefined): void {
     if (press) this.#presses.cancel(chat, press);
     this.#o.port.cancelPrepare?.(chat, press);
+    void this.letGo(chat);
   }
   /** Has the log been told that `chat` is `device`'s? Then a press that asked for it can no longer be cancelled. */
   async hostIs(chat: string, device: string): Promise<boolean> { return (await this.#o.port.hostNow(chat).catch(() => null /* benign: not known to be handed over */)) === device; }
@@ -384,7 +419,10 @@ export class ChatMover {
       this.#busy.add(chat);
       g = oneGive(to, wish, asker);
       this.#giving.set(chat, g);
-      g.done = this.giving(id, chat, check, wish, g).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
+      g.done = this.giving(id, chat, check, wish, g).then(async (a) => {
+        if (a.ok) this.forgetPause(chat); else if (!WAITS.includes(a.reason ?? '')) await this.letGo(chat);
+        return a;
+      }).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
     }
     return { ...(await this.answerFor(g, wish.press)), id };
   }
@@ -418,7 +456,7 @@ export class ChatMover {
       // WHY waited before it is judged: a start under way ends by itself, and refusing it would tell a person the computer is busy
       await this.started(chat);
       // WHY held at the press, before "is a reply running": a move waits for that reply only. Left waiting, the next message would start here when it ends.
-      if (!check) await p.holdWaiting?.(chat);
+      if (!check) await this.pauseFor(chat);
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
@@ -571,7 +609,8 @@ export class ChatMover {
     }
     if (a.role === 'prepare') { const why = (await p.prepare?.(a.chat, wish)) ?? null; return why ? no(a.id, why) : { id: a.id, ok: true }; }
     // WHY here too: from another device the first ask is only a check, and a running reply answers it, so the real ask never comes until the reply ends
-    if (a.role === 'press') { if (!this.#presses.refusal(a.press)) await p.holdWaiting?.(a.chat); return { id: a.id, ok: true }; }
+    if (a.role === 'press') { if (!this.#presses.refusal(a.press)) await this.pauseFor(a.chat); return { id: a.id, ok: true }; }
+    if (a.role === 'release') { await this.letGo(a.chat); return { id: a.id, ok: true }; }
     if (a.role === 'cancel') { this.cancelHere(a.chat, wish.press); return { id: a.id, ok: true }; }
     if (a.role === 'yours') return a.entry ? this.answerOf(a.id, await p.yours(a.chat, a.entry, from, wish)) : no(a.id, 'error');
     // take: only a chat no device runs
