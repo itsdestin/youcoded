@@ -390,6 +390,8 @@ export class MeshProject {
       const v = await installedGitVersion();
       // WHY refuse: an older git lacks options the carrier depends on (git-run.ts)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
+      // (what a stop in the middle of writing a file left behind: each is a whole copy of it)
+      await fs.promises.rm(path.join(this.meshDir, 'tmp'), { recursive: true, force: true }).catch(() => undefined /* benign: only disk space, asked again at the next start */);
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
       const olderHistory = await hasOriginRemote(this.root);
       if (olderHistory && (await (this.o.oldSyncTwoWay?.() ?? true))) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
@@ -1016,7 +1018,7 @@ export class MeshProject {
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
     const leftOut = [...fromSave, ...Object.entries(held).flatMap(([p, h]) => (h.why === 'arriving' || fromSave.some((l) => l.path === p) ? [] : [{ path: p, why: h.why }]))];
-    this.retryLocked(held);
+    this.retryLocked(leftOut, held);
     if (JSON.stringify([this.state.leftOut ?? [], this.state.held ?? {}]) === JSON.stringify([leftOut, held])) return;
     const was = this.lacking();
     this.state.leftOut = leftOut; this.state.held = held; await this.saveState();
@@ -1027,21 +1029,37 @@ export class MeshProject {
     void this.pump().catch((cause) => reportFailure({ what: 'tell the other devices whether every file is here', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
 
-  /** A file from another device that this disk cannot take now (open in another program, no permission). */
-  get notWritten(): boolean { return Object.values(this.state.held ?? {}).some((h) => h.why === 'unwritable' || h.why === 'unreadable'); }
+  /** The files that cannot be read (so are not sent) or written (so are not taken in) here just now: open in another program, no permission. */
+  private lockedFiles(leftOut = this.state.leftOut ?? [], held: Held = this.state.held ?? {}): { rel: string; why: 'unreadable' | 'unwritable' }[] {
+    return [...leftOut.map((l) => ({ rel: l.path, why: l.why })), ...Object.entries(held).map(([rel, h]) => ({ rel, why: h.why }))]
+      .filter((f): f is { rel: string; why: 'unreadable' | 'unwritable' } => f.why === 'unreadable' || f.why === 'unwritable');
+  }
+  get anyLocked(): boolean { return this.lockedFiles().length > 0; }
   private lockedTimer: ReturnType<typeof setTimeout> | null = null;
   private lockedWait = 0;
-  // WHY its own timer: nothing tells the app a lock was let go, and the regular round is minutes away. Only the waiting files are tried.
-  private retryLocked(held: Held): void {
-    if (!Object.values(held).some((h) => h.why === 'unwritable' || h.why === 'unreadable')) { this.lockedWait = 0; return; }
+  // WHY its own timer: nothing tells the app a lock was let go, and the regular round is minutes away. While all stay locked it only opens them: no git runs.
+  private retryLocked(leftOut?: LeftOut[], held?: Held): void {
+    if (!this.lockedFiles(leftOut, held).length) { this.lockedWait = 0; return; }
     if (this.lockedTimer || this.ackStopped) return;
     const first = this.o.lockedRetryMs ?? LOCKED_RETRY_MS;
     this.lockedWait = Math.min(this.lockedWait * 2 || first, first * 6);
     this.lockedTimer = setTimeout(() => {
-      this.lockedTimer = null;
-      if (!this.ackStopped) void this.serial(() => this.writeHeld()).catch((cause) => reportFailure({ what: 'try again to write a file that was in use', cause, where: 'mesh.files', scope: this.o.projectId }));
+      void (async () => {
+        const free = (await Promise.all(this.lockedFiles().map((f) => this.isFree(f)))).some(Boolean);
+        this.lockedTimer = null;
+        if (this.ackStopped) return;
+        if (free) await this.pump(); else this.retryLocked();
+      })().catch((cause) => reportFailure({ what: 'try again with a file that was in use', cause, where: 'mesh.files', scope: this.o.projectId }));
     }, this.lockedWait);
     this.lockedTimer.unref?.();
+  }
+  private async isFree(f: { rel: string; why: 'unreadable' | 'unwritable' }): Promise<boolean> {
+    const full = path.join(this.root, f.rel);
+    try {
+      if (f.why === 'unwritable') await fs.promises.access(path.dirname(full), fs.constants.W_OK);
+      await (await fs.promises.open(full, f.why === 'unwritable' ? 'r+' : 'r')).close();
+      return true;
+    } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; /* benign: still locked; a file that is gone needs a round to say so */ }
   }
 
   private mergeBlockedSince: number | null = null;
@@ -2069,8 +2087,8 @@ export class MeshProject {
     return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: await this.o.run?.() }) };
   }
 
-  /** Files this folder's history names that are not here yet: ones this disk cannot take now, and big files on their way (not where those are only listed until asked for). */
-  private lacking(): boolean { return this.notWritten || (this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')); }
+  /** Not the same everywhere because of this device: a file locked here, or big files on their way (not where those are only listed until asked for). */
+  private lacking(): boolean { return this.anyLocked || (this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')); }
   /** Devices that last said so: they are not up to date, whatever their history says. */
   private readonly lackingPeers = new Set<string>();
 

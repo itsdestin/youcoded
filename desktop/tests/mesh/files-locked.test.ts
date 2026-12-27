@@ -1,4 +1,4 @@
-// A file another device sent that this disk cannot take yet (open in another program, no permission): both say "Waiting", and it is written by itself once free.
+// A file that cannot be written here, or read where it was changed (open in another program, no permission): both say "Waiting", and it is written by itself once free.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,15 +28,15 @@ async function pair() {
   await W.until(async () => { await rounds(); return fs.existsSync(b) && (await waiting()).join() === '0,0'; }, 'the start arrives', 120_000);
   const send = async (text: string) => {
     fs.writeFileSync(a, text);
-    await W.until(async () => { await rounds(); return (await P.B.head()) === (await P.A.head()) && P.B.notWritten; }, 'B has heard of it and cannot write it', 120_000);
+    await W.until(async () => { await rounds(); return (await P.B.head()) === (await P.A.head()) && P.B.anyLocked; }, 'B has heard of it and cannot write it', 120_000);
     for (let i = 0; i < 4; i++) await rounds();
   };
-  return { S, P, a, b, rounds, waiting, send };
+  return { D, S, P, a, b, rounds, waiting, send };
 }
 /** By itself: no round is asked for, only its own retry. */
 const writtenByItself = (b: string, text: string) => vi.waitFor(() => expect(read(b)).toBe(text), { timeout: 100_000, interval: 250 });
 
-describe('a file that cannot be written here yet', () => {
+describe('a file that cannot be read or written yet', () => {
   it.skipIf(process.platform === 'win32')('no permission: Waiting on both, written by itself once allowed, then Synced', async () => {
     const { S, b, rounds, waiting, send } = await pair();
     locked.push(path.join(S.B.root, 'sub')); fs.chmodSync(locked[0], 0o500);
@@ -54,8 +54,8 @@ describe('a file that cannot be written here yet', () => {
     // (a program that holds a file also refuses to have it moved away)
     await send('from A\n');
     fs.writeFileSync(b, 'typed on B meanwhile\n');
-    for (let i = 0; i < 4; i++) await rounds();
-    // tries that fail leave nothing behind (several have been made by now: every round tries)
+    for (let i = 0; i < 10; i++) await rounds();
+    // tries that fail leave nothing behind (more than ten have been made by now: every round tries)
     expect(fs.readdirSync(path.join(S.B.root, '.youcoded', 'mesh-files', 'tmp'))).toEqual([]);
     expect([read(b), await waiting()]).toEqual(['typed on B meanwhile\n', [1, 1]]);
     busy = false;
@@ -63,5 +63,24 @@ describe('a file that cannot be written here yet', () => {
     const all = fs.readdirSync(path.join(S.B.root, 'sub')).map((f) => read(path.join(S.B.root, 'sub', f)));
     expect(all).toContain('typed on B meanwhile\n');
     await W.until(async () => { await rounds(); return (await waiting()).join() === '0,0'; }, 'both say Synced', 120_000);
+  }, 600_000);
+
+  it.skipIf(process.platform === 'win32')('cannot be read where it was changed: Waiting on both, sent by itself once allowed', async () => {
+    const { a, b, rounds, waiting } = await pair();
+    fs.writeFileSync(a, 'second\n'); fs.chmodSync(a, 0o000);
+    try {
+      for (let i = 0; i < 6; i++) await rounds();
+      expect([read(b), await waiting()]).toEqual(['first\n', [1, 1]]);
+    } finally { fs.chmodSync(a, 0o644); }
+    await writtenByItself(b, 'second\n');
+    await W.until(async () => { await rounds(); return (await waiting()).join() === '0,0'; }, 'both say Synced', 120_000);
+  }, 600_000);
+
+  it('what a stop in the middle of a write left behind is cleared at the next start', async () => {
+    const { D, S } = await pair();
+    const left = path.join(S.B.root, '.youcoded', 'mesh-files', 'tmp', 'w-1-0');
+    fs.mkdirSync(path.dirname(left), { recursive: true }); fs.writeFileSync(left, 'half a copy');
+    await W.stop('B'); D.B = await W.boot('B'); await D.B.svc.registerProject(S.B, 'p1');
+    expect(fs.existsSync(left)).toBe(false);
   }, 600_000);
 });

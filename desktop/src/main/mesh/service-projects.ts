@@ -882,7 +882,7 @@ export class MeshProjects {
     return [...this.#sharedProjects.values()].flatMap((h) => {
       const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
-      return joining.length || !(missing(h.id) || h.project.notWritten) ? joining : [{ folder: h.folder, device: holder }];
+      return joining.length || !(missing(h.id) || h.project.anyLocked) ? joining : [{ folder: h.folder, device: holder }];
     });
   }
   async retryProject(folder: string): Promise<void> {
