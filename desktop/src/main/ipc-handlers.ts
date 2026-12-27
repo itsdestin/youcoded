@@ -53,7 +53,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
+import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyAfterExit as notifyMeshAfterExit, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation } from './mesh/active';
@@ -329,7 +329,9 @@ export function registerIpcHandlers(
     // The held-message card names the sender by your title.
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
-  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'),
+  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,
+    // a crashed chat's waiting messages turn "Not sent" after its record is gone: devices watching it are told directly
+    (id, type, payload) => { publish(id, type, payload); if (crashedChats.has(id)) notifyMeshAfterExit(id, { type, payload }); },()=>app.getPath('userData'),
     // the chat's id, not a placed file's (see chatKeysFor)
     (id, paths) => { const claudeId = sessionIdMap.get(id); if (claudeId) activeMeshUi()?.keepAttachments('claude-code', claudeId, paths); });
   // "Continue when my limit resets": the computer's one timer, for every screen.
@@ -792,6 +794,9 @@ export function registerIpcHandlers(
         info.harnessName = nativeHost.getHarnessName(info.id) ?? undefined;
         // So a new session's first render knows whose plan it spends.
         info.providerType = bindingToPortableModel(nativeHost.getBinding(info.id), await providerRegistry.list())?.providerType;
+        // WHY said as well as written: a resumed chat was announced before its saved model was read, so windows, phones and watching devices learn it here (no model, no model button)
+        const bound = nativeHost.getBinding(info.id);
+        if (bound) { info.model = bound.modelId; publish(info.id, IPC.SESSION_LIVE, { sessionId: info.id, kind: 'model', model: bound.modelId }); }
 
         // Native has no CC hook; this identity mapping also powers holder teardown.
         writerGenerations.set(info.id, (writerGenerations.get(info.id) ?? 0) + 1);
@@ -952,6 +957,7 @@ export function registerIpcHandlers(
       // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
       send(IPC.SESSION_DESTROYED, sessionId, 0);
       remoteServer?.announceClosed?.(sessionId);
+      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode: 0 } });
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -1039,7 +1045,11 @@ export function registerIpcHandlers(
     const conversation = sessionIdMap.get(sessionId);
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
-    if (exitCode !== 0) crashedChats.add(sessionId);
+    if (exitCode !== 0) {
+      crashedChats.add(sessionId);
+      // (first, while this session's chat is still known)
+      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
+    }
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     announceEnded(sessionId, exitCode, ...resume);
     if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
@@ -1481,6 +1491,9 @@ export function registerIpcHandlers(
     // "What the assistant was given": the same push the other engines use, so the session record keeps it for phones and windows opened later.
     context: (sessionId, context) => publish(sessionId, IPC.NATIVE_SESSION_CONTEXT, { sessionId, context }),
   });
+
+  // the session list and a later open say the switched model too
+  nativeHost.on('model-changed', (e: { sessionId: string; model: string }) => { const s = sessionManager.getSession(e.sessionId); if (s) s.model = e.model; });
 
   nativeHost.on('specialists-event', (event: SpecialistsEvent) => {
     publish(event.sessionId, IPC.SPECIALISTS_EVENT, event);

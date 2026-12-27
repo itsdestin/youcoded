@@ -681,6 +681,13 @@ if (r.state === 'sent') {
   }
   private onPush(e: Entry, raw: Push): void {
     const push = asTab(raw, e.hostSessionId, e.sessionId);
+    // The chat's program ended over there: this tab does what the running computer's does (the ended bar and Resume; gone once it is closed there)
+    if (push.type === IPC.SESSION_DESTROYED) {
+      const { exitCode } = push.payload as { exitCode: number };
+      if (!exitCode) { this.close(e.sessionId); return; }
+      for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, [e.sessionId, exitCode, undefined, e.info.chatId]);
+      return;
+    }
     this.trackAsk(e, push);
     this.trackWaiting(e, push);
     e.since.push(push);

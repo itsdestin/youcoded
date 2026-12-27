@@ -79,6 +79,8 @@ export type SessionRegistryAction =
   | { type: 'moved'; id: string; info: MovedInfo }
   /** Crashed or failed to start: the tab stays, to say so. */
   | { type: 'ended'; id: string; info: EndedInfo }
+  /** An ended tab whose chat is running again under the same id. */
+  | { type: 'revived'; id: string }
   /** Closed or ended: nothing about the id survives. */
   | { type: 'remove'; id: string }
   /** Now in another window of this app, still running. */
@@ -184,6 +186,7 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'moved': return { ...state, moved: new Map(state.moved).set(action.id, action.info) };
     // Marked on the row too: the header's menu and drag read it there.
     case 'ended': return { ...state, sessions: state.sessions.map((s) => (s.id === action.id ? { ...s, ended: true } : s)), ended: new Map(state.ended).set(action.id, action.info) };
+    case 'revived': return { ...state, sessions: state.sessions.map((s) => (s.id === action.id ? { ...s, ended: false } : s)), ended: without(state.ended, action.id) };
     case 'remove': return changed(state, { ...drop(state, action.id), sessions: unlist(state.sessions, action.id), moved: without(state.moved, action.id), ended: without(state.ended, action.id) });
     case 'release': return changed(state, { ...drop(state, action.id, true), sessions: unlist(state.sessions, action.id) });
     case 'takenOver': return changed(state, drop(state, action.id));
