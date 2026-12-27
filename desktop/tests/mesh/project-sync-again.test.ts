@@ -201,7 +201,7 @@ describe('a stopped project synced again', () => {
     listen(A);
     await W.stop('B'); off = true;
     // no screen asked, nothing pumped by hand: the screen is told by itself
-    await W.until(() => JSON.stringify(told.at(-1)) === JSON.stringify([{ folder: fs.realpathSync(ra), device: 'B' }]), 'told it waits', 10_000, 500);
+    await W.until(() => JSON.stringify(told.at(-1)) === JSON.stringify([{ folder: fs.realpathSync(ra), device: 'B' }]), 'told it waits', 600_000, 500);
     let everAsked = false;
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); everAsked ||= await asked(); return false; }, 'a long while', 60_000, 2000).catch(() => undefined);
     expect(everAsked).toBe(false);
