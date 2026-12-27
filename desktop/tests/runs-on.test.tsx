@@ -106,6 +106,18 @@ describe('Runs on', () => {
     expect(started).toHaveBeenCalledWith('s1');
   });
 
+  it('still asks on a plain-http page, where the browser has no crypto.randomUUID', async () => {
+    const real = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      await mount();
+      await pick('Laptop');
+      await press();
+      expect(mesh.startChatOn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(mesh.startChatOn.mock.calls[0])).toMatch(/"[0-9a-f]{32}"/);
+    } finally { Object.defineProperty(crypto, 'randomUUID', { value: real, configurable: true }); }
+  });
+
   it('keeps a press while the other device is busy, asking with the same request', async () => {
     vi.useFakeTimers();
     mesh.startChatOn.mockResolvedValueOnce({ ok: false, reason: 'no-answer' }).mockResolvedValue({ ok: true, chatId: 'c' });
