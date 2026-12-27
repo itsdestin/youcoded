@@ -4,8 +4,7 @@
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
 import { shareSetting } from '../../state/shared-settings';
 import { useMeshPaired } from '../mesh/use-mesh-paired';
-import { useAwayProjects, awayDevice } from '../../state/away-projects';
-import { pathKey } from '../../state/sync-problems';
+import { useAwayProjects, useGoneProject, awayDevice } from '../../state/away-projects';
 import { dismissCopy, ensureCopyFeed, getCopy, useCopyVersion } from '../../state/project-copy';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
@@ -36,6 +35,7 @@ import { ContextTab } from './tabs/ContextTab';
 import { ConversationPreview } from './ConversationPreview';
 import type { ResumeHandler } from '../ResumeOptions';
 import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
+import { GoneFolderRow } from './GoneFolderRow';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
@@ -321,7 +321,8 @@ export function ProjectView(props: ProjectViewProps) {
   const [awayTick, setAwayTick] = useState(0);
   const noneHere = indexLoaded && projects.length === 0;
   const awayOn = projectViewOpen && paired === true;
-  const away = useAwayProjects(awayOn, switcherOpen || noneHere, awayTick);
+  const away = useAwayProjects(awayOn, switcherOpen || noneHere || !!activeProject?.missing, awayTick);
+  const goneRow = useGoneProject(activeProject, away);
   const [awayPick, setAwayPick] = useState<string | null>(null);
   // the most recently used one; held once shown, so a later answer never swaps the page under the person
   const shownAway = away?.find((p) => p.chatId === awayPick) ?? [...(away ?? [])].sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0] ?? null;
@@ -332,7 +333,7 @@ export function ProjectView(props: ProjectViewProps) {
   // A finished copy is a project here now; a stopped one just goes back to how it was.
   useEffect(() => {
     let done = false;
-    for (const p of away ?? []) {
+    for (const p of goneRow ? [...(away ?? []).filter((a) => a.chatId !== goneRow.chatId), goneRow] : away ?? []) {
       const phase = getCopy(p.chatId)?.phase;
       if (phase === 'done') { done = true; dismissCopy(p.chatId); }
       else if (phase === 'stopped') dismissCopy(p.chatId);
@@ -342,10 +343,13 @@ export function ProjectView(props: ProjectViewProps) {
     void window.claude.artifacts.listProjectsIndex({ withCounts: true }).then((res: any) => {
       if (!res?.ok) return;
       setProjects(res.projects);
-      setActiveProject((prev) => prev ?? res.projects[0] ?? null);
+      // the same project read again: a restored one is no longer missing
+      setActiveProject((prev) => (prev ? matchProjectByPath(res.projects, prev.path) ?? prev : res.projects[0] ?? null));
+      setRefreshKey((k) => k + 1);
+      setCountsKey((k) => k + 1);
     }, () => { /* benign: the computer also announces the change, which reloads the list */ });
     void (window.claude as any).syncSpaces?.status?.().then((st: SyncStatusData) => setSyncStatus(st), () => { /* benign: the same announcement reloads it */ });
-  }, [copies, away]);
+  }, [copies, away, goneRow]);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
   const [addAt, setAddAt] = useState<'import-chats' | undefined>(undefined);
@@ -363,6 +367,8 @@ export function ProjectView(props: ProjectViewProps) {
   useScreenOpen('projects/switcher', () => setSwitcherOpen(true));
   useScreenOpen('projects/add', () => { setSwitcherOpen(false); setAddAt(undefined); setAddOpen(true); });
   useScreenOpen('projects/import-chats', () => { setSwitcherOpen(false); setAddAt('import-chats'); setAddOpen(true); });
+  // photo-only: the project whose folder is gone, once the list has it
+  useScreenOpen('projects/gone', () => { const p = projects.find((x) => x.missing); if (p) setActiveProject(p); }, undefined, projects.some((x) => x.missing));
   // One screen name per Remove-confirm wording (a missing folder needs `?projects=many`).
   useScreenOpen('projects/remove', (sub) => {
     const pick = projects.find((p) => sub === 'missing' ? p.missing
@@ -778,6 +784,9 @@ export function ProjectView(props: ProjectViewProps) {
     setRefreshKey((k) => k + 1);
   };
 
+  // A project whose folder is gone has no files to show: its chats follow the card.
+  const tabShown: TabId = goneRow ? 'conversations' : tab;
+
   // Segmented control: icon, label and live count per tab.
   const SEGMENTS: { id: TabId; label: string; icon: React.ReactNode; count: string }[] = [
     { id: 'files', label: 'Files', icon: <FolderIcon />, count: formatFileCount(heroStats.files, heroStats.filesTruncated) },
@@ -859,7 +868,8 @@ export function ProjectView(props: ProjectViewProps) {
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 onNewConversation={props.onNewConversation}
                 sync={heroSync}
-                elsewhere={(() => { const p = away?.find((a) => a.here && pathKey(a.here) === pathKey(activeProject.path)); return p ? awayDevice(p) : null; })()}
+                elsewhere={goneRow ? awayDevice(goneRow) : null}
+                gone={goneRow ? { device: awayDevice(goneRow), row: <GoneFolderRow key={goneRow.chatId} away={goneRow} path={activeProject.path} onAsk={() => setAwayWindow(goneRow.chatId)} onLocated={(folder) => void handleAdded(folder)} /> } : null}
                 onTurnOnSync={() => setTurnOnSyncFor({ path: activeProject.path, name: activeProject.name })}
                 // The dot shows how a sync went; a request that never ran needs saying. (On a phone the
                 // shim has already said it is unsupported, and announceFailed stays quiet.)
@@ -895,6 +905,7 @@ export function ProjectView(props: ProjectViewProps) {
 
             {/* Seg-row: tabs on the left, the active tab's controls on the right. */}
             {/* Sticky on narrow so tabs survive page scroll. */}
+            {!goneRow && (
             <div className="flex items-center justify-between gap-3 flex-wrap max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:bg-canvas max-sm:py-2">
               {/* Segmented control; accent only on the active one. */}
               {/* Below 640px inactive segments are icon-only so all three fit. */}
@@ -980,6 +991,7 @@ export function ProjectView(props: ProjectViewProps) {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Tab body, same max width. */}
@@ -990,16 +1002,16 @@ export function ProjectView(props: ProjectViewProps) {
             // The dragged element can vanish before its dragend.
             onPointerDownCapture={() => { ownDrag.current = false; }}>
             {/* Each tab is marked once loaded. */}
-            {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
-            {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
-            {activeProject && tab === 'context' && context && <ScreenMark name="projects/context" />}
+            {activeProject && tabShown === 'files' && <ScreenMark name="projects/files" />}
+            {activeProject && tabShown === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
+            {activeProject && tabShown === 'context' && context && <ScreenMark name="projects/context" />}
             {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
                 froze the app. It also keeps your folder and open file. */}
             {activeProject && (
-              <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={chooseFileView} refreshKey={refreshKey} onFilesReread={retryProjectLists} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
+              <FilesTab hidden={tabShown !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={chooseFileView} refreshKey={refreshKey} onFilesReread={retryProjectLists} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}
             {/* Keyed by project: a fresh 50-card window at the top. */}
-            {activeProject && tab === 'conversations' && (
+            {activeProject && tabShown === 'conversations' && (
               <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} importedChats={heroStats.importedChats} onShowFiles={showFilesTab} />
             )}
             {previewSession && activeProject && (
@@ -1017,7 +1029,7 @@ export function ProjectView(props: ProjectViewProps) {
                 }}
               />
             )}
-            {activeProject && tab === 'context' && (
+            {activeProject && tabShown === 'context' && (
               <ContextTab
                 groups={context}
                 loadError={ctxError}

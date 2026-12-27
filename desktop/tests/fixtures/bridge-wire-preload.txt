@@ -654,6 +654,9 @@ mesh.joinCancel | invoke mesh:join-cancel  | = | = | =
 mesh.joinDecide#0 | invoke mesh:join-decide {"approve":"<undefined>","number":"<undefined>"} | = | = | =
 mesh.joinDecide#1 | invoke mesh:join-decide {"approve":"s0","number":"s1"} | = | = | =
 mesh.joinDecide#2 | invoke mesh:join-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"number":{"raw":true}} | = | = | =
+mesh.locateProject#0 | invoke mesh:locate-project  | = | = | =
+mesh.locateProject#1 | invoke mesh:locate-project "s0" | = | = | =
+mesh.locateProject#2 | invoke mesh:locate-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.makeSuperHost | invoke mesh:make-super-host  | = | = | =
 mesh.moveChat#0 | invoke mesh:move-chat  | = | = | =
 mesh.moveChat#1 | invoke mesh:move-chat "s0" | = | = | =

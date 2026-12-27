@@ -621,6 +621,9 @@ mesh.joinCancel | mesh:join-cancel "<undefined>" wait 30000 | = | = | reject uns
 mesh.joinDecide#0 | mesh:join-decide {} wait 30000 | = | = | reject unsupported
 mesh.joinDecide#1 | mesh:join-decide {"approve":"s0","number":"s1"} wait 30000 | = | = | reject unsupported
 mesh.joinDecide#2 | mesh:join-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"number":{"raw":true}} wait 30000 | = | = | reject unsupported
+mesh.locateProject#0 | mesh:locate-project "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.locateProject#1 | mesh:locate-project "s0" wait 30000 | = | = | reject unsupported
+mesh.locateProject#2 | mesh:locate-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 mesh.makeSuperHost | mesh:make-super-host "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.moveChat#0 | mesh:move-chat "<undefined>" wait 120000 | = | = | reject unsupported
 mesh.moveChat#1 | mesh:move-chat "s0" wait 120000 | = | = | reject unsupported

@@ -257,9 +257,13 @@ export function registerIpcHandlers(
     // The Mesh's leg: devices watching a chat this device hosts (mesh/watch). A no-op loop unless the mesh service listens (test mode only today).
     toMesh: (sessionId, seq, push) => notifyMeshPublish(sessionId, seq, push),
   });
+  /** Sessions ended because another device took their chat over. */
+  const takenOver = new Set<string>();
   const announceEnded = (sessionId: string, exitCode: number, ...resume: unknown[]): void => {
     const chatId = movedAway.get(sessionId);
     if (chatId === undefined) {
+      // Devices watching the chat hear of the end by the same rule as these screens. Not for a quit (the chat comes back) or a take-over (the tab stays).
+      if (!sessionManager.isShuttingDown() && !takenOver.has(sessionId)) notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
       // WHY the chat's name too: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it.
       const chat = chatNameOf(sessionId);
       return void sendForSession(sessionId, IPC.SESSION_DESTROYED, chat ? [sessionId, exitCode, resume[0], chat] : [sessionId, exitCode, ...resume]);
@@ -957,7 +961,6 @@ export function registerIpcHandlers(
       // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
       send(IPC.SESSION_DESTROYED, sessionId, 0);
       remoteServer?.announceClosed?.(sessionId);
-      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode: 0 } });
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -1045,11 +1048,7 @@ export function registerIpcHandlers(
     const conversation = sessionIdMap.get(sessionId);
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
-    if (exitCode !== 0) {
-      crashedChats.add(sessionId);
-      // (first, while this session's chat is still known)
-      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
-    }
+    if (exitCode !== 0) crashedChats.add(sessionId);
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     announceEnded(sessionId, exitCode, ...resume);
     if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
@@ -1255,6 +1254,7 @@ export function registerIpcHandlers(
       const payload = { sessionId: desktopId, device, claudeSessionId, projectSlug, projectPath, provider };
       // Every main window, not sendForSession: an unowned session would reach only the primary window, and the chat would
       // seem to vanish from another. Windows not showing it ignore the push.
+      takenOver.add(desktopId);
       sendToAllMainWindows(IPC.SESSION_MOVED, payload);               // every main renderer window
       remoteServer?.broadcast({ type: IPC.SESSION_MOVED, payload }); // remote clients
     };

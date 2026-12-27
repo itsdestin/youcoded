@@ -737,6 +737,8 @@ export class MeshChats {
     });
     this.#unsubAfterExit?.(); this.#unsubAfterExit = onAfterExit((sessionId, push) => {
       const chat = this.#chatOfRun.get(sessionId); if (!chat) return;
+      // (a session replaced by another of the same chat here: the watchers are filled from that one, not closed)
+      const now = meshHost()?.sessionIdForChat(chat); if (now && now !== sessionId) return;
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.afterExit(v, push);
     });
     // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.

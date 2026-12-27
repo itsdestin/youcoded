@@ -199,6 +199,11 @@ export class SessionProxy {
   #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
 
   ask(): void {
+    this.#waitingSince = this.#c.clock.now();
+    this.#quietMs = this.wake || this.#sending ? this.#o.snapTimeoutMs ?? 5000 : SLOW_LINK_MS;
+    this.#sendAsk();
+  }
+  #sendAsk(): void {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
     this.#snap = null;
@@ -207,19 +212,28 @@ export class SessionProxy {
     const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
     this.#awaitFill(sent ? (this.#held ? SLOW_LINK_MS : this.#o.snapTimeoutMs ?? 5000) : 0, sent);
   }
-  /** No answer in time (or the link could not send): a computer that is not on is said to be offline. One that is on is waited for, and asked again only after a long silence (a live-lane ask can be lost). */
+  /** Since when somebody has been waiting, and how much silence the next repeat takes. */
+  #waitingSince = 0;
+  #quietMs = 0;
+  /** No answer in time (or the link could not send): a computer that is not on is said to be offline. One that is on is asked again when nothing was heard (a live-lane ask can be lost): after a few seconds, then less often, while a person waits; after a long silence otherwise. */
   #awaitFill(ms: number, sent = true): void {
     this.#awaitingSnapTimer?.cancel();
     this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => {
       if (this.#state !== 'connecting') return;
       if (!this.#there()) this.set('host-offline');
-      else if (!sent || this.#c.clock.now() - this.#heardAt >= SLOW_LINK_MS) this.#askOrWait();
+      else if (!sent) this.#askOrWait();
+      else if (this.#c.clock.now() - this.#heardAt >= this.#quietMs) this.#repeat();
       else this.#awaitFill(this.#o.snapTimeoutMs ?? 5000);
     }, ms);
   }
   // (a link that cannot send is tried again a little later, never at once)
-  // WHY `wake` dropped: a person's press must not start a program long afterwards; the ask that carried it is still in line if the link is only slow
-  #askOrWait(): void { this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state !== 'connecting') return; this.wake = false; this.ask(); }, this.#o.snapTimeoutMs ?? 5000); }
+  // WHY `wake` dropped after a long wait: a person's press must not start a program long afterwards
+  #askOrWait(): void { this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.#repeat(); }, this.#o.snapTimeoutMs ?? 5000); }
+  #repeat(): void {
+    if (this.#c.clock.now() - this.#waitingSince >= SLOW_LINK_MS) this.wake = false;
+    this.#quietMs = Math.min(this.#quietMs * 2, SLOW_LINK_MS);
+    this.#sendAsk();
+  }
   close(): void {
     if (this.#state === 'closed') return;
     this.out(K.stop, { version: this.version });

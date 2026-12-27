@@ -91,6 +91,8 @@ interface ProjectHeroProps {
   sync: HeroSync | null;             // null → syncSpaces unavailable: render no sync line
   /** A device that still has this project while its folder is gone here. */
   elsewhere?: string | null;
+  /** Set when the folder is gone here and `device` still has the project: the card is then the name, the chip and `row`. */
+  gone?: { device: string; row: React.ReactNode } | null;
   onTurnOnSync: () => void;
   onSyncNow: (spaceId: string) => void;
   onRenamed: () => void;             // parent refreshes the list after a rename / stop
@@ -143,6 +145,7 @@ export function ProjectHero({
   onNewConversation,
   sync,
   elsewhere,
+  gone,
   onTurnOnSync,
   onSyncNow,
   onRenamed,
@@ -308,7 +311,8 @@ export function ProjectHero({
   return (
         // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
     // once a project exists (a fresh install rings "Add a project" instead).
-    <div className="layer-surface p-3 sm:p-5 flex flex-col gap-3 sm:gap-4" data-guide-anchor="project-hero">
+    // (on the gone card the name's line box adds space of its own, so a smaller gap than the padding sits the row evenly)
+    <div className={`layer-surface p-3 sm:p-5 flex flex-col gap-3 ${gone ? 'sm:gap-3.5' : 'sm:gap-4'}`} data-guide-anchor="project-hero">
       {/* Content column plus the narrow-only cog, top right. */}
       <div className="flex items-start justify-between gap-3">
         {/* flex-1 is load-bearing: without it the column sizes to max-content and opening the
@@ -333,6 +337,7 @@ export function ProjectHero({
             onBlur={() => void commitRename()}
           />
         ) : (
+          <div className="flex items-center gap-x-3 gap-y-2 flex-wrap">
           <Tooltip text="Switch project">
             <button
               type="button"
@@ -347,8 +352,11 @@ export function ProjectHero({
               </span>
             </button>
           </Tooltip>
+          {gone && <Pill tone="neutral" dot>Only on {gone.device}</Pill>}
+          </div>
         )}
 
+        {!gone && (<>
         {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
           <Tooltip text={canOpenInOs ? 'Show in folder' : project.path}>
@@ -449,8 +457,16 @@ export function ProjectHero({
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> instructions &amp; memories</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
+        </>)}
 
         </div>
+
+        {gone && !narrow && (
+          <div className="shrink-0 flex items-center gap-2">
+            {!renaming && <Button variant="secondary" size="sm" onClick={startRename}>Rename</Button>}
+            {canRemove && <Button variant="danger-outline" size="sm" onClick={onRemove}>Remove from YouCoded</Button>}
+          </div>
+        )}
 
         {/* Narrow-only cog. */}
         {narrow && (
@@ -473,6 +489,7 @@ export function ProjectHero({
       </div>
 
       {/* Management actions left, New conversation right (always rendered). */}
+      {gone ? gone.row : (
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         {/* The cluster renders at every width because the sync pill is in it; only the
             management buttons move to the cog. Rename is a nickname; its field is at the heading. */}
@@ -536,6 +553,7 @@ export function ProjectHero({
           New conversation
         </Button>
       </div>
+      )}
 
       {narrow && menu.open && menu.pos && createPortal(
         <OverlayPanel

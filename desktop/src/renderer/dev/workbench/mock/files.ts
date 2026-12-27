@@ -115,7 +115,13 @@ export function createFileMocks(ctx: MockContext) {
   // Project View's Conversations tab reuses the Resume browser's past sessions so they cannot disagree.
   // Student: live sessions in the folder count too; a second past "econ" row would break the one-result
   // search the promo films.
+  const goneSwitch = typeof location !== 'undefined' && new URLSearchParams(location.search).has('gone');
+  const GONE_PATH = '/home/destin/Documents/thesis-old';
+  const goneChats = [['Tidy the reference list', 20, 4096], ['What did the second reader say?', 180, 5120]].map(([name, minutes, size], i) => ({
+    sessionId: `wb-gone-${i}`, name: name as string, projectSlug: 'thesis-old', projectPath: GONE_PATH, lastModified: Date.now() - (minutes as number) * 60_000, size: size as number,
+  }));
   const conversationsIn = (projectPath: string) => {
+    if (goneSwitch && projectPath === GONE_PATH) return goneChats;
     // In `stress` the first project holds every past row, so its tab reaches `?stressRows=`. It returns
     // before the student merge: the two are never combined.
     if (activeScenario === 'stress' && projectPath === artifactProjects()[0].path) {

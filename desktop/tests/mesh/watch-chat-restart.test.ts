@@ -5,6 +5,7 @@ vi.setConfig({ testTimeout: 120_000 });
 import { AudienceFills } from '../../src/main/audience-fill';
 import { PHONE_VIEW, RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { IPC } from '../../src/shared/backend-contract';
+import { K } from '../../src/main/mesh/watch/wire';
 import { settle, watchWorld } from './watch-world';
 
 afterEach(() => { bindRemoteChats(null); });
@@ -102,5 +103,22 @@ describe('a watched chat whose program ends on its device', () => {
     crash(x); await settle();
     x.host.watching.router.afterExit('chat-1', { type: IPC.SESSION_DESTROYED, payload: { sessionId: 'run-1', exitCode: 0 } }); await settle();
     expect(x.rc.owns('run-1')).toBe(false);
+  });
+});
+
+describe('an ask that is lost while a person waits', () => {
+  it('is repeated within a few seconds, and again, though the computer keeps beating', async () => {
+    const x = await world();
+    let lost = 2; const asks: number[] = [];
+    const heard = x.host.watching.router.onFrame.bind(x.host.watching.router);
+    vi.spyOn(x.host.watching.router, 'onFrame').mockImplementation(async (f) => {
+      if (f.header.kind === K.ask) { asks.push(x.w.clock.now()); if (lost-- > 0) return true; }
+      return heard(f);
+    });
+    x.proxy.wake = true; x.proxy.ask(); await settle();
+    for (let i = 0; i < 20; i++) { await x.w.clock.advance(1_000); await settle(); }
+    expect(x.proxy.state).toBe('live');
+    expect(asks).toHaveLength(3);
+    expect(asks[2] - asks[0]).toBeLessThanOrEqual(16_000);
   });
 });

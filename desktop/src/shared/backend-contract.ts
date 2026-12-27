@@ -604,6 +604,7 @@ export const IPC = {
   MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
   MESH_RESETUP_PROJECT: 'mesh:resetup-project',
   MESH_RENAME_FOR_WINDOWS: 'mesh:rename-for-windows',
+  MESH_LOCATE_PROJECT: 'mesh:locate-project',
   // One-time restore of chats from GitHub (main plus every mesh-backup branch) into the running Mesh, for a fresh device. Window-only; needs a screen to call it.
   MESH_RESTORE_FROM_GITHUB: 'mesh:restore-from-github',
   MESH_RESTORE_FROM_BACKUP: 'mesh:restore-from-backup',
