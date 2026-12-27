@@ -1861,7 +1861,11 @@ export class MeshProject {
       if (/^0+$/.test(tip)) continue;
       if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
     }
-    this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); this.clearAttention('history-rebuilt');
+    // WHY also waited for: a device this one has agreed with before and not heard from since it rebuilt. Two that rebuilt together and joined each other would otherwise call that device's history a
+    // stranger for good. Nothing is shown for the wait: what can be joined has been.
+    const unheard = (await this.agreed.peers()).some((p) => this.o.peers().includes(p) && !this.state.peerHeads[p]);
+    if (!unheard) { this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); }
+    this.clearAttention('history-rebuilt');
   }
   /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
@@ -2527,6 +2531,8 @@ export class MeshProject {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
     if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
+    if ((await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true })).code === 128) return true;
     const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
     if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
@@ -2604,7 +2610,8 @@ export class MeshProject {
       const r = await this.inner.repair(this.o.space);
       this.resetCaches();
       await this.loadState();
-      if (!(await this.head()) && Object.keys(this.state.peerHeads).length > 0) {
+      // (a second repair before any device was heard from again has forgotten them: the lists, or the unfinished rejoin, still say the project is shared)
+      if (!(await this.head()) && (this.state.rejoin || Object.keys(this.state.peerHeads).length > 0 || (await this.agreed.peers()).length > 0)) {
         await this.rejoinNow();
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
       }
