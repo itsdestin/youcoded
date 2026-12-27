@@ -320,3 +320,17 @@ describe('a project kept in step between the person\'s own devices', () => {
     expect(st.spaces.map((s) => s.id)).not.toContain('project:shared');
   });
 });
+
+// The same words as a lone device's project; from the device list, so no message has to arrive.
+describe('a project kept in step between devices, with no other device left', () => {
+  const root = '/p/notes';
+  const held = (alone: boolean) => status({ enabled: false, devicesSync: true, alone, spaces: [], mesh: [{ id: 'project:notes', kind: 'project', root, mesh: true }], waiting: [{ folder: root, device: '' }] });
+  it('says Only on this device, with nothing to press and nothing to wait for', () => {
+    expect(syncDotFor(root, held(true))).toEqual({ color: 'gray', label: 'Only on this device', home: true });
+    expect(syncPillFor(root, held(true))?.short).toBe('Only on this device');
+  });
+  it('still says Waiting or Synced while there is another device', () => {
+    expect(syncPillFor(root, held(false))?.short).toBe('Waiting');
+    expect(syncPillFor(root, { ...held(false), waiting: [] })?.short).toBe('Synced');
+  });
+});

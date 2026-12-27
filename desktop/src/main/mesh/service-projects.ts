@@ -862,7 +862,7 @@ export class MeshProjects {
   /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
   lookAtProjects(): void {
     if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
-    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.mesh.deviceOwner.noOtherDevice(), this.waitingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
     if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
   }
   #shown = '';
