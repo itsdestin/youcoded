@@ -23,7 +23,7 @@ export interface OfficeVersion {
   /** Why it was kept: when you opened the file, a periodic autosave point,
    *  the copy the assistant was about to replace,
    *  or the copy made just before a restore replaced the file. */
-  reason: 'opened' | 'autosave' | 'before-restore' | 'assistant';
+  reason: 'opened' | 'autosave' | 'before-restore' | 'assistant' | 'other-device';
   bytes: number;
 }
 

@@ -92,6 +92,8 @@ export interface ProjectOptions {
   trash?: TrashFn;
   /** Test seam: the longest the system trash may take (default 10 s). */
   trashMs?: number;
+  /** A file here is about to be replaced by another device's change (main/artifacts/file-versions.ts keeps what was there). */
+  replaced?: (absPath: string) => Promise<void>;
   /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
   onAttention?: () => void;
   /** Is the older sync syncing two ways now? Absent: yes. The refusal below applies only then (a push-only backup keeps a remote in the same hidden place and writes no files). */
@@ -901,6 +903,7 @@ export class MeshProject {
         if (await this.keptOnlyHere(rel)) return false;
         copies.push(await this.moveAside(rel)); return true;
       };
+      if (st?.isFile()) await this.o.replaced?.(full);
       if (!(await this.writeBlob(rel, next.oid, next.mode, stillSafe))) return 'blocked';
       await this.here.wrote(rel);
       return 'written';

@@ -4,8 +4,9 @@ export interface FileVersion {
   /** When this content was replaced (ISO). */
   at: string;
   /** 'assistant': kept just before a Write or Edit. 'before-restore': the content a Restore replaced.
-   *  'deleted': the file as it was before a command that names it for deletion. */
-  reason: 'assistant' | 'before-restore' | 'deleted';
+   *  'deleted': the file as it was before a command that names it for deletion.
+   *  'other-device': the content a change from another of the person's devices replaced. */
+  reason: 'assistant' | 'before-restore' | 'deleted' | 'other-device';
   bytes: number;
   /** Over the per-file cap: the change is listed, but there is no copy to restore. */
   tooLarge?: boolean;
