@@ -20,7 +20,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, DISK_FULL_NOT_SENT, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -129,9 +129,11 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       // Plain words on screen; the computer's own reason (written for diagnosis) goes to the log, or stuck chats
       // cannot be told apart.
       console.warn('[queue] not ready:', identity);
-      throw new QueueSendNotice('retryable' in identity && identity.retryable
-        ? CHAT_NOT_ANSWERING
-        : CHAT_COULDNT_TAKE_MESSAGE, false);
+      throw new QueueSendNotice('reason' in identity && identity.reason === 'disk-full'
+        ? DISK_FULL_NOT_SENT
+        : 'retryable' in identity && identity.retryable
+          ? CHAT_NOT_ANSWERING
+          : CHAT_COULDNT_TAKE_MESSAGE, false);
      }
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
@@ -144,7 +146,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
     throw result.status === 'rejected'
-      ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
+      ? new QueueSendNotice(result.reason === 'disk-full' ? DISK_FULL_NOT_SENT : CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.
@@ -359,8 +361,8 @@ export const LOST_SEND_NOTICE = MESSAGE_NOT_SENT_BACK_IN_BOX;
 
 /**
  * A send that ended unclearly or refused. `strip` says which notice it is: the "can't tell if it was sent" family goes to the chat's
- * strip with the one shared sentence (the computer's own wording never reaches the screen); the two "your message wasn't sent"
- * refusals (chat not answering yet / chat couldn't take it) keep their floating notice, they are held-back notices.
+ * strip with the one shared sentence (the computer's own wording never reaches the screen); the "your message wasn't sent"
+ * refusals (chat not answering yet / chat couldn't take it / disk full) keep their floating notice, they are held-back notices.
  */
 class QueueSendNotice extends Error {
   constructor(message: string, readonly strip: boolean) { super(message); }

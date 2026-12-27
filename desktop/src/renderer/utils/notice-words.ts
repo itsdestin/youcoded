@@ -100,6 +100,8 @@ export const SEND_HELD_BACK = {
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue not ready (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
+/** The message could not be saved because the disk is full: nothing was sent. */
+export const DISK_FULL_NOT_SENT = "Your disk is full, so your message wasn't sent. Free up some space, then try again.";
 /** This device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
 /** An Antigravity chat from another device cannot be taken over. */

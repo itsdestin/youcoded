@@ -83,6 +83,11 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   "button": null
  },
  {
+  "id": "queue-disk-full",
+  "text": "Your disk is full, so your message wasn't sent. Free up some space, then try again.",
+  "button": null
+ },
+ {
   "id": "queue-availability-changed",
   "text": "Can't tell if your message was sent. Check the chat before sending it again.",
   "button": null,

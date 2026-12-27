@@ -148,6 +148,24 @@ describe('host queued Claude submission',()=>{
    }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);}
   }finally{vi.useRealTimers();}
  });
+ it('names a full disk, not Claude Code or the chat, when that is why a send failed, and gives the words back',async()=>{
+  const words="Your disk is full, so your message wasn't sent. Free up some space, then try again.";
+  const { RESTORE_UNSENT_EVENT }=await import('../src/renderer/state/submit-outgoing');
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
+  const restored=vi.fn();window.addEventListener(RESTORE_UNSENT_EVENT,restored);
+  try{
+   // The conversation could not be linked.
+   (window as any).claude={session:{queue:{action:vi.fn(async()=>({status:'rejected',message:'x',retryable:true,reason:'disk-full'}))},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'one',content:'one',paths:[],dispatch:vi.fn()});
+   await vi.advanceTimersByTimeAsync(12000);
+   await vi.waitFor(()=>expect(restored).toHaveBeenCalledTimes(1));
+   // The message itself could not be saved.
+   (window as any).claude={session:{queue:{action:vi.fn(async(_sid:string,a:any)=>a.kind==='identity'?{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}}:{status:'rejected',message:'x',reason:'disk-full'})},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'two',content:'two',paths:[],dispatch:vi.fn()});
+   await vi.waitFor(()=>expect(restored).toHaveBeenCalledTimes(2));
+   expect(vi.mocked(announce).mock.calls).toEqual([[words],[words]]);
+  }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);vi.useRealTimers();}
+ });
  it('an unreadable saved send never blocks later messages in the conversation',async()=>{
   window.localStorage.setItem('youcoded:pending-queue-send:s:broken','{not json');
   window.localStorage.setItem('youcoded:pending-queue-send:s:odd',JSON.stringify({kind:'enqueue',queueId:'root'}));
