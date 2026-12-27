@@ -6,8 +6,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// WHY mocked: office-commands imports the project watcher (chokidar and the artifact store); these tests
-// only drive the channels in front of it.
 // WHY wrapped: the real logger still runs; some tests read what was logged.
 vi.mock('../../src/main/logger', async (orig) => {
   const real = await orig<typeof import('../../src/main/logger')>();

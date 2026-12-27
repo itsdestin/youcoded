@@ -52,10 +52,11 @@ export function useGitFileStatus(
       timer = setTimeout(() => { timer = null; refresh(); }, REFRESH_DEBOUNCE_MS);
     };
     refresh();   // the first answer is immediate; only the re-reads are debounced
-    const watch = () => api.watch?.(projectRoot, relPath)?.catch?.(() => {}); // benign: the footer still refreshes when files change
-    watch();
+    // benign: the footer still refreshes when files change
+    const watch = () => Promise.resolve(api.watch?.(projectRoot, relPath)).catch(() => {});
+    let watching = watch();
     // The computer forgets a phone's watch when its connection drops.
-    const onReconnect = () => { watch(); refresh(); };
+    const onReconnect = () => { watching = watch(); refresh(); };
     window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
     // An ignore file in a folder between here and the repo's own is not watched.
     window.addEventListener('focus', refreshSoon);
@@ -73,7 +74,8 @@ export function useGitFileStatus(
       window.removeEventListener('focus', refreshSoon);
       offGit();
       offArtifacts();
-      api.unwatch?.(projectRoot, relPath)?.catch?.(() => {});
+      // After the answer, or a quick leave would arrive before the watch it ends.
+      void watching.then(() => api.unwatch?.(projectRoot, relPath)).catch(() => {}); // benign: the window's watches go when it does
     };
   }, [projectRoot, relPath, enabled, artifactId]);
 

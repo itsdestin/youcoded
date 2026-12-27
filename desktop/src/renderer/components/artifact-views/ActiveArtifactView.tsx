@@ -380,7 +380,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const [fileChanges, setFileChanges] = useState(0);
   watchRef.current = { dirty, draft, content, onContentChange, onDiskRead, onRetryRead };
   const refreshRef = useRef<() => void>(() => {});
-  useArtifactWatch(projectRoot, { artifactId: artifact.id }, () => refreshRef.current());
+  useArtifactWatch(projectRoot, { artifactId: artifact.id, path: artifact.path }, () => refreshRef.current());
   useEffect(() => {
     const scope = readScope.current;
     // artifacts.onChanged is optional — gracefully skip if IPC not wired yet

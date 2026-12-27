@@ -26,10 +26,20 @@ export function phoneWatchesTooMany(thing: WatchedThing, screen: number): boolea
   return !held.includes(keyOf(thing)) && held.length >= PHONE_LIMITS[kind];
 }
 
+// A renamed file keeps its record's id, so the same name can come to mean another place.
+const places = new Map<string, { realPath: string; stop: () => void; tell: (change: { gone: boolean }) => void }>();
+
 export function watchArtifact(thing: WatchedThing, realPath: string, screen: number): void {
-  watches.add(keyOf(thing), screen, (screens) => watchPath(realPath, kindOf(thing), ({ gone }) => {
-    emit?.({ ...thing, kind: 'relDir' in thing ? 'list' : gone ? 'remove' : 'edit', by: 'external' }, screens());
-  }));
+  const key = keyOf(thing);
+  watches.add(key, screen, (screens) => {
+    const tell = ({ gone }: { gone: boolean }) => emit?.({ ...thing, kind: 'relDir' in thing ? 'list' : gone ? 'remove' : 'edit', by: 'external' }, screens());
+    places.set(key, { realPath, stop: watchPath(realPath, kindOf(thing), tell), tell });
+    return () => { places.get(key)?.stop(); places.delete(key); };
+  });
+  const place = places.get(key)!;
+  if (place.realPath === realPath) return;
+  place.stop();
+  places.set(key, { ...place, realPath, stop: watchPath(realPath, kindOf(thing), place.tell) });
 }
 
 export const unwatchArtifact = (thing: WatchedThing, screen: number): void => watches.remove(keyOf(thing), screen);

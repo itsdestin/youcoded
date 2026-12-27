@@ -29,7 +29,7 @@ The artifact system tracks every file Claude Write/Edit/Deletes into per-project
 ## Live refresh (`main/watch-hub.ts`, `main/artifacts/artifact-watch.ts`)
 
 - **A screen watches only what it shows**: `artifacts:watch` with `{projectRoot, artifactId}` or `{projectRoot, relDir}`, through the hook `useArtifactWatch`. Never watch a whole project: a project can hold 100,000 files, and one watch per file reports every hard-linked copy when any one of them changes (a 19-minute freeze).
-- **An event is a hint, not news.** The hub holds one watch per folder, waits for quiet, looks, and reports only if the file (date, size, inode) or the folder (names, and each subfolder's date and inode) differs from the last look.
+- **An event is a hint, not news.** The hub holds one watch per folder, waits for quiet, looks, and reports only if the file (date, size, inode) or the folder (names, and each subfolder's date and inode) differs from the last look. A file's news must also hold for half a second, so a download or export is not read in pieces.
 - **Where a watch is refused, lost or harmful it looks every 2 s instead.** Windows always does: it refuses to rename any folder above a watched one.
 - **`recheckDisk()`** looks again at everything on screen when an assistant's step ends, the window comes back, or the computer wakes. That is how a subfolder's count and a network drive stay right.
 - **The app's own write goes through `ownWrite()`** with the file's REAL path, or a slow save shows "changed on disk" over what is being typed.

@@ -5,13 +5,15 @@ import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
 
 export function useArtifactWatch(
   projectRoot: string | null | undefined,
-  shown: { artifactId: string } | { relDir: string } | null,
+  /** `path`: where the record is now. A rename keeps its id, and the watch must follow. */
+  shown: { artifactId: string; path: string } | { relDir: string } | null,
   /** After a reconnect: changes made during the drop never arrived, so read again. */
   onReconnected?: () => void,
 ): void {
   const onReconnectedRef = useRef(onReconnected);
   onReconnectedRef.current = onReconnected;
   const artifactId = shown && 'artifactId' in shown ? shown.artifactId : undefined;
+  const path = shown && 'path' in shown ? shown.path : undefined;
   const relDir = shown && 'relDir' in shown ? shown.relDir : undefined;
   useEffect(() => {
     const api = window.claude.artifacts;
@@ -28,5 +30,5 @@ export function useArtifactWatch(
       // After the answer, or a quick leave would arrive before the watch it ends.
       void watching.then((ok) => (ok ? api.unwatch?.(projectRoot, thing) : undefined)).catch(() => {}); // benign: a dropped phone is forgotten by the computer anyway
     };
-  }, [projectRoot, artifactId, relDir]);
+  }, [projectRoot, artifactId, path, relDir]);
 }

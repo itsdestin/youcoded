@@ -108,18 +108,39 @@ async function placeOf(thing: WatchedThing, refusePrivate: boolean): Promise<{ o
   if ('relDir' in thing) return locateFolder(thing.projectRoot, thing.relDir, refusePrivate);
   const file = await recordFile(thing.projectRoot, thing.artifactId);
   if (!file.ok) return file.refusal;
-  const auth = await authorizeArtifactRead(thing.projectRoot, file.fullPath, file.mustStayInRoot);
-  // A deleted file is watched where it was, so it shows again when it comes back.
-  const folder = !auth.ok && 'orphan' in auth
-    ? await authorizeArtifactRead(thing.projectRoot, path.dirname(file.fullPath), file.mustStayInRoot) : null;
-  if (!auth.ok && !folder?.ok) return { ok: false, error: 'error' in auth ? auth.error : 'artifact-not-found' };
-  const realPath = auth.ok ? auth.realPath : path.join((folder as { realPath: string }).realPath, path.basename(file.fullPath));
+  // What is deleted is watched where it was, from the nearest folder still there, so it shows again when it comes back.
+  let at = file.fullPath;
+  let auth = await authorizeArtifactRead(thing.projectRoot, at, file.mustStayInRoot);
+  while (!auth.ok && 'orphan' in auth && path.dirname(at) !== at) {
+    at = path.dirname(at);
+    auth = await authorizeArtifactRead(thing.projectRoot, at, file.mustStayInRoot);
+  }
+  if (!auth.ok) return { ok: false, error: 'error' in auth ? auth.error : 'artifact-not-found' };
+  const realPath = path.join(auth.realPath, path.relative(at, file.fullPath));
   if (refusePrivate && await isPhoneDeniedFile(file.fullPath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
   return { ok: true, realPath };
 }
 
-// A crashed or closed renderer never sends unwatch; release its refs on destroy.
-const watchedSenders = new Set<number>();
+// A crashed, closed or reloaded page never sends unwatch, so its watches are dropped here. The number moves on when the
+// page does: a watch still being checked for the old page must not be left to the new one.
+const watchedPages = new Map<number, number>();
+type Sender = NonNullable<MainChannelCtx['sender']>;
+function pageOf(sender: Sender): number {
+  if (!watchedPages.has(sender.id)) {
+    watchedPages.set(sender.id, 0);
+    const release = () => {
+      if (watchedPages.has(sender.id)) watchedPages.set(sender.id, watchedPages.get(sender.id)! + 1);
+      dropArtifactWatches(sender.id);
+    };
+    sender.once?.('destroyed', () => { watchedPages.delete(sender.id); release(); });
+    // A reload keeps the window id and never fires 'destroyed'.
+    sender.on?.('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
+      if (details?.isMainFrame && !details.isSameDocument) release();
+    });
+    sender.on?.('render-process-gone', release);
+  }
+  return watchedPages.get(sender.id)!;
+}
 
 /** The file an import would write: it can replace one already there. */
 const writtenFile = (p: { sourcePath?: unknown; destDir?: unknown } | undefined): string | undefined =>
@@ -273,29 +294,19 @@ export const artifactsChannels: MainChannelDef[] = [
     handler: async (p, ctx) => {
       const thing = watchedThing(p);
       if (!thing || (!ctx.remote && !ctx.sender)) return { ok: false };
+      const page = ctx.remote ? undefined : pageOf(ctx.sender!);
       const at = await placeOf(thing, isVisitor(ctx));
       if (!at.ok) return at;
-      if (ctx.remote) {
-        if (ctx.isConnected?.() !== false) watchArtifact(thing, at.realPath, ctx.remote.watchSubscriberId());
+      if (!ctx.remote) {
+        if (watchedPages.get(ctx.sender!.id) !== page) return { ok: false };
+        watchArtifact(thing, at.realPath, ctx.sender!.id);
         return { ok: true };
       }
-      const sender = ctx.sender!;
-      if (sender.isDestroyed?.()) return { ok: false };
-      if (!watchedSenders.has(sender.id)) {
-        watchedSenders.add(sender.id);
-        sender.once?.('destroyed', () => {
-          watchedSenders.delete(sender.id);
-          dropArtifactWatches(sender.id);
-        });
-        // A reload keeps the window id and never fires 'destroyed'; without this the old page's
-        // counts keep the watch open. The new page re-subscribes later.
-        const releaseOldPage = () => dropArtifactWatches(sender.id);
-        sender.on?.('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
-          if (details?.isMainFrame && !details.isSameDocument) releaseOldPage();
-        });
-        sender.on?.('render-process-gone', releaseOldPage);
-      }
-      watchArtifact(thing, at.realPath, sender.id);
+      if (ctx.isConnected?.() === false) return { ok: false };
+      // Asked again: many requests sent at once all pass the gate before the first is counted.
+      const phone = ctx.remote.watchSubscriberId();
+      if (phoneWatchesTooMany(thing, phone)) return { ok: false, error: 'too-many' };
+      watchArtifact(thing, at.realPath, phone);
       return { ok: true };
     },
   }),

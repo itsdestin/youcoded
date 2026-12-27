@@ -14,7 +14,12 @@ export function initDocCommentsWatcher(onChange: (sourcePath: string, projectRoo
 
 const announce = (t: CommentsWatchTarget) => emit?.(t.sourcePath, t.projectRoot);
 
-export function watchComments(target: CommentsWatchTarget, subscriberId: number): { ok: true } {
+// Far more than a screen shows; a phone may ask for any file it can read. Past it, comments still list and save.
+const MAX_PER_SCREEN = 32;
+
+export function watchComments(target: CommentsWatchTarget, subscriberId: number): { ok: boolean } {
+  const held = watches.keysOf(subscriberId);
+  if (held.length >= MAX_PER_SCREEN && !held.includes(target.file)) return { ok: false };
   watches.add(target.file, subscriberId, () => {
     targets.set(target.file, target);
     const stop = watchPath(target.file, 'file', () => announce(target));

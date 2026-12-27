@@ -106,7 +106,8 @@ describe('git-watcher', () => {
     expect(events).toEqual([]);
   });
 
-  it('survives the watched root being deleted without unwatching first', async () => {
+  // Windows holds no watch (watch-hub.ts).
+  it.skipIf(process.platform === 'win32')('survives the watched root being deleted without unwatching first', async () => {
     // Linux fs.watch does not emit 'error' when a watched directory is deleted, while other platforms do, so
     // capture the real FSWatcher and fire 'error' by hand.
     const watchSpy = vi.spyOn(fs, 'watch');

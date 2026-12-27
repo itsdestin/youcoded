@@ -178,7 +178,7 @@ function FilesTabImpl({
   onCurrentDirChange?: (relDir: string) => void;
   // Clears the shared search box from the no-results state.
   onClearSearch?: () => void;
-  // Another tab is showing. The tab stays mounted: unmounting drops the project watcher and list,
+  // Another tab is showing. The tab stays mounted: unmounting drops the list and the reader's place,
   // and rebuilding the watcher froze the app ~300 ms per switch.
   hidden?: boolean;
     // The file open in Project View and the dispatch, passed down (see the memo below).

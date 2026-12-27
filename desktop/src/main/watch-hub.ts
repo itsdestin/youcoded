@@ -12,11 +12,15 @@ import { log } from './logger';
 export type WatchKind = 'file' | 'folder' | 'contents';
 type OnChange = (change: { gone: boolean }) => void;
 
-const QUIET_MS = 300;
+const QUIET_MS = 200;
 const MAX_WAIT_MS = 2_000;
 const RETRY_MS = 2_000;
-// Many programs save by deleting the file and putting a new one in its place.
-const GONE_MS = 400;
+// A file's news must hold this long: many programs save by deleting first, and a download or export is written in pieces.
+const STEADY_MS = 500;
+// Nothing announces a new file inside a folder's own folders.
+const SUBFOLDERS_MS = 5_000;
+// A timed look may use at most this share of the time, however big the folder or slow the drive.
+const LOOK_SHARE = 0.01;
 // macOS and Windows return from fs.watch() a moment before events start.
 const ARMING_MS = 500;
 // A file written this recently may have been read half-written by the screen that is now asking.
@@ -31,6 +35,8 @@ interface Target {
   listeners: Set<{ onChange: OnChange }>;
   /** null: not there. undefined: never looked. */
   seen: string | null | undefined;
+  /** Different from `seen`, but not yet for long enough. */
+  pending: { now: string | null; since: number } | null;
   /** The app is writing it now. */
   holds: number;
   /** Moves on after each own write, so a look that began before one is thrown away. */
@@ -45,6 +51,8 @@ interface Folder {
   hintedAt: number | null;
   looking: boolean;
   lookAgain: boolean;
+  /** The folder itself was moved or deleted, so its watch is dead even if a new one has the same inode. */
+  replaced: boolean;
   closed: boolean;
 }
 const folders = new Map<string, Folder>();
@@ -80,20 +88,26 @@ function report(t: Target, gone: boolean): void {
   }
 }
 
-async function check(t: Target, secondLook = false): Promise<void> {
+async function check(t: Target): Promise<void> {
   if (t.holds > 0) return;
   const writes = t.writes;
   const now = await signature(t);
-  if (now === undefined || t.holds > 0 || t.writes !== writes || now === t.seen) return;
+  if (now === undefined || t.holds > 0 || t.writes !== writes) return;
   if (t.seen === undefined) {
-    t.seen = now;
-    if (t.kind === 'file' && now && Date.now() - Number(now.split(':')[0]) / 1e6 < FRESH_MS) report(t, false);
-    return;
+    const fresh = t.kind === 'file' && now !== null && Date.now() - Number(now.split(':')[0]) / 1e6 < FRESH_MS;
+    t.seen = fresh ? 'half-written, perhaps' : now;
   }
-  if (now === null && !secondLook) {
-    setTimeout(() => { void check(t, true); }, GONE_MS).unref?.();
-    return;
+  if (now === t.seen) { t.pending = null; return; }
+  if (t.kind === 'file' || now === null) {
+    if (t.pending?.now !== now) {
+      t.pending = { now, since: Date.now() };
+      setTimeout(() => { void check(t); }, STEADY_MS).unref?.();
+      return;
+    }
+    // Timers may fire a little early.
+    if (Date.now() - t.pending.since < STEADY_MS - 5) return;
   }
+  t.pending = null;
   t.seen = now;
   report(t, now === null);
 }
@@ -110,8 +124,11 @@ async function open(f: Folder): Promise<boolean> {
   const inode = holdsFolders ? await inodeOf(f.dir) : null;
   if (inode === null || f.closed) return false;
   try {
-    const watcher = fs.watch(f.dir, { persistent: false }, (_event, name) => { if (concerns(f, name)) hint(f); });
-    watcher.on('error', () => { if (f.watcher === watcher) { release(f); plan(f, RETRY_MS); } });
+    const watcher = fs.watch(f.dir, { persistent: false }, (event, name) => {
+      if (event === 'rename' && name !== null && plainName(name) === plainName(f.dir)) f.replaced = true;
+      if (concerns(f, name)) hint(f);
+    });
+    watcher.on('error', () => { if (f.watcher === watcher) { release(f); plan(f, RETRY_MS, true); } });
     f.watcher = watcher;
     f.inode = inode;
     return true;
@@ -123,21 +140,26 @@ async function open(f: Folder): Promise<boolean> {
 async function look(f: Folder): Promise<void> {
   if (f.looking) { f.lookAgain = true; return; }
   f.looking = true;
+  const began = Date.now();
   let started = false;
   do {
     f.lookAgain = false;
     // A watch stays on the folder it was opened on, silently, when that is moved away or replaced.
-    if (f.watcher && await inodeOf(f.dir) !== f.inode) release(f);
+    if (f.watcher && (f.replaced || await inodeOf(f.dir) !== f.inode)) release(f);
+    f.replaced = false;
     if (!f.watcher) started = await open(f);
     await Promise.all([...f.targets.values()].map((t) => check(t)));
   } while (f.lookAgain && !f.closed);
   f.looking = false;
-  if (!f.watcher) plan(f, RETRY_MS);
-  else if (started) plan(f, ARMING_MS);
+  const atLeast = (Date.now() - began) / LOOK_SHARE;
+  if (!f.watcher) plan(f, Math.max(RETRY_MS, atLeast), true);
+  else if (started) plan(f, ARMING_MS, true);
+  else if ([...f.targets.values()].some((t) => t.kind === 'folder')) plan(f, Math.max(SUBFOLDERS_MS, atLeast), true);
 }
 
-function plan(f: Folder, ms: number): void {
-  if (f.closed) return;
+/** `routine`: not because of an event, so it never puts off a look an event asked for. */
+function plan(f: Folder, ms: number, routine = false): void {
+  if (f.closed || (routine && f.hintedAt !== null)) return;
   if (f.timer) clearTimeout(f.timer);
   f.timer = setTimeout(() => { f.timer = null; f.hintedAt = null; void look(f); }, ms);
   f.timer.unref?.();
@@ -165,14 +187,14 @@ export function watchPath(absPath: string, kind: WatchKind, onChange: OnChange):
   const dir = folderOf(absPath, kind);
   let f = folders.get(dir);
   if (!f) {
-    f = { dir, targets: new Map(), watcher: null, inode: null, timer: null, hintedAt: null, looking: false, lookAgain: false, closed: false };
+    f = { dir, targets: new Map(), watcher: null, inode: null, timer: null, hintedAt: null, looking: false, lookAgain: false, replaced: false, closed: false };
     folders.set(dir, f);
   }
   const folder = f;
   const key = `${kind}:${absPath}`;
   let t = folder.targets.get(key);
   if (!t) {
-    t = { path: absPath, kind, listeners: new Set(), seen: undefined, holds: 0, writes: 0 };
+    t = { path: absPath, kind, listeners: new Set(), seen: undefined, pending: null, holds: 0, writes: 0 };
     folder.targets.set(key, t);
   }
   const target = t;
@@ -202,7 +224,7 @@ export async function ownWrite<T>(absPath: string, work: () => Promise<T>): Prom
   try {
     const result = await work();
     const written = await signature(t);
-    if (written !== undefined) t.seen = written;
+    if (written !== undefined) { t.seen = written; t.pending = null; }
     return result;
   } finally {
     t.writes++;

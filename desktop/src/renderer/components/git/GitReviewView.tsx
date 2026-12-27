@@ -99,7 +99,7 @@ export function GitReviewView({
       .catch((e: unknown) => { if (aliveRef.current && mine === readSeq.current) { console.warn('[git-review] read failed:', e); setLoadFailed(true); } });
   }, [projectRoot, relPath]);
 
-  useArtifactWatch(projectRoot, { artifactId: artifactId ?? relPath }, refresh);
+  useArtifactWatch(projectRoot, { artifactId: artifactId ?? relPath, path: relPath }, refresh);
   useEffect(() => {
     aliveRef.current = true;
     refresh();

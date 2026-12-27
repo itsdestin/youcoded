@@ -520,7 +520,7 @@ describe('GitReviewView when the file changes on disk', () => {
     expect(fileReview).toHaveBeenCalledTimes(1);
   });
 
-  it('reads again when the window is focused, for files the project watcher does not cover', async () => {
+  it('reads again when the window is focused, for changes nothing announced', async () => {
     const { fileReview } = mountWatching();
     await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
     fireEvent.focus(window);

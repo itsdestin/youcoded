@@ -249,7 +249,7 @@ describe('watch / unwatch', () => {
 
   it('watches the real place of the file or folder, under the window\'s or the phone\'s own id, and nothing it may not read', async () => {
     expect(await watch(shown, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: true });
-    expect(m.watchArtifact).toHaveBeenLastCalledWith(shown, path.join('/real', path.resolve('/p', 'a.md')), 1);
+    expect(m.watchArtifact).toHaveBeenLastCalledWith(shown, path.join(`/real${path.resolve('/p', 'a.md')}`), 1);
     const folder = { projectRoot: '/p', relDir: 'docs' };
     expect(await watch(folder, remoteCtx({ remote: { watchSubscriberId: () => -3 } }))).toEqual({ ok: true });
     expect(m.watchArtifact).toHaveBeenLastCalledWith(folder, '/real/p/docs', -3);
@@ -267,10 +267,12 @@ describe('watch / unwatch', () => {
     expect(m.watchArtifact).not.toHaveBeenCalled();
   });
 
-  it('a deleted file is watched where it was, so it shows again when it comes back', async () => {
-    m.authorizeArtifactRead.mockResolvedValueOnce({ ok: false, orphan: true }).mockResolvedValueOnce({ ok: true, realPath: '/real/p' });
-    expect(await watch(shown, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: true });
-    expect(m.watchArtifact).toHaveBeenLastCalledWith(shown, path.join('/real/p', 'a.md'), 1);
+  it('a deleted file is watched where it was, even with its folders gone, so it shows again when it comes back', async () => {
+    const lost = { projectRoot: '/p', artifactId: 'gone/too/a.md' };
+    for (let i = 0; i < 3; i++) m.authorizeArtifactRead.mockResolvedValueOnce({ ok: false, orphan: true });
+    m.authorizeArtifactRead.mockResolvedValueOnce({ ok: true, realPath: '/real/p' });
+    expect(await watch(lost, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: true });
+    expect(m.watchArtifact).toHaveBeenLastCalledWith(lost, path.join('/real/p', 'gone/too/a.md'), 1);
   });
 
   it('a window gets exactly one destroyed-listener however often it watches, and its watches go when it, its page or its process does', async () => {
@@ -288,8 +290,22 @@ describe('watch / unwatch', () => {
     handlers['render-process-gone']();
     once.mock.calls[0][1]();
     expect(m.dropArtifactWatches.mock.calls).toEqual([[9101], [9101], [9101]]);
+    m.watchArtifact.mockClear();
     await watch(shown, desktopCtx({ sender }));
     expect(once).toHaveBeenCalledTimes(2);
+  });
+
+  it('a page that reloads while its watch is still being checked leaves no watch behind', async () => {
+    const on = vi.fn();
+    const sender = { id: 9303, once: vi.fn(), on };
+    let answer!: (v: any) => void;
+    m.authorizeArtifactRead.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const asked = watch(shown, desktopCtx({ sender }));
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    on.mock.calls.find(([ev]) => ev === 'did-start-navigation')![1]({ isMainFrame: true, isSameDocument: false });
+    answer({ ok: true, realPath: '/real/p/a.md' });
+    expect(await asked).toEqual({ ok: false });
+    expect(m.watchArtifact).not.toHaveBeenCalled();
   });
 
   it('unwatch: a phone with no watch yet is a no-op ok; otherwise it lets go under its own id', async () => {

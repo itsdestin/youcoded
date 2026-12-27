@@ -119,7 +119,7 @@ describe('what counts as a change', () => {
     expect(stat.mock.calls.length).toBeLessThan(30);
   });
 
-  it.concurrent('refreshes a folder for names that appear in it, not for edits, and counts one level down on a recheck', async () => {
+  it.concurrent('refreshes a folder for names that appear in it, not for edits, and for names one level down', async () => {
     const at = await place();
     await old(at('list/a.md')); await old(at('list/sub/one.md'));
     const { heard } = await watching(at('list'), 'folder');
@@ -132,8 +132,7 @@ describe('what counts as a change', () => {
     await settle();
     heard.length = 0;
     await fsp.writeFile(at('list/sub/two.md'), 'x');
-    recheckAll();
-    await changed(heard);
+    await changed(heard); // no event says so, so this is the timed look
   });
 
   it.concurrent('reports a file that was still being written when the screen opened it', async () => {
@@ -141,6 +140,32 @@ describe('what counts as a change', () => {
     await fsp.writeFile(at('new.md'), 'half');
     const heard: boolean[] = [];
     watchPath(at('new.md'), 'file', ({ gone }) => heard.push(gone));
+    await changed(heard);
+  });
+
+  it.concurrent('reports a file that is written in pieces once, when it is whole', async () => {
+    const at = await place();
+    const file = await old(at('download.pdf'));
+    const { heard } = await watching(file, 'file');
+    for (let i = 0; i < 12; i++) {
+      await fsp.appendFile(file, 'more');
+      await new Promise((r) => setTimeout(r, 250));
+      expect(heard).toEqual([]);
+    }
+    await changed(heard);
+    expect(heard).toEqual([false]);
+  });
+
+  it.concurrent('keeps hearing a folder that was deleted and made again at once', async () => {
+    const at = await place();
+    await old(at('docs/a.md'));
+    const { heard } = await watching(at('docs'), 'folder');
+    await fsp.rm(at('docs'), { recursive: true });
+    await fsp.mkdir(at('docs'));
+    await changed(heard);
+    await settle();
+    heard.length = 0;
+    await fsp.writeFile(at('docs/b.md'), 'x');
     await changed(heard);
   });
 

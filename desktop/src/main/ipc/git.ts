@@ -71,6 +71,8 @@ const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Pro
 const watchedRepo = (projectRoot: string, relPath: unknown) =>
   (typeof relPath === 'string' && relPath ? repoRootOfFile(projectRoot, relPath) : resolveRepoRoot(projectRoot));
 
+const askedAs = (projectRoot: string, relPath: unknown) => `${projectRoot}\0${typeof relPath === 'string' ? relPath : ''}`;
+
 // A closed renderer never sends unwatch: drop its refs on destroy, one listener per webContents.
 const gitWatchedSenders = new Set<number>();
 
@@ -105,24 +107,22 @@ export const gitChannels: MainChannelDef[] = [
         const repoRoot = await watchedRepo(projectRoot, relPath);
         if (!repoRoot) return { ok: false };
         // A phone's id is negative (never a window id) and dies with its socket.
-        if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId());
+        if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId(), askedAs(projectRoot, relPath));
         const sender = ctx.sender;
         if (!sender) return { ok: false };
         if (!gitWatchedSenders.has(sender.id)) {
           gitWatchedSenders.add(sender.id);
           sender.once?.('destroyed', () => { gitWatchedSenders.delete(sender.id); dropGitSubscriber(sender.id); });
         }
-        return watchGit(repoRoot, sender.id);
+        return watchGit(repoRoot, sender.id, askedAs(projectRoot, relPath));
       }),
   }),
-  // Gated too: unwatch runs rev-parse.
   defineChannel({
     name: IPC.GIT_UNWATCH, kind: 'handle',
     handler: ({ projectRoot, relPath }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
-        const repoRoot = await watchedRepo(projectRoot, relPath);
         const id = ctx.remote ? ctx.remote.currentWatchId() : ctx.sender?.id;
-        if (repoRoot && id !== undefined) unwatchGit(repoRoot, id);
+        if (id !== undefined) unwatchGit(askedAs(projectRoot, relPath), id);
         return { ok: true };
       }),
   }),

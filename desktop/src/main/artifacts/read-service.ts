@@ -12,7 +12,7 @@ import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { readSidecarShared, runSidecarMigration } from './artifact-store';
 import { createExistsProbe } from './exists-probe';
 import { mapLimit } from '../map-limit';
-import { discoveredFileRecord } from './project-file-discovery';
+import { discoveredFileRecord, invalidateDiscoveryCache } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
 import { importedChatCount } from '../chat-import/run-import';
@@ -119,6 +119,8 @@ export async function listAllFiles(projectId: string, opts?: { force?: boolean }
   if (isGatedRoot(projectRoot) && !opts?.force) {
     return { ok: true, files: [], truncated: false, gated: true, importedChats: undefined };
   }
+  // The Files search asks for what is there now; nothing else clears the list for changes made outside the app.
+  if (opts?.force) invalidateDiscoveryCache(projectRoot);
   // After the gate, so an unforced call never reads or rewrites a home folder's sidecar.
   await runSidecarMigration(projectRoot);
   const [r, importedChats] = await Promise.all([projectAllFiles(projectRoot), importedChatCount(projectRoot)]);

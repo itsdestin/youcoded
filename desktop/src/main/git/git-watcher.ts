@@ -44,27 +44,34 @@ function resolveGitDirs(repoRoot: string): { gitDir: string; refsHeadsDir: strin
   return { gitDir, refsHeadsDir: path.join(commonDir, 'refs', 'heads') };
 }
 
-export function watchGit(repoRoot: string, subscriberId: number): { ok: boolean } {
+// One event per repo, however many files in it are open.
+const due = new Map<string, ReturnType<typeof setTimeout>>();
+const openIn = new Map<string, number>();
+function announce(repoRoot: string, ms: number): void {
+  if (!due.has(repoRoot)) due.set(repoRoot, setTimeout(() => { due.delete(repoRoot); if (openIn.get(repoRoot)) emit?.({ repoRoot }); }, ms));
+}
+
+/** `askedAs` is what the screen named, and what it lets go of: the repo behind it can be gone by then. */
+export function watchGit(repoRoot: string, subscriberId: number, askedAs = repoRoot): { ok: boolean } {
   const dirs = resolveGitDirs(repoRoot);
   if (!dirs) return { ok: false };
-  watches.add(repoRoot, subscriberId, () => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const fireIn = (ms: number) => { timer ??= setTimeout(() => { timer = null; emit?.({ repoRoot }); }, ms); };
-    const fire = () => fireIn(MERGE_MS);
+  watches.add(askedAs, subscriberId, () => {
+    const fire = () => announce(repoRoot, MERGE_MS);
     const stops = [
       watchPath(dirs.gitDir, 'contents', fire),
       watchPath(dirs.refsHeadsDir, 'contents', fire),
       watchPath(path.join(repoRoot, '.gitignore'), 'file', fire),
       watchPath(path.join(repoRoot, '.gitattributes'), 'file', fire),
     ];
+    openIn.set(repoRoot, (openIn.get(repoRoot) ?? 0) + 1);
     // The screen read its status before this watch began.
-    fireIn(FIRST_MS);
-    return () => { if (timer) clearTimeout(timer); for (const stop of stops) stop(); };
+    announce(repoRoot, FIRST_MS);
+    return () => { openIn.set(repoRoot, openIn.get(repoRoot)! - 1); for (const stop of stops) stop(); };
   });
   return { ok: true };
 }
 
-export const unwatchGit = (repoRoot: string, subscriberId: number): void => watches.remove(repoRoot, subscriberId);
+export const unwatchGit = (askedAs: string, subscriberId: number): void => watches.remove(askedAs, subscriberId);
 export const dropGitSubscriber = (subscriberId: number): void => watches.drop(subscriberId);
 /** Test only. */
-export const closeAllGitWatchers = (): void => watches.clear();
+export const closeAllGitWatchers = (): void => { watches.clear(); for (const t of due.values()) clearTimeout(t); due.clear(); };
