@@ -80,7 +80,8 @@ export class AutomationsPort implements AutomationMesh {
   async peers(): Promise<MeshPeers | null> {
     const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
     // ('erased': the server let the whole set go, so nothing is shared any more and each device keeps its own on)
-    const others = members.length >= 2 && svc.isMember(self) && svc.status().relay !== 'erased';
+    // ('removedHere': a removed device is often told only by the server, and its own list still shows it)
+    const others = members.length >= 2 && svc.isMember(self) && !svc.removedHere() && svc.status().relay !== 'erased';
     const mark = inSetFile(svc.o.userData);
     // (a device that left keeps the mark until `leftSet` has been asked)
     if (!others) { if (!(await this.wasLeft())) await fs.promises.rm(mark, { force: true }); return null; }
@@ -103,7 +104,7 @@ export class AutomationsPort implements AutomationMesh {
   private async wasLeft(): Promise<boolean> {
     if (this.svc.status().relay === 'erased') return false;
     const was = await fs.promises.readFile(inSetFile(this.svc.o.userData), 'utf8').catch(() => null /* benign: never in a set with others */);
-    return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && was === this.setName());
+    return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && !this.svc.removedHere() && was === this.setName());
   }
   async leftSet(): Promise<'left' | false> {
     if (!(await this.wasLeft())) return false;
