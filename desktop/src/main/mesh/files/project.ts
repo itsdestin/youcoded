@@ -49,6 +49,7 @@ import { treeWhenStopped } from './stopped-history';
 import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
+import { Keeping, type Away, type KeepLink, type Kept } from './keep';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
@@ -63,6 +64,9 @@ export interface FilesLink {
   ackInMs?(): number;
   /** How many file bytes may be under way to that device (bulk-pace.ts). Absent: no limit. */
   pace?(way: 'in' | 'out', deviceHex: string): BulkPace;
+  /** Storing a change for a device that is off (files/keep.ts). Absent: nothing is stored. */
+  keep?: KeepLink['keep'];
+  dropKept?: KeepLink['dropKept'];
 }
 
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
@@ -106,6 +110,8 @@ export interface ProjectOptions {
   peers: () => string[];
   /** Is this device connected to the relay right now? Project files travel only to a device that is (nothing is stored at the relay for an absent one: it asks again when it returns). Default: yes. */
   online?: (peer: string) => boolean;
+  /** May a change be stored for a device that is off? No while "Enable cloud caching?" is off, or while a super-host is on to pass it along. Default: yes. */
+  mayKeep?: () => boolean | Promise<boolean>;
   onEvent?: (e: FilesEvent) => void;
   log?: (m: string) => void;
   maxBundleBytes?: number;
@@ -167,6 +173,9 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** The newest commit of ours each device was seen to hold, and what is stored at the server for the ones that are off (files/keep.ts). */
+  lastHeld?: Record<string, string>;
+  kept?: Kept;
   /** The last few updates taken in ("<sender>:<transfer>"), newest last: a "done" answer that was lost is said again (onChunk). */
   took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
@@ -185,6 +194,8 @@ const WANT_TRIES = 5;
 const WANT_SLOW_MS = 10 * 60_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
+/** How long after "quitting" a round stores without waiting. */
+const HURRY_MS = 30_000;
 /** How often an unanswered update is sent again by itself before it is left to the next round or hello. */
 const RESENDS_UNANSWERED = 6;
 /** Finished transfers remembered for a late "are you done": a few per other device is plenty, each sends one at a time. */
@@ -220,7 +231,7 @@ const SHA = /^[0-9a-f]{40}$/;
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; /** what comes with the copy: large files follow it and are not counted */ bytes: number; /** the large files' own size */ largeBytes?: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
-export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+export interface PumpResult { /** a device that is off does not have the newest change stored for it yet: a round a little later stores it */ unstored?: boolean; committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 /** Has a file been written since? (no content read: size, times and which file it is) */
 const stampOf = (st: fs.Stats | null | undefined): string => (st ? `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` : '');
@@ -1935,7 +1946,7 @@ export class MeshProject {
     catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.helloOnce(); }
   }
   /** Is an update still on its way to a device that is connected? */
-  get sending(): boolean { return [...this.out].some(([peer, t]) => !t.stopped && (!this.o.online || this.o.online(peer))); }
+  get sending(): boolean { return this.keeping.busy || (this.keeping.unstored && this.now() < this.hurryUntil) || [...this.out].some(([peer, t]) => !t.stopped && (!this.o.online || this.o.online(peer))); }
   private helloOnce(): Promise<void> {
     return this.serial(async () => {
       await this.loadState();
@@ -1958,6 +1969,7 @@ export class MeshProject {
     }
     const count = await this.hist.count(head);
     let sent = 0; let cutFailures = 0;
+    const away: Away[] = [];
     const peers = this.o.peers();
     for (const p of [...this.out.keys()]) if (!peers.includes(p)) await this.dropTransfer(p);   // no longer one of the person's devices
     for (const peer of peers) {
@@ -1974,6 +1986,7 @@ export class MeshProject {
         else continue;
       }
       const known = ph && (await this.hist.has(ph));
+      if (known && (this.state.lastHeld ??= {})[peer] !== ph) { this.state.lastHeld[peer] = ph; await this.saveState(); }
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
         await this.dropTransfer(peer);
@@ -1981,9 +1994,15 @@ export class MeshProject {
         continue;
       }
       this.owe.delete(peer);
-      // WHY nothing is sent to a device that is not connected: the relay keeps nothing of a project's files (its storage share for a group is small and nothing frees it while the other device is away: third live run).
-      // The device says hello when it returns, and the next round sends from there.
-      if (this.o.online && !this.o.online(peer)) { if (!this.offlineNoted.has(peer)) { this.offlineNoted.add(peer); this.log(`${peer.slice(0, 8)} is not connected: nothing is sent until it is`); } continue; }
+      // A device that is not connected gets no live transfer: what it lacks is stored for it after this loop (files/keep.ts)
+      if (this.o.online && !this.o.online(peer)) {
+        // (a history it holds that ours does not reach, or an empty folder, is no point to start from)
+        const base = known ? ph : /^0+$/.test(ph) ? null : (await this.heldOr(this.state.lastHeld?.[peer])) ?? (await this.heldOr(this.state.sharedBase));
+        if (base && (await this.hist.isAnc(head, base))) continue;   // nothing of ours is newer than what it was seen to hold
+        away.push({ peer, base });
+        if (!this.offlineNoted.has(peer)) { this.offlineNoted.add(peer); this.log(`${peer.slice(0, 8)} is not connected: what it lacks is stored for it`); }
+        continue;
+      }
       // WHY "fresh" is about what we last assumed the peer had: a bundle is cut relative to the peer's REPORTED head, so it can never name history
       // the peer lacks. Sending again is only useful when our head moved or the peer reported a different head since. (A timer-based re-send made
       // two devices that both hold a tip they will not merge answer each other for ever.)
@@ -2022,7 +2041,47 @@ export class MeshProject {
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
+    if (!(this.state.rejoin && !this.state.rejoined)) {
+      try {
+        const may = away.length && this.o.mayKeep ? await this.o.mayKeep() : true;
+        await this.keeping.look(head, may ? away : [], peers.map((p) => this.state.peerHeads[p]).filter((h): h is string => !!h), this.now() < this.hurryUntil);
+      } catch (e) { this.log(`could not store the change for a device that is off: ${(e as Error).message.slice(0, 120)}`); }
+    }
     return { sent, finish: async () => cutFailures };
+  }
+
+  private async heldOr(id: string | undefined): Promise<string | null> { return id && (await this.hist.has(id)) ? id : null; }
+  private keeping_: Keeping | null = null;
+  private get keeping(): Keeping {
+    return (this.keeping_ ??= new Keeping({
+      link: this.o.link, group: this.o.group, projectId: this.o.projectId, git: this.sgit, selfId: this.o.selfId,
+      outDir: async () => { await this.rootStill(); await this.gone(() => ensureDirOne(this.outDir)); return this.outDir; },
+      isAnc: (a, b) => this.hist.isAnc(a, b), has: (id) => this.hist.has(id),
+      get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); },
+      serial: (fn) => this.serial(fn), tip: async (head) => this.tipFrame(head, await this.hist.count(head), true),
+      now: () => this.now(), log: (m) => this.log(m),
+    }));
+  }
+  /** The app is quitting: what a device that is off lacks is stored now, however soon after the last time. */
+  private hurryUntil = 0;
+  keepNow(): void {
+    this.hurryUntil = this.now() + HURRY_MS;
+    if (this.keeping.unstored) void this.pump().catch((cause) => reportFailure({ what: 'store project changes before quitting', cause, where: 'mesh.files', scope: this.o.projectId }));
+  }
+
+  /** The devices that are off and said they are at a version this one does not have: their newer files are not here. */
+  async newerElsewhere(): Promise<string[]> {
+    const out: string[] = [];
+    for (const p of this.o.peers()) {
+      const tip = this.state.peerHeads[p];
+      if (tip && !/^0+$/.test(tip) && this.o.online && !this.o.online(p) && !(await this.hist.has(tip))) out.push(p);
+    }
+    return out;
+  }
+  private async noteNewer(): Promise<void> {
+    const now = (await this.newerElsewhere()).map((p) => p.slice(0, 8));
+    for (const a of [...this.attention.values()]) if (a.reason === 'newer-files-elsewhere' && !now.includes(a.device!)) this.clearAttention('newer-files-elsewhere', a.device);
+    for (const d of now) this.noteAttention('newer-files-elsewhere', undefined, d);
   }
 
   /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and start sending it to a CONNECTED device as live pieces. It stays in `out` until the
@@ -2292,11 +2351,12 @@ export class MeshProject {
       const head = await this.head();
       // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
       const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
+      await this.noteNewer();
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
       const sendFailures = await plan.finish();
-      return { committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
+      return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
       // WHY here (and not at each caller): the watcher, an arriving message and a test all drive rounds through pump. repairIfDamaged answers true at most once per run, so this cannot loop.
       if (await this.repairIfDamaged(e)) return this.pump();
