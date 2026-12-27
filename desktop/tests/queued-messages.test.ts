@@ -499,3 +499,14 @@ describe('the private journal files on disk', () => {
     await expect(restarted.enqueue(two.id, old)).rejects.toThrow(/Unknown/);
   });
 });
+
+describe('a message held for a move is not a stopped one', () => {
+  it('only Stop marks a message for its words to go back to the box; a hold for a move leaves it in the list', async () => {
+    const { q, id } = await fixture();
+    await enqueue(q, id, payload('one')); await enqueue(q, id, payload('two'));
+    const [one, two] = q.snapshot(id).items.map((i) => i.queueItemId);
+    await q.stop(id, 'live-one', [one]);
+    await q.holdAll(id);
+    expect(q.snapshot(id).items.map((i) => [i.queueItemId, !!i.held, !!i.stopped])).toEqual([[one, true, true], [two, true, false]]);
+  });
+});
