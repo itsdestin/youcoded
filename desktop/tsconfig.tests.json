@@ -50,6 +50,7 @@
     "tests/mesh-move-draft-app.test.tsx",
     "tests/mesh-watch-quiet.test.tsx",
     "tests/mesh-watched-browser-ask.test.tsx",
+    "tests/mesh/close-everywhere.test.ts",
     "tests/runs-on.test.tsx",
     "tests/session-card-meta-shrink.test.tsx"
   ]
