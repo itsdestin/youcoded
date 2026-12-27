@@ -498,3 +498,75 @@ describe('projects', () => {
     await vi.waitFor(() => expect(fresh.isRemovedProject('other')).toBe(true));
   });
 });
+
+describe('projects the Mesh keeps in step', () => {
+  // The older sync and the project-files sharing both keep their history in <folder>/.youcoded/sync.git: one folder is never given to both.
+  it('refuses to add a project (create or import) where the project-files sharing already syncs the folder, and says nothing untrue about why', async () => {
+    h.autoAddSpace = true;
+    const svc = await freshService();
+    await svc.syncSpacesEnable(true);
+    const { setMeshRoot } = await import('../src/main/mesh/files/mesh-roots');
+    setMeshRoot('/fake/projects/zeta', true); setMeshRoot('/fake/elsewhere/src', true);
+    try {
+      expect(await svc.syncSpacesCreateProject('zeta')).toMatchObject({ ok: false });
+      expect(h.projects).not.toContain('zeta'); expect(h.engines[0].added).not.toContain('project:zeta');
+      expect(await svc.syncSpacesImportProject('/fake/elsewhere/src/inner', 'eta', [])).toMatchObject({ ok: false });   // inside a folder that is shared
+      expect(await svc.syncSpacesImportProject('/fake/elsewhere', 'eta', [])).toMatchObject({ ok: false });             // above one
+    } finally { setMeshRoot('/fake/projects/zeta', false); setMeshRoot('/fake/elsewhere/src', false); }
+  });
+
+  it('a project the Mesh keeps in step is listed beside the GitHub ones, so the screens can say Synced and stop it', async () => {
+    const svc = await enabledService();
+    const { setMeshRoot } = await import('../src/main/mesh/files/mesh-roots');
+    await svc.syncSpacesCreateProject('held');
+    const root = (await svc.syncSpacesStatus()).spaces!.find((x: any) => x.id === 'project:held')!.root;
+    setMeshRoot(root, true);
+    try {
+      expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'project:held', root, state: 'active', mesh: true }]);
+      // a folder outside YouCoded Projects: it says it is synced, under an id that routes Stop to device sync
+      setMeshRoot('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh.map((m) => m.id)).toEqual(['project:held', 'mesh:/fake/elsewhere/own']); }
+      finally { setMeshRoot('/fake/elsewhere/own', false); }
+    } finally { setMeshRoot(root, false); }
+    expect((await svc.syncSpacesStatus()).mesh).toEqual([]);
+  });
+
+  it('Stop and Remove of a folder outside YouCoded Projects go to device sync; its own projects do not', async () => {
+    const svc = await enabledService();
+    await svc.syncSpacesCreateProject('held');
+    const inside = (await svc.syncSpacesStatus()).spaces!.find((x: any) => x.id === 'project:held')!.root;
+    const asked: Array<[string, boolean]> = []; let fail = false;
+    svc.setDeviceSyncProjects({ turnOn: async () => {}, reconcile: async () => {}, stop: async (f, everywhere) => { if (fail) throw new Error('no'); asked.push([f, everywhere]); return true; } });
+    try {
+      expect(await svc.syncSpacesStopProject('mesh:/fake/elsewhere/own')).toEqual({ ok: true });
+      await svc.syncSpacesFolderRemoved('/fake/elsewhere/own');
+      await svc.syncSpacesFolderRemoved(inside);
+      expect(asked).toEqual([['/fake/elsewhere/own', true], ['/fake/elsewhere/own', false]]);
+      const { setMeshStopped } = await import('../src/main/mesh/files/mesh-roots');
+      setMeshStopped('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'mesh:/fake/elsewhere/own', state: 'stopped' }]); }
+      finally { setMeshStopped('/fake/elsewhere/own', false); }
+      fail = true;
+      expect(await svc.syncSpacesStopProject('mesh:/fake/elsewhere/own')).toMatchObject({ ok: false });
+      await expect(svc.syncSpacesFolderRemoved('/fake/elsewhere/own')).rejects.toThrow();   // so it stays on the list
+    } finally { svc.setDeviceSyncProjects(null); }
+  });
+});
+
+describe('after the switch to the Mesh', () => {
+  it('a project turned on reaches the Mesh and gets no two-way history; a stop reaches it too', async () => {
+    h.engines.length = 0; h.projects = []; h.registry = []; h.autoAddSpace = true; h.initialEnabled = false;
+    const svc = await freshService();
+    await svc.setOldSyncPullOff(true, true);
+    const turnOn = vi.fn(async () => undefined); const reconcile = vi.fn(async () => undefined);
+    svc.setDeviceSyncProjects({ turnOn, reconcile });
+    const { GitTransport } = await import('../src/main/sync-spaces/git-transport');
+    const remote = vi.spyOn(GitTransport.prototype, 'setRemote');
+    expect((await svc.syncSpacesCreateProject('delta')).ok).toBe(true);
+    expect(turnOn).toHaveBeenCalledWith('/fake/projects/delta');
+    expect(remote).not.toHaveBeenCalled();
+    reconcile.mockClear();
+    await svc.syncSpacesStopProject('delta');
+    expect(reconcile).toHaveBeenCalled();
+  });
+});

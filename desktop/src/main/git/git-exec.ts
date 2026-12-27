@@ -2,11 +2,12 @@
 // (sync-spaces/git-transport.ts): that class pins GIT_DIR to the hidden
 // .youcoded/sync.git and must never touch the user's own .git. Here we run
 // plain `git` with cwd only — the repo is whatever the user's project is.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { gitWouldOpenInstallWindow, noGitError } from './mac-git-stub';
+import { execFileViaRunner } from '../proc-runner/proc-runner';
+import { scrubAppOnlyEnv } from '../child-env';
 
-const execFileP = promisify(execFile);
+// WHY the runner (card #377): the git panel asks for status on every file switch; starting each git inside the main process stalls the window
+const execFileP = execFileViaRunner;
 
 const GIT_TIMEOUT_MS = 60_000;
 export const MAX_BUFFER = 16 * 1024 * 1024; // large diffs; UnifiedDiff paginates client-side
@@ -28,9 +29,9 @@ export async function execGit(cwd: string, args: string[], opts: { timeoutMs?: n
     // Discard/Stage would hit (and lose edits in) another file.
     // GIT_OPTIONAL_LOCKS=0: `git status` would otherwise take .git/index.lock just to refresh the index. Our own
     // watcher sees that and asks again, forever, and a commit running at the same moment fails on the lock.
-    const env: NodeJS.ProcessEnv = {
+    const env: NodeJS.ProcessEnv = scrubAppOnlyEnv({
       ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0',
-    };
+    });
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;

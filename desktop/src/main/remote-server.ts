@@ -754,9 +754,9 @@ export class RemoteServer {
     this.visitors.forget(sessionId);
     const resume = this.crashResume.get(sessionId);
     this.crashResume.delete(sessionId);
-    // exitCode drives the 'session-died' banner.
-    const movedChat = this.handOverOf?.(sessionId); // defined = the chat moved away: the phone keeps its tab until the new view is named
-    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}), ...(movedChat !== undefined ? { handingOver: true, movedChat } : {}) } });
+    // WHY nothing for a chat that moved away: the phone keeps its tab, and ipc-handlers.ts sends it session:replaced.
+    if (this.handOverOf?.(sessionId) !== undefined) return;
+    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}) } });
   };
 
   // --- HTTP static file serving ---

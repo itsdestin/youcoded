@@ -10,6 +10,7 @@ import * as https from 'https';
 import { app } from 'electron';
 import { detectShell, getShell } from './harness/tools/bash';
 import { detectGit, installGit, nodeRefusal } from './prerequisite-installer';
+import { scrubAppOnlyEnv } from './child-env';
 import { hostOs } from './headless/host-bridge';
 import { redactSecretShapes } from './secret-shapes';
 import { log } from './logger';
@@ -435,7 +436,7 @@ function runStreamed(
 ): Promise<void> {
   const { command, shell } = resolveCmd(cmd);
   return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, { cwd: opts.cwd, env: process.env, shell });
+    const proc = spawn(command, args, { cwd: opts.cwd, env: scrubAppOnlyEnv({ ...process.env }), shell });
     proc.stdout?.on('data', (b) => splitLines(b.toString()).forEach(onProgress));
     proc.stderr?.on('data', (b) => splitLines(b.toString()).forEach(onProgress));
     proc.on('error', reject);

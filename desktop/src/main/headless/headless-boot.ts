@@ -35,11 +35,14 @@ import { setRunningOnPhone } from '../backup-platform';
 import { createWelcomeBackStore } from '../welcome-back-store';
 import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
 import { markBackendAsPhone } from '../device-noun';
+import { hostOs } from './host-os';
 import { safeStorage } from 'electron';
+import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
-import { hasHost, hostNotify, hostOs, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { hasHost, hostNotify, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
 import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
+import { reportFailure } from '../report-failure';
 import { startKeepAwakeWhileWorking } from '../keep-awake-while-working';
 import { reviveSignInListeners } from '../providers/loopback-listener';
 
@@ -104,7 +107,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   setSyncSpacesWindowBroadcaster(() => {});
 
   // The phone's own install id is read once and removed, so programs this backend starts never inherit it.
-  markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
+  if (hostOs() !== 'linux') markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts); the Linux super-host is not a phone
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
   // No heartbeat from an iPhone: the counting service accepts only "desktop" and "android", and "android" would
@@ -236,15 +239,21 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     ipcWiring.publish(sessionId, IPC.HOOK_EVENT, evt, { windows: () => {} });
   });
 
+  // WHY asked here (before the chat store starts its old-sync copying): the saved switch-over phase. A failure to load it must not stop the phone's backend: old sync then runs as before.
+  await import('../mesh/switchover/boot').then((m) => m.decideSwitchover({ userData, packaged: false })).catch((cause) => reportFailure({ what: 'read the switch-over phase (old sync starts as before)', cause, where: 'headless-boot' }));
   // A phone has no rclone or gh, and process.platform cannot tell (it says "linux"). Set only here, never from the
   // environment, before the backup service is built.
-  setRunningOnPhone(true);
+  if (hostOs() !== 'linux') setRunningOnPhone(true); // the super-host is a Linux computer running this same backend
   startBackgroundServices({
     side: 'Headless', userData, safeStorage, authStore: marketplaceAuthStore, leaseClient: leases.leaseClient,
     machineId: leases.machineIdentity?.id ?? null,
     devicePlatform: hostOs() ?? 'android', // WHY: process.platform is the bundled Linux's "linux" on Android
     remoteServer, outboxBroadcast: ipcWiring.outboxBroadcast,
   });
+  // Mesh ("Chats on every device"), SWITCHED OFF: one guarded call. Off by default it reads one optional file and does nothing else;
+  // the wiring lives in mesh/boot-hook.ts because this file has a line budget. The phone's backend reports itself as 'android', or 'ios' when the iPhone host says so (YOUCODED_HOST_OS), so an iPhone is not listed as an Android phone.
+  // WHY not awaited (Mesh-off regression review C1): with the switch off this is one tiny file read, but the phone's door must never wait on it; shutdown stops it once it has started.
+  const meshStarting = import('../mesh/boot-hook').then((m) => m.startMeshIfEnabled({ userData, safeStorage, packaged: false, platform: hostOs(), secretStoreBackend: () => hostSecretStoreBackend(), push: (channel, payload) => remoteServer.broadcast({ type: channel ?? IPC.MESH_NOTICES_CHANGED, payload: payload ?? null }) })).catch((cause) => { reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }); return null; });
 
   // Last: open the door. The app waits for this line before it loads its page.
   await remoteServer.start();
@@ -256,6 +265,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
       // WHY before anything stops: an automation run ended by this shutdown was cut off, not failed, so it stays resumable.
       try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet */ }
+      void meshStarting.then((m) => m?.stop());
       remoteServer.stop();
       getPagesService()?.stop(); // page helper programs would outlive the backend
       void ipcWiring.cleanup?.();

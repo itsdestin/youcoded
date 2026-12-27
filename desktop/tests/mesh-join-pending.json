@@ -1,9 +1,7 @@
 {
   "_why": "What the joined Mesh still lacks. A package that fills its stand-in removes the tag in the code and the line here; one that makes a test type-check removes it from pendingTests and from tsconfig.tests.json.",
   "standins": [
-    "P1 desktop/src/main/artifacts/projects-index.ts",
     "P12 desktop/src/main/ipc/session.ts",
-    "P4 desktop/src/main/main.ts",
     "P5 app/src/main/kotlin/com/youcoded/app/bridge/HostJsBridge.kt",
     "P6 desktop/src/renderer/App.tsx",
     "P7 desktop/src/renderer/state/submit-outgoing.ts"

@@ -33,7 +33,7 @@ const DEV_WINDOW_TITLE =
 const BUDDY_WINDOW_TITLE = 'YouCoded';
 
 export interface AppWindowOptions {
-  x?: number; y?: number; width?: number; height?: number; maximize?: boolean; inactive?: boolean;
+  x?: number; y?: number; width?: number; height?: number; maximize?: boolean; inactive?: boolean; hidden?: boolean;
   buddy?: 'mascot' | 'chat' | 'bar'; buddyTitle?: string;
 }
 
@@ -87,7 +87,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     title: opts?.buddy ? (opts.buddyTitle ?? BUDDY_WINDOW_TITLE) : DEV_WINDOW_TITLE,
     titleBarStyle: opts?.buddy ? undefined : (isMac ? 'hiddenInset' as const : 'hidden' as const),
     // A live tear-off must not steal focus from the window being dragged from; buddies are shown by their manager.
-    show: !opts?.inactive && !opts?.buddy,
+    show: !opts?.inactive && !opts?.buddy && !opts?.hidden, // hidden: the super-host's start at login or after a quiet update (super-host-app.ts); the tray icon opens a window
     ...buddyExtras,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -139,7 +139,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
   // The IPC zoom handler is the only zoom path.
   void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); // benign: pinch stays as it is
 
-  if (opts?.maximize) win.maximize();
+  if (opts?.maximize && !opts?.hidden) win.maximize(); // maximize() would show a hidden window
 
   const modeQuery = opts?.buddy ? `?mode=buddy-${opts.buddy}` : '';
   if (!app.isPackaged) {
