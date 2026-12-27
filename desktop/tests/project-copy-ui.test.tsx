@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Copying a chat's project to this device: the popup's second button, the one-card confirmation, the strip in every state, the store, and the switch to full abilities (owner decks mesh-sync-project-copy and -2).
+import { MOVE_WAITS_LINE } from '../src/renderer/components/mesh/mesh-words';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -110,7 +111,7 @@ describe('the offer\'s second button', () => {
     const b = screen.getByRole('button', { name: C.second });
     // the reason is the hover hint: hovering the greyed button shows it (the app's Tooltip)
     fireEvent.pointerEnter(b, { pointerType: 'mouse' });
-    expect(await screen.findByText('Phone is off. Turn it on to copy the project.', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(C.offHint('Phone'), {}, { timeout: 3000 })).toBeInTheDocument();
   });
   it('confirming starts the copy, then opens the chat exactly as "Continue without project files" does; the strip knows the copy at once', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
@@ -197,7 +198,7 @@ describe('the strip', () => {
   it('done: one line with no bar and no Stop', () => {
     rememberAndDone(); setSwitching(CHAT, undefined);
     strip();
-    expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files.")).toBeInTheDocument();
+    expect(screen.getByText(C.done('Budget'))).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('button', { name: C.stop })).toBeNull();
   });
@@ -500,7 +501,7 @@ describe('live two-copy test fixes (U3 to U8)', () => {
   it('a chat waiting to move here says the switch waits for the reply, and Dismiss is the way to give up', () => {
     const onDismiss = vi.fn();
     render(<CopyStripFor view={view({ phase: 'done', name: 'proj', held: [], switching: 'waiting-move' })} onStop={() => {}} onDismiss={onDismiss} onReport={() => {}} onRetrySwitch={() => {}} />);
-    expect(screen.getByText('The switch waits for a running reply to end.')).toBeInTheDocument();
+    expect(screen.getByText(MOVE_WAITS_LINE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: C.dismiss })); expect(onDismiss).toHaveBeenCalledTimes(1);
   });
   it('U3: preparing shows an indeterminate bar and no sizes; downloading shows x / y; checking and placing show the finishing bar with no sizes', () => {
@@ -615,11 +616,11 @@ describe('live fourth-run fixes (D1 and D3 to D6)', () => {
       cleanup();
     }
     setSwitching(CHAT, 'reply-wait'); strip();
-    expect(screen.getByText('The switch waits for a running reply to end.')).toBeInTheDocument();
+    expect(screen.getByText(MOVE_WAITS_LINE)).toBeInTheDocument();
     expect(screen.queryByText(/sync is complete/)).toBeNull();
     cleanup();
     setSwitching(CHAT, undefined); strip();
-    expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files.")).toBeInTheDocument();
+    expect(screen.getByText(C.done('Budget'))).toBeInTheDocument();
   });
   it('D6: the engine\'s why is carried and the one draft sentence is shown', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

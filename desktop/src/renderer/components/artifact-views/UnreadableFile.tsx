@@ -1,11 +1,12 @@
 // A file whose bytes arrived but whose viewer cannot read them. Always leaves a way out: the
 // computer's own app on a desktop, a download on a phone.
-import { useState } from 'react';
+import { useContext, useState } from 'react';
+import { ChatOriginContext } from '../../utils/chat-shell';
 import { getCapabilities } from '../../platform';
 import { Button, ErrorState } from '../ui';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { openFile } from '../../utils/open-file';
-import { downloadFile, fileExit } from './download-file';
+import { canDownload, canShare, downloadFile, shareFile } from './download-file';
 import { CenterNote } from './BinaryContent';
 
 export function UnreadableFile({ absolutePath, message, unknownCause }: {
@@ -15,9 +16,13 @@ export function UnreadableFile({ absolutePath, message, unknownCause }: {
   unknownCause?: string;
 }) {
   const [report, setReport] = useState<ReportContext | null>(null);
-  const wayOut = getCapabilities().openInOs
-    ? { label: 'Open in default app', onClick: () => openFile(absolutePath) }
-    : fileExit() ? { label: fileExit()!, onClick: () => { void downloadFile(absolutePath); } } : null;
+  const chat = useContext(ChatOriginContext);
+  const waysOut = getCapabilities().openInOs
+    ? [{ label: 'Open in default app', onClick: () => openFile(absolutePath, 'open the file', chat) }]
+    : [
+        ...(canDownload() ? [{ label: 'Download', onClick: () => { void downloadFile(absolutePath); } }] : []),
+        ...(canShare() ? [{ label: 'Share', onClick: () => { void shareFile(absolutePath); } }] : []),
+      ];
 
   // A known cause answers the same way every time: no Try again, just the way out.
   if (unknownCause === undefined) {
@@ -25,7 +30,7 @@ export function UnreadableFile({ absolutePath, message, unknownCause }: {
       <CenterNote>
         <div className="flex flex-col items-center gap-3">
           <span>{message}</span>
-          {wayOut && <Button size="sm" onClick={wayOut.onClick}>{wayOut.label}</Button>}
+          {waysOut.map((w) => <Button key={w.label} size="sm" onClick={w.onClick}>{w.label}</Button>)}
         </div>
       </CenterNote>
     );
@@ -38,7 +43,7 @@ export function UnreadableFile({ absolutePath, message, unknownCause }: {
         explainer="Something went wrong while reading this file."
         onReportBug={() => setReport(context)}
         onDiagnose={() => setReport({ ...context, diagnose: true })}
-        moreActions={wayOut ? [wayOut] : undefined}
+        moreActions={waysOut.length ? waysOut : undefined}
         details={unknownCause}
       />
       <BugReportPopup open={!!report} onClose={() => setReport(null)} context={report ?? undefined} />

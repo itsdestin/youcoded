@@ -1,11 +1,14 @@
+import { useContext } from 'react';
 import type { ArtifactViewProps } from './types';
 import { getCapabilities } from '../../platform';
 import { Button } from '../ui';
 import { openFile } from '../../utils/open-file';
 import { READ_BINARY_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
+import { ChatOriginContext } from '../../utils/chat-shell';
 import { formatBytes } from '../../../shared/format-bytes';
 
 export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryTextFile }: ArtifactViewProps) {
+  const chat = useContext(ChatOriginContext);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   const size = contentInfo?.sizeBytes;
   // State the true reason: size only when the file is genuinely past what we can load.
@@ -20,7 +23,7 @@ export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryT
         : 'YouCoded can’t display this kind of file yet.';
   // shell.openPath only works on desktop.
   const canOpenInOs = getCapabilities().openInOs;
-  const openExternally = () => openFile(absolutePath);
+  const openExternally = () => openFile(absolutePath, 'open the file', chat);
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 text-fg-muted">
       <p className="mb-4">{message}</p>

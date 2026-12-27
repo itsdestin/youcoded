@@ -14,7 +14,7 @@ describe('the viewer for an attached file', () => {
     render(<AttachedFileViewer />);
     expect(screen.queryByRole('dialog')).toBeNull();
     await act(async () => { showAttachedFile({ path: '/mesh/copy/gone.png', name: 'gone.png' }); });
-    expect(screen.getByRole('dialog').textContent).toContain('This image no longer exists on disk.');
+    expect(screen.getByRole('dialog').textContent).toContain('no longer exists');
     await act(async () => { showAttachedFile({ path: '/mesh/copy/blob.zzz', name: 'blob.zzz' }); });
     expect(readBinary).toHaveBeenCalledWith('/mesh/copy/blob.zzz', { raw: true });
     expect(screen.getByRole('dialog').textContent).toContain('blob.zzz');

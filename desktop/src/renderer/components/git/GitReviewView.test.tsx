@@ -71,6 +71,14 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(git.commit).toHaveBeenCalledWith('/proj', 'merge', 'src/f.ts'));
   });
 
+  it('readOnly (a watched chat\'s copy) shows the changes and offers nothing that writes', async () => {
+    mountWith({ stagedCount: 1 }, { readOnly: true });
+    await waitFor(() => expect(screen.getByText('old line')).toBeInTheDocument());
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Revert changes|Commit \d/ })).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
   it('renders sub-header title, branch chip, uncommitted card first and expanded', async () => {
     mountWith();
     await waitFor(() => expect(screen.getByText('Uncommitted changes')).toBeInTheDocument());
