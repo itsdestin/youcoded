@@ -67,17 +67,18 @@ describe('project files over the real link', () => {
     await out.B.project.pump();
     await until(() => fs.readFileSync(path.join(out.A.root, 'note.txt'), 'utf8').includes('second line'));
   }, 180_000);
-  it('a device that was offline gets nothing stored at the relay; when it comes back and says hello, it is sent the update', async () => {
+  it('a device that has nothing of the project yet gets only a note stored, the files when it is back, and nothing stays at the server once it has it', async () => {
     const { hub, out } = await twoDevices();
     hub.members.get('B')!.setOnline(false);
     fs.writeFileSync(path.join(out.A.root, 'later.txt'), 'while you were away\n');
     await out.A.project.pump();
-    // nothing was put in the relay for the absent device (its storage share must never carry a project's files)
-    expect(hub.stored.length).toBe(0);
+    // a first copy goes only while both are on: the note that something newer exists is all that is stored
+    await until(() => hub.stored.length === 1);
     hub.members.get('B')!.setOnline(true);
     await out.B.transport.helloAll();
     await until(() => fs.existsSync(path.join(out.B.root, 'later.txt')));
     expect(fs.readFileSync(path.join(out.B.root, 'later.txt'), 'utf8')).toBe('while you were away\n');
-    expect(hub.stored.length).toBe(0);
+    for (let i = 0; i < 100 && ![...hub.groups].every(([g, list]) => !g.startsWith('project:') || list.length === 0); i++) { await out.A.project.pump(); await new Promise((r) => setTimeout(r, 100)); }
+    expect([...hub.groups].every(([g, list]) => !g.startsWith('project:') || list.length === 0)).toBe(true);
   }, 180_000);
 });
