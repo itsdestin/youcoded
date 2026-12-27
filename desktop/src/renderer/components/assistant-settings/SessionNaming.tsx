@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ModelPicker from '../model/ModelPicker';
 import { AnchorTip, Button, CARD_LEVEL_1, ErrorState, LoadingState, SegmentedTabs } from '../ui';
 import { namingApi, type NamingPreferences } from './naming-api';
+import { useSettingsArrived } from '../../state/settings-arrived';
 
 export default function SessionNaming() {
   const api = namingApi();
@@ -20,6 +21,11 @@ export default function SessionNaming() {
       .catch(() => setError('Session naming settings could not be loaded.'));
   };
   useEffect(load, [api]);
+  useSettingsArrived(['chatNaming'], () => {
+    // a choice on its way to being saved is the newer one
+    if (writingRef.current || retryValue !== undefined) return;
+    void api?.get().then((v) => { savedRef.current = v; setValue(v); }).catch(() => { /* benign: what is shown stays */ });
+  });
 
   // Optimistic with no loading state (it flickered). A newer click wins over a failed request;
   // same queue as StepGuardRow.

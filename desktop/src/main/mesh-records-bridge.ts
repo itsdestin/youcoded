@@ -69,6 +69,8 @@ export interface RecordsMesh {
 export interface RecordsBridgeDeps {
   /** Where the everyday settings' sync keeps what it last agreed on (the Mesh folder). Absent = they are not synced (a test without them). */
   prefsDir?: string;
+  /** Told which synced settings were just written from another device (the screens re-read them). */
+  settingsArrived?(rows: string[]): void;
   personalRoot(): string | null;
   store(): ConversationStore | null;
   now?: () => number;
@@ -329,6 +331,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   // WHY again when the logs start anew: a device pairing for the first time had no set (or its own) when the app started, and must not need a restart. Safe to repeat (see the rule above).
   const offStart = mesh.onLogStart?.(() => { void all(); });
   const prefs = d.prefsDir ? startPrefsSync(mesh, { stateFile: path.join(d.prefsDir, 'synced-prefs.json'), replacedFile: path.join(d.prefsDir, 'synced-prefs-replaced.json'),
+    onArrived: (rows) => d.settingsArrived?.(rows),
     onThemeSwitch: async (on) => (mesh.syncThemes ? mesh.syncThemes(path.join(os.homedir(), '.claude', 'wecoded-themes'), on) : false) }) : null;
   return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); prefs?.stop(); }, ready: all().then(() => undefined) };
 }

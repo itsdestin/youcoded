@@ -27,6 +27,13 @@ function stored(at: SharedStorageKey): unknown {
   try { return JSON.parse(raw); } catch { return undefined; }
 }
 
+/** Calls back when this setting was changed by another window or device. */
+export function onSharedSetting(at: SharedStorageKey, fn: () => void): () => void {
+  const heard = (e: Event) => { if ((e as CustomEvent).detail === at) fn(); };
+  window.addEventListener(SHARED_SETTING_EVENT, heard);
+  return () => window.removeEventListener(SHARED_SETTING_EVENT, heard);
+}
+
 /** The person changed this setting here (its storage is already written). */
 export function shareSetting(at: SharedStorageKey): void {
   if (viewer()) return;

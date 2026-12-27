@@ -14,7 +14,7 @@ import { meshSwitch, readSuperHostSetting, writeSuperHostSetting } from './confi
 import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
-import { MESH_RELAY_URL } from './relay-url';
+import { MESH_RELAY_URL, trialRelayUrl } from './relay-url';
 import { liveStops, projectKey } from './control/settings';
 import { NativeHome } from '../native-home';
 import { chatsearchDir } from '../chatsearch-index/index-store';
@@ -264,7 +264,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       transcriptCopies: async () => (await import('../conversations/service')).getConversationStore()?.root() ?? null,
       searchDir: chatsearchDir(os.homedir()),
       // WHY: only a rig may name another relay; everyone else gets the product constant (empty today: no production relay exists yet, which is a clean state, not an error)
-      relayUrl: (sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined) ?? MESH_RELAY_URL,
+      relayUrl: (sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined) ?? trialRelayUrl() ?? MESH_RELAY_URL,
       ...rigTimers(sw.testMode),
       // WHY one gate (owner, 2026-12-11): with the Mesh switch on, the chat replicator (and its store), the chat feed, project files and the set of one are ON with no test mode and no per-feature variable.
       // A rig can still switch one OFF by setting its variable to 0 (test mode only; see `on`).
@@ -350,7 +350,10 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     try {
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
-      stopRecords = startRecordsBridge(ui, { prefsDir: svc.dir, personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
+      stopRecords = startRecordsBridge(ui, { prefsDir: svc.dir, settingsArrived: (rows) => {
+        pushToWindows(ipcNames.MESH_SETTINGS_ARRIVED, rows);
+        if (i.push) i.push(ipcNames.MESH_SETTINGS_ARRIVED, rows); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(ipcNames.MESH_SETTINGS_ARRIVED)).catch(() => undefined /* benign: the screen reads it when next opened */);
+      }, personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
         // WHY per chat for notes and flags: the screens already showing that chat update its one row from the event
         if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.title !== undefined ? { title: detail.title } : detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }
