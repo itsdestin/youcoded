@@ -58,6 +58,7 @@ let W: ReturnType<typeof serviceWorld>;
 /** Recorded folder (A's) -> B's own place for it, and whether the two are kept in step. */
 const places = new Map<string, { b: string; synced: boolean }>();
 const facts: Record<string, { cwd: string; model: string | null }> = {};
+const unsaved = { on: false };
 const offered: Record<string, Array<{ path: string; nickname: string }>> = {};
 
 function appOn(d: string): App {
@@ -79,7 +80,8 @@ function appOn(d: string): App {
       ...(rt === 'claude-code' ? { claudeOwn: { any: false, names: [MODELS['claude-code'].own], allowed: null } } : {}),
       native: rt === 'native' ? [{ providerId: 'p', modelId: 'm-1', label: 'One' }, { providerId: 'q', modelId: 'm-2', label: 'Two' }] : [],
     }),
-    projects: () => offered[d] ?? [], deviceModes: async () => ({ effort: 'medium', fast: false }),
+    // (a folder this computer has is in its saved list, unless a test says it never was)
+    projects: () => [...(offered[d] ?? []), ...(d === 'B' ? [...places.values()].filter((p) => !unsaved.on && fs.existsSync(p.b)).map((p) => ({ path: p.b, nickname: 'P' })) : [])], deviceModes: async () => ({ effort: 'medium', fast: false }),
     createNewSession: async (opts) => {
       const id = randomUUID(); const kind = opts.provider === 'claude' ? 'claude-code' : opts.provider;
       const chat = `${kind}:${id}`; facts[chat] = { cwd: opts.cwd, model: null }; starts.push({ chat, opts: opts as never }); live.set(chat, id); return { id };
@@ -230,6 +232,16 @@ async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcom
 }
 
 describe('a chat moved between two computers, with more than one thing to sort out', () => {
+  it('nothing said, and the folder is here but was never saved: it is treated as not here', async () => {
+    unsaved.on = true;
+    try {
+      const c: Case = { action: 'move to', kind: 'claude-code', model: 'here', project: 'unsynced, without', said: false };
+      await world();
+      const { chat, folderA } = await chatOnA(c);
+      expect(await moveAway(c, chat, folderA)).toMatchObject({ asked: ['project'] });
+      expect(apps.B.starts.map((s) => [!!s.opts.talkOnly, s.opts.cwd === places.get(folderA)!.b])).toEqual([[true, false]]);
+    } finally { unsaved.on = false; }
+  });
   it.each(CASES)('$action · $kind · model $model · project $project · said $said', async (c) => {
     await world();
     const { chat, id, folderA, folderB } = await chatOnA(c);

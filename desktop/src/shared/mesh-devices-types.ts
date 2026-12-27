@@ -339,6 +339,8 @@ export interface MeshNewChatOffer {
   /** Its own saved project folders that exist. "No folder" is always possible besides these (`project: null`). */
   projects: Array<{ path: string; name: string }>;
   kinds: MeshNewChatKind[];
+  /** Its own Skip permissions switch: the form offers the switch only when true. */
+  skipAllowed?: boolean;
   /** Claude Code model aliases. */
   claudeModels: string[];
   /** The built-in assistant's models, from that device's own providers. */
