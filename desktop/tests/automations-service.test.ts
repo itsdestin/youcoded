@@ -31,7 +31,7 @@ afterEach(async () => { svc.stop(); await svc.store.whenSaved(); rmSync(root, { 
 const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
   id: 'one', name: 'One', instruction: 'do it', links: [], start: { kind: 'schedule', every: 'day', at: '7:00' }, model: 'm', subscription: true,
   tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both',
-  unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: { needs: false, news: false, fails: false },
+  unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false },
   enabled: true, usage: { dollars: 0, tokens: 0 }, ...over,
 });
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await svc.store.whenSaved(); };
