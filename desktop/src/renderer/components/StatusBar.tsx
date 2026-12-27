@@ -1,4 +1,6 @@
 import { gitChipLabel } from '../state/git-chip-label';
+import { useWatchState } from '../state/watch-state';
+import { useModelModes } from '../hooks/useModelModes';
 import { nativeEffortLabel } from './native-effort-label';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
@@ -25,6 +27,7 @@ import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
 import WorkflowChip from './WorkflowChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
+import { MeshDeviceChipGate } from './mesh/mesh-gate';
 import { Dialog, RowStatus, Tooltip } from './ui';
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
@@ -473,6 +476,8 @@ interface Props {
   /** True until the saved Effort/Fast values are read: the label and Fast chip hide rather than showing
    *  "auto"/off as if chosen. Absent = known. */
   modesUnread?: boolean;
+  /** When the open model picker changes, the saved values are read again. Passed by the app: the bar reads the open chat's Fast/Effort itself (see the hook call below). */
+  modesReloadKey?: unknown;
   onOpenModelPicker?: () => void;
   // Context popup: session and a dispatcher wrapper threaded from App.tsx.
   sessionId?: string | null;
@@ -589,14 +594,19 @@ const formatCostUsd = (usd: number) => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(
 
 const INPUT_NOTE = 'Every step of a long reply sends the conversation again, and you are billed for each time.';
 
-// MESH-STANDIN(P8): per-chat model, Effort and Fast that follow the chat, and the chips for a chat watched from here.
 export default memo(function StatusBar({ // WHY memo: App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
-  permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,
+  permissionMode, onCyclePermission, permissionPending, fast: fastProp, effort: effortProp, modesUnread: modesUnreadProp, modesReloadKey, onOpenModelPicker,
   sessionId, sessionName, onDispatch,
   openTasksCounts, onOpenOpenTasks,
   nativeUsage, nativeContextLength, nativeContextOverride, nativeContextSize, nativeEffort, turnsWithUsage, nativeTotals,
 }: Props) {
+  // WHY read here and not in App (render-budget fix): the answer lands a moment after every tab switch, and while the hook lived in the app shell that landing redrew the WHOLE shell once per switch.
+  // Here it redraws only this bar. Explicit props still win (the workbench and tests hand values in directly).
+  const own = useModelModes(modesReloadKey, sessionId);
+  // A chat whose device is off can't change model: the chips dim (the strip above the box says why).
+  const hostOff = useWatchState(sessionId ?? '')?.state === 'host-offline';
+  const fast = fastProp ?? own.fast; const effort = effortProp ?? own.effort; const modesUnread = modesUnreadProp ?? (fastProp === undefined && effortProp === undefined ? !own.read : false);
   const { usage, updateStatus, contextPercent, gitBranch, sessionStats, syncWarnings, copyingBackendIds } = statusData;
 
   // Dev-instance label (run-dev.sh --label → preload's devLabel). Read here rather
@@ -613,6 +623,11 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
   // Version pill now opens the in-app UpdatePanel (changelog + update action) instead of firing external URLs.
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   useScreenOpen('chat/update', () => setUpdatePanelOpen(true)); // photo-only build
+  useEffect(() => {
+    const open = (): void => setUpdatePanelOpen(true);
+    window.addEventListener('youcoded:open-update', open);
+    return () => window.removeEventListener('youcoded:open-update', open);
+  }, []);
   const [contextPopupOpen, setContextPopupOpen] = useState(false);
   useScreenOpen('chat/context', () => setContextPopupOpen(true)); // photo-only build
   // Full-text view of the announcement chip — the chip itself truncates at 280px,
@@ -734,8 +749,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           return (
             <Tooltip text={model.neutral ? 'Click to change model and effort' : `${model.modelId} — click to change model`}>
             <button
-              onClick={onOpenModelPicker} data-model-chip=""
-              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
+              onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer disabled:opacity-40 disabled:cursor-default hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
               style={{ color: nStyle.color, borderColor: nStyle.borderColor }}
             >
               {/* min-w-0 is load-bearing: a flex child defaults to min-width:auto
@@ -773,8 +788,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
               ? "YouCoded couldn't confirm which model this session is using — click to set one explicitly"
               : 'Click to change model and effort (Shift+Space cycles model)'}>
             <button
-              onClick={onOpenModelPicker} data-model-chip=""
-              className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
+              onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+              className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer disabled:opacity-40 disabled:cursor-default hover:border-edge hover:bg-inset transition-colors"
               style={{ color: display.color, borderColor: display.border }}
             >
               {display.icon && <ProviderIcon icon={display.icon} className="flex-shrink-0" />}
@@ -792,6 +807,9 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         })()
       ))}
 
+      {/* Mesh device chip: DIRECTLY right of the model chip (Destin, watching deck W-1/W-2), phone and computer. Draws nothing unless the Mesh is on and this device is paired. */}
+      <MeshDeviceChipGate sessionId={sessionId ?? null} runtime={runtime} />
+
       {/* Fast mode is a Claude Code toggle read from the app-wide model-modes
           file — nothing in a native session honours it, so rendering it there
           is a control that lies (spec §1). Not a registry widget, so it takes
@@ -799,8 +817,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
       {fast && !modesUnread && runtime === 'claude' && (
         <Tooltip text="Fast mode on — click to configure">
         <button
-          onClick={onOpenModelPicker} data-model-chip=""
-          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-warning-fg cursor-pointer hover:brightness-125 transition-colors"
+          onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-warning-fg cursor-pointer disabled:opacity-40 disabled:cursor-default hover:brightness-125 transition-colors"
           aria-label="Fast mode on"
         >
           <FastIcon className="w-3 h-3" />

@@ -244,6 +244,12 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
           "Launching skill: X" line). */}
       {!staticHeader && expanded && (
         <div data-testid="tool-card-body" className={step ? undefined : 'step-held'}>
+          {/* Destin, watching deck W-12: "a line added inside of an active/complete permission card when expanded", not a separate notice. Only on the device that runs the chat. */}
+          {tool.answeredFrom && (
+            <div className="px-3 pt-2 text-3xs text-fg-muted" data-testid="tool-card-answered-from">
+              {tool.answeredFrom.allowed ? 'Allowed' : 'Denied'} from {tool.answeredFrom.device}
+            </div>
+          )}
           <ToolBody tool={tool} sessionId={sessionId} />
         </div>
       )}
