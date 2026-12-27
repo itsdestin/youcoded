@@ -98,7 +98,7 @@ describe('the computer reading a question', () => {
     rig.records.begin(S);
     rig.screens.refresh(S);
     rig.holdParsing();
-    rig.output('\x1b[2J\x1b[H /home/me\r\n\r\n This is your home folder, so Yes lasts for this session only.\r\n Files here can run code without asking.\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel');
+    rig.output('\x1b[2J\x1b[H' + '─'.repeat(70) + '\r\n /home/me\r\n\r\n This is your home folder, so Yes lasts for this session only.\r\n Files here can run code without asking.\r\n\r\n Learn more: https://code.claude.com/docs/en/permissions\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel');
     await rig.advance(2000);
     rig.parse();
     await rig.settle();
