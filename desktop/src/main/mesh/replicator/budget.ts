@@ -76,7 +76,7 @@ export const INTRO_OUT_BURST = 40;
 export const STALE_ASK_REPEAT_MS = 30_000;
 
 // WHY every rate below is derived from the relay's own limits (review 8, finding 1): the relay closes a connection over RELAY_MAX_MESSAGES messages of any kind per RELAY_RATE_WINDOW_MS and refuses holds past
-// RELAY_MAX_HOLDS; a device plans to use RELAY_SELF_SHARE of that for EVERYTHING it sends (the link's fetches and acknowledgements included, see send-budget.ts). The bulk work below takes parts of that share.
+// the set's allowance (RELAY_MAX_HOLDS is one device's third of it); a device plans to use RELAY_SELF_SHARE of that for EVERYTHING it sends (the link's fetches and acknowledgements included, see send-budget.ts). The bulk work below takes parts of that share.
 const perSecond = (perWindow: number): number => (perWindow * RELAY_SELF_SHARE) / (RELAY_RATE_WINDOW_MS / 1000);
 /** Asks this device sends, announcements it pushes to peers that lack them, and asks it answers: each at most 20% of its message share (the holds of serving and the link's fetches and acknowledgements take the rest). The shares add up to less than the whole, so none of them, driven by a hostile device (one empty heads frame is the push trigger, a flood of asks is the answer load), can starve the others: with 40% and 60% the forced answers alone filled the budget and the pushes and holds starved (review 8). */
 export const ASKS_PER_SECOND = 0.2 * perSecond(RELAY_MAX_MESSAGES);
