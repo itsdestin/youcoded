@@ -24,6 +24,7 @@ import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } 
 import { SendBudget } from './send-budget';
 import { SET_PREFS_KEY } from './control/settings';
 import { type Clock } from './replicator/ctx';
+import { Standing } from './standing';
 import { type MeshKeys } from './keystore';
 import { RelaySyncState } from './relay-sync';
 import { nothingOwed } from './keystore';
@@ -191,6 +192,9 @@ export class MeshDevices {
   #book = new GenBook();
   #planTimer: { cancel(): void } | null = null;
   #headsTimer: { cancel(): void } | null = null;
+  /** When the others are told where this device stands (standing.ts). */
+  #standing: Standing | null = null;
+  #seenOn = new Set<string>();
   #afterChain: Promise<unknown> = Promise.resolve();
   #opChain: Promise<unknown> = Promise.resolve();
   #rosterGaps = 0;
@@ -248,6 +252,7 @@ export class MeshDevices {
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
+    this.#standing?.stop();
   }
   async stopLink(): Promise<void> {
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
@@ -266,7 +271,7 @@ export class MeshDevices {
   }
 
   reset(): void {
-    this.#relay = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
+    this.#relay = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#standing = null; this.#seenOn.clear(); this.#retryTimer = null; this.#direct = null;
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0;
     this.#settled.clear(); this.#waiters.clear(); this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -384,7 +389,7 @@ export class MeshDevices {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.mesh.chatOwner.watchOpens?.wake(); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(true); this.#retryAttempt = 0; this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.mesh.bg('look at who is on (it is done again in five minutes)', this.mesh.devicesOnline()); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.mesh.projectOwner.superProjects?.soon(); this.confirmJoin(p.device); this.mesh.chatOwner.announceControl(); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.side?.changed(); this.mesh.projectOwner.files?.large.retry(); } if (this.isMember(p.device)) this.mesh.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.mesh.projectOwner.superProjects?.soon(); this.confirmJoin(p.device); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.side?.changed(); this.mesh.projectOwner.files?.large.retry(); } if (this.isMember(p.device)) this.mesh.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.mesh.roster, book: this.#book, takeoverMs: this.mesh.o.genTakeoverMs ?? 15_000 });
@@ -402,7 +407,7 @@ export class MeshDevices {
     } }) : null;
     this.#base = baseCarrier;
     // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
-    this.#direct?.onPeerChange((what) => { if (what === 'addresses') this.#toldWhere.clear(); this.tellWhere(); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.o.onPresenceChange?.(); });
+    this.#direct?.onPeerChange((what) => { if (what === 'addresses') this.#toldWhere.clear(); this.noteAppeared(); this.tellWhere(); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.o.onPresenceChange?.(); });
     // WHY (review N1): refreshNetwork() existed but nothing called it; after a wake the listener must move to the addresses that exist now
     this.#unNet = this.mesh.o.networkEvents ? this.mesh.o.networkEvents(() => { this.mesh.link?.revive(true); void this.refreshNetwork(); }) : null;   // (the computer woke)
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
@@ -419,7 +424,7 @@ export class MeshDevices {
     if (!carrier) return null; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
-    carrier.onPresence?.(() => { this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.lookAtProjects(); this.mesh.o.onPresenceChange?.(); /* this device's own connection coming or going */ });
+    carrier.onPresence?.(() => { this.noteAppeared(); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.lookAtProjects(); this.mesh.o.onPresenceChange?.(); /* this device's own connection coming or going */ });
     this.#startedAt = this.mesh.now();
     this.mesh.clock.setTimeout(() => { this.mesh.lookAtProjects(); this.mesh.o.onPresenceChange?.(); /* the start-up hold is over: the screens ask again */ }, SETTLE_MS);
     carrier.onPresence?.(() => this.tellWhere());
@@ -456,9 +461,20 @@ export class MeshDevices {
   }
   run(): void {
     if (!this.#offline) this.#relay?.start();
-    // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
+    // What was lost on the way is made good by telling the others where this device stands, from one place (standing.ts).
+    this.#standing = new Standing({
+      clock: this.mesh.clock, everyMs: this.mesh.o.headsEveryMs, alone: () => this.alone(),
+      tell: (safety) => {
+        const rep = this.mesh.chatOwner.repNow;
+        if (safety) rep?.hello(); else rep?.summarise();   // (hello also starts every transfer over: what was stuck moves again)
+        this.mesh.chatOwner.announceControl();
+        this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+      },
+    });
+    this.#standing.start();
+    // Work on this device that waited (a claim waiting for a copy, erasing, the device list's turns) is looked at here; nothing is sent unless something needs it.
     const armHeads = (): void => {
-      this.#headsTimer = this.mesh.clock.setTimeout(() => { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.mesh.chatOwner.announceControl(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.mesh.stopped) armHeads(); }, this.mesh.o.headsEveryMs ?? 30_000);
+      this.#headsTimer = this.mesh.clock.setTimeout(() => { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(this.#core?.storeDue(this.mesh.now()) === true)); if (!this.mesh.stopped) armHeads(); }, Math.min(this.mesh.o.headsEveryMs ?? 30_000, 30_000));
     };
     armHeads();
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
@@ -721,6 +737,19 @@ export class MeshDevices {
     const sending = this.mesh.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => this.heardFrom(h, HEARD_MS));
     return [...new Set([...relay, ...(this.#direct?.peerIds() ?? []), ...sending])];
   }
+  /** Another device came on: it is told where this one stands, and tells this one, whatever either of them missed. */
+  private noteAppeared(): void {
+    const self = toHex(this.id.deviceId); const on = this.onNow() ?? this.#direct?.peerIds() ?? [];
+    if (on.some((d) => d !== self && !this.#seenOn.has(d))) this.standingSoon();
+    this.#seenOn = new Set(on);
+  }
+  /** Nobody else is on (not known yet = somebody may be). */
+  private alone(): boolean {
+    const self = toHex(this.id.deviceId); const on = this.onNow() ?? this.#direct?.peerIds();
+    return !!on && !on.some((d) => d !== self);
+  }
+  /** Something the others should hold changed here. */
+  standingSoon(): void { this.#standing?.soon(); }
   /** Only 'known' lets another device be called off: 'starting' is the first moments while the relay has not answered, 'unknown' is after them. */
   whoIsOn(): 'known' | 'starting' | 'unknown' {
     const c = this.#base;
@@ -1081,11 +1110,11 @@ export class MeshDevices {
   /** Is this a device of the set now (not removed)? */
   isMember(devHex: string): boolean { return this.mesh.roster.activeDevices().some((d) => toHex(d.deviceId) === devHex); }
   /** Devices (hex ids) that are connected right now, over the relay or the same-wifi path. Each member is noted as just heard. WHY here: the Devices screen and the 30-day offer both need "who is on", and a device that has been connected for weeks has no recent 'on' event of its own. Never throws; a relay that cannot answer within 4 seconds is treated as not answering (and the offer then waits: presenceOkSince). */
-  async devicesOnline(): Promise<string[]> {
+  async devicesOnline(fresh = false): Promise<string[]> {
     let ok = false;
     try {
       if (this.#base?.askWhoIsOn && this.#base.connected) {
-        const r = this.#base.askWhoIsOn();
+        const r = this.#base.askWhoIsOn(fresh);
         r.catch(() => undefined /* benign: a late failure after the timeout below is already handled as "not answering" */);
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([r, new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('presence timeout')), 4000); timer.unref?.(); })]).finally(() => clearTimeout(timer));

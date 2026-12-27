@@ -38,7 +38,9 @@ export function relayCarrier(client: RelayClient): Carrier {
   return {
     peersOn: () => [...on],
     heard: () => heard,
-    askWhoIsOn: ask,
+    // WHY answered from the kept set once the relay has been asked on this connection: it announces every device that comes or goes, and screens ask every few seconds
+    // (`fresh` asks the server all the same: before something that is hard to undo, a connection gone silent must show itself)
+    askWhoIsOn: (fresh?: boolean) => (!fresh && heard && client.state === 'ready' ? Promise.resolve([...on]) : ask()),
     onPresence: (cb) => { presCbs.push(cb); },
     setHolding: (v) => client.setHolding(v),
     holding: () => client.holding,

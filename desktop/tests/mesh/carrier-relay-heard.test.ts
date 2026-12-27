@@ -35,17 +35,20 @@ describe('relayCarrier heard()', () => {
       expect(at, 'answered: it is not asked any more').toHaveLength(4);
     } finally { vi.useRealTimers(); }
   });
-  it('asking again for a screen stores the answer, and tells the screens only when something changed', async () => {
-    let list = ['b'];
-    const client = Object.assign(new EventEmitter(), { state: 'ready', presence: () => Promise.resolve(list) });
+  it('the relay is asked once a connection: after that a screen is answered from what was announced', async () => {
+    let asked = 0;
+    const client = Object.assign(new EventEmitter(), { state: 'ready', presence: () => { asked++; return Promise.resolve(['b']); } });
     const c = relayCarrier(client as unknown as RelayClient);
     let told = 0; c.onPresence!(() => { told++; });
-    await c.askWhoIsOn!();
-    expect([c.heard!(), c.peersOn!(), told]).toEqual([true, ['b'], 1]);
-    await c.askWhoIsOn!();
-    expect(told, 'the same answer again is no change (a screen asks in answer to being told)').toBe(1);
-    list = [];
-    await c.askWhoIsOn!();
-    expect([c.peersOn!(), told]).toEqual([[], 2]);
+    expect(await c.askWhoIsOn!()).toEqual(['b']);
+    client.emit('presence-change', { device: 'c', state: 'on' });
+    for (let i = 0; i < 100; i++) expect(await c.askWhoIsOn!()).toEqual(['b', 'c']);
+    client.emit('presence-change', { device: 'b', state: 'off' });
+    expect([await c.askWhoIsOn!(), asked, told]).toEqual([['c'], 1, 3]);
+    expect([await c.askWhoIsOn!(true), asked], 'a fresh question really asks').toEqual([['b'], 2]);
+    // a new connection asks again: what was announced while it was down was never heard
+    client.state = 'offline'; client.emit('state', 'offline');
+    client.state = 'ready';
+    expect([await c.askWhoIsOn!(), asked]).toEqual([['b'], 3]);
   });
 });

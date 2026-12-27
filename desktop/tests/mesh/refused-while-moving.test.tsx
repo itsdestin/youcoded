@@ -138,7 +138,7 @@ for (const kind of ['claude', 'native'] as const) {
       await wait(600);
       await act(async () => { shareDraft('run-1', 'new'); x.swap('new'); });
       const all = `${box().value}\n${document.body.textContent}`;
-      expect(all).toContain('a new draft');
+      await vi.waitFor(() => expect(all).toContain('a new draft'));
       expect(box().value).toContain('second line');
       expect(await x.goes()).toEqual([]);
     });

@@ -270,7 +270,8 @@ export class MeshChats {
       // what was done on a device removed since. Who may SEND anything is checked where frames arrive (onFrame: current members only).
       crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.mesh.roster.knownSignKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.mesh.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); }, verifyFormer: (d, m, sig) => { const k = this.mesh.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.mesh.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
-      discoveryMs: this.mesh.o.headsEveryMs,
+      // the service says when the chat summaries go again (standing.ts); what is written here counts as a change
+      repeats: false, onWrote: () => this.mesh.deviceOwner.standingSoon(),
       recencyOf: (chat) => this.#ctl?.lastLineAt(chat) ?? 0,
       clock: this.mesh.clock,
       // the writer's own chat file is the last source for lines that its copy lost and no other device holds
@@ -283,7 +284,7 @@ export class MeshChats {
       setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
       // (a writer this set never had: the set those automation values belonged to was left)
       stale: (key, writer) => key.startsWith(AUTOMATION_PREFIX) && this.mesh.roster.knownSignKeyFor(writer) === undefined,
-      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); },
+      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); this.mesh.deviceOwner.standingSoon(); },
     });
     await this.#newest.start();
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
@@ -292,13 +293,13 @@ export class MeshChats {
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
       scope: { name: '', owns: isChatLogKey }, beside: this.#newest,
-      onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
+      onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); this.mesh.deviceOwner.standingSoon(); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
     const records = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
       scope: { name: 'records', owns: isRecordKey },
-      onChange: (key) => { if (key === SET_PREFS_KEY) { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.mesh.deviceOwner.applyCloudCaching()); this.mesh.o.onPresenceChange?.(); /* the super-host's status lives here too: the screens read again */ } this.tellRecordListeners(key); },
+      onChange: (key) => { if (key === SET_PREFS_KEY) { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.mesh.deviceOwner.applyCloudCaching()); this.mesh.o.onPresenceChange?.(); /* the super-host's status lives here too: the screens read again */ } this.tellRecordListeners(key); this.mesh.deviceOwner.standingSoon(); },
     });
     this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.mesh.roster, rep: this.#rep, store, self: id.deviceId, log: this.mesh.quietWhenStopped, openHere: (c) => this.openHere(c) });
@@ -650,6 +651,9 @@ export class MeshChats {
     if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
     // the last moment a Cancel counts: once the entry is written the chat is this device's (a chat that already is goes on to say so)
     const self = toHex(this.mesh.id.deviceId);
+    // WHY here too, not only where the chat's computer gives it away: with that computer gone there is nobody to ask, and a copy open here goes on writing its reply into a file
+    // that is no longer read once the chat is placed beside it. The reply is waited for.
+    if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) { const d = await this.hostChange.decision(chat); if (d.versions[d.main]?.host !== self) throw new Error('reply-running: a reply is still being written on this device'); }
     if (this.presses.refusal(o?.press)) { const d = await this.hostChange.decision(chat); if (d.versions[d.main]?.host !== self) throw new Error('press-dead: cancelled or closed before the chat was taken'); }
     const entry = await this.hostChange.takeOver(chat, o);
     const taken = this.presses.get(o?.press); if (taken) taken.to = self;
@@ -888,7 +892,7 @@ export class MeshChats {
       await this.noteStartFailed(chat, detail, from);
       return { ok: false, reason: 'cannot-start', detail };
     };
-    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : m.startsWith('agy-') ? m.slice(0, m.indexOf(':')) as MoveRefusal : 'error'; };
+    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('reply-running') ? 'reply-running' : m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : m.startsWith('agy-') ? m.slice(0, m.indexOf(':')) as MoveRefusal : 'error'; };
     /** The chat has moved here by now, so a close that arrives while it starts ends what was started. */
     const startUnlessClosed = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
       // (the start is the one this press asked for: a close pressed after it ends it, even one that was on its way while the program came up)
