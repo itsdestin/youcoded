@@ -91,7 +91,7 @@ export function resolveAllAssetPaths<T extends ThemeDefinition | LoadedTheme>(th
 
   if (Array.isArray(resolved.companions)) {
     resolved.companions = resolved.companions.flatMap((c) => {
-      if (!c || typeof c.asset !== 'string') return [c];
+      if (!c || typeof c.asset !== 'string') return [];
       const r = resolveInlineAssetPath(c.asset, slug);
       return r ? [{ ...c, asset: r }] : [];
     });

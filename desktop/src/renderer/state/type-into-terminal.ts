@@ -8,8 +8,8 @@ const KEY_NOT_SENT = 'That key was not sent.';
 export function typeIntoTerminal(sessionId: string, data: string): void {
   if (!isWatchedChat(sessionId)) { window.claude.session.sendInput(sessionId, data); return; }
   const key = terminalKeyOf(data);
-  if (!key) return;
   const say = (message?: string) => showRoutineToast(message || KEY_NOT_SENT);
+  if (!key) { if (data === '\x16') say(); return; }
   void window.claude.mesh?.watchCall?.(sessionId, 'session:terminal-key', { key }).then((r) => {
     const out = r.ok ? (r.result as { status?: string; message?: string } | null) : null;
     if (out?.status !== 'done') say(out?.message);
@@ -23,6 +23,7 @@ export function terminalDataOfKey(e: { key: string; ctrlKey: boolean; metaKey: b
     if (e.shiftKey || !/^[a-z]$/i.test(e.key)) return null;
     const letter = e.key.toLowerCase();
     if (letter === 'c' && hasSelection) return null; // copy
+    if (letter === 'v') return null; // paste stays the browser's; the key itself is never sent
     return String.fromCharCode(letter.charCodeAt(0) - 96);
   }
   if (e.key === 'Tab') return e.shiftKey ? '\x1b[Z' : '\t';

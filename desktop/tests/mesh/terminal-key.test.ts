@@ -7,6 +7,8 @@ import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { checkPeerCall } from '../../src/main/mesh/watch/policy';
 import { SessionScreens } from '../../src/main/session-screens';
 import { terminalKeyBytes, terminalKeyOf } from '../../src/shared/terminal-keys';
+import { terminalDataOfKey } from '../../src/renderer/state/type-into-terminal';
+import { terminalInputHold } from '../../src/main/terminal-input-hold';
 
 const RULE = '─'.repeat(60);
 const BOX = ['  an earlier reply', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\r\n');
@@ -39,7 +41,24 @@ describe('what may be asked', () => {
   });
 });
 
+describe('pasting', () => {
+  it('Ctrl+V is not a key that travels, and the view leaves it to the browser', () => {
+    expect(terminalKeyBytes('ctrl-v')).toBeNull();
+    expect(terminalKeyOf('\x16')).toBeNull();
+    expect(checkPeerCall('session:terminal-key', { key: 'ctrl-v' })).toMatchObject({ ok: false });
+    expect(terminalDataOfKey({ key: 'v', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, false)).toBeNull();
+  });
+});
+
 describe('the running device', () => {
+  it('a key is refused, not kept for later, while this computer is typing', async () => {
+    const d = device(); d.draw(BOX);
+    const release = terminalInputHold.begin('s1')!;
+    expect(await d.press('escape')).toMatchObject({ status: 'refused', reason: 'busy' });
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(d.typed).toEqual([]);
+  });
   it('types the key when the message box or an ordinary menu has the keyboard', async () => {
     const d = device(); d.draw(BOX);
     expect(await d.press('escape')).toEqual({ status: 'done' });
