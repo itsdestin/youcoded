@@ -151,11 +151,13 @@ export class AutomationsPort implements AutomationMesh {
 }
 
 /** The engine's view on a real device: `running` is the Mesh when it is on. */
-export function appAutomationMesh(running: () => MeshService | null, app: () => { userData: string; packaged?: boolean } | null = () => null): AutomationMesh {
+/** `app`: resolves when the app starts the Mesh. WHY waited for: the engine starts first, and would take a device in a set for one on its own. */
+export function appAutomationMesh(running: () => MeshService | null, app: Promise<{ userData: string; packaged?: boolean }>): AutomationMesh {
   // Not running: null only when the person has it off or this device is in no set; otherwise the engine must not run on its own.
   const without = async (): Promise<MeshPeers | null> => {
-    const at = app();
-    if (!at || !(await meshSwitch(at)).on) return null;
+    const at = await app;
+    if (running()) return running()!.automations.peers();
+    if (!(await meshSwitch(at)).on) return null;
     return fs.promises.access(inSetFile(at.userData)).then(() => NOT_RUNNING, () => null /* benign: never in a set with others */);
   };
   return {
