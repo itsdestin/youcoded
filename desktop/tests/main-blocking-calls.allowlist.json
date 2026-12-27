@@ -51,7 +51,6 @@
     {"file": "plugin-home.ts", "fn": "moveMarketplace", "call": "fs.rmdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"}
   ],
   "user-rare": [
-    {"file": "sync-spaces/repair.ts", "fn": "brokenBackupName", "call": "fs.existsSync", "count": 1, "reason": "only while repairing a damaged history: one look for a free folder name"},
     {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "renameSync", "count": 1, "reason": "restoring a chat file: the rename comes right after the last look, once per restored chat"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.lstatSync", "count": 1, "reason": "placing a file from another device: nothing may start between the last check and the rename"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.renameSync", "count": 1, "reason": "see the lstatSync above"},
