@@ -52,8 +52,8 @@ interface Kept { home: string; folder: string | null; was: string | null; copyin
 interface State extends Kept { dev: SDev }
 /** What the harness knows, written by a process that is going to be killed. */
 interface Journal { base: string; dirs: Record<N, string>; steps: Step[]; at: number; saved?: { s: Record<N, Kept>; written: string[]; removed: string[]; chats: Array<{ chat: string; on: N }>; strays: string[]; tok: number; broken: string[]; stoppedAll: boolean } }
-export type Step = { k: 'outside' | 'remove-here' | 'add-again' | 'turn-on' | 'move-into' | 'enable' | 'damage' | 'big' | 'copy-folder' | 'pair-again' | 'copy' | 'edit' | 'add' | 'delete' | 'rename' | 'move-folder' | 'restart' | 'away' | 'back' | 'stop' | 'again' | 'offline' | 'online' | 'remove' | 'chat' | 'settle'; d: N; e?: N; n: number };
-const KINDS: Array<[Step['k'], number]> = [['edit', 20], ['add', 10], ['delete', 6], ['rename', 6], ['copy', 10], ['chat', 8], ['restart', 9], ['offline', 6], ['online', 8], ['settle', 10], ['away', 3], ['back', 5], ['stop', 4], ['again', 4], ['move-folder', 3], ['remove', 3], ['pair-again', 5], ['big', 4], ['copy-folder', 3], ['remove-here', 5], ['add-again', 3], ['turn-on', 5], ['move-into', 4], ['enable', 6], ['damage', 4]];
+export type Step = { k: 'keep-profile' | 'old-profile' | 'outside' | 'remove-here' | 'add-again' | 'turn-on' | 'move-into' | 'enable' | 'damage' | 'big' | 'copy-folder' | 'pair-again' | 'copy' | 'edit' | 'add' | 'delete' | 'rename' | 'move-folder' | 'restart' | 'away' | 'back' | 'stop' | 'again' | 'offline' | 'online' | 'remove' | 'chat' | 'settle'; d: N; e?: N; n: number };
+const KINDS: Array<[Step['k'], number]> = [['edit', 20], ['add', 10], ['delete', 6], ['rename', 6], ['copy', 10], ['chat', 8], ['restart', 9], ['offline', 6], ['online', 8], ['settle', 10], ['away', 3], ['back', 5], ['stop', 4], ['again', 4], ['move-folder', 3], ['remove', 3], ['pair-again', 5], ['big', 4], ['copy-folder', 3], ['remove-here', 5], ['add-again', 3], ['turn-on', 5], ['move-into', 4], ['enable', 6], ['damage', 4], ['keep-profile', 5], ['old-profile', 8]];
 
 export function sequence(seed: number): Step[] {
   const r = rng(seed); const total = KINDS.reduce((s, [, w]) => s + w, 0);
@@ -223,6 +223,50 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     await answer(x.dev.svc.reconcileSyncedProjects());
   };
 
+  // ---- "an old copy of this computer is put back" (tester, 2026-12-27): the app's own folder and everything in the person's home, as they were
+  const kept: Partial<Record<N, { folder: string; at: string }>> = {};
+  const profile = (n: N): string[] => [path.join(base, n), world.dirs[n]];
+  /** Copied INTO the folder that is there: a put-back keeps the folders themselves (a new folder in their place is another story, `copy-folder`). */
+  const replaceWith = (from: string, to: string): void => {
+    fs.mkdirSync(to, { recursive: true });
+    const there = new Set(fs.readdirSync(from));
+    for (const f of fs.readdirSync(to)) if (!there.has(f)) fs.rmSync(path.join(to, f), { recursive: true, force: true });
+    for (const f of there) {
+      const a = path.join(from, f); const b = path.join(to, f); const k = fs.lstatSync(a);
+      if (k.isDirectory()) replaceWith(a, b);
+      else if (k.isFile() || k.isSymbolicLink()) { fs.rmSync(b, { recursive: true, force: true }); fs.cpSync(a, b, { preserveTimestamps: true, verbatimSymlinks: true }); }
+    }
+  };
+  const fine = (n: N): boolean => has(n) && s[n].online && shared(n);
+  const keepProfile = async (n: N): Promise<void> => {
+    if (!fine(n)) return;
+    await settleSome(2); await world.stop(n);
+    const to = path.join(base, `kept-${n}-${at}`);
+    profile(n).forEach((dir, i) => replaceWith(dir, path.join(to, String(i))));
+    kept[n] = { folder: s[n].folder!, at: to };
+    s[n].dev = await boot(n, s[n].home); await answer(s[n].dev.svc.reconcileSyncedProjects());
+  };
+  const oldProfile = async (who: N[]): Promise<void> => {
+    const back = who.filter((n) => fine(n) && kept[n]?.folder === s[n].folder);
+    const others = NAMES.filter(fine);
+    if (!back.length || others.length < 2) return;
+    const equal = (): boolean => new Set(others.map((n) => snapshot(s[n].folder!))).size <= 1;
+    // (only from a settled state: what was never sent from the computer being put back is gone by the person's own hand)
+    await settleSome(8);
+    if (!equal()) return;
+    for (const n of back) await world.stop(n);
+    for (const n of back) profile(n).forEach((dir, i) => replaceWith(path.join(kept[n]!.at, String(i)), dir));
+    for (const n of back) { s[n].dev = await boot(n, s[n].home); await answer(s[n].dev.svc.reconcileSyncedProjects()); }
+    if (back.length === others.length) {   // every holder put back: the newer work is nowhere, by the person's own hand
+      const there = new Set(others.flatMap((n) => walk(s[n].folder!).flatMap((g) => read(s[n].folder!, g))));
+      for (const t of written) if (!there.has(t)) removed.add(t);
+    }
+    // nothing else is restarted: the others must notice by what the old copy says
+    for (let i = 0; i < 6 && !equal(); i++) await settleSome(4);
+    if (equal()) { await settleSome(2); for (const n of others) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); } }
+    if (!equal()) breaks('old-profile-never-caught-up', `${back.join('+')} put back: ${others.map((n) => `${n} ${walk(s[n].folder!).join(' ')}`).join(' / ')}`);
+  };
+
   for (const st of resumed ? [] : steps) {
     if (st.k === 'outside') continue;
     const n = st.d; const x = s[n];
@@ -252,6 +296,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
       case 'delete': if (pick && files.length > 1) { read(x.folder!, pick).forEach((t) => removed.add(t)); save(); fs.rmSync(path.join(x.folder!, pick)); } break;
       case 'rename': if (pick) { const to = `renamed-${st.n % 5}.txt`; if (!fs.existsSync(path.join(x.folder!, to))) fs.renameSync(path.join(x.folder!, pick), path.join(x.folder!, to)); } break;
       case 'settle': await settleSome(6); break;
+      case 'keep-profile': await keepProfile(n); break;
+      case 'old-profile': await oldProfile(st.n % 4 === 0 && st.e !== n ? [n, st.e!] : [n]); break;
       case 'offline': x.online = false; save(); x.dev.carrier.setOnline(false); break;
       case 'online': x.online = true; x.dev.carrier.setOnline(true); await settleSome(2); break;
       case 'restart':
@@ -430,6 +476,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     // (typed on a computer that syncs now, so it has had every chance to travel)
     if (!removed.has(t) && synced.includes(t[0] as N) && !r.shot.includes(`${t}\n`) && new Set(rows.map((y) => y.shot)).size === 1) breaks('line-not-everywhere', `${t} is missing on ${r.n}`);
   }
+  // the same files everywhere: nobody is shown as waiting, not even for a computer that no longer keeps the project
+  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); }
   for (const { chat, on } of chats) for (const n of synced) {
     const row = (await s[n].dev.svc.chats()).find((c) => c.chatId === chat);
     if (!row?.project) continue;
@@ -441,7 +489,16 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   return broken;
 }
 
+const before: Step[] = [{ k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'keep-profile', d: 'A', n: 0 }, { k: 'keep-profile', d: 'B', n: 0 }, { k: 'add', d: 'A', n: 1 }, { k: 'add', d: 'B', n: 2 }, { k: 'settle', d: 'A', n: 0 }];
+const putBack = (d: N, both?: N): Step => (both ? { k: 'old-profile', d, e: both, n: 0 } : { k: 'old-profile', d, n: 1 });
+
 const KEPT: Record<string, Step[]> = {
+  'one computer removes the folder, the other goes on working': [{ k: 'outside', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'remove-here', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 1 }, { k: 'settle', d: 'A', n: 0 }],
+  'an old copy of the first computer put back': [...before, putBack('A')],
+  'an old copy of the second computer put back': [...before, putBack('B')],
+  'old copies put back, first then second': [...before, putBack('A'), putBack('B')],
+  'old copies put back, second then first': [...before, putBack('B'), putBack('A')],
+  'old copies put back on both at once, then more work': [...before, putBack('A', 'B'), { k: 'add', d: 'A', n: 3 }, { k: 'settle', d: 'A', n: 0 }],
   'copied, edited on both sides while apart, restarted, renamed, stopped and on again': [
     { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'offline', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 1 }, { k: 'edit', d: 'B', n: 2 }, { k: 'restart', d: 'B', n: 0 }, { k: 'online', d: 'B', n: 0 }, { k: 'settle', d: 'A', n: 0 },
     { k: 'move-folder', d: 'B', n: 1 }, { k: 'add', d: 'B', n: 1 }, { k: 'stop', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 3 }, { k: 'restart', d: 'B', n: 0 }, { k: 'again', d: 'B', n: 0 },

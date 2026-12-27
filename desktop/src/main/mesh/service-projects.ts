@@ -625,7 +625,7 @@ export class MeshProjects {
       await this.showProjectName(projectId, space.root);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       await p.init();
@@ -817,8 +817,10 @@ export class MeshProjects {
     const only = this.mesh.roster.activeDevices().filter((d) => !d.deviceId.equals(this.mesh.id.deviceId));
     const on = only.length === 1 ? this.mesh.deviceOwner.onNow() : null;
     const holder = only.length === 1 && on && !on.includes(toHex(only[0].deviceId)) ? only[0].name : '';   // only one it can be, and it is off
+    // WHY no name for a device that is on: the sentence under the name says it is off
     return [...this.#sharedProjects.values()].flatMap((h) => {
-      const joining = h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) }));
+      const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
+      const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
       return joining.length || !missing(h.id) ? joining : [{ folder: h.folder, device: holder }];
     });
   }
