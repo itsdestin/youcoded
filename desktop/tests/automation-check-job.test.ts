@@ -17,4 +17,21 @@ describe('the check every automation passes', () => {
     expect(checkJob({ ...draft, somethingElse: 1 })).not.toHaveProperty('somethingElse');
     for (const over of [{ id: '../x' }, { whenAsk: 'maybe' }, { tools: [{}] }, { start: { kind: 'sometimes' } }, { enabled: 'yes' }]) expect(checkJob({ ...draft, ...over })).toBeNull();
   });
+  it('every draft the app makes from loosely worded proposals can be saved', () => {
+    const starts = [
+      { kind: 'schedule', every: 'day', at: ' 7:00 ' }, { kind: 'schedule', every: 'day', at: '07:00' }, { kind: 'schedule', every: 'day', at: '25:00' }, { kind: 'schedule', every: 'day', at: '7pm' },
+      { kind: 'schedule', every: 'week', at: '7:00', day: 'monday' }, { kind: 'schedule', every: 'week', at: '7:00', day: 'Monday' }, { kind: 'schedule', every: 'hour', hours: 2.5 }, { kind: 'schedule', every: 'hour', hours: 900 },
+      { kind: 'button', label: 'x'.repeat(5000) }, { kind: 'button' }, { kind: 'event', event: 'y'.repeat(5000) },
+    ];
+    const permissions = [[], [{ kind: 'folder', mode: 'sometimes', folder: ' ~/x ', change: 'yes' }], [{ kind: 'command', command: 'ls', label: 'z'.repeat(5000) }], [{ kind: 'site', site: 'https://a.example.com/path' }]];
+    const ctx = { id: 'job-1', model: { name: 'm', runsOn: { runtime: 'native' as const, providerId: 'p', modelId: 'm' }, subscription: false }, page: { kind: 'page' as const, id: 'page-1', name: 'Money', icon: 'money' as const }, project: { kind: 'project' as const, id: '/home/x/p', name: 'p' } };
+    let made = 0;
+    for (const start of starts) for (const perms of permissions) {
+      const r = draftFromProposal({ name: 'n'.repeat(5000), instruction: 'i'.repeat(50_000), start, permissions: perms, extra: 1 }, ctx);
+      if (!r.ok) continue; // refused before any draft: the assistant is told what is wrong
+      made++;
+      expect(checkJob({ ...r.draft, enabled: true }), JSON.stringify({ start, perms }).slice(0, 200)).not.toBeNull();
+    }
+    expect(made).toBeGreaterThan(20);
+  });
 });
