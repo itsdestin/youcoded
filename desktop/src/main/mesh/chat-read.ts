@@ -12,6 +12,7 @@
 //  * title, project, model and last-used come from the main version's summary.
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
+import { readState, type Unread, type Waits } from './read-state';
 import type { RosterStore } from './roster-store';
 import type { Decision, DecisionTools } from './control';
 import type { ParsedEntry } from './control/fold';
@@ -55,6 +56,10 @@ export interface ChatRow {
   titleIsRename?: boolean;
   /** The person's note on the chat. */
   note?: string;
+  /** A reply or notice nobody has read on any device (read-state.ts). Absent: nothing unread. */
+  unread?: Unread;
+  /** The device running the chat is showing red. */
+  waits?: Waits;
   project: string | null;
   model: string | null;
   lastUsedMs: number | null;
@@ -184,7 +189,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0));
     const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
-      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(typeof dec?.control.settings.note === 'string' && dec.control.settings.note ? { note: dec.control.settings.note } : {}), ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
+      chatId, runtime, ...readState(dec?.control.settings ?? {}), title: dec?.control.title ?? main?.title ?? null, ...(typeof dec?.control.settings.note === 'string' && dec.control.settings.note ? { note: dec.control.settings.note } : {}), ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
       // the running copy's own message time only (an old copy of an earlier host must not make the chat look newer); none known = the list falls back to its own file's time
       lastMessageMs: shown?.lineMs ?? null,
       lastUsedMs,
