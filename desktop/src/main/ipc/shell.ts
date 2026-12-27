@@ -5,6 +5,7 @@ import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'elect
 import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
+import { isWatchedOrigin } from './session';
 import { privateTempDirOrFresh } from '../private-temp-dir';
 import { pasteDir, ATTACHMENT_MAX_AGE_MS } from '../upload-store';
 import { imageToPng } from '../png-encode';
@@ -113,7 +114,9 @@ export const shellChannels: MainChannelDef[] = [
 
   defineChannel({
     name: IPC.SHOW_ITEM_IN_FOLDER, kind: 'handle', desktopOnly: true,
-    handler: async ({ filePath }) => { if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
+    // WHY by ORIGIN, not by the window's selected tab: only a path a watched chat produced names a file on the other device. A
+    // reveal from Settings, a project or a download, in the same window, is this device's own and must work.
+    handler: async ({ filePath, originSessionId }) => { if (isWatchedOrigin(originSessionId)) return; if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
   }),
 
   defineChannel({
@@ -124,6 +127,6 @@ export const shellChannels: MainChannelDef[] = [
   // '' on success. openPathSafely shows a program or script in its folder: a click on a file chip never runs one.
   defineChannel({
     name: IPC.OPEN_PATH, kind: 'handle', desktopOnly: true,
-    handler: async ({ filePath }) => (typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
+    handler: async ({ filePath, originSessionId }) => (isWatchedOrigin(originSessionId) ? 'That file is on another device.' : typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
   }),
 ];

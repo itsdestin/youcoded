@@ -14,6 +14,8 @@ export type SelectOption = {
   /** What the closed control says, where the list needs more to choose by. */
   chosen?: string;
   disabled?: boolean;
+  /** Drawn before the label, in the box and in the list. */
+  icon?: React.ReactNode;
 };
 
 export type SelectProps = {
@@ -221,8 +223,9 @@ export function Select({
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
         className={plain ? mergeClasses(`flex w-fit max-w-full items-center gap-2 text-left text-fg cursor-pointer rounded-sm coarse-hit disabled:opacity-50 ${FOCUS_RING}`, className) : fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
       >
-        <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
-          {selected?.chosen ?? selected?.label ?? placeholder}
+        <span className={`truncate ${selected ? '' : 'text-fg-muted'} ${selected?.icon ? 'flex items-center gap-1.5 min-w-0' : ''}`}>
+          {selected?.icon}
+          {selected?.icon ? <span className="truncate">{selected.label}</span> : selected?.chosen ?? selected?.label ?? placeholder}
         </span>
         <ChevronDown className="w-3 h-3 shrink-0 text-fg-muted" />
       </button>
@@ -258,6 +261,7 @@ export function Select({
                   key={opt.value}
                   index={i}
                   label={opt.label}
+                  icon={opt.icon}
                   disabled={!!opt.disabled}
                   wrap={plain}
                   selected={opt.value === value}
@@ -276,7 +280,7 @@ export function Select({
 }
 
 const SelectRow = React.memo(function SelectRow(p: {
-  index: number; label: string; disabled: boolean; wrap: boolean; selected: boolean; active: boolean;
+  index: number; label: string; icon?: React.ReactNode; disabled: boolean; wrap: boolean; selected: boolean; active: boolean;
   rowRef?: React.Ref<HTMLDivElement>;
   onHover: (i: number) => void; onPick: (i: number) => void;
 }) {
@@ -301,7 +305,7 @@ const SelectRow = React.memo(function SelectRow(p: {
         .filter(Boolean)
         .join(' ')}
     >
-      {label}
+      {p.icon ? <span className="flex items-center gap-1.5 min-w-0">{p.icon}<span className="truncate">{label}</span></span> : label}
     </div>
   );
 });

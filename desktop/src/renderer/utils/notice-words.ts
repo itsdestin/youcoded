@@ -2,6 +2,7 @@
 // One meaning, one sentence, in approved wording; a second sentence only when it
 // changes what the person does. Technical text goes to the console, never on screen.
 
+import { formatFileSize } from '../../shared/remote-file-limits';
 /** The shape for every "it may or may not have gone through". */
 const cantTell = (subject: string, advice: string): string => `Can't tell if ${subject}. ${advice}`;
 
@@ -115,10 +116,16 @@ export const SEND_HELD_BACK = {
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
+  // Destin, watching deck W-13, 2026-12-07: full parity. The device running a chat this one only watches could not be reached: nothing was sent and the words stay. (Wording is a placeholder until the watching notices deck settles it.)
+  'too-big': 'That message is too long to send to the other device. Shorten it, or send it in parts. Your message is still here.',
+  'not-allowed': 'A file or @file in your message is not one the other device can take. Your message is still here.',
+  'send-id-reused': 'That message could not be sent safely. Copy your words, then send them again.',
+  'not-reachable': 'The device running this chat is not reachable right now. Your message is still here.',
   'picture-too-large': `A picture is too large to send. ${MESSAGE_NOT_SENT}`,
   'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
   'pictures-too-large': `These pictures are too large to send together. ${MESSAGE_NOT_SENT}`,
   refused: CHAT_COULDNT_TAKE_MESSAGE,
+  'update-needed': 'Update YouCoded to keep using this chat.',
   'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
   'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;
@@ -131,11 +138,16 @@ export const QUEUE_REFUSED: Partial<Record<string, string>> = {
 };
 /** Cancel or Send now pressed on a queued message that had already left the queue. */
 export const QUEUE_TOO_LATE = { cancel: 'Already sending — too late to cancel.', send: 'Already sending.' } as const;
+
+/** A message sent while the chat is being moved to another device: nothing was sent, the words stay. `to` = the device's name when known. WHY here: Claude Code chats and assistant chats say the same sentence. */
+export const movingSentence = (to?: string | null): string => `Moving this chat to ${to || 'another device'}. Your message is still here. Try again in a moment.`;
 /** Names the picture to remove. A replacer function, so `$` in a file name is literal. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 export const attachmentGone = (file: string): string => `Your message wasn't sent: "${file}" is no longer there.`;
 /** Claude Code's queue not ready (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
+/** An old tab of a chat that moved to another device, whose new tab never appeared: it can't take messages, and the notice offers to open the chat where it runs now. */
+export const CHAT_MOVED_AWAY = "This chat moved to another device, so it can't take messages here.";
 /** This device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
 /** An Antigravity chat from another device cannot be taken over. */
@@ -147,3 +159,7 @@ export const attachmentsLeftOut = (command: string): string => `Attachments were
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
 /** YouCoded's engine: the chat's model takes no tools. */
 export const NO_TOOLS_NOTICE = "This model can chat, but it can't work with files or run things.";
+
+/** The approved "no room" sentence. `device`: the computer lacking the room, when it is not the one reading this (that form is DRAFT). */
+export const noRoomWords = (free?: number, device = 'this device'): string =>
+  (free === undefined || !Number.isFinite(free) ? 'Not enough room.' : `Not enough room. ${formatFileSize(free)} free on ${device}.`);

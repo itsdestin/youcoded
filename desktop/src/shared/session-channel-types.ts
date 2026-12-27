@@ -6,6 +6,7 @@ import type {
 import type { CreateSessionOpts } from '../main/session-manager';
 import type { OpenRequest, OpenReply } from './session-open-types';
 import type { SendOutcomesReply } from './send-outcome-types';
+import type { PromptAnswerRequest, PromptAnswerResult } from './prompt-answer-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 
 /** What a session-meta write answers: `ok:false` carries the reason a screen can show. */
@@ -26,10 +27,14 @@ interface SessionNamingPreference {
   model: { runtime: 'native'; providerId: string; modelId: string } | null;
 }
 
+/** What a `session:destroy` ends. A built-in chat has ONE id on every device, so the view of it from another device and the chat running here cannot be told apart by id: every caller says which.
+ *  `userClose` = the person's own close (tab X, dropdown, phone): whatever the tab shows, and the person's other devices are told. */
+export type SessionEnd = { userClose: true } | { only: 'view' | 'running' };
+
 export interface SessionChannelTypes {
   // Lifecycle. A phone may create (except a plain terminal), destroy and list — as before.
   'session:create': { request: CreateSessionOpts; response: SessionCreateResult };
-  'session:destroy': { request: { sessionId: string }; response: boolean };
+  'session:destroy': { request: { sessionId: string; userClose?: boolean; only?: 'view' | 'running' }; response: boolean };
   'session:list': { request: void; response: SessionInfo[] };
   'session:selected': { request: { sessionId: string | null }; response: void };
   'session:switch': { request: { sessionId: string }; response: { ok: true } };
@@ -41,10 +46,19 @@ export interface SessionChannelTypes {
   // Terminal flow control (desktop window only; a phone's copy is refused silently, so a slow phone can never brake the desktop's program).
   'session:terminal-ack': { request: { sessionId: string; chars: number }; response: void };
   'session:terminal-repaint': { request: { sessionId: string }; response: void };
+  'session:terminal-looked': { request: { sessionId: string }; response: void };
+  'session:note-send-refused': { request: { sessionId: string; reason: string }; response: void };
+  'models:available': { request: { sessionId: string }; response: import('../main/ipc/peer-actions').HostModels };
+  'mode:set': { request: { sessionId: string; setting: 'fast' | 'effort'; value: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
+  'mode:cycle': { request: { sessionId: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
+  'prompt:menu': { request: { sessionId: string; requestId: string }; response: import('../renderer/parser/plan-menu-parser').PlanMenuRead };
+  'prompt:answer': { request: { sessionId: string; request: PromptAnswerRequest }; response: PromptAnswerResult };
   'session:menu-lock': { request: { sessionId: string; holder: string; action: 'acquire' | 'release' }; response: boolean };
   // Browsing and history.
   // includeOpen: also list the chats open right now, marked `open` (a page's chat list).
   'session:browse': { request: { includeOpen?: boolean } | void; response: PastSession[] };
+  // The Resume screen's Skip permissions switch starts on what will really happen (main/resume-mode-sources.ts).
+  'session:resume-mode': { request: { sessionId: string; projectPath: string }; response: { skipPermissions: boolean | null } };
   'transcript:page': { request: TranscriptPageRequest; response: TranscriptPageResult };
   'session:export-document': { request: ChatExportRequest; response: ChatExportResult };
   // The one way a screen is filled: see main/session-open.ts.

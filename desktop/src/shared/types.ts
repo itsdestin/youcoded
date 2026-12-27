@@ -65,10 +65,10 @@ export interface PasswordAsk {
 
 export type NativeSendResult =
   | { status: 'sent' }
-  | { status: 'queued'; queueId: string }
+  | { status: 'queued'; queueId: string; /** watching only: the running device had already taken this message */ duplicate?: true }
   // initializing refuses admission and keeps the draft; not-live means the conversation ended. 'starting' comes from
   // older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'stopped' }
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'stopped' | 'not-reachable' | 'too-big' | 'not-allowed' | 'send-id-reused' | 'update-needed' }
   // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
   | { status: 'failed'; reason: 'refused' }
   // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.
@@ -76,7 +76,9 @@ export type NativeSendResult =
   // Its own reason: "couldn't take your message" beside the sign-in card would hide what to do.
   | { status: 'failed'; reason: 'signed-out' }
   // Antigravity checks pictures before sending; `file` names the bad one ('' = all together). Nothing was sent.
-  | { status: 'failed'; reason: 'picture-too-large' | 'picture-unreadable' | 'pictures-too-large'; file: string };
+  | { status: 'failed'; reason: 'picture-too-large' | 'picture-unreadable' | 'pictures-too-large'; file: string }
+  // The chat is being moved to another device right now: nothing was sent and the words stay. `to` is that device's name when known ("Moving this chat to Desktop").
+  | { status: 'failed'; reason: 'moving'; to?: string };
 
 /** `native:switch-model`. 'needs-summary' changes nothing yet (the chat is too long for the model); every failure
  *  keeps the current model. */
@@ -111,6 +113,7 @@ export interface SessionInfo {
   lastMessageAt?: number;
   /** Which runtime backend this session runs — 'claude' (default), 'native' or 'shell' */
   provider: SessionProvider;
+  /** The chat's real project folder when this session runs without it (the project is on another device). `cwd` is then the app's empty placeholder folder, so screens name THIS folder and add "(Not Available)". Absent otherwise. */
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
   /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
@@ -133,6 +136,12 @@ export interface SessionInfo {
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open
    *  the chat box onto a live dialog. Absent = started. */
   awaitingStart?: boolean;
+  /** A watch tab opened because a chat moved away from THIS window: the id of the old tab it replaces. Named by the main process at creation, the only thing that ties the two tabs (and their message-box words) together (renderer/state/chat-draft.ts). */
+  replacesTab?: string;
+  /** A watch tab: the Mesh's id for the chat it shows (`runtime:id`), when known. Lets a draft kept from a closed leftover tab of the same chat be claimed by this tab. */
+  chatId?: string;
+  /** The chat's own id, when it runs under another one (a chat that moved back). */
+  draftChat?: string;
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
@@ -143,7 +152,7 @@ export type HandoffAttemptResult =
   | { id: string; status: 'waiting' | 'incomplete' | 'cancelled' | 'failed'; cause?: string;
       holder?: { deviceId: string; device: string } }
   | { id: string; status: 'admitted'; source: 'confirmed' | 'saved-copy'; session: SessionInfo };
-export type HandoffCreateParams = { name: string; cwd: string; skipPermissions: boolean; resumeSessionId: string; provider: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string }; cols?: number; rows?: number; preset?: string };
+export type HandoffCreateParams = { name: string; cwd: string; skipPermissions: boolean; resumeSessionId: string; provider: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string }; cols?: number; rows?: number; preset?: string; /** The person set the Skip permissions switch for this resume. */ skipPermissionsChosen?: boolean };
 
 export interface HookEvent {
   type: string;
@@ -495,6 +504,11 @@ export interface ToolCallState {
   preparingChars?: number;
   /** Answered on another device unseen here: the card returns to 'running' with a neutral note. */
   answeredElsewhere?: boolean;
+  /** Destin, watching deck W-12: which of the person's OTHER devices answered this card's request, and whether it allowed it. Every screen that hears it;
+   *  ToolCard says "Allowed from Phone" / "Denied from Phone" as one line inside the OPENED card, never as a separate notice. */
+  answeredFrom?: { device: string; allowed: boolean };
+  /** The ask this screen itself answered, so the closing event can still be put on its card. */
+  answeredRequestId?: string;
   /** The id resolved elsewhere, kept so a later expiry (Resolved then Expired) or this device's own late answer
    *  still finds the card. */
   resolvedRequestId?: string;
@@ -1127,6 +1141,10 @@ export interface SessionMetaResult {
   note: string;
   /** Flags set. Optional: older peers and Android omit it (= none). */
   flags?: Partial<Record<SessionFlagName, boolean>>;
+  /** The name / colour of each applied tag, as the device that answered knows them.
+   *  WHY (Mesh): a device only WATCHING a chat has its own tag list, which does not hold the
+   *  other device's tags, so the ids alone drew no chips. OPTIONAL: older hosts omit it. */
+  tagDefs?: import('./tags').TagRecord[];
   /** MISSING counts as supported (older peers); only `false` disables. */
   supported?: boolean;
   /** Why writes are unsupported, from the answering backend; hosts differ. */
@@ -1139,6 +1157,8 @@ export interface SessionMetaResult {
 }
 
 export interface PastSession {
+  /** True when `name` is only the first message the transcript holds (no saved topic or rename). The shared (Mesh) title may take its place on chats the Mesh carries. */
+  nameIsFallback?: true;
   /** Claude Code's internal session ID (JSONL filename without extension) */
   sessionId: string;
   /** Human-readable name from topic file, or 'Untitled' */
@@ -1181,6 +1201,8 @@ export interface PastSession {
   open?: boolean;
   /** With `open`: the id of the chat showing it, to switch to. */
   openSessionId?: string;
+  /** Mesh only (set by `session:browse` when this device is paired with another): which device runs the chat and whether it is here. Absent otherwise, so the row is exactly today's. */
+  mesh?: import('./mesh-devices-types').MeshChatFact;
 }
 
 // IPC channel names live in backend-contract.ts.

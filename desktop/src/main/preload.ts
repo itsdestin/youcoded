@@ -467,6 +467,11 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_REFILL, handler);
       return () => { ipcRenderer.removeListener(IPC.SESSION_REFILL, handler); };
     },
+    onWatchState: (cb: (e: any) => void) => {
+      const handler = (_e: IpcRendererEvent, e: any) => cb(e);
+      ipcRenderer.on(IPC.SESSION_WATCH_STATE, handler);
+      return () => { ipcRenderer.removeListener(IPC.SESSION_WATCH_STATE, handler); };
+    },
     // Emitting locally runs the SAME handlers `on.*` registered for live pushes.
     play: (pushes: Array<{ type: string; payload: unknown }>) => {
       for (const p of pushes ?? []) {
@@ -488,12 +493,16 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.send(IPC.SESSION_RESIZE, { sessionId, cols, rows }),
     signalReady: (sessionId: string) =>
       ipcRenderer.send(IPC.TERMINAL_READY, { sessionId }),
+    noteSendRefused: (sessionId: string, reason: string) =>
+      ipcRenderer.send(IPC.NOTE_SEND_REFUSED, { sessionId, reason }),
     // Flow control: chars drawn, so main can lift the brake (terminal-output-router.ts).
     ackOutput: (sessionId: string, chars: number) =>
       ipcRenderer.send(IPC.TERMINAL_ACK, { sessionId, chars }),
     // A hidden window's backlog was cut: ask the program to repaint once (main arbitrates the size nudge).
     requestRepaint: (sessionId: string) =>
       ipcRenderer.send(IPC.TERMINAL_REPAINT, { sessionId }),
+    terminalLooked: (sessionId: string) =>
+      ipcRenderer.send(IPC.TERMINAL_LOOKED, { sessionId }),
     respondToPermission: (requestId: string, decision: object) =>
       ipcRenderer.invoke(IPC.PERMISSION_RESPOND, { requestId, decision }),
     // So a phone's first connect opens what the desktop shows.
@@ -513,6 +522,11 @@ contextBridge.exposeInMainWorld('claude', {
       // exitCode tells a clean exit from 'session-died'.
       const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
+      return handler;
+    },
+    sessionReplaced: (cb: (oldId: string, newId: string, chatId?: string) => void) => {
+      const handler = (_e: IpcRendererEvent, oldId: string, newId: string, chatId?: string) => cb(oldId, newId, chatId);
+      ipcRenderer.on(IPC.SESSION_REPLACED, handler);
       return handler;
     },
     ptyOutput: (cb: (sessionId: string, data: string) => void) => {
@@ -674,14 +688,15 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.OPEN_CHANGELOG),
     openExternal: (url: string): Promise<void> =>
       ipcRenderer.invoke(IPC.OPEN_EXTERNAL, { url }),
-    showItemInFolder: (filePath: string): Promise<void> =>
-      ipcRenderer.invoke(IPC.SHOW_ITEM_IN_FOLDER, { filePath }),
+    // originSessionId: the chat whose content named this path, when one did; main refuses only when THAT chat is a watched one.
+    showItemInFolder: (filePath: string, originSessionId?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.SHOW_ITEM_IN_FOLDER, { filePath, originSessionId }),
     // The computer fetches the bytes.
     pictureAction: (action: 'copy' | 'save', src: string): Promise<{ ok: boolean; canceled?: boolean; reason?: string }> =>
       ipcRenderer.invoke(IPC.PICTURE_ACTION, { action, src }),
     // '' on success, else an error message.
-    openPath: (filePath: string): Promise<string> =>
-      ipcRenderer.invoke(IPC.OPEN_PATH, { filePath }),
+    openPath: (filePath: string, originSessionId?: string): Promise<string> =>
+      ipcRenderer.invoke(IPC.OPEN_PATH, { filePath, originSessionId }),
   },
   update: {
     ...shared.update,
@@ -1120,6 +1135,46 @@ contextBridge.exposeInMainWorld('claude', {
   },
   network: shared.network,
   mcp: shared.mcp,
+  // The Mesh's Devices screens (main/ipc/mesh.ts). Every call answers "off" while the Mesh switch is off.
+  mesh: {
+    ...shared.mesh,
+    state: () => ipcRenderer.invoke(IPC.MESH_STATE),
+    notices: () => ipcRenderer.invoke(IPC.MESH_NOTICES),
+    // The Resume list's chats from every paired device (see MeshChatFact). A window the Mesh is off for gets [] / a named "off".
+    chats: (chatId?: string) => ipcRenderer.invoke(IPC.MESH_CHATS, ...(chatId ? [{ chatId }] : [])),
+    restoreFromGithub: () => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_GITHUB, {}),
+    projectFiles: (req: { folder: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILES, req),
+    watchedFiles: (req: { chatId: string; paths: string[] }) => ipcRenderer.invoke(IPC.MESH_WATCHED_FILES, req),
+    getProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_GET, req),
+    stopProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_STOP, req),
+    trashList: () => ipcRenderer.invoke(IPC.MESH_TRASH_LIST, {}),
+    batteryExemptionStatus: () => ipcRenderer.invoke(IPC.MESH_BATTERY_EXEMPTION_STATUS, {}),
+    batteryAskShown: () => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN, {}),
+    directGet: () => ipcRenderer.invoke(IPC.MESH_DIRECT_GET, {}),
+    directAskShown: () => ipcRenderer.invoke(IPC.MESH_DIRECT_ASK_SHOWN, {}),
+    // WHY a push that only says "ask": the list itself is read with syncProblems()
+    onSyncProblemsChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC.MESH_SYNC_PROBLEMS_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_SYNC_PROBLEMS_CHANGED, listener);
+    },
+    onFetchProjectEvent: (cb: (e: unknown) => void) => {
+      const listener = (_e: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(IPC.MESH_FETCH_PROJECT_EVENT, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_FETCH_PROJECT_EVENT, listener);
+    },
+    // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
+    onStateChanged: (cb: (state: import('../shared/mesh-devices-types').MeshState) => void) => {
+      const listener = (_e: unknown, state: import('../shared/mesh-devices-types').MeshState) => cb(state);
+      ipcRenderer.on(IPC.MESH_STATE_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_STATE_CHANGED, listener);
+    },
+    onNoticesChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC.MESH_NOTICES_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_NOTICES_CHANGED, listener);
+    },
+  },
   search: shared.search,
   // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,

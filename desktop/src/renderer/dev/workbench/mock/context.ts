@@ -19,6 +19,7 @@ export function createContext(store: MockStore) {
   const subs = {
     created: new Set<(s: any) => void>(),
     destroyed: new Set<(id: string, exitCode: number, focusSessionId?: string | null) => void>(),
+    handedOver: new Set<(oldId: string, newId: string) => void>(),
     renamed: new Set<(id: string, name: string) => void>(),
     meta: new Set<(id: string, meta: any) => void>(),
     // Transcript and hook subscribers for scripted replies.

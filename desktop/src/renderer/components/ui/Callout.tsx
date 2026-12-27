@@ -61,10 +61,12 @@ export type CalloutProps = {
   onDismiss?: () => void;
   /** 'on-accent': drawn from ON_ACCENT_TONE. */
   surface?: 'page' | 'on-accent';
+  /** `compact` with details: the buttons stay on the text's row and Details folds under it (the mesh start failure, his choice). */
+  detailsUnderRow?: boolean;
 };
 
 // `data-parts-agree`: shoot checks the buttons in a marked row have equal height.
-export function Callout({ tone = 'info', title, className = '', collapsible = false, actions, actionsPlacement = 'right', compact = false, children, role, details, onDismiss, surface = 'page' }: CalloutProps) {
+export function Callout({ tone = 'info', title, className = '', collapsible = false, actions, actionsPlacement = 'right', compact = false, children, role, details, onDismiss, surface = 'page', detailsUnderRow = false }: CalloutProps) {
   const t = (surface === 'on-accent' ? ON_ACCENT_TONE : TONE)[tone];
   const fold = details?.trim() ? (
     <FoldRow className="mt-2" title="Details">
@@ -92,7 +94,7 @@ export function Callout({ tone = 'info', title, className = '', collapsible = fa
     </>
   );
   // Buttons always sit BELOW the Details fold.
-  if (fold && actions) {
+  if (fold && actions && !(compact && detailsUnderRow)) {
     return (
       <div role={role} className={`rounded-lg ${compact ? 'px-2.5 py-1.5' : 'p-3'} border ${t.surface} ${className}`.trim()}>
         {text}

@@ -641,6 +641,7 @@ export interface MeshBridge {
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
+  onStateChanged(cb: (state: MeshState) => void): () => void;
   onNoticesChanged(cb: () => void): () => void;
 }
 

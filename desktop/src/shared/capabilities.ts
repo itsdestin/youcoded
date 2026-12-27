@@ -73,6 +73,9 @@ export interface Capabilities {
    *  computer's own window. FALSE for a phone's browser and the Android app until their transports exist (task 20): there a
    *  document keeps its in-page frame exactly as before. */
   wall: boolean;
+  /** This device itself can back up to a cloud (GitHub, Google Drive, iCloud) and restore from it, so Settings shows that device's own restore controls. FALSE for a screen that only watches a computer, and on the iPhone app.
+   *  WHY a key of its own beside `cloudSync`: `cloudSync` says the Backup & sync settings work here (a paired browser drives the computer's); "Restore from backup" must not show where pressing it can do nothing. */
+  ownBackup: boolean;
 }
 
 /** What the computer's own window can do. The preload overrides `nativeSessions` from the YOUCODED_NATIVE kill switch. */
@@ -98,6 +101,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  ownBackup: true,
   pages: true,
   pageFiles: true,
   wall: true,
@@ -135,6 +139,8 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // FALSE by default: an older computer has no pages:files. A current one says true in its handshake.
   pageFiles: false,
   wall: false,
+  // FALSE on purpose: a screen watching a computer has no backup of its own, and a host that says nothing (an older one) has none to offer
+  ownBackup: false,
 };
 
 /** The Android app's own page on the phone's backend. It owns that backend (remote-local.ts), so it gets a window's abilities
@@ -161,6 +167,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  ownBackup: true,
   pages: true,
   pageFiles: false,
   wall: false,
@@ -189,6 +196,7 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   claudeCode: false,
   // See the key's comment: git and rclone cannot start on an iPhone.
   cloudSync: false,
+  ownBackup: false,
   pages: false,
   // Media making and Read-aloud voices are not offered on the iPhone backend.
   mediaOwner: false,

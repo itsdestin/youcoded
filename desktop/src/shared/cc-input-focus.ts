@@ -95,6 +95,22 @@ function headingOf(rows: string[]): string {
 }
 
 /**
+ * What is typed in Claude Code's message box right now ('' = nothing; null = the box cannot be read). Destin, watching deck W-13: full parity. A command another device asks this device to type
+ * (/fast, /effort, a mode step) must never be appended to a half-typed draft, so it checks this first. Claude Code's greyed hint in an empty box ("Try \"...\"") is not a draft.
+ */
+export function readBoxDraft(screen: string | null | undefined): string | null {
+  if (!screen) return null;
+  const rows = rowsOf(screen);
+  const bottom = (() => { for (let i = rows.length - 1; i >= 0; i--) if (isEdge(rows[i])) return i; return -1; })();
+  if (bottom < 0 || boxAt(rows) < 0) return null;
+  let top = -1;
+  for (let i = bottom - 1; i >= Math.max(0, bottom - 200); i--) if (isEdge(rows[i])) { top = i; break; }
+  if (top < 0) return null;
+  const body = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(INPUT_ROW, '').trim() : r.trim())).join('\n').trim();
+  return /^Try "/.test(body) ? '' : body;
+}
+
+/**
  * A question waiting behind the person's draft: its heading ('' if unreadable), or null. Read only from the rows
  * above the box (a draft could contain the words), with proof it is Claude Code's own line, or a quoting reply holds
  * every send: the pop-up hint needs its own column-0 top edge above with no reply/tool row between; the fullscreen

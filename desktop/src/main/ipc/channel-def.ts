@@ -7,6 +7,9 @@ import type { RemoteNativeRuntime } from '../create-runtime';
 import type { CreateSessionDeps } from '../dev-tools';
 import type { PageSocketEvent } from '../../shared/pages-types';
 import type { PushResult } from '../pages/page-live-socket';
+import { askToContinue, meshMoveHold } from './watched';
+import { meshHost } from '../mesh/watch/app-bridge';
+import { IPC } from '../../shared/backend-contract';
 
 /** Filled by the DESKTOP door only, so only a `desktopOnly` entry may use it. */
 export interface DesktopServices {
@@ -39,6 +42,8 @@ interface RemoteServices {
   /** The id above if this phone has one yet, without making one (an unwatch before any watch is a no-op). */
   currentDocCommentsId(): number | undefined;
   /** Every OTHER phone. `queueWhileRestoring` holds it for one still catching up. */
+  /** This connection's part in a terminal's size (lent-size.ts VisitorSizes). */
+  terminal: { resize(sessionId: string, cols: number, rows: number): void; opened(sessionId: string): void; closed(sessionId: string): void };
   relayToOthers(message: { type: string; payload: unknown }, opts?: { queueWhileRestoring?: boolean }): void;
   /** Send to this computer's own windows only. */
   sendToWindows(channel: string, payload: unknown): void;
@@ -66,8 +71,9 @@ export interface RemoteHost {
   getDeviceList(): unknown[];
 }
 /** `audienceId`: the screen's window-registry id (negative for a phone). `afterReply` runs once the answer is
- *  sent: session:open holds that screen's pushes until then. */
-export type MainChannelCtx = ChannelCtx<RemoteNativeRuntime> & { desktop?: DesktopServices; remote?: RemoteServices; sender?: DesktopSender; audienceId?: number; afterReply?: (fn: () => void) => void };
+ *  sent: session:open holds that screen's pushes until then.
+ *  `peer`: the call comes from a paired device through the Mesh (watch/host-port.ts), not from a phone: only entries marked `peerAllowed` run. */
+export type MainChannelCtx = ChannelCtx<RemoteNativeRuntime> & { desktop?: DesktopServices; remote?: RemoteServices; sender?: DesktopSender; audienceId?: number; peer?: boolean; afterReply?: (fn: () => void) => void };
 export type MainChannelDef<Payload = any, Result = any> = ChannelDef<MainChannelCtx, Payload, Result>;
 
 /** A table entry whose name pins its payload and answer types to ChannelTypes. */
@@ -82,7 +88,30 @@ export type TypedChannelDef<N extends keyof ChannelTypes> = Omit<
   ) => ChannelTypes[N]['response'] | Promise<ChannelTypes[N]['response']>;
 };
 
-/** Identity at runtime; at compile time it checks the handler against the channel's declared types. */
+/** At compile time it checks the handler against the channel's declared types. At run time it returns the entry unchanged, unless the entry declares `watched` or `holdWhileMoving`. */
 export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef<N>): MainChannelDef {
-  return def as MainChannelDef;
+  const entry = def as MainChannelDef;
+  const forward = typeof entry.watched === 'function' ? entry.watched : undefined;
+  const hold = entry.holdWhileMoving;
+  const said = entry.personSaid;
+  if (!forward && !hold && !said) return entry;
+  const run = entry.handler;
+  // WHY the handler itself is wrapped: the computer's windows call it directly and phones and paired devices through serveRemoteChannel, so this is the one place all three pass.
+  // WHY not async: keystrokes come through here, and a message's hold check must run in the same step as the send it guards.
+  const handler: MainChannelDef['handler'] = (payload, ctx) => {
+    const sent = forward?.(payload, entry.name);
+    // a fire-and-forget entry never hands its forwarded promise to a door, which would make the phone door wait for the other device
+    if (sent !== undefined) return entry.kind === 'on' ? undefined : sent;
+    const held = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
+    const closed = held?.why === 'closed';
+    if (!held || (closed && hold!.alsoWhenClosed?.(payload))) {
+      // (session-opens.ts: a message somebody typed keeps the chat from being ended by a close that did not know of it)
+      if (said?.(payload)) meshHost()?.noteSaid?.((payload as { sessionId: string }).sessionId, ctx.peer ? ctx.deviceId ?? 'peer' : 'here');
+      return run(payload, ctx);
+    }
+    // WHY only Enter in the terminal: each letter typed there is its own call
+    if (closed && (entry.name !== IPC.SESSION_INPUT || /[\r\n]/.test((payload as { text: string }).text))) askToContinue(payload?.sessionId);
+    return hold!.answer(held, payload);
+  };
+  return { ...entry, handler };
 }

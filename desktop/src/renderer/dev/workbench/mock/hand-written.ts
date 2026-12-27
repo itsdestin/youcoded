@@ -66,7 +66,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
-  'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
+  'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionReplaced', 'on.sessionRenamed',
   'on.sessionMetaChanged', 'on.sessionSummary', 'attention.presence',
   'theme.list', 'theme.readFile', 'theme.onReload',
   'firstRun.getState',
@@ -113,6 +113,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // Office: files and versions without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',
+  'mesh.state', 'mesh.addOpen', 'mesh.addClose', 'mesh.addDecide', 'mesh.join', 'mesh.joinDecide', 'mesh.joinCancel', 'mesh.removePreview', 'mesh.remove', 'mesh.staleAnswer', 'mesh.chats', 'mesh.openChat', 'mesh.continueHere',
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
   // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).

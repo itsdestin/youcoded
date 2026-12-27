@@ -98,6 +98,8 @@ interface UserMessageData extends SubagentStamp {
   slashCommand?: boolean;
   /** Claude Code queue: files the person attached, read back off the message's "Attached:" lines (shared/claude-queue-wire.ts). */
   attachedFiles?: string[];
+  /** user-message of a built-in or Antigravity chat: the typing screen's id for this send. */
+  sendId?: string;
   /** Native: absolute composer attachment paths, persisted so resume can
    *  re-read the pixels (events carry no binary). #290 follow-up fix 2. */
   attachments?: string[];
@@ -278,6 +280,8 @@ interface ContextClearData {
 interface ModelSwitchData extends SubagentStamp {
   /** The model the conversation is on from here: a Claude Code alias (`opus[1m]`) or a native provider model id. */
   model: string;
+  /** Built-in chats: the provider of that model, so another device can continue the chat on the same one. */
+  providerId?: string;
 }
 
 interface SkillInvokedData {

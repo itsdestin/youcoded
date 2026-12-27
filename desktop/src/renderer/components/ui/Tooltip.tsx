@@ -33,6 +33,9 @@ export type TooltipProps = {
   text: string;
   /** Flips when the side does not fit. */
   placement?: 'top' | 'bottom';
+  /** Place the bubble against the control's PARENT (its whole button group) instead of the control itself, so a hint on one of several stacked buttons hangs outside the group and covers none of their labels. */
+  anchorToParent?: boolean;
+  /** The single control the hint describes. */
   children: React.ReactElement<Record<string, unknown>>;
 };
 
@@ -46,7 +49,7 @@ function hasTextContent(node: React.ReactNode): boolean {
   return false;
 }
 
-export function Tooltip({ text, placement = 'top', children }: TooltipProps) {
+export function Tooltip({ text, placement = 'top', anchorToParent = false, children }: TooltipProps) {
   const [open, setOpen] = useState(false);
   const [byTouch, setByTouch] = useState(false);
   const [pos, setPos] = useState({ left: 0, top: 0 });
@@ -84,14 +87,15 @@ export function Tooltip({ text, placement = 'top', children }: TooltipProps) {
   const measure = useCallback(() => {
     const el = triggerRef.current;
     if (!el) return;
-    const { left, top } = placeBubble(el, panelRef.current, {
+    const { left, top } = placeBubble(anchorToParent ? el.parentElement ?? el : el, panelRef.current, {
       placement,
       align: 'center',
       gapBelow: GAP,
       gapAbove: GAP,
-    });
+      // WHY the window as the bounds when anchored to the group: the dialog's own edge is exactly where the bubble must hang past, so keeping it inside the dialog flipped it back over the words
+    }, anchorToParent ? document.body : undefined);
     setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
-  }, [placement]);
+  }, [placement, anchorToParent]);
 
   // Layout effect, so it moves off 0,0 before paint.
   useLayoutEffect(() => {

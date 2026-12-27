@@ -16,6 +16,8 @@
     "src/main/pty-worker.js",
     // Started by path as a worker thread (chatsearch-index/search-service.ts).
     "src/main/chatsearch-index/search-worker.ts",
+    // The helper process that starts git and gh for the app: run by path (proc-runner.ts), never imported (card #377).
+    "src/main/proc-runner/helper-entry.ts",
     // The Android app's backend: `node dist/main/headless/headless-main.js` (Android clean rebuild, 2026-10-14).
     // electron-headless.ts is reached through a resolver hook and headless-boot.ts through require(), which
     // knip cannot follow; every file here is an entry.
@@ -52,6 +54,10 @@
   // the `binaries` category stays at its default (error), so a NEW unlisted
   // binary still fails CI.
   "ignoreBinaries": [
+    // The super-host asks whether a tray host is listening (mesh/super-host-app.ts); ships with systemd, and a missing one is a handled case (assume a tray).
+    "busctl",
+    // Reads and sets "keep running while signed out" for the super-host (headless/superhost-linger.ts); ships with systemd, and a refusal is a handled case.
+    "loginctl",
     // tests/bunzip2.test.ts compresses with the real bzip2 program and checks the app's own bzip2 reader (src/main/voice/bunzip2.ts) gives the same bytes. The
     // app itself never runs it (that is the point of the reader); the test skips itself where the program is missing. Not an npm package.
     "bzip2",
@@ -73,8 +79,17 @@
     // in an empty network namespace so it cannot fetch a web-address picture during a
     // save. A POSIX/Linux utility, never an npm package, and its ABSENCE is a handled
     // case (netnsSupported() probes it once and falls back when the kernel forbids it).
-    "unshare"
+    "unshare",
+    // bubblewrap (Linux sandbox), tests/mesh-rig/rig.ts: the Mesh test rig runs each backend with the real home
+    // replaced by an empty decoy folder. A system tool, never an npm package; the test skips with a message without it.
+    "bwrap"
   ],
+
+  // The relay wire types are a VERBATIM copy of the Worker's protocol.ts (tests/mesh/protocol-drift.test.ts fails if the two
+  // differ), so the app cannot delete the constants it does not use yet without breaking the copy. Not dead code.
+  "ignoreIssues": {
+    "src/shared/mesh-protocol.ts": ["exports", "types"]
+  },
 
   "ignoreDependencies": [
     // Spawned as a subprocess by scripts/run-dev.js:52

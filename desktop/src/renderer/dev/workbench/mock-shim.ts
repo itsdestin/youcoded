@@ -13,6 +13,7 @@ import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
 import { createAutomationsMock } from './automations-mock';
 import { createPageShareMock } from './page-share-mock';
+import { createMeshMock } from './mesh-mock';
 import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
 import { createAlertsMock } from './mock/alerts';
 import { createContext } from './mock/context';
@@ -121,6 +122,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     office: createOfficeMock(activeScenario === 'empty'),
     usage: createUsageViewMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
+    // The Mesh's Devices screens: off unless the workbench is asked for a state (`?mesh=list`), as a real user with the switch off.
+    mesh: createMeshMock(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mesh')),
     // Mirrors main/media/wiring.ts's shapes. Open / View in folder / Save as answer {ok:true}.
     media: {
       answer: async () => ({ ok: true }),
@@ -180,7 +183,9 @@ export function createMockShim(store: MockStore): Window['claude'] {
 
     // Top-level CALLABLE members, not namespaces. The catch-all would degrade them to `[]`, the wrong answer
     // for most (getIncognito must be a boolean). preload.ts is the authority for the list, not useIpc.ts.
-    getPlatform: async () => 'linux' as const,
+    // `?os=win32|darwin` pictures the computer-only screens of those systems (the same-wifi network window); anything else is Linux as before
+    // WHY the window check: node-only tests have no window
+    getPlatform: async () => { const o = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('os'); return (o === 'win32' || o === 'darwin' ? o : 'linux') as 'win32' | 'darwin' | 'linux'; },
     getFavorites: async () => [],
     setFavorites: async () => undefined,
     // `?incognito=1`: start hidden from friends.

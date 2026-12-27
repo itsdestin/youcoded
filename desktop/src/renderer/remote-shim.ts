@@ -8,7 +8,7 @@ import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 import { PASTED_TEXT_PREFIX } from '../shared/pasted-text';
 import type { VoiceReadiness } from '../shared/voice-types';
-import { isAndroidAppPage } from './android-page';
+import { isAndroidAppPage, phoneOs } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
 import type { RemoteBridge } from '../shared/backend-contract';
 import { TABLE_ERROR_FLAG } from '../shared/table-error-flag';
@@ -401,6 +401,9 @@ function maybeSendClientReady(): void {
 /** Keeps __PLATFORM__ on the next auth:ok, so a desktop cannot overwrite 'android'. */
 let preservePlatform = false;
 
+/** A large file is copied before the app answers. */
+const SAVE_TIMEOUT_MS = 30 * 60_000;
+
 /** The Android app on its own bridge. Both halves matter: `!targetUrl` alone is also true of a plain browser
  * tab, where the mic must not appear. */
 function isAndroidLocal(): boolean {
@@ -414,6 +417,7 @@ const MAX_QUEUE = 256;
 const SIGN_IN_TIMEOUT_MS = 60_000;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
+const PROJECT_PRESS_TIMEOUT_MS = 3 * 60_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
 /** Tells the computer a reload, which loses open editors, from a reconnect, which does not. */
@@ -955,8 +959,12 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   // Android's hardware back.
   'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
   'specialists:event', 'agy:side-update', 'social:presence-event',
+  // A poke with no payload: the Mesh may have a notice for this device; the page then asks for it.
+  'mesh:notices-changed', 'mesh:state-changed',
   // The phone's own backend runs this device's setup.
   'first-run:state',
+  // A chat another device runs: how its connection is doing, and "fill it again".
+  'session:watch-state', 'session:refill',
 ]);
 
 /** Used for live pushes and a `session.open` answer's replays, so both draw through the same handlers. */
@@ -1014,12 +1022,16 @@ function routePush(type: string, payload: any): void {
         ...(payload?.resume ? [payload.resume] : []),
       );
       break;
+    case 'session:replaced':
+      // One tab took another's place: a chat was taken to another device, or came back (never the desktop's focus, which session:destroyed's third value means here).
+      if (typeof payload?.oldId === 'string' && typeof payload?.newId === 'string') dispatchEvent('session:replaced', payload.oldId, payload.newId, payload.chatId);
+      break;
     case 'session:renamed':
       dispatchEvent('session:renamed', payload.sessionId, payload.name);
       break;
     case 'session:meta-changed':
       // set-note has no flag, so forward the raw payload, as preload does.
-      dispatchEvent('session:meta-changed', payload.sessionId, { flag: payload.flag, value: payload.value, note: payload.note });
+      dispatchEvent('session:meta-changed', payload.sessionId, { flag: payload.flag, value: payload.value, note: payload.note, title: payload.title });
       break;
     case 'tags:changed':
       dispatchEvent('tags:changed', undefined, payload || {});
@@ -1865,6 +1877,11 @@ export function installShim(): void {
         return invoke('session:unwatch', { sessionId });
       },
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
+      // A phone never shows a chat another device runs (it watches this computer), so this never fires there; present for the one shared shape.
+      onWatchState: (cb: (e: any) => void) => {
+        const handler = addListener('session:watch-state', (p: any) => cb(p));
+        return () => removeListener('session:watch-state', handler);
+      },
       // `session:refill`: a fill never completed on the computer, so App fills again.
       onRefill: (cb: (sessionId: string) => void) => {
         const handler = addListener('session:refill', (p: { sessionId?: unknown }) => { if (typeof p?.sessionId === 'string') cb(p.sessionId); });
@@ -1897,10 +1914,13 @@ export function installShim(): void {
       },
       resize: (sessionId: string, cols: number, rows: number) => fire('session:resize', { sessionId, cols, rows }),
       signalReady: (sessionId: string) => fire('session:terminal-ready', { sessionId }),
+      noteSendRefused: (_sessionId: string, _reason: string) => {},
       // No-op: flow control belongs to the desktop's own window; a slow phone must not stall it.
       ackOutput: (_sessionId: string, _chars: number) => {},
       // A phone must not resize the desktop's terminal.
       requestRepaint: (_sessionId: string) => {},
+      // Only somebody at the computer counts as looking at the computer's terminal.
+      terminalLooked: (_sessionId: string) => {},
       // Tracked so its own resolution is not shown as "answered elsewhere" (see hook:event).
       respondToPermission: (requestId: string, decision: object) => {
         answersInFlight.add(requestId);
@@ -1912,6 +1932,7 @@ export function installShim(): void {
     on: {
       sessionCreated: (cb: Callback) => addListener('session:created', cb),
       sessionDestroyed: (cb: Callback) => addListener('session:destroyed', cb),
+      sessionReplaced: (cb: Callback) => addListener('session:replaced', cb),
       ptyOutput: (cb: Callback) => addListener('pty:output', cb),
       ptyOutputForSession: (sessionId: string, cb: (data: string) => void) => {
         const channel = `pty:output:${sessionId}`;
@@ -2127,6 +2148,12 @@ export function installShim(): void {
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
         const res = await invoke('artifacts:download', { absolutePath, ...opts });
         if (!res || res.ok !== true || typeof res.url !== 'string') return res;
+        // WHY not a browser download on the phone alone: the page cannot say when one ends. The app reads the same
+        // link from its own backend (so the same rules decide) and streams it into Downloads.
+        if (isAndroidLocal() && phoneOs() === 'android') {
+          const saved = await invokeAndroidHost('android:save-download', { url: `${localBridgeUrl().replace(/^ws/, 'http')}${res.url}` }, SAVE_TIMEOUT_MS);
+          return { ...res, name: saved?.name ?? res.name };
+        }
         const url = absoluteHostUrl(res.url);
         openAsDownload(url, typeof res.name === 'string' ? res.name : '');
         return { ...res, url };
@@ -2474,6 +2501,30 @@ export function installShim(): void {
     // Refused to a visiting phone (main/ipc/network.ts).
     network: shared.network,
     mcp: shared.mcp,
+    // The Mesh's Devices screens. Refused to a visiting browser (main/ipc/mesh.ts says why): `state` then reads as "off" so the row never shows;
+    // the Android app's own screen, the backend's owner, gets the real answers.
+    mesh: {
+      ...shared.mesh,
+      // WHY longer than the usual 30 s: the other computer's answer can be in line behind a copy on a slow link, and the press keeps waiting for it (main/mesh/files/fetch.ts askMaxMs)
+      fetchProjectFacts: (req: unknown) => invoke('mesh:fetch-project-facts', req, { timeoutMs: PROJECT_PRESS_TIMEOUT_MS }),
+      fetchProject: (req: unknown) => invoke('mesh:fetch-project', req, { timeoutMs: PROJECT_PRESS_TIMEOUT_MS }),
+      state: () => invoke('mesh:state').then((r: any) => (r && typeof r === 'object' && typeof r.on === 'boolean' ? r : { on: false }), () => ({ on: false })),
+      notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
+      chats: (chatId?: string) => invoke('mesh:chats', chatId ? { chatId } : undefined).then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
+      watchedFiles: (req: { chatId: string; paths: string[] }) => invoke('mesh:watched-files', req).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: false })),
+      projectFiles: (req: { folder: string }) => invoke('mesh:project-files', req).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: false, failure: { reason: 'off' } }), () => ({ ok: false, failure: { reason: 'off' } })),
+      getProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-get', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
+      stopProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-stop', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
+      trashList: () => invoke('mesh:trash-list', {}).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: true, projects: [] }), () => ({ ok: true, projects: [] })),
+      batteryExemptionStatus: () => invoke('mesh:battery-exemption-status', {}).then((r: any) => (r && typeof r.available === 'boolean' ? r : { available: false, on: false }), () => ({ available: false, on: false })),
+      batteryAskShown: () => invoke('mesh:battery-ask-shown', {}).then((r: any) => ({ shown: r?.shown === true }), () => ({ shown: true /* a visiting browser is never asked */ })),
+      directGet: () => invoke('mesh:direct-get'),
+      directAskShown: () => invoke('mesh:direct-ask-shown'),
+      onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },
+      onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
+      onStateChanged: (cb: (state: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:state-changed', handler); return () => removeListener('mesh:state-changed', handler); },
+      onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
+    },
     search: shared.search,
     // Object payloads (payload.slug / payload.rule). Not gated on native.supported.
     // The read-head below takes payload.filePath / maxBytes, with desktop's clamp and deny list.

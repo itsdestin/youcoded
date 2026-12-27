@@ -26,6 +26,8 @@ import { githubChannels } from './github';
 import { sessionChannels } from './session';
 import { chatExportChannels } from './chat-export';
 import { queueChannels } from './queue';
+import { promptAnswerChannels } from './prompt-answer';
+import { peerActionChannels } from './peer-actions';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
@@ -72,6 +74,7 @@ import { officeChannels } from './office';
 import { networkChannels } from './network';
 import { usageChannels } from './usage';
 import { chatImportChannels } from './chat-import';
+import { meshChannels, meshVisitChannels } from './mesh';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
 
@@ -96,6 +99,8 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...sessionChannels,
   ...chatExportChannels,
   ...queueChannels,
+  ...promptAnswerChannels,
+  ...peerActionChannels,
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,
@@ -142,6 +147,8 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...chatImportChannels,
   ...networkChannels,
   ...usageChannels,
+  ...meshChannels,
+  ...meshVisitChannels,
 ];
 
 let indexed: { size: number; byName: Map<string, MainChannelDef> } | null = null;
@@ -209,7 +216,12 @@ export async function serveRemoteChannel(
   opts: { owner?: boolean } = {},
 ): Promise<RemoteOutcome> {
   const owner = opts.owner === true;
-  if ((def.desktopOnly || def.remoteAllowed === false) && !owner) {
+  // WHY first and for every kind: a mesh peer (a paired device of the same set) is a third kind of caller. It may run ONLY the entries that say `peerAllowed`; everything
+  // else is refused by name before any other policy applies, so a table entry added later can never be reached from another device by accident.
+  if (ctx.peer === true && def.peerAllowed !== true) return { reply: true, payload: { ok: false, error: `This is not available from another of your devices (${def.name}).`, unsupported: true, peerRefused: true } };
+  // Destin, watching deck W-13: full parity. A peer that got past the line above is on the entry's own allow-list, so a phone-refusal (`remoteAllowed:false`) does not apply to it:
+  // that is how a new call can be open to a paired device and still closed to a phone (the phone-open list is Destin's to change).
+  if ((def.desktopOnly || def.remoteAllowed === false) && !owner && ctx.peer !== true) {
     const refusal = def.refusal ?? { kind: 'unsupported' as const };
     if (refusal.kind === 'silent') return { reply: false };
     if (refusal.kind === 'reply') return { reply: true, payload: refusal.payload };

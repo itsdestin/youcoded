@@ -24,7 +24,7 @@ import type {
 import type { SessionInfo, TranscriptEvent } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
-import type { SessionChannelTypes, ChatExportRequest, ChatExportResult } from './session-channel-types';
+import type { SessionChannelTypes, ChatExportRequest, ChatExportResult, SessionEnd } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
 import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
@@ -38,6 +38,7 @@ import type { MediaBridge, MediaChannelTypes } from './media-types';
 import type { TtsBridge, TtsChannelTypes } from './tts-types';
 import type { OfficeChannelTypes } from './office-channel-types';
 import type { ChatImportBridge, ChatImportChannelTypes } from './chat-import-types';
+import type { MeshBridge, MeshChannelTypes } from './mesh-devices-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
   NativeSendResult, SessionContext, SessionContextText,
@@ -97,11 +98,17 @@ export const IPC = {
   TERMINAL_READY: 'session:terminal-ready',
   // Fire-and-forget, renderer -> main: this terminal finished parsing N characters of output. Drives PTY flow control (pty-worker.js).
   TERMINAL_ACK: 'session:terminal-ack',
+  // Fire-and-forget: a send from the message box was refused (shared/send-refusal.ts). A reason, never the message.
+  NOTE_SEND_REFUSED: 'session:note-send-refused',
   // Fire-and-forget, renderer -> main: a hidden window's backlog was cut; ask the program to repaint (worker size nudge).
   TERMINAL_REPAINT: 'session:terminal-repaint',
+  // A window says somebody is looking at this terminal (session-manager.ts terminalLooked).
+  TERMINAL_LOOKED: 'session:terminal-looked',
   // Main -> Renderer
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
+  // One tab took another's place (a chat taken to another device, or brought back), as {oldId, newId, chatId?}. WHY its own channel and not a third argument of session:destroyed: there that argument means the DESKTOP's focused tab for a remote client.
+  SESSION_REPLACED: 'session:replaced',
   // Another device took over a conversation this device held: the local session ends and a "moved to <device>" banner shows.
   SESSION_MOVED: 'session:moved',
   PTY_OUTPUT: 'pty:output',
@@ -151,9 +158,16 @@ export const IPC = {
   TRANSCRIPT_EVENT: 'transcript:event',
   // Session browser
   SESSION_BROWSE: 'session:browse',
+  SESSION_RESUME_MODE: 'session:resume-mode',
   // Mark/unmark a session flag (complete, priority, helpful, …)
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
+  // Destin, watching deck W-13: full parity. Answer a question card / plan menu / AskUserQuestion on the device that RUNS the chat.
+  PROMPT_ANSWER: 'prompt:answer',
+  PROMPT_MENU: 'prompt:menu',
+  MODELS_AVAILABLE: 'models:available',
+  MODE_CYCLE: 'mode:cycle',
+  MODE_SET: 'mode:set',
   // Broadcast when session metadata changes (carries a flag + value)
   SESSION_META_CHANGED: 'session:meta-changed',
   // Custom session tags (registry CRUD + application) and per-session notes.
@@ -298,6 +312,8 @@ export const IPC = {
   SESSION_PERMISSION_MODE: 'session:permission-mode',
   // Push to ONE window: its fill never completed (the hold expired), so it must fill that conversation again.
   SESSION_REFILL: 'session:refill',
+  // Mesh watching (main -> a window that shows a chat running on another device): that chat's connection state, as data. Nothing draws it yet. Never sent to a phone.
+  SESSION_WATCH_STATE: 'session:watch-state',
   // The asks still open in a session, replayed at the end of every fill (a push in the answer's `after`, never sent by itself).
   HOOK_REPLAY_COMPLETE: 'hook:replay-complete',
   SESSION_DETACH_START: 'session:detach-start',
@@ -541,6 +557,82 @@ export const IPC = {
   CLAUDE_CODE_CANCEL_SIGN_IN: 'claude-code:cancel-sign-in',
   // Is this computer online? → { online }.
   NETWORK_CHECK: 'network:check',
+  // The Mesh's Devices screens (main/ipc/mesh.ts; only answer anything when the Mesh switch is on).
+  MESH_STATE: 'mesh:state',
+  MESH_ADD_OPEN: 'mesh:add-open',
+  MESH_ADD_CLOSE: 'mesh:add-close',
+  MESH_ADD_DECIDE: 'mesh:add-decide',
+  MESH_JOIN: 'mesh:join',
+  MESH_JOIN_DECIDE: 'mesh:join-decide',
+  MESH_JOIN_CANCEL: 'mesh:join-cancel',
+  MESH_REMOVE_PREVIEW: 'mesh:remove-preview',
+  MESH_REMOVE: 'mesh:remove',
+  MESH_STALE_ANSWER: 'mesh:stale-answer',
+  MESH_NOTICES: 'mesh:notices',
+  MESH_NOTICES_ACK: 'mesh:notices-ack',
+  // The Resume list's chats from every paired device: where each runs, open one, "Continue here".
+  MESH_CHATS: 'mesh:chats',
+  // a visiting browser's own narrow calls: the bar over a chat that did not start here (ipc/mesh.ts)
+  MESH_VISIT_RECORD: 'mesh:visit-record',
+  MESH_VISIT_TRY_AGAIN: 'mesh:visit-try-again',
+  MESH_VISIT_STARTED: 'mesh:visit-started',
+  MESH_VISIT_SEND_BACK: 'mesh:visit-send-back',
+  MESH_OPEN_CHAT: 'mesh:open-chat',
+  MESH_CANCEL_OPEN_CHAT: 'mesh:cancel-open-chat',
+  MESH_CONTINUE_HERE: 'mesh:continue-here',
+  MESH_UNSENT: 'mesh:unsent',
+  MESH_RESUME_SECOND_VERSION: 'mesh:resume-second-version',
+  MESH_DELETE_SECOND_VERSION: 'mesh:delete-second-version',
+  MESH_MOVE_FACTS: 'mesh:move-facts',
+  MESH_MOVE_CHAT: 'mesh:move-chat',
+  MESH_CANCEL_MOVE: 'mesh:cancel-move',
+  MESH_NEW_CHAT_OFFER: 'mesh:new-chat-offer',
+  MESH_NEW_CHAT_START: 'mesh:new-chat-start',
+  MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
+  // Destin, watching deck W-13: full parity. A READ asked of the device running a watched chat (its plan menu, its model list).
+  MESH_WATCH_CALL: 'mesh:watch-call',
+  MESH_WATCH_TERMINAL: 'mesh:watch-terminal',
+  // "Copy this chat's project to this device" (engine only): the confirmation's facts, the start (a job id), a cancel, and the main -> window progress / done / failed event.
+  MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
+  MESH_FETCH_PROJECT: 'mesh:fetch-project',
+  MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_OTHER_PROJECTS: 'mesh:other-projects',
+  MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
+  MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
+  // Sync problems (owner deck project-copy-3 Q-1): read the projects whose sync needs a person, re-create sync for one, and the main -> window "ask again" push (no payload).
+  MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
+  MESH_RESETUP_PROJECT: 'mesh:resetup-project',
+  // One-time restore of chats from GitHub (main plus every mesh-backup branch) into the running Mesh, for a fresh device. Window-only; needs a screen to call it.
+  MESH_RESTORE_FROM_GITHUB: 'mesh:restore-from-github',
+  MESH_RESTORE_FROM_BACKUP: 'mesh:restore-from-backup',
+  MESH_BACKUP_NOW: 'mesh:backup-now',
+  MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
+  // The window tells the app log that a chat switched to its project's files (the renderer's own console lines never reach desktop.log). Carries nothing: no chat id, no text.
+  MESH_NOTE_SWITCHED: 'mesh:note-switched',
+  /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
+  MESH_NOTICES_CHANGED: 'mesh:notices-changed',
+  // Everything `mesh:state` answers, pushed whole, so a screen never polls for it.
+  MESH_STATE_CHANGED: 'mesh:state-changed',
+  MESH_PROJECT_FILES: 'mesh:project-files',
+  MESH_WATCHED_FILES: 'mesh:watched-files',
+  MESH_PROJECT_FILE_GET: 'mesh:project-file-get',
+  MESH_PROJECT_FILE_STOP: 'mesh:project-file-stop',
+  MESH_TRASH_LIST: 'mesh:trash-list',
+  MESH_TRASH_RESTORE: 'mesh:trash-restore',
+  MESH_TRASH_RESTORE_ALL: 'mesh:trash-restore-all',
+  MESH_BATTERY_EXEMPTION_STATUS: 'mesh:battery-exemption-status',
+  MESH_BATTERY_EXEMPTION_REQUEST: 'mesh:battery-exemption-request',
+  MESH_BATTERY_ASK_SHOWN: 'mesh:battery-ask-shown',
+  MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
+  MESH_DIRECT_GET: 'mesh:direct-get',
+  MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_SET_CLOUD_CACHING: 'mesh:set-cloud-caching',
+  MESH_SET_KEEP_OLD_CHATS: 'mesh:set-keep-old-chats',
+  MESH_RENAME_DEVICE: 'mesh:rename-device',
+  MESH_MAKE_SUPER_HOST: 'mesh:make-super-host',
+  MESH_REMOVE_SUPER_HOST: 'mesh:remove-super-host',
+  MESH_DIRECT_ASK_SHOWN: 'mesh:direct-ask-shown',
+  MESH_DIRECT_ASK_SHOWN_SET: 'mesh:direct-ask-shown-set',
   // WebSearch providers: list the upgradeable backends (hasKey flags), set/remove the encrypted key; test never throws.
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -938,14 +1030,22 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
   remoteReply?: (result: Result, payload: Payload) => unknown;
   /** Only the phone door registers it (e.g. file:upload would add a write-to-disk channel to the window surface). */
   remoteOnly?: boolean;
+  /** A paired DEVICE of this person's own set (the Mesh), not a phone, may call it: the third door (design 5.5 "peer door"). Default false = refused. WHY a flag on the entry and not a list elsewhere: a feature added to the table can never become peer-callable by accident; only this line makes it so (tests/mesh/peer-channels-parity.test.ts pins it against mesh/watch/policy.ts). */
+  peerAllowed?: boolean;
+  /** The call is about ONE session (its payload names it, or the mesh router fills it in from the chat the peer is watching). Documents which peer channels are per-session. */
+  scope?: 'session';
+  /** What happens when the chat only WATCHES here (it runs on another device). Required on every `peerAllowed` entry, and only there.
+   *  A function answers from the running device (undefined = not a watched chat, so the handler runs); 'watch-call' = the screen asks that device itself (mesh:watch-call), so nothing is forwarded here. */
+  watched?: 'watch-call' | ((payload: Payload, channel: string) => unknown);
+  /** While this device's chat takes no message (it is being moved away, or needs "Continue here") the handler does not run; `answer` is what the caller is told instead (`to` is '' when no device is taking it). `when` narrows it to the payloads that would change the chat (default: all). */
+  /** Is this call a message a person sent the chat (not a key press answering a question, not a stop)? */
+  personSaid?: (payload: Payload) => boolean;
+  holdWhileMoving?: { answer: (to: import('./mesh-devices-types').SendHold, payload: Payload) => unknown; when?: (payload: Payload) => boolean; /** still goes through in a chat that waits for "Continue here" */ alsoWhenClosed?: (payload: Payload) => boolean };
 }
 
-/** The request and response type of every channel a table family owns. ONE place: the table
- *  entry (main/ipc/<family>.ts, via defineChannel) and the window.claude type below both read it,
- *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
- *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
- *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes {
+/** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.
+ *  `request` is the ONE object sent (void = none). */
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, MeshChannelTypes, LinkedAgentsChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -963,8 +1063,8 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'alerts:test': { request: void; response: import('./alert-types').AlertTestResult };
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
   'settings:repair-notice': { request: void; response: DamagedFileNotice | null };
-  'modes:get': { request: void; response: ModelModes };
-  'modes:set': { request: Partial<ModelModes>; response: ModelModes };
+  'modes:get': { request: { sessionId?: string } | void; response: ModelModes };
+  'modes:set': { request: Partial<ModelModes> & { sessionId?: string }; response: ModelModes };
   'analytics:get-opt-in': { request: void; response: boolean };
   'analytics:set-opt-in': { request: { enabled: boolean }; response: void };
   // dev:*. log-tail stays a bare number on the wire: Android reads it that way.
@@ -1024,7 +1124,7 @@ interface SessionBridge {
     force(id: string, consent: boolean, expectedHolderId: string): Promise<HandoffAttemptResult>;
     cancel(id: string): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity' | 'shell'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string; startWith?: string }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; skipPermissionsChosen?: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity' | 'shell'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string; startWith?: string }): Promise<any>;
   /** The ONE way a conversation is filled (main/session-open.ts). Undefined when this bridge has no host record (Android's own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** Ends a phone's watch (`open` starts it). A window answers ok and changes nothing. */
@@ -1040,7 +1140,9 @@ interface SessionBridge {
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
   onRefill(cb: (sessionId: string) => void): () => void;
-  destroy(sessionId: string): Promise<boolean>;
+  /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
+  onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
+  destroy(sessionId: string, what?: SessionEnd): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */
   canSend(): boolean;
@@ -1056,8 +1158,11 @@ interface SessionBridge {
    *  Fire-and-forget. A desktop window sends it to main; a remote client / the phone app drops it (only the
    *  desktop's own window may brake a program, so a slow phone can never stall it). */
   ackOutput(sessionId: string, chars: number): void;
+  noteSendRefused(sessionId: string, reason: import('./send-refusal').SendRefusal): void;
   /** Ask the program to repaint once after a hidden window's backlog was cut. Desktop window only; a no-op for remote clients. */
   requestRepaint(sessionId: string): void;
+  /** Somebody at the computer is looking at this terminal. Desktop window only. */
+  terminalLooked(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
   browse(opts?: { includeOpen?: boolean }): Promise<any[]>;
   switch(sessionId: string): Promise<unknown>;
@@ -1065,6 +1170,8 @@ interface SessionBridge {
   setFlag(sessionId: string, flag: string, value: boolean): Promise<unknown>;
   /** Per-session lock for answering a menu by verified navigation (one device at a time). */
   menuLock(sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean>;
+  /** Answer a question card, plan menu or question on the device that runs the chat (watching: a paired device does the typing). */
+  promptAnswer(sessionId: string, request: import('./prompt-answer-types').PromptAnswerRequest): Promise<import('./prompt-answer-types').PromptAnswerResult>;
   setTag(sessionId: string, tagId: string, value: boolean): Promise<unknown>;
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
@@ -1081,6 +1188,8 @@ interface SessionBridge {
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
   sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void): BridgeHandler;
+  /** `oldId` ended and `newId` is the tab that shows the chat now. */
+  sessionReplaced(cb: (oldId: string, newId: string, chatId?: string) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyResetForSession(sessionId: string, cb: () => void): () => void;
@@ -1220,10 +1329,11 @@ interface ClaudeApi {
     saveClipboardImage: (pasted?: File, onUploading?: () => void) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
   };
   shell: {
-    showItemInFolder: (filePath: string) => Promise<void>;
+    showItemInFolder: (filePath: string, originSessionId?: string) => Promise<void>;
     openChangelog: () => Promise<void>;
     openExternal: (url: string) => Promise<void>;
-    openPath: (filePath: string) => Promise<string>;
+    // originSessionId: the chat whose content named the path (chat-shell.ts); omitted for Settings, projects, downloads.
+    openPath: (filePath: string, originSessionId?: string) => Promise<string>;
     // Chat picture right-click: the computer fetches the picture, then copies or saves it.
     pictureAction: (action: 'copy' | 'save', src: string) => Promise<{ ok: boolean; canceled?: boolean; reason?: string }>;
   };
@@ -1384,8 +1494,9 @@ interface ClaudeApi {
   };
   // Fast mode + effort level — local-only state for the /fast and /effort UI.
   modes: {
-    get: () => Promise<ModelModes>;
-    set: (modes: Partial<ModelModes>) => Promise<ModelModes | null>;
+    // WHY a sessionId (2026-12-18): Fast mode and effort are per chat; with it `get` answers that chat's own values (null: a chat on another device that has none recorded yet) and `set` saves them for that chat too, and as this device's last choice.
+    get: (opts?: { sessionId?: string }) => Promise<ModelModes>;
+    set: (modes: Partial<ModelModes> & { sessionId?: string }) => Promise<ModelModes>;
   };
   // Settings → Development (bug report, contribute, known issues).
   dev: {
@@ -1584,6 +1695,8 @@ interface ClaudeApi {
   // Shape: shared/office-types.ts.
   office?: OfficeBridge;
   chatImport: ChatImportBridge;
+  /** The Mesh's Devices screens (design 2.4). Absent on a host with no Mesh channels; every call answers "off" while the Mesh switch is off. */
+  mesh?: MeshBridge;
   // Model manager: catalog, HF search, downloads, endpoint detectors, engine backend switch.
   models: {
     curated: () => Promise<any[]>;

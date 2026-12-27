@@ -5,6 +5,9 @@ const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
 // Title of CC's folder-trust prompt (an ordinary prompt card).
 export const TRUST_PROMPT_TITLE = 'Trust This Folder?';
 export const LOGIN_TITLE = 'Select Login Method';
+/** Questions Claude Code asks before a chat starts. While one is up nothing is being written, so a move of the chat does not wait on it (session-record busy). */
+export const START_QUESTION_TITLES: ReadonlySet<string> = new Set([TRUST_PROMPT_TITLE, 'Security notes', 'Allow External Imports?', 'New MCP Server Found',
+  'Choose a Theme', 'Select Login Method', 'Skip Permissions Warning', 'Resume Session']);
 /** Claude Code's "Held message from another session" dialog (see OPTION_TITLE_OVERRIDES). */
 export const HELD_MESSAGE_TITLE = 'Message from another session';
 
@@ -627,6 +630,17 @@ function findBodyStart(lines: string[], firstOptionLine: number): number {
   return floor;
 }
 
+/** `row` is visibly the rest of the sentence above it: it starts like no new line does (lower case, or a "/command"). */
+function isTail(above: string, row: string): boolean {
+  return /^[a-z/]/.test(row) && runsOn(above);
+}
+
+/** Is the row above unfinished? A blank row or a box edge ends a sentence too. */
+function runsOn(above: string): boolean {
+  const t = stripAnsi(above).trim();
+  return t !== '' && !PROMPT_BOUNDARY.test(t) && !/[.?!:)]$/.test(t);
+}
+
 /**
  * A title from the lines above the first option. TITLE_OVERRIDES are matched against the prompt's own body only, never the
  * whole screen: stale or conversation text would title every later menu.
@@ -655,10 +669,14 @@ function extractTitle(
     if (nearbyText.includes(keyword)) return title;
   }
   for (let i = firstOptionLine - 1; i >= searchStart; i--) {
-    const clean = stripAnsi(lines[i]).trim();
+    let clean = stripAnsi(lines[i]).trim();
     if (!clean) continue;
     if (clean.endsWith('?') || clean.endsWith(':')) {
       return clean.replace(/[:?]$/, '').trim() + (clean.endsWith('?') ? '?' : '');
+    }
+    // WHY not a wrapped tail: a paragraph's last row is short too ("/autocompact."), and naming the card by it takes the words out of the body
+    if (i > searchStart && isTail(lines[i - 1], clean)) {
+      do clean = stripAnsi(lines[--i]).trim(); while (i > searchStart && runsOn(lines[i - 1]));
     }
     if (clean.length >= 3 && clean.length <= 80) return clean;
   }
@@ -705,16 +723,18 @@ function extractDescription(
   let inPath = false;
 
   const body = joinQuotedRuns(lines, bodyStart, firstOptionLine);
-  for (const clean of body) {
+  for (const [i, clean] of body.entries()) {
     if (!clean) { if (descLines.length) breakNext = true; continue; }
     // Skip side borders and short decorative runs inside the box
     if (/^[─┌┐└┘│╭╮╯╰┬┴├┤┼╔╗╚╝║═━]+$/.test(clean)) continue;
-    // Skip the line that became the title (avoid duplication)
+    const wrapped = !breakNext && i > 0 && isTail(body[i - 1], clean);
+    // Skip the line that became the title (avoid duplication), never the tail of a sentence that began above it.
     // Any capitals: CC writes "Trust this folder?" under the app's title "Trust This Folder?".
-    if (clean.replace(/[:?]$/, '').trim().toLowerCase() === title.replace(/[:?]$/, '').trim().toLowerCase()) continue;
+    if (!wrapped && clean.replace(/[:?]$/, '').trim().toLowerCase() === title.replace(/[:?]$/, '').trim().toLowerCase()) continue;
     // Skip footer instructions (e.g., "Enter to confirm - Esc to cancel")
     if (/enter to confirm/i.test(clean)) continue;
-    const isPathStart = /^(\/|~\/|[A-Za-z]:\\)/.test(clean);
+    // A slash command that wrapped onto its own row is a word of the sentence, not a folder
+    const isPathStart = /^(\/|~\/|[A-Za-z]:\\)/.test(clean) && !(wrapped && /^\/[a-z][a-z-]*(?![\w\/-])/.test(clean));
     const startsCapital = /^[A-Z]/.test(clean);
     let sep = ' ';
     if (breakNext) sep = '\n\n';

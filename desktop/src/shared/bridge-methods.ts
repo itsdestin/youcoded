@@ -3,6 +3,7 @@
 // Runtime imports must stay tiny: this file is compiled into the sandboxed preload.
 import type { EngineSpeedSettings } from './engine-types';
 import type { ChannelTypes } from './backend-contract';
+import type { SessionEnd } from './session-channel-types';
 import { COMPACT_CONTROL_TIMEOUT_MS } from './claude-control-types';
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from '../main/marketplace-auth-store';
@@ -24,10 +25,64 @@ export interface BridgeWire {
 /** Downloads and unpacks, so it may outlast the ordinary wait by minutes. */
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
 const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
+// WHY longer for a chat move: the computer waits for the other device to say the chat really started there, up to 75 s past its usual tries (main/mesh/move-chat.ts)
+const MOVE = { timeoutMs: 120_000 };
 
 export function bridgeMethods(wire: BridgeWire) {
   const call = wire.call as Call;
   return {
+    // The Mesh's screen calls that are the same on a computer and a phone. Each side adds the rest itself.
+    mesh: {
+      addOpen: () => call('mesh:add-open'),
+      addClose: () => call('mesh:add-close'),
+      addDecide: (approve: boolean, question?: { id: string; number: string }) => call('mesh:add-decide', { approve, id: question?.id, number: question?.number }),
+      join: (code: string) => call('mesh:join', { code }),
+      joinDecide: (approve: boolean, number?: string) => call('mesh:join-decide', { approve, number }),
+      joinCancel: () => call('mesh:join-cancel'),
+      removePreview: (device: string) => call('mesh:remove-preview', { device }),
+      remove: (devices: string[]) => call('mesh:remove', { devices }),
+      staleAnswer: (device: string, remove: boolean) => call('mesh:stale-answer', { device, remove }),
+      ackNotices: (keys: string[]) => call('mesh:notices-ack', { keys }),
+      openChat: (chatId: string, look?: boolean) => call('mesh:open-chat', look === true ? { chatId, look: true } : { chatId }),
+      cancelOpenChat: (chatId: string) => call('mesh:cancel-open-chat', { chatId }),
+      continueHere: (req: Req<'mesh:continue-here'>) => call('mesh:continue-here', req, MOVE),
+      unsent: (req: Req<'mesh:unsent'>) => call('mesh:unsent', req, MOVE),
+      resumeSecondVersion: (chatId: string, version: string, pick?: { model?: string; binding?: { providerId: string; modelId: string } }) => call('mesh:resume-second-version', { chatId, version, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.binding ? { binding: pick.binding } : {}) }, MOVE),
+      deleteSecondVersion: (chatId: string, version: string) => call('mesh:delete-second-version', { chatId, version }, MOVE),
+      moveFacts: (req: Req<'mesh:move-facts'>) => call('mesh:move-facts', req),
+      moveChat: (req: Req<'mesh:move-chat'>) => call('mesh:move-chat', req, MOVE),
+      cancelMove: (req: Req<'mesh:cancel-move'>) => call('mesh:cancel-move', req),
+      visitRecord: (chatId: string) => call('mesh:visit-record', { chatId }),
+      visitTryAgain: (chatId: string) => call('mesh:visit-try-again', { chatId }, MOVE),
+      visitStarted: (chatId: string) => call('mesh:visit-started', { chatId }, MOVE),
+      visitSendBack: (chatId: string) => call('mesh:visit-send-back', { chatId }, MOVE),
+      newChatOffer: (device: string) => call('mesh:new-chat-offer', { device }),
+      startChatOn: (req: Req<'mesh:new-chat-start'>) => call('mesh:new-chat-start', req, MOVE),
+      uploadAttachment: (request: unknown) => call('mesh:upload-attachment', request as Req<'mesh:upload-attachment'>),
+      watchCall: (sessionId: string, name: string, payload?: unknown) => call('mesh:watch-call', { sessionId, name, payload }),
+      watchTerminal: (req: { sessionId: string; on: boolean; since: number | null; cols?: number }) => call('mesh:watch-terminal', req),
+      fetchProjectFacts: (req: Req<'mesh:fetch-project-facts'>) => call('mesh:fetch-project-facts', req),
+      otherProjects: () => call('mesh:other-projects', {}),
+      fetchProjectActive: () => call('mesh:fetch-project-active', {}),
+      fetchProject: (req: Req<'mesh:fetch-project'>) => call('mesh:fetch-project', req),
+      cancelFetchProject: (req: Req<'mesh:fetch-project-cancel'>) => call('mesh:fetch-project-cancel', req),
+      noteSwitched: () => call('mesh:note-switched', {}),
+      syncProblems: () => call('mesh:sync-problems', {}),
+      resetupProject: (req: Req<'mesh:resetup-project'>) => call('mesh:resetup-project', req),
+      restoreFromBackup: (req: Req<'mesh:restore-from-backup'>) => call('mesh:restore-from-backup', req),
+      backupNow: () => call('mesh:backup-now', {}),
+      trashRestore: (ids: string[]) => call('mesh:trash-restore', { ids }),
+      trashRestoreAll: () => call('mesh:trash-restore-all', {}),
+      batteryExemptionRequest: () => call('mesh:battery-exemption-request', {}),
+      setBatteryAskShown: (shown: boolean) => call('mesh:battery-ask-shown-set', { shown }),
+      directSet: (enabled: boolean) => call('mesh:direct-set', { enabled }),
+      setCloudCaching: (on: boolean) => call('mesh:set-cloud-caching', { on }),
+      setKeepOldChats: (on: boolean) => call('mesh:set-keep-old-chats', { on }),
+      renameDevice: (name: string) => call('mesh:rename-device', { name }),
+      makeSuperHost: () => call('mesh:make-super-host'),
+      removeSuperHost: () => call('mesh:remove-super-host'),
+      setDirectAskShown: (shown: boolean) => call('mesh:direct-ask-shown-set', { shown }),
+    },
     sessionNaming: {
       get: () => call('session-naming:get'),
       title: (sessionId: string, fallback: string) => call('session-naming:title', { sessionId, fallback }),
@@ -46,9 +101,15 @@ export function bridgeMethods(wire: BridgeWire) {
       peerTitles: (): Promise<Record<string, string>> => call('session:peer-titles'),
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
       limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
-      destroy: (sessionId: string) => call('session:destroy', { sessionId }),
+      // Only `userClose` tells the person's other devices; the rest are plain local teardowns (SessionEnd).
+      destroy: (sessionId: string, what?: SessionEnd) => {
+        const w = what as { userClose?: boolean; only?: 'view' | 'running' } | undefined; // tolerant at run time
+        return call('session:destroy', { sessionId, userClose: w?.userClose === true, only: w?.only });
+      },
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
+      // A device watching a chat sends its pick for a waiting question to the device that runs it.
+      promptAnswer: (sessionId: string, request: Req<'prompt:answer'>['request']) => call('prompt:answer', { sessionId, request }),
       // includeOpen: also list the chats open now, marked `open` (a page's chat list; a Resume search).
       browse: (opts?: { includeOpen?: boolean }) => call('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
       switch: (sessionId: string) => call('session:switch', { sessionId }),
@@ -191,8 +252,9 @@ export function bridgeMethods(wire: BridgeWire) {
       set: (field: string, value: unknown): Promise<boolean> => call('settings:set', { field, value }),
     },
     modes: {
-      get: (): Promise<{ fast: boolean; effort: string }> => call('modes:get'),
-      set: (modes: { fast?: boolean; effort?: string }) => call('modes:set', modes),
+      // WHY a sessionId: Fast mode and effort are per chat; with it `get` answers that chat's own values (null: a chat on another device with none recorded yet) and `set` saves them for that chat too.
+      get: (opts?: { sessionId?: string }): Promise<{ fast: boolean; effort: string } | null> => call('modes:get', opts),
+      set: (modes: { fast?: boolean; effort?: string; sessionId?: string }) => call('modes:set', modes),
     },
     folders: {
       list: () => call('folders:list'),
@@ -233,7 +295,7 @@ export function bridgeMethods(wire: BridgeWire) {
       },
     },
     syncSpaces: {
-      status: () => call('syncspaces:status'),
+      status: (asked?: { sourcePath: string; name: string }) => call('syncspaces:status', asked),
       enable: (enabled: boolean) => call('syncspaces:enable', { enabled }),
       // Omit spaceId for all. It resolves only when the sync has finished, which can take many minutes (each git step
       // alone may run 5), so a short wait would report a working sync as failed.
@@ -495,7 +557,7 @@ export function bridgeMethods(wire: BridgeWire) {
       listFolder: (projectId: string, relDir: string, opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean }) => call('artifacts:list-folder', { projectId, relDir, opts }),
       // One tapped chat path; `sessionId` also searches beside that chat's files (dropped for a phone). Its
       // { ok:false, error } is data the caller words, so it is not in REJECT_ON_NOT_OK.
-      resolvePath: (projectRoot: string, filePath: string, sessionId?: string) => call('artifacts:resolve-path', { projectRoot, path: filePath, sessionId }),
+      resolvePath: (projectRoot: string, filePath: string, sessionId?: string, at?: number) => call('artifacts:resolve-path', { projectRoot, path: filePath, sessionId, at }),
       // `full` reads up to FULL_READ_MAX_BYTES for a file shown as a prefix.
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
