@@ -23,7 +23,7 @@ function Gate({ title, detail, below, buddy, children }: { title: string; detail
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       {buddy && <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />}
       <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
-      {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
+      {detail && <p data-testid="gate-detail" className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
       <div className="flex flex-wrap justify-center gap-3">{children}</div>
       {below}
     </div>

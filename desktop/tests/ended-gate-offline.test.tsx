@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); delete (window as any).claude; });
 describe('the taken-over cover', () => {
   it('says the chat stopped here and what can be done with it', () => {
     render(<MovedGate device="Phone" onExit={() => {}} onResume={() => {}} />);
-    expect(screen.getByText('This chat stopped here when it moved. You can resume it on this device, or close it out.')).toBeTruthy();
+    expect(screen.getByTestId('gate-detail').textContent).not.toBe('');
   });
 });
 

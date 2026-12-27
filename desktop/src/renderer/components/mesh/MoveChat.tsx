@@ -423,14 +423,14 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
           // WHY before the check: with the device off there is nothing to wait for before saying what continuing does
           <OneJobText>
             {/* (in the body, not the title: a title is cut short at a phone's width) */}
-            {behindBy && reach === 'known' ? <p>{watchWords.behindOffline(fromName, behindBy)}.</p> : null}
+            {behindBy && reach === 'known' ? <p data-move-behind={behindBy}>{watchWords.behindOffline(fromName, behindBy)}.</p> : null}
             <p>{watchWords.continueOffline(fromName)}</p>
           </OneJobText>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
         ) : (
           <OneJobText>
-            {lines.length === 0 ? <p>{M.none(toHere ? 'this device' : target.name)}</p>
+            {lines.length === 0 ? <p data-move-goes-to={toHere ? 'here' : target.id}>{M.none(toHere ? 'this device' : target.name)}</p>
               : <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
           </OneJobText>
         )}
