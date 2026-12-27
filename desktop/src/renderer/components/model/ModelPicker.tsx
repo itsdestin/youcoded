@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { shareSetting } from '../../state/shared-settings';
+import { shareSetting, onSharedSetting } from '../../state/shared-settings';
 import { createPortal } from 'react-dom';
 import { Button, ErrorState, fieldClasses, SectionLabel, Tooltip } from '../ui';
 import { FIELD_TRIGGER_STATES } from '../ui/field';
@@ -334,6 +334,7 @@ export default function ModelPicker({
   const [localOnly, setLocalOnly] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
   const [recent, setRecent] = useState<string[]>(loadRecent);
+  useEffect(() => onSharedSetting(FAV_KEY, () => setFavorites(loadFavorites())), []);
   // WHY re-read on open: a settings toggle can change this while the picker stays mounted.
   const readRecommendedHidden = () => {
     try { return localStorage.getItem(RECOMMENDED_MODELS_HIDDEN_KEY) === '1'; } catch { return false; }

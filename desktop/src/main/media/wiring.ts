@@ -1,5 +1,5 @@
 // Builds the media machinery once (runner, ask book, chat keys, ledger) and answers media:answer / info / read.
-import { registerPrefRows } from '../synced-prefs/bus';
+import { registerPrefRows, keptIn } from '../synced-prefs/bus';
 import { readAloudSpeedRow } from '../synced-prefs/rows';
 import { SPEED_DEFAULT } from '../../shared/tts-types';
 import { promises as fs, constants as fsConstants } from 'fs';
@@ -80,7 +80,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   // chatKeys is declared below; the publisher above only runs later, from the poller.
   const chatKeys = new ChatKeys({ ledger, ownsLastingId: d.ownsLastingId, warn: (m, data) => d.log('WARN', m, data) });
   const prefs = new MediaPrefsStore();
-  registerPrefRows(readAloudSpeedRow(prefs, SPEED_DEFAULT));
+  registerPrefRows(...keptIn(() => prefs.file, readAloudSpeedRow(prefs, SPEED_DEFAULT)));
   const runner = new MediaRunner({
     ledger, asks, prefs, chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,
     orModels: new OpenRouterImageModels(),

@@ -1,7 +1,7 @@
 // Hosts the voice service (channels in main/ipc/voice.ts).
 // The mic permission is asked in main (ipc/voice.ts) before the mic opens: macOS
 // KILLS an Electron app that touches the mic without asking.
-import { registerPrefRows } from '../synced-prefs/bus';
+import { registerPrefRows, keptIn } from '../synced-prefs/bus';
 import { vocabularyRow } from '../synced-prefs/rows';
 import { app, utilityProcess, webContents } from 'electron';
 import { voiceVocabularyAssetPath } from './voice-recognizer-vocabulary';
@@ -62,7 +62,7 @@ export function startVoice(userDataPath: string): void {
 
   // Preferences are per install, not synced.
   vocabulary = new VoiceVocabularyStore(userDataPath);
-  registerPrefRows(vocabularyRow(vocabulary));
+  registerPrefRows(...keptIn(() => vocabulary!.file, vocabularyRow(vocabulary)));
   const assets = sharedVoiceAssets(userDataPath);
   const instance = new VoiceService({
     assets,

@@ -4,6 +4,7 @@
 // parse (a private copy is kept, then the caller starts fresh).
 import fs from 'fs';
 import path from 'path';
+import { noteStoreReset } from './synced-prefs/bus';
 
 const KEEP_COPIES = 3;
 let copySeq = 0; // two copies in the same millisecond still need two names
@@ -48,18 +49,20 @@ export function parseStoreText<T = any>(file: string, raw: string | Buffer | nul
   return value as T;
 }
 
+function startedEmpty(file: string): undefined { noteStoreReset(file); return undefined; }
+
 function missing(e: unknown): boolean { return (e as NodeJS.ErrnoException)?.code === 'ENOENT'; }
 
 export function readStoreFile<T = any>(file: string, isShape?: (v: unknown) => boolean): T | undefined {
   let raw: Buffer;
-  try { raw = fs.readFileSync(file); } catch (e) { if (missing(e)) return undefined; throw e; }
-  return parseStoreText<T>(file, raw, isShape);
+  try { raw = fs.readFileSync(file); } catch (e) { if (missing(e)) return startedEmpty(file); throw e; }
+  return parseStoreText<T>(file, raw, isShape) ?? startedEmpty(file);
 }
 
 export async function readStoreFileAsync<T = any>(file: string, isShape?: (v: unknown) => boolean): Promise<T | undefined> {
   let raw: Buffer;
-  try { raw = await fs.promises.readFile(file); } catch (e) { if (missing(e)) return undefined; throw e; }
-  return parseStoreText<T>(file, raw, isShape);
+  try { raw = await fs.promises.readFile(file); } catch (e) { if (missing(e)) return startedEmpty(file); throw e; }
+  return parseStoreText<T>(file, raw, isShape) ?? startedEmpty(file);
 }
 
 // Owner-only copies (some of these files hold keys), one per distinct content. The first is

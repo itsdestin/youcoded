@@ -1,3 +1,4 @@
+import { useSettingsArrived } from './settings-arrived';
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { pagesOffered } from '../components/pages/pages-offered';
 import { PAGES_PLUGIN_ID } from '../../shared/bundled-plugins';
@@ -109,6 +110,12 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   const retryLoad = useCallback(() => { setLoading(true); load(); }, [load]);
   // Reload after a remote reconnect (a read lost in the drop); seeding is safe to re-run.
   useOnRemoteReconnect(() => { loadCommands(); load(); });
+  useSettingsArrived(['quickChips', 'promptShortcuts', 'starredSkills'], () => {
+    if (!loadedOk.current) return;
+    void Promise.all([window.claude.skills.list(), window.claude.skills.getFavorites(), window.claude.skills.getChips()])
+      .then(([inst, favs, ch]) => { setInstalled(inst ?? []); setFavorites(favs ?? []); setChipsState(ch ?? []); })
+      .catch(() => { /* benign: what is on screen stays, and the next open reads again */ });
+  });
 
 
   const refreshInstalled = useCallback(async () => {

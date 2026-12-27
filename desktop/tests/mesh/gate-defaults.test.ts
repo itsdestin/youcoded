@@ -109,7 +109,7 @@ describe('one gate turns the product on', () => {
     const d = tmp('profile-'); switchOn(d);
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('basic_text'), packaged: true });
     expect(h).toBeNull();
-    expect(meshOffState()).toEqual({ on: true, startFailed: true });
+    expect(meshOffState()).toEqual({ on: true, startFailed: true, startFailedReason: 'no-secret-store' });
   });
   it('a saved phase that cannot be read starts neither sync, says so by name and throws nothing', async () => {
     const d = tmp('profile-'); switchOn(d); fs.writeFileSync(path.join(d, 'mesh'), 'in the way');

@@ -1,3 +1,4 @@
+import { useSettingsArrived } from '../../state/settings-arrived';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { CARD_LEVEL_1, Dialog, ErrorState, InputGroup, LoadingState, SectionLabel } from '../ui';
@@ -55,6 +56,12 @@ export default function VocabularyPanel({ bridge, onClose, layer }: { bridge: Vo
     });
     return () => { alive = false; };
   }, [bridge, loadAttempt]);
+
+  useSettingsArrived(['voiceWords'], () => {
+    // a change being saved, or one that failed and waits for Try again, is the person's and is left on screen
+    if (saving || error) return;
+    void bridge.get().then((next) => { setSaved(next); setPhrases(next); }).catch(() => { /* benign: the list on screen stays */ });
+  });
 
   // Each change saves at once (no Save button), so closing never loses a word. A failed save keeps the list
   // as shown and offers Try again.

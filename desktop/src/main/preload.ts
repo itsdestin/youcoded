@@ -1169,6 +1169,11 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.MESH_STATE_CHANGED, listener);
       return () => ipcRenderer.removeListener(IPC.MESH_STATE_CHANGED, listener);
     },
+    onSettingsArrived: (cb: (rows?: string[] | null) => void) => {
+      const listener = (_e: unknown, rows?: string[] | null) => cb(rows);
+      ipcRenderer.on(IPC.MESH_SETTINGS_ARRIVED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_SETTINGS_ARRIVED, listener);
+    },
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();
       ipcRenderer.on(IPC.MESH_NOTICES_CHANGED, listener);

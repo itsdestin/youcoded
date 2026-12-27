@@ -7,7 +7,7 @@ import { readStoreFileAsync } from '../store-file';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { listUserThemes, startThemeWatcher, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
-import { notePrefsChanged, registerPrefRows } from '../synced-prefs/bus';
+import { notePrefsChanged, registerPrefRows, keptIn } from '../synced-prefs/bus';
 import { appearanceRows, type AppearanceFile } from '../synced-prefs/rows';
 import { DEFAULT_THEME_FAVORITES } from '../skill-config-store';
 import { atomicWrite } from '../atomic-write';
@@ -66,7 +66,7 @@ interface ThemeFavorites {
 let favorites: ThemeFavorites | null = null;
 export function bindAppearance(store: ThemeFavorites): void {
   favorites = store;
-  registerPrefRows(...appearanceRows(syncedAppearance, themeIsHere));
+  registerPrefRows(...keptIn(appearancePrefPath, ...appearanceRows(syncedAppearance, themeIsHere)));
 }
 
 /** The appearance file as sync reads and writes it; every open window hears what arrived. */
@@ -87,7 +87,7 @@ async function themeIsHere(slug: string): Promise<boolean> {
   try {
     const dir = userThemeDir(slug);
     const named: string[] = [];
-    JSON.parse(await fs.promises.readFile(userThemeManifest(slug), 'utf8'), (_k, v) => { if (typeof v === 'string' && /^[\w./ -]+\.(png|jpe?g|webp|svg|css)$/i.test(v)) named.push(v); return v; });
+    JSON.parse(await fs.promises.readFile(userThemeManifest(slug), 'utf8'), (_k, v) => { if (typeof v === 'string' && /^[\w./ -]+\.(png|jpe?g|webp|svg|gif|avif|css|woff2?|[ot]tf|mp4|webm|mp3|ogg|wav|m4a)$/i.test(v)) named.push(v); return v; });
     await Promise.all(named.map((f) => fs.promises.access(path.join(dir, f))));
     return true;
   } catch { return false; /* benign: not installed, or not all of it yet */ }

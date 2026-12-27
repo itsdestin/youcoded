@@ -2,6 +2,7 @@
 // window focus: nothing announces a save made in another window.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
+import { useSettingsArrived } from '../state/settings-arrived';
 import type { ModelChoice } from '../components/model/ModelPicker';
 
 // `startModel` is the saved default across EVERY provider.
@@ -53,6 +54,7 @@ export function useEditableSessionDefaults(settingsOpen: boolean) {
   }, [show, markLoaded]);
   useEffect(() => { load(); }, [settingsOpen, load]);
   useOnRemoteReconnect(load);
+  useSettingsArrived(['defaultModel'], load);
   useEffect(() => {
     window.addEventListener('focus', load);
     window.addEventListener(SESSION_DEFAULTS_CHANGED_EVENT, load);
