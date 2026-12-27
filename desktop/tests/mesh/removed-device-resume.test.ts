@@ -3,14 +3,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { cc, native, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMoveHost(null); await W?.stopAll(); });
+afterEach(async () => { bindMoveHost(null); bindMeshWatcher(null); await W?.stopAll(); });
 
 const ID = '6b1f0c3a-2d4e-4b7a-9c10-8e5f2a7d9b41';
 type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
@@ -105,6 +106,22 @@ describe('a removed computer that comes back', () => {
     await A.svc.chatFeedPoke().catch(() => undefined); await W.elapse(60_000, 2_000);
     expect(await lines(B, w.chat)).toBe(mine);
     expect((await ui.chatFacts(w.chat))?.[0]).toMatchObject({ isThisDevice: true });
+  }, 300_000);
+});
+
+describe('what a removed computer leaves behind', () => {
+  it('its cards are taken away, and the chat\u2019s history still names it', async () => {
+    const w = await world(['A', 'B']);
+    const [A, B] = w.devs;
+    const gone = A.svc.status().deviceId;
+    const dropped = vi.fn();
+    bindMeshWatcher({ show: async () => ({ ok: false, reason: 'no-window' }), close: () => undefined, dropCardsOf: dropped });
+    await W.stop('A');
+    await B.svc.removeDevice(gone);
+    await W.elapse(30_000, 2_000);
+    expect(dropped).toHaveBeenCalledWith(gone);
+    expect(await press(() => new MeshDevicesUi(B.svc).continueHere({ chatId: w.chat }))).toMatchObject({ ok: true });
+    expect((await B.svc.moveMarks(w.chat))[0]?.words).toMatch(/^Continued on B\. If A was mid-reply/);
   }, 300_000);
 });
 

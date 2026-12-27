@@ -129,6 +129,26 @@ const idOfAsk = (p: unknown): string | undefined => {
   return typeof id === 'string' ? id : undefined;
 };
 
+/** The pushes that take away every card still open in `pushes`, as the running computer would have sent them. */
+function dismissals(pushes: readonly Push[], sessionId: string): Push[] {
+  const open = new Map<string, Push>();
+  const live = (body: object): Push => ({ type: 'session:live', payload: { sessionId, ...body } }) as Push;
+  for (const p of pushes) {
+    const b = p.payload as { kind?: string; type?: string; promptId?: string; prompt?: unknown; ask?: unknown } | null;
+    if (p.type === 'session:live' && b) {
+      if (b.kind === 'prompt-show') open.set(`p${b.promptId}`, live({ kind: 'prompt-dismiss', promptId: b.promptId }));
+      else if (b.kind === 'prompt-dismiss') open.delete(`p${b.promptId}`);
+      else if (b.kind === 'browser-ask') { if (b.prompt) open.set('browser', live({ kind: 'browser-ask', prompt: null })); else open.delete('browser'); }
+      else if (b.kind === 'media-ask') { if (b.ask) open.set('media', live({ kind: 'media-ask', ask: null })); else open.delete('media'); }
+    } else if (p.type === 'hook:event') {
+      const id = idOfAsk(b);
+      if (id && b?.type === 'PermissionRequest') open.set(`a${id}`, { type: 'hook:event', payload: { type: 'PermissionExpired', sessionId, payload: { _requestId: id }, timestamp: Date.now() } } as Push);
+      else if (id && (b?.type === 'PermissionResolved' || b?.type === 'PermissionExpired')) open.delete(`a${id}`);
+    }
+  }
+  return [...open.values()];
+}
+
 /** The words a refused or unconfirmed typed line gets. The `reason` itself travels too (WatchNotSent), so a screen can say it its own way later. */
 function notSentMessage(reason: string): string {
   switch (reason) {
@@ -545,6 +565,14 @@ if (r.state === 'sent') {
     const got = e.proxy.terminal(on, cols);
     if (got === 'old' || got === 'offline') return { ok: false, reason: got };
     return { ok: true, rev: got.rev, ...(got.screen && got.rev !== since ? { screen: got.screen } : {}) };
+  }
+
+  /** A computer left the group: nobody can answer what its chats were asking, so those cards go. The tab and its history stay. */
+  dropCardsOf(device: string): void {
+    for (const e of this.#by.values()) {
+      if (e.hostDevice !== device) continue;
+      for (const push of dismissals([...(e.latest?.before ?? []), ...(e.latest?.after ?? []), ...e.since], e.sessionId)) this.onPush(e, push);
+    }
   }
 
   /** Is a watched chat waiting on this permission request? */

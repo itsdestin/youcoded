@@ -1,4 +1,5 @@
 // devices: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { meshWatcher } from './watch/app-bridge';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -652,6 +653,7 @@ export class MeshDevices {
       this.tellWhere();   // (a device that has only just joined may be on already)
       // a removed device stops being a watcher at once (its frames are refused too: isMember)
       if (this.mesh.watching) for (const id of this.mesh.roster.removedIds()) this.mesh.watching.router.dropDevice(id);
+      for (const id of this.mesh.roster.removedIds()) meshWatcher()?.dropCardsOf?.(id);
       // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
       if (this.mesh.chatOwner.ctl && this.mesh.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.mesh.roster.removedIds().size; for (const c of await this.mesh.chatOwner.ctl.chats()) this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.mesh.onControlChanged(c)); }
       // a claim that waits for the host's copy to arrive here (it needs the lines, not just the host's word) is looked at again at every tick

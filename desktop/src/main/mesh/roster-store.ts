@@ -156,6 +156,8 @@ export class RosterStore {
     if (!this.#v) return { devices: () => [], isKnown: () => false, isRemoved: () => false };
     return rosterView(this.#v);
   }
+  /** The name of any device an `add` we hold names, a REMOVED one included: history still says where a chat was. */
+  nameOf(deviceHex: string): string | null { return this.#v?.devices.get(deviceHex)?.name ?? null; }
   removedIds(): Set<string> {
     return new Set(this.#v?.removed ?? []);
   }
