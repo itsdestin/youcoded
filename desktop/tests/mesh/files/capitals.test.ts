@@ -32,4 +32,16 @@ describe('names that differ only in capitals', () => {
     expect(w.files('B')).not.toContain('report.txt');
     expect(w.read('B', 'Report.txt')).toBe('capital, edited\n');
   }, 600_000);
+
+  it('deleting the one shown brings the other back at once, so a new file of that name cannot be saved over it unseen', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { foldsNames: true });
+    w.write('A', 'notes.md', 'small\n'); w.write('A', 'keep.txt', 'k\n'); await w.quiesce();
+    w.write('A', 'Notes.md', 'capital\n'); await w.quiesce();
+    w.rm('B', 'notes.md'); await w.quiesce();
+    expect(w.read('B', 'Notes.md')).toBe('capital\n');
+    expect(w.read('A', 'Notes.md')).toBe('capital\n');
+    expect(w.read('A', 'notes.md')).toBeNull();
+    w.write('B', 'Notes.md', 'capital, edited on B\n'); await w.quiesce();
+    expect(w.read('A', 'Notes.md')).toBe('capital, edited on B\n');
+  }, 300_000);
 });

@@ -1394,6 +1394,14 @@ export class MeshProject {
     return this.finishApply(from, to);
   }
 
+  /** A name set aside comes back as soon as this device's own delete or rename frees it. WHY not left to the next incoming change: until then a new file of that name is saved OVER the one nobody here ever saw. */
+  private async bringBackSetAside(): Promise<void> {
+    const head = this.state.aside?.length ? await this.head() : null;
+    if (!head) return;
+    const still = new Set((await this.ownScanOf(head)).aside);
+    if (this.state.aside!.some((p) => !still.has(p))) await this.apply(head, head);
+  }
+
   /**
    * Choose, of names this device takes for one ("report.txt" and "Report.txt"), which is written: the one it already has, and then the
    * same one for as long as both exist. Saved before the folder is touched, so a finished-after-a-crash apply chooses the same.
@@ -2553,6 +2561,7 @@ export class MeshProject {
       await this.askForMissing();
       const snap = await this.snapshot();
       if (snap.braked) this.noteAttention('large-deletion'); else this.clearAttention('large-deletion');
+      if (!snap.held && !snap.braked) await this.bringBackSetAside();
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
       const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked(snap.held ? this.heldPaths : undefined) : { updated: false, copies: [] as string[] };
