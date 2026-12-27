@@ -100,6 +100,15 @@ describe('a history lost to damage', () => {
     }, 180_000);
   }
 
+  it('damaged again before any device was heard from: it is still joined again', async () => {
+    const w = await seeded(['A', 'B']); w.offline.add('A'); w.offline.add('B'); since(w);
+    const b = w.devs.get('B')!.project;
+    for (let i = 0; i < 2; i++) { DAMAGE['objects removed'](w); await b.tryAgain(); }
+    // and the index left empty before anything was saved into the new history
+    fs.writeFileSync(hidden(w, 'B', 'sync.git', 'index'), ''); await b.tryAgain();
+    w.offline.clear(); await healed(w);
+  }, 180_000);
+
   it('both damages one after the other', async () => {
     const w = await seeded(['A', 'B']); since(w); DAMAGE['garbled packs'](w);
     await w.devs.get('B')!.project.pump(); await healed(w);
