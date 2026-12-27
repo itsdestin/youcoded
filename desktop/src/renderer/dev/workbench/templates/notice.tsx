@@ -6,8 +6,8 @@
  * @instead A hand-made tinted box, red words, buttons outside the box, or words wrapped early to make room for a button
  * @surfaces settings/sync#auth-error, marketplace/detail/install#failed, settings/performance
  * @dont dont/notice
- * @question Is this a component or a surface template?
- * @question Where does the Details row go?
+ * @approved yes
+ * @question Should it be listed under Components instead? Its look is settled.
  */
 import { Button, Callout, ErrorState } from '../../../components/ui';
 
@@ -31,7 +31,8 @@ export function ErrorNotice({ onRetry }: { onRetry: () => void }) {
   return <ErrorState message="Your calendar couldn’t be loaded because the server didn’t answer." onRetry={onRetry} />;
 }
 
-/** `details` is the raw failure text. It never goes in the sentence. */
+/** `details` is the raw failure text. It never goes in the sentence. The box places the rest: Details on its own line, and
+ *  the button beside a one-line message in a wide box, else under Details (full width in a narrow box). */
 export function ErrorWithDetailsNotice({ details, onRetry }: { details: string; onRetry: () => void }) {
   return <ErrorState message="The backup didn’t finish. Your last backup is still safe." details={details} onRetry={onRetry} />;
 }

@@ -127,7 +127,12 @@ const SCENES: Record<string, Scene> = {
         <SectionLabel className="mb-2">Projects</SectionLabel>
         {card(<><SettingRow variant="item" title="Kitchen plans" description="Backed up yesterday." /><div className={`${CARD_LEVEL_2} px-3 py-2.5 space-y-2`}><SettingRow header variant="item" title="Trip to Lisbon" description="Documents › Lisbon" /><SlimNotice onFix={noop} /></div></>)}
       </section>
+      <section>
+        <SectionLabel className="mb-2">Backup</SectionLabel>
+        {card(<ErrorWithDetailsNotice details={RAW_ERROR} onRetry={noop} />)}
+      </section>
     </PopupSurface>
+    <div className="w-full max-w-[1052px] max-sm:hidden"><ErrorWithDetailsNotice details={RAW_ERROR} onRetry={noop} /></div>
   </>),
   'component/failed-action': overChat((close) => <ReviewEmailPopup failed details={RAW_ERROR} onSend={noop} onEdit={noop} onClose={close} />),
   'component/failed-action-download': panel(<>

@@ -133,6 +133,10 @@ export function buildList() {
 
 Made by \`desktop/scripts/component-and-template-list.mjs\`; do not edit. See a picture: \`node scripts/shoot/shoot.mjs <name>\` (add \`#phone\` for phone width). Copy only from the files named here, never from \`donts/\`.
 
+“Approved” means Destin approved the look: copy it as it is. An open question beside it does not change the look. “Not approved yet” is drawn from the app’s own components, and its open question says what he has not decided.
+
+Some pictures show a look he has picked that the shared components do not have yet (\`templates/decided-looks.css\` says which). Use the component the way the template does and do not restyle it: a new screen gets the look when the component does. Where a real surface looks different from an approved picture, follow the picture.
+
 ## Surface templates
 
 ${all.filter((t) => t.kind === 'surface template').map(entry).join('\n')}

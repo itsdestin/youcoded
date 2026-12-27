@@ -6,6 +6,7 @@
  * @instead A spinner for something with a known size, the browser’s slider or hover box, or a notice for something that worked
  * @surfaces settings/sound, chat/update
  * @dont dont/notice
+ * @question Does it look right? Destin has not been shown this one yet.
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, ProgressBar, Slider, Toast, Tooltip } from '../../../components/ui';

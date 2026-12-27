@@ -1,9 +1,9 @@
 /**
  * @name Menus and pick lists
  * @kind surface template
- * @job Picking one thing: a small menu under a button, a dropdown, a quick picker you type in with an add row at its foot.
+ * @job Picking one thing: a small menu under a button, a dropdown, or a list you search, with a grey highlight and a centered add row under a thin line at its foot.
  * @picture template/small-menu, template/dropdown, template/quick-picker
- * @instead The browser’s own dropdown, a hand-made popover, an icon on the last row, a highlight squarer than its menu, or a titled popup around a picker
+ * @instead The browser’s own dropdown, a hand-made popover, a last row that looks like one more choice, a black or outlined highlight in a list you search, a highlight squarer than its menu, or a titled popup around a picker
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
  * @approved yes
@@ -33,7 +33,7 @@ export function StatusMenu() {
   );
 }
 
-/** Many choices, or long names. Its name sits above it. */
+/** Many choices, or long names. Its name sits above it. The picked one is filled here, and grey in a list you search. */
 export function LanguageDropdown() {
   const [value, setValue] = useState('en');
   return (
@@ -47,7 +47,7 @@ export function LanguageDropdown() {
 
 export interface Notebook { id: string; name: string; description: string; notes: number }
 
-/** Jump to something by typing. The highlight rests on the current one and follows the pointer or arrow keys. */
+/** A list you search: jump to something by typing. The grey highlight rests on the current one and follows the pointer or arrow keys. */
 export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, onClose }: {
   notebooks: Notebook[]; currentId: string; onPick: (id: string) => void; onRemove: (id: string) => void; onAdd: () => void; onClose: () => void;
 }) {
@@ -88,7 +88,7 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
           {shown.length === 0 && <div className="px-2 py-4 text-sm-tight text-fg-muted">No notebooks match “{query.trim()}”.</div>}
           {shown.map((n, i) => (
             <div key={n.id} onMouseMove={() => setMoved(i)} style={PICKER_ROW}
-              className={`flex items-center border transition-colors ${i === lit ? 'border-accent bg-inset' : 'border-transparent'}`}>
+              className={`flex items-center transition-colors ${i === lit ? 'bg-inset' : ''}`}>
               <button type="button" aria-current={n.id === currentId ? 'true' : undefined} onClick={() => onPick(n.id)}
                 className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left">
                 <span className="flex-1 min-w-0">

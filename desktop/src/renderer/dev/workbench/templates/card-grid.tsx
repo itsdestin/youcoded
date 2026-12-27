@@ -1,7 +1,7 @@
 /**
  * @name Card grid
  * @kind surface template
- * @job Things you open or install, as raised cards: name, status at the top right, one row of facts, two lines of description.
+ * @job Things you open or install, as raised cards: name, status at the top right (“Installed” is green), one row of facts in squared boxes, two lines of description.
  * @picture template/card-grid
  * @instead Facts that wrap onto a second line, flat cards, or a description of any length
  * @surfaces library, marketplace/skills

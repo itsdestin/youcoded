@@ -13,7 +13,7 @@ import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, SectionLabel } from 
 function SendActions({ failed, details, onSend, onEdit }: { failed: boolean; details?: string; onSend: () => void; onEdit: () => void }) {
   if (failed) {
     return (
-      <Callout tone="danger" role="alert" details={details} actionsPlacement="below" actions={<>
+      <Callout tone="danger" role="alert" details={details} actions={<>
         <Button size="sm" variant="secondary" onClick={onEdit}>Edit email</Button>
         <Button size="sm" onClick={onSend}>Try again</Button>
       </>}>

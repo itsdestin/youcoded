@@ -63,6 +63,10 @@ describe('component and template list', () => {
     expect([...found.get('b')!].sort()).toEqual(['Dialog', 'Pill']);
   });
 
+  it('a template that is not approved says what is still open', () => {
+    for (const t of templates) if (t.approved !== 'yes') expect(t.questions, t.file).not.toEqual([]);
+  });
+
   it('an open question names only pictures that exist', () => {
     const asked = [...templates].flatMap((t) => t.questions).flatMap((q) => [...q.matchAll(/\b[a-z-]+\/[a-z][\w/#-]*/g)].map((m) => m[0]));
     for (const s of asked) expect(screens.has(s), `no screen "${s}"`).toBe(true);

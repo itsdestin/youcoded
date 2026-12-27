@@ -11,7 +11,7 @@ import { RemindersPanel } from '../src/renderer/dev/workbench/templates/side-pan
 import { NewBackupPopup } from '../src/renderer/dev/workbench/templates/multi-group-popup';
 import { Button, Callout, Chip, Dialog, Menu, MenuItem, Pill, PillButton, Select, Toggle } from '../src/renderer/components/ui';
 import { TagChip } from '../src/renderer/components/tags/TagChip';
-import { NotesScreenError } from '../src/renderer/dev/workbench/templates/empty-loading-error';
+import { EmptyNotesList, NotesScreenError } from '../src/renderer/dev/workbench/templates/empty-loading-error';
 import { ProfileForm } from '../src/renderer/dev/workbench/templates/form-controls';
 import { NotebookPicker } from '../src/renderer/dev/workbench/templates/menus-and-lists';
 
@@ -86,6 +86,8 @@ describe('the decided looks still find their components', () => {
       <EscCloseProvider>
         <div data-decided-looks="">
           <Callout actions={<Button>Fix</Button>}>Words</Callout>
+          <Callout details="x" actions={<Button>Fix</Button>}>Words</Callout>
+          <EmptyNotesList onStart={noop} />
           <Menu open onOpenChange={noop} label="Menu" trigger={<PillButton open onClick={noop}>Online</PillButton>}><MenuItem onSelect={noop}>One</MenuItem></Menu>
           <Pill>Synced</Pill><Chip>9 files</Chip><TagChip tag={{ label: 'home', color: 'tag-green' }} />
           <Toggle checked={false} onChange={noop} aria-label="Sound" />
@@ -98,7 +100,7 @@ describe('the decided looks still find their components', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
     document.body.setAttribute('data-decided-looks', '');
-    expect(selectors.length).toBeGreaterThanOrEqual(10);
+    expect(selectors.length).toBeGreaterThanOrEqual(20);
     for (const s of selectors) expect(document.querySelector(s), s).not.toBeNull();
     for (const label of [screen.getByText('Synced'), screen.getByRole('button', { name: 'Online' }), screen.getByText('9 files'), screen.getByText('home').closest('.border')!]) {
       expect(label.matches(selectors.find((s) => s.includes('[data-chip]'))!)).toBe(true);

@@ -7,7 +7,7 @@
  * @surfaces chat/rename-session, projects/remove, chat/model-picker/fast-mode, settings/sync
  * @dont dont/button-rows
  * @approved yes
- * @question Is this a component or a surface template?
+ * @question Should it be listed under Components instead? Its look is settled.
  */
 import type { ReactNode } from 'react';
 import { Button } from '../../../components/ui';

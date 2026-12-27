@@ -1,13 +1,13 @@
 /**
  * @name Chips, pills and tags in a row
  * @kind surface template
- * @job Small labels lined up: filters beside a search box, a status with its dot, facts, and tags.
+ * @job Small labels lined up, all one height: filters beside a search box, a rounded status at the top right, grey facts in squared boxes, and rounded tags.
  * @picture template/chips-pills-tags
- * @instead Filters shorter than the search box, two sizes of chip in one row, a status beside the name, or colored words
+ * @instead Filters shorter than the search box, two sizes of chip in one row, a status beside the name, round or plain-word facts, or colored words
  * @surfaces marketplace/detail, chat/tags, projects/switcher
  * @dont dont/chips-pills-tags
- * @question Is this a component or a surface template?
- * @question Which shape do a card’s facts have?
+ * @approved yes
+ * @question Should it be listed under Components instead? Its look is settled.
  */
 import { useState } from 'react';
 import { Chip, FilterChip, Pill, SearchFilterPill } from '../../../components/ui';

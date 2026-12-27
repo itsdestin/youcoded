@@ -1,11 +1,12 @@
 /**
  * @name Form controls
  * @kind component
- * @job Text boxes and pickers inside a card: a box with its button, several lines, a list you can type in, ticks, and what is wrong.
+ * @job Text boxes and pickers inside a card: a box with its button, several lines, a dropdown you can type in, ticks, and a mistake: a red outline with its message right under the box.
  * @picture component/form-controls
  * @instead The browser’s own boxes, a button beside its box, or an error above the form
  * @surfaces settings/account, settings/development/bug-report
  * @dont dont/settings-group
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Checkbox, FieldError, InputGroup, OneJobHint, OneJobLabel, Textarea, TypeableSelect } from '../../../components/ui';

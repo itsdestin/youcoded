@@ -1,13 +1,12 @@
 /**
  * @name Empty, loading and full-screen error
  * @kind surface template
- * @job What shows when there is nothing yet, nothing picked, something still loading, or a whole screen that can’t load.
+ * @job What shows when there is nothing yet, nothing picked, one empty list, something still loading, or a whole screen that can’t load.
  * @picture template/first-time, template/nothing-picked, template/loading, template/screen-error, template/empty-list
- * @instead Anything that stands for the whole screen left at its top, a small error box on an empty screen, a button on the nothing-picked line, or a blank screen while loading
+ * @instead Anything that stands for the whole screen left at its top, a small error box on an empty screen, centered words for one empty list among other things, a button on the nothing-picked line, or a blank screen while loading
  * @surfaces pages#empty, library#empty, library#load-failed
  * @dont dont/empty-loading-error
  * @approved yes
- * @question What does one empty list show, on a screen with other things?
  */
 import { Button, EmptyState, LoadingState, ScreenError } from '../../../components/ui';
 import { NoteIcon } from '../../../components/Icons';
@@ -67,12 +66,15 @@ export function NotesScreenError({ details, onRetry }: { details: string; onRetr
   );
 }
 
-/** One list with nothing in it, on a screen that has other things. */
+/** One list with nothing in it, on a screen that has other things: a soft box where its first item would go. Without
+ *  the wrapper, EmptyState is the centered line for a whole pane. */
 export function EmptyNotesList({ onStart }: { onStart: () => void }) {
   return (
     <section>
       <h2 className="text-base font-medium text-fg px-1 mb-2">Shared with you</h2>
-      <EmptyState message="No one has shared a note with you yet." action={{ label: 'Share a note', onClick: onStart }} />
+      <div data-empty-list>
+        <EmptyState message="No one has shared a note with you yet." action={{ label: 'Share a note', onClick: onStart }} />
+      </div>
     </section>
   );
 }

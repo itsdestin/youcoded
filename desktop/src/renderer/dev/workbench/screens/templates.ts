@@ -15,7 +15,7 @@ const STEPS: Record<string, ScreenEntry['open']> = {
 /** The hint waits before it shows. */
 const WAIT: Record<string, number> = { 'component/progress-and-hints': 1200 };
 /** The sheets longer than a phone. */
-const TALL: Record<string, number> = { 'template/button-rows': 1290, 'template/notice': 960 };
+const TALL: Record<string, number> = { 'template/button-rows': 1290, 'template/notice': 1090 };
 
 const both = (name: string, tag: string): ScreenEntry[] => [
   { name, tags: ['design', tag], open: STEPS[name], waitMs: WAIT[name] },
