@@ -161,7 +161,6 @@ function FilesTabImpl({
   onViewChange,
   refreshKey,
   onFilesReread,
-  onRootListed,
   onCurrentDirChange,
   onClearSearch,
   hidden,
@@ -182,7 +181,6 @@ function FilesTabImpl({
   onViewChange: (v: FileViewMode) => void;
   refreshKey: number;  // bumped after "+ Add file" to reload
   onFilesReread?: () => void;  // the files changed on disk: whoever counts them counts again
-  onRootListed?: (projectId: string, entries: number) => void;  // what the list shows at the top, so a count can be held to it
   // Reports the browsed folder to ProjectView, the "+ Add file" destination.
   onCurrentDirChange?: (relDir: string) => void;
   // Clears the shared search box from the no-results state.
@@ -336,7 +334,6 @@ function FilesTabImpl({
       setFolderLoading(false);
       setFolderError(null);
       setFolderFiles(files); setFolderDirs(dirs); setFolderHasMore(more);
-      if (dir === '') onRootListed?.(project.id, files.length + dirs.length);
     })().catch((err: any) => {
       if (gen !== folderGen.current) return;
       setFolderLoading(false);
