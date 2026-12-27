@@ -3,6 +3,7 @@
 // Anything else = the Resume list opens and runs its own Resume for that row.
 import { keepModelPick } from './model-ask';
 import { beginOpening } from './chat-opening';
+import { announceFailed } from '../../utils/announce';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 
 let wanted: string | null = null;
@@ -27,6 +28,8 @@ export async function openWhereItRuns(chat: string, openChat: ((chat: string) =>
     const onward = (): void => { leave?.(); wanted = chat; showList(); listeners.forEach((l) => l()); };
     const fact = asker && !run.stopped ? (await window.claude.mesh?.chats?.(chat).catch(() => undefined /* benign: the list below says why */))?.find((f) => f.chatId === chat) : undefined;
     if (run.stopped) { keepModelPick(chat, null); return false; }
+    // WHY said: with no row for this chat the list has nothing to do, and a Resume press must never do nothing
+    if (asker && !fact && r?.reason === 'no-such-chat') announceFailed('open this chat');
     if (fact && asker?.({ fact, go: () => { leave?.(); }, cancel: () => keepModelPick(chat, null) }) !== false) return false;
     onward();
     return false;
