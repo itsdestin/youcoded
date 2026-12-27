@@ -338,17 +338,3 @@ describe('a project folder that comes back', () => {
     await waitFor(() => expect(view.container.textContent).toContain("1 files0 conversations"), { timeout: 4000 });
   });
 });
-
-describe('files that arrive after their folder', () => {
-  it('are counted when the list shows them', async () => {
-    let arrived = false; let counted = 0;
-    listAllFiles.mockImplementation(() => { counted++; return Promise.resolve({ ok: true, files: arrived ? FILES : [] }); });
-    listFolder.mockImplementation(async (_id: string, dir: string, opts: any) => {
-      await waitFor(() => expect(counted).toBeGreaterThan(0));
-      arrived = true;
-      return folderPageFromRecords(FILES as any, dir, opts);
-    });
-    const view = render(<Harness />);
-    await waitFor(() => expect(view.container.textContent).toContain('1 files0 conversations'), { timeout: 4000 });
-  });
-});

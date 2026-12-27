@@ -28,21 +28,18 @@ const MAX_FILES = 2000;     // stop collecting beyond this many docs
 const MAX_DIRS = 4000;      // stop after visiting this many directories
 const MAX_DEPTH = 6;        // don't descend deeper than this
 const TIME_BUDGET_MS = 1500; // hard wall-clock cap regardless of tree size
-const CACHE_TTL_MS = 10_000; // dedupe the hero+tab calls and rapid re-switches
 
 export interface DiscoveryResult {
   files: ArtifactRecord[];
   truncated: boolean; // a cap was hit — the list is incomplete
 }
 
-const cache = new Map<string, { ts: number; result: DiscoveryResult }>();
-// Walks under way: Projects asks for the same folder from its count and its file list at once.
+// Walks under way: Projects asks for the same folder from its count and its file list at once. A finished walk is
+// never remembered: the list reads the disk, and a count from an older answer disagrees with it.
 const walking = new Map<string, Promise<DiscoveryResult>>();
 
 export function invalidateDiscoveryCache(projectRoot: string): void {
-  const key = canonicalize(projectRoot, null);
-  cache.delete(key);
-  walking.delete(key);
+  walking.delete(canonicalize(projectRoot, null));
 }
 
 // A .git directory or file (worktrees, submodules).
@@ -70,18 +67,15 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-// countOnly skips the file dates (most of the cost). Such a walk is never cached or shared, since a list needs the
-// dates; a cached or running list walk does serve a count.
+// countOnly skips the file dates (most of the cost). Such a walk is never shared, since a list needs the dates; a
+// running list walk does serve a count.
 export function discoverProjectFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return Promise.resolve(hit.result);
   const running = walking.get(key);
   if (running) return running;
   if (opts?.countOnly) return walkProject(projectRoot, false);
   const walk: Promise<DiscoveryResult> = walkProject(projectRoot, true).then((result) => {
-    // A walk invalidated while it ran answers its callers but is not kept.
-    if (walking.get(key) === walk) { walking.delete(key); cache.set(key, { ts: Date.now(), result }); }
+    if (walking.get(key) === walk) walking.delete(key);
     return result;
   });
   walking.set(key, walk);
