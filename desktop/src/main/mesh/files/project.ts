@@ -2451,7 +2451,8 @@ export class MeshProject {
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
-      await this.noteBehind(head);   // (outside the queue: it may ask another device which projects it has)
+      // WHY not awaited: it may ask another device which projects it has, and no file waits on an answer about the screen
+      void this.noteBehind(head).catch((cause) => reportFailure({ what: 'see whether another device is at a different version', cause, where: 'mesh.files', scope: this.o.projectId }));
       const sendFailures = await plan.finish();
       return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
