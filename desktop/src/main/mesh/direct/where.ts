@@ -49,3 +49,9 @@ export function networkMark(local: string, ifaces = os.networkInterfaces()): { v
 }
 /** WHY IPv6 ranges only have to overlap when both sides have some: a router whose internet is down may stop handing out its range, which is when calling matters most. */
 export const sameNetworkMark = (a: { v4: string; v6: string[] }, b: { v4: string; v6: string[] }): boolean => a.v4 === b.v4 && (!a.v6.length || !b.v6.length || a.v6.some((x) => b.v6.includes(x)));
+
+/** The pair of call ports for one minute of re-finding without the server: each side works out the same pair from its own clock.
+ *  WHY a new pair each minute: a firewall remembers an unanswered call for two minutes, and calling on the same pair while the other side is not
+ *  calling leaves a record that fails the next tries, for minutes. The pair comes round again after eight, when that record is gone. */
+export const portsForMinute = (theirs: number, mine: number, minute: number): { theirs: number; mine: number } =>
+  ({ theirs: Math.min(theirs + minute % 8, 65535), mine: Math.min(mine + minute % 8, 65535) });
