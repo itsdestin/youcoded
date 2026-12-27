@@ -192,6 +192,8 @@ export interface LiveEntry {
   /** The last reply failed, so waiting messages stay in the strip: sent now they would fail the same way. Lifted by
    *  a reply that finishes, or by the person (Try again, a new message, Send now). */
   queueHeld?: boolean;
+  /** Settles when the messages kept from before are back in the queue. */
+  restoring?: Promise<void>;
   // True from dispatch until the last queued turn ends.
   inFlight: boolean;
   // Manual compaction is not a turn but owns the abort controller, so send() must refuse rather than drop.
@@ -394,10 +396,27 @@ export class NativeSessionHost extends EventEmitter {
   /** May this session take no message now (a chat moved away, or waiting for "Continue here")? Set by create-runtime.
    *  A waiting message then stays in the queue, not sent. */
   holdsDelivery: (sessionId: string) => boolean = () => false;
+  /** Chats whose waiting messages are held back for a move: still queued, not sent. */
+  readonly #paused = new Set<string>();
+  pauseQueued(sessionId: string): string[] {
+    const entry = this.live.get(sessionId); if (!entry) return [];
+    this.#paused.add(sessionId);
+    return entry.queue.filter((q) => !q.held).map((q) => q.id);
+  }
+  /** `ids`: those a closed-and-reopened chat brought back marked "not sent". */
+  async resumeQueued(sessionId: string, ids: string[]): Promise<void> {
+    this.#paused.delete(sessionId);
+    const entry = this.live.get(sessionId); if (!entry) return;
+    await entry.restoring;
+    for (const q of entry.queue) if (ids.includes(q.id)) delete q.held;
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+    this.kickReadyQueue(sessionId, entry);
+  }
 
   /** The next queued message that may be sent, taken off the queue. An unready head blocks; its readiness restarts the pass. A held one is passed over. */
   private nextQueued(sessionId: string, entry: LiveEntry): LiveEntry['queue'][number] | undefined {
-    if (entry.quiescing || entry.queueHeld) return undefined;
+    if (entry.quiescing || entry.queueHeld || this.#paused.has(sessionId)) return undefined;
     if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return undefined; }
     const i = entry.queue.findIndex((q) => !q.held);
     if (i < 0 || entry.queue[i].ready === false) return undefined;
@@ -454,7 +473,8 @@ export class NativeSessionHost extends EventEmitter {
   /** Everything still waiting becomes "not sent": the chat is about to move. */
   holdQueued(sessionId: string): void { const entry = this.live.get(sessionId); if (entry) this.holdWaiting(sessionId, entry); }
   private restoreHeld(sessionId: string, entry: LiveEntry): void {
-    void this.heldStore?.load(sessionId).then((rows) => {
+    this.#paused.delete(sessionId);
+    entry.restoring = this.heldStore?.load(sessionId).then((rows) => {
       const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
       if (this.live.get(sessionId) !== entry || !back.length) return;
       entry.queue.unshift(...back);
@@ -1763,6 +1783,7 @@ export class NativeSessionHost extends EventEmitter {
     this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId); // "send now" moves it to the front
     entry.queueHeld = false;
+    this.#paused.delete(sessionId); // ("send now" during a waiting move: the person wants it sent here; the next ask pauses the rest again)
     if (entry.inFlight) this.interrupt(sessionId);
     else this.kickReadyQueue(sessionId, entry); // (an idle chat has no stop to drain after)
     return true;
@@ -1786,7 +1807,7 @@ export class NativeSessionHost extends EventEmitter {
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
     const head = entry.queue.find((q) => !q.held);
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || !head || head.ready === false) return;
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || this.#paused.has(sessionId) || !head || head.ready === false) return;
     if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return; }
     this.startTurns(sessionId, entry, IDLE_PASS);
   }

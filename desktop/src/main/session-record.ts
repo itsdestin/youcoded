@@ -988,6 +988,8 @@ export class SessionRecords {
   readonly #why = new Map<string, string>();
   /** Which of busy()'s reasons held at its last reading, for the log ('' = none). */
   busyWhy(sessionId: string): string { this.busy(sessionId); return this.#why.get(sessionId) ?? ''; }
+  /** A message the queue shows as "Unconfirmed": it may have reached the chat, so it cannot go along with a move. */
+  unsure(sessionId: string): boolean { return !!(this.records.get(sessionId)?.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain'); }
   busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };

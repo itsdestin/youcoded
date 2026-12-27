@@ -68,8 +68,9 @@ export interface MoveHostApp {
   startFailure?(chat: string): string | undefined;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
   messageWaiting(chat: string): boolean;
-  /** Mark the messages still waiting here "not sent", in the list that holds them, before the session ends (a built-in chat's session does this itself). */
-  holdWaiting?(chat: string): Promise<void>;
+  /** Stop sending what is waiting, without changing it, and name it (MoveTargetPort). */
+  pauseWaiting?(chat: string): Promise<string[]>;
+  resumeWaiting?(chat: string, ids: string[]): Promise<void>;
   /** The permission mode the chat's live session is in right now (the badge's name, or an assistant chat's), or null when unknown. The holder writes it in the hand-over entry (mesh/carried-mode.ts). */
   modeOf?(chat: string): string | null;
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */
