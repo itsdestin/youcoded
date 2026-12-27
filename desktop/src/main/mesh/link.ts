@@ -286,7 +286,7 @@ export class Link {
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
     this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
-    this.#o.carrier.onConnected(() => { this.#soft.clear(); this.#readNow.clear(); void this.flush(); void this.syncAll(); });
+    this.#o.carrier.onConnected(() => { this.#soft.clear(); this.#readNow.clear(); for (const k of [...this.#blocked.keys()]) if (k.endsWith(`|${GROUP_ROSTER}`)) this.#blocked.delete(k); void this.flush(); void this.syncAll(); });
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
   }
   /** Resolves when every save that was started has finished (call it after stop() before another link starts on the same folder). */
@@ -468,8 +468,9 @@ export class Link {
       while (this.#outbox.length && this.#o.carrier.connected && !this.#stopped) {
         const t = this.now();
         const free = (o: Outgoing): boolean => { const b = this.#blocked.get(outKey(o)); return !b || b.until <= t; };
-        // WHY a sealed frame goes first: it holds its place in the send count already (a retry after carrier trouble)
-        let head = this.#outbox.find((o) => o.sealed && free(o)); let taken = 0;
+        // WHY the device list goes before everything, waiting retries included: it is what carries a removal, and refused frames coming free again must not keep it waiting.
+        // WHY a sealed frame goes next: it holds its place in the send count already (a retry after carrier trouble)
+        let head = this.#outbox.find((o) => o.group === GROUP_ROSTER && free(o)) ?? this.#outbox.find((o) => o.sealed && free(o)); let taken = 0;
         for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
         this.#turn = (this.#turn + taken) % TURNS.length;

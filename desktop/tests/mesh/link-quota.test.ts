@@ -56,6 +56,17 @@ async function done<T>(p: Promise<T>): Promise<T> {
 const chunk = (n: number) => ({ b: randomBytes(n) });   // (random: the sizes here are sizes on the wire, and frames are packed before sealing)
 
 describe('a group the relay will not keep frames for', () => {
+  it('the device list goes out within seconds however many chats are being refused', async () => {
+    const r = await rig();
+    const real = r.carriers.A.hold.bind(r.carriers.A);
+    let rosterAt = 0;
+    r.carriers.A.hold = async (group, ...rest) => { if (group !== 'roster') throw new RateRefused(); rosterAt ||= Date.now(); return real(group, ...rest); };
+    for (let i = 0; i < 200; i++) void r.links.A.sendDurable({ group: `chat.r${i}`, kind: 'test.chat', body: { text: 'x' }, line: true }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const asked = Date.now();
+    await done(r.links.A.sendDurable({ group: 'roster', kind: 'roster', body: chunk(100), to: r.bHex }));
+    expect(rosterAt - asked).toBeLessThan(15_000);
+  });
   it('a rate-limited frame waits on its own: another group goes out, and it is never given up on', async () => {
     const r = await rig();
     const real = r.carriers.A.hold.bind(r.carriers.A);
