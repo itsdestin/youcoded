@@ -110,15 +110,12 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
   };
 
   async function reopen(): Promise<ChatStore | null> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try { return await open(); }
-      catch (e: any) {
-        if (e instanceof InjectedCrash) throw e;
-        bad('open-failed', { code: e?.code, msg: String(e?.message).slice(0, 200) });
-        return null;
-      }
+    try { return await open(); }
+    catch (e: any) {
+      if (e instanceof InjectedCrash) throw e;
+      bad('open-failed', { code: e?.code, msg: String(e?.message).slice(0, 200) });
+      return null;
     }
-    return null;
   }
 
   /** Everything the caller does to a version that was found damaged (or that it set aside): a replacement id, refilled from the acknowledged lines. */
