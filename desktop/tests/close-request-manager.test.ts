@@ -143,16 +143,7 @@ describe('applyCloseAnswer', () => {
     expect(released).toEqual([]);
   });
 
-  it('close:true, reopen:false untracks, destroys and releases every currently-owned id', () => {
-    const { effects, untracked, destroyed, released } = fakeEffects();
-    const shouldClose = applyCloseAnswer({ close: true, reopen: false }, ['s1', 's2'], effects);
-    expect(shouldClose).toBe(true);
-    expect(untracked).toEqual(['s1', 's2']);
-    expect(destroyed).toEqual(['s1', 's2']);
-    expect(released).toEqual(['s1', 's2']);
-  });
-
-  it('close:true, reopen:true destroys and releases but never untracks', () => {
+  it('closing destroys and releases every currently-owned id and never drops one from the list to reopen', () => {
     const { effects, untracked, destroyed, released } = fakeEffects();
     const shouldClose = applyCloseAnswer({ close: true, reopen: true }, ['s1'], effects);
     expect(shouldClose).toBe(true);
@@ -167,7 +158,7 @@ describe('applyCloseAnswer', () => {
     const stillOwned = ['s2']; // 's1' already left — NOT in this list
     const shouldClose = applyCloseAnswer({ close: true, reopen: false }, stillOwned, effects);
     expect(shouldClose).toBe(true);
-    expect(untracked).toEqual(['s2']);
+    expect(untracked).toEqual([]);
     expect(destroyed).toEqual(['s2']);
     expect(released).toEqual(['s2']);
     // The strongest form of the assertion: 's1' appears nowhere.

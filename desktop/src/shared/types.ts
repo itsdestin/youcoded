@@ -142,6 +142,8 @@ export interface SessionInfo {
   chatId?: string;
   /** The chat's own id, when it runs under another one (a chat that moved back). */
   draftChat?: string;
+  /** The chat's real project when this session runs without it, chat only (its folder here is an empty stand-in). */
+  projectNotHere?: string;
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).

@@ -6,8 +6,7 @@
 interface CloseAnswer {
   /** false = Cancel — the window stays open, nothing else happens. */
   close: boolean;
-  /** Only when `close`. true = keep tracked so Welcome back offers these again;
-   *  missing/false = untrack each owned session before destroying it. */
+  /** Sent by the window; nothing reads it. */
   reopen?: boolean;
 }
 
@@ -73,9 +72,7 @@ export function applyCloseAnswer(
   effects: CloseAnswerEffects,
 ): boolean {
   if (!answer.close) return false;
-  if (!answer.reopen) {
-    for (const sid of currentlyOwned) effects.untrack(sid);
-  }
+  // Closing a window or quitting is not closing a chat: they stay listed and open again at the next launch.
   for (const sid of currentlyOwned) {
     effects.destroySession(sid);
     effects.releaseSession(sid);
