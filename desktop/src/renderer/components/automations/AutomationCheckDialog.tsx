@@ -36,7 +36,7 @@ function sampleDraft(): AutomationSummary {
       { id: 'd-note', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
     ],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
-    unlisted: { sites: 'never', commands: 'never' }, devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
+    unlisted: { sites: 'never', commands: 'never' },
     notify: { needs: true, news: true, fails: true }, limit: 5, enabled: false, usage: { dollars: 0, tokens: 0 },
   };
 }

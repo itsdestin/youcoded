@@ -7,7 +7,7 @@ import type { AutomationSummary } from '../src/shared/automation-types';
 const job = (over: Partial<AutomationSummary>): AutomationSummary => ({
   id: 'one', name: 'Shopping list', instruction: 'x', links: [{ kind: 'page', id: 'p1', name: 'Recipes' }], start: { kind: 'button', label: 'Run' }, model: 'm', subscription: true,
   tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
-  unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: { needs: false, news: false, fails: false },
+  unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false },
   enabled: true, usage: { dollars: 0, tokens: 0 }, ...over,
 });
 const run = (outcome: 'running' | 'done') => ({ id: 'r', when: 'Today at 7:00', outcome, summary: '', tokens: 0, seconds: 0 });
