@@ -208,7 +208,7 @@ const QUOTA_MAX_TRIES = 6;
 export type Lane = 'live' | 'names' | 'history';
 const TURNS: readonly Lane[] = ['live', 'names', 'live', 'history'];
 const laneOf = (kind: string): Lane => (kind.startsWith('ctl.') ? 'names' : kind.startsWith('files.') ? 'history' : 'live');
-interface Outgoing { group: string; kind: string; body: CborValue; replaces?: string; lane: Lane; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+interface Outgoing { /** when it was asked to be sent */ since?: number; group: string; kind: string; body: CborValue; replaces?: string; lane: Lane; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -320,7 +320,7 @@ export class Link {
     // WHY (review): a set of one has nobody to deliver to; keeping every frame here grew the outbox for as long as the app ran, and every one was then rejected when a device was added
     if (this.#o.carrier.standIn) return Promise.resolve({ counter: 0 });
     return new Promise((resolve, reject) => {
-      const o: Outgoing = { ...a, lane: a.lane ?? laneOf(a.kind), resolve, reject };
+      const o: Outgoing = { ...a, lane: a.lane ?? laneOf(a.kind), since: this.now(), resolve, reject };
       // WHY in the old one's place: repeated announcements otherwise pile up behind the send limit, and every other message waits behind all of them
       const i = a.replaces ? this.#outbox.findIndex((x) => x.replaces === a.replaces && !x.sealed) : -1;
       if (i < 0) this.#outbox.push(o);
@@ -535,6 +535,8 @@ export class Link {
   outboxSize(): number { return this.#outbox.length; }
   /** Chat lines written here that have not left: what a quit would leave behind (history being handed to one device is not that). */
   unsentLines(): number { return this.#outbox.filter((o) => o.line === true && !o.to).length; }
+  /** Has a chat line of this group been waiting to leave for this long? */
+  unsentFor(group: string, ms: number): boolean { const t = this.now() - ms; return this.#outbox.some((o) => o.line === true && !o.to && o.group === group && o.since! <= t); }
   /** What is waiting because the relay refused it: one entry per destination ('*' = everyone) with the number of frames. The service names these ("waiting for Phone"). */
   outboxBlocked(): Array<{ to: string | null; frames: number }> {
     const out = new Map<string, number>();

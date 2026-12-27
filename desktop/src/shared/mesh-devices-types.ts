@@ -239,6 +239,8 @@ export interface MeshUnsentRequest { version: string; /** forget this one */ dro
 /** Why a chat takes no message here (MeshService.sendHeld). `closed` = not on its way anywhere. WHY a type: every switch over `why` must name each one. */
 export type SendHold = { why: 'moving'; to: string } | { why: 'closed' } | { why: 'update' };
 export interface MeshChatFact {
+  /** This chat's newest lines, written on this computer, have not left it yet. */
+  notSentYet?: true;
   /** The device that runs the chat has stopped bringing this device's copy up to date (its file was rewritten too many times). No screen shows it yet: the words are not decided. */
   syncStopped?: true;
   /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
