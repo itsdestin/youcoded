@@ -53,12 +53,12 @@ val ciPackagingDependencies = providers.gradleProperty("ciPackagingDependencies"
 
 android {
     namespace = "com.youcoded.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.youcoded.app"
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 21
         versionName = appVersionName
         // WHY: the bundled programs (app/runtime/build-runtime.sh) are arm64 only, but ML Kit brings

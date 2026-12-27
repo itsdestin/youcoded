@@ -62,6 +62,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.youcoded.app.bridge.HostJsBridge
 import com.youcoded.app.runtime.BackendService
+import com.youcoded.app.runtime.InstalledFrom
 import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.ui.AppWebView
 import com.youcoded.app.ui.BrandLoadingScreen
@@ -225,7 +226,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 if (view != null) {
                     // Saved look settings are per address: copy them from the old file:// page first. Always opens the
                     // page, even if the copy fails.
-                    LegacyStorageMigration.prepare(applicationContext, view) { view.loadUrl(AppWebView.pageUrl(ready.port, ready.token)) }
+                    LegacyStorageMigration.prepare(applicationContext, view) { view.loadUrl(AppWebView.pageUrl(ready.port, ready.token, InstalledFrom.isPlay(applicationContext))) }
                 }
             }
         }

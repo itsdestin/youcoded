@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { canAddPrograms, PHONE_PROGRAMS_MESSAGE } from '../headless/host-bridge';
 import { findAgyProgram, inAppInstallHere, runAgyInstaller, type AgyInstallResult } from './install';
 import { MODELS_RETRY_MS } from '../providers/chatgpt-auth';
 import type { AgySkillsSync } from './skills-sync';
@@ -183,7 +184,7 @@ export class AgyManager {
     accountChanged: () => this.accountChanged(),
     // Forgetting to say must never let a test copy change the real sign-in.
     locked: () => this.deps.accountLocked !== false,
-    installHere: () => inAppInstallHere(this.deps.platform ?? process.platform),
+    installHere: () => canAddPrograms() && inAppInstallHere(this.deps.platform ?? process.platform),
     log: (message, data) => this.deps.log?.(message, data as Record<string, unknown>),
   });
 
@@ -265,6 +266,7 @@ export class AgyManager {
 
   /** Google's installer; two presses share one run. Refused in a test copy: it writes into the computer's own folders. */
   async install(opts: { noticeAccepted?: boolean } = {}): Promise<AgyInstallResult> {
+    if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
     if (!inAppInstallHere(this.deps.platform ?? process.platform)) return { success: false, error: "YouCoded can't install Antigravity on this system. Install it from Google's page." };
     if (this.deps.accountLocked !== false) return { success: false, error: AGY_INSTALL_TEST_COPY_MESSAGE };
     // Installing accepts Google's terms, so the notice comes first.

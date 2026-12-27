@@ -12,6 +12,7 @@ import { ENGINE_VERSION, assetUrl, assetVersion, isOwnVersion } from './engine-p
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
+import { canAddPrograms, PHONE_PROGRAMS_MESSAGE } from '../headless/host-bridge';
 import { atomicWriteSync } from '../atomic-write';
 
 const execFileAsync = promisify(execFile);
@@ -253,6 +254,7 @@ export class EngineAcquisition {
     asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void,
     opts: { beforeReveal?: () => boolean } = {},
   ): Promise<InstalledEngine> {
+    if (!canAddPrograms()) throw new Error(PHONE_PROGRAMS_MESSAGE);
     const version = assetVersion(asset);
     const finalDir = this.installDir(version, asset.backend);
     // Idempotent: an already-usable install of this exact version+backend is

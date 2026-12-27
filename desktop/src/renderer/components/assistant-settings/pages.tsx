@@ -12,6 +12,7 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { deviceNoun } from '../../platform';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
@@ -318,7 +319,8 @@ export const PAGES: PageDef[] = [
       <div className="space-y-2" data-guide-anchor="providers">
         <ClaudeCodeBlock onOpenClaudePreferences={ctx.onOpenClaudePreferences} onCloseParent={ctx.onClosePanel} />
         <ChatGptBlock />
-        <AntigravityBlock />
+        {/* Antigravity is a separate program, and a phone cannot add one. */}
+        {deviceNoun() !== 'phone' && <AntigravityBlock />}
         <OpenRouterBlock />
       </div>
     ),

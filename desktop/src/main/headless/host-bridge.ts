@@ -45,6 +45,18 @@ export function canRunPrograms(): boolean {
   return process.env.YOUCODED_HOST_OS !== 'ios' && (process.platform as string) !== 'ios';
 }
 
+/** May this device download programs and run them? Never on Android: Google Play removes apps that do, and Android
+ *  refuses to run them anyway. Everything the phone runs ships inside the app. (The iPhone's box has its own route.) */
+export const PHONE_PROGRAMS_MESSAGE = "This can't be installed on a phone.";
+export function canAddPrograms(): boolean {
+  return hostOs() !== 'android';
+}
+
+/** Google Play installed this copy, so only Play may update it. */
+export function isPlayStoreCopy(): boolean {
+  return process.env.YOUCODED_STORE === 'play';
+}
+
 function connect(): Promise<net.Socket | null> {
   if (socket) return Promise.resolve(socket);
   if (connecting) return connecting;
