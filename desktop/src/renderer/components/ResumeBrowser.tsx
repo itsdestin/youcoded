@@ -40,6 +40,7 @@ import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
+import { ChatTroubleMark } from './mesh/ChatTrouble';
 import { failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
@@ -1074,13 +1075,15 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
     if (why === 'signed-out' || why === 'claude-missing') { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
     if (why) { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why as never }, 'ResumeBrowser.meshContinue'); return; }
-    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
+    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }).catch(() => undefined /* the popup's failure line says it */), {
       flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
       waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setMeshPrompt(null); return; }
+    // a popup the person closed is not reopened to say it failed
+    if (!r?.ok && mine.stopped) return;
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ chatId: p.fact.chatId }); return; }
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
@@ -1148,6 +1151,8 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
       }).map((r) => {
         const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
         if (!r.mesh || !f) return r;
+        // the same row when nothing about it changed, so a poke does not redraw every card
+        if (JSON.stringify({ ...f, transcriptHere: r.mesh.transcriptHere }) === JSON.stringify(r.mesh)) return r;
         // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
         return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
       }));
@@ -1158,10 +1163,17 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     if (!open) return;
     // WHY nothing while hidden (R3, performance rule 2): a poke that arrives while nobody is looking is remembered, and answered when the window shows again
     let pending = false;
-    const off = (window as any).claude.mesh?.onNoticesChanged?.(() => { if (document.hidden) { pending = true; return; } refreshMeshFacts(); });
+    // WHY one more look after a change: a line that has still not left this computer ten seconds on is "Waiting", and nothing announces that moment
+    let later: ReturnType<typeof setTimeout> | null = null;
+    const off = (window as any).claude.mesh?.onNoticesChanged?.(() => {
+      if (document.hidden) { pending = true; return; }
+      refreshMeshFacts();
+      if (later) clearTimeout(later);
+      later = setTimeout(() => { later = null; if (!document.hidden) refreshMeshFacts(); }, 11_000);
+    });
     const shown = (): void => { if (!document.hidden && pending) { pending = false; refreshMeshFacts(); } };
     document.addEventListener('visibilitychange', shown);
-    return () => { if (typeof off === 'function') off(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
+    return () => { if (typeof off === 'function') off(); if (later) clearTimeout(later); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
   }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
@@ -1342,6 +1354,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
           <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
           {/* Sync problem mark (owner deck project-copy-3 Q-1): a quiet line under the project, only for a project the engine says needs a person (on this device's own rows too: the engine's list is per device); draws nothing when sync is off */}
           <SyncProblemMark projectPath={s.projectPath} chatId={s.mesh?.chatId} />
+          <ChatTroubleMark fact={s.mesh} />
         </div>
       </button>
       {/* The two icon buttons, overlaid on the card's top-right corner rather

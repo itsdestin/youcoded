@@ -1,4 +1,6 @@
 import fs from 'fs';
+import { notePrefsChanged, type PrefRow } from './synced-prefs/bus';
+import { skillRows } from './synced-prefs/rows';
 import path from 'path';
 import os from 'os';
 import type { UserSkillConfig, ChipConfig, MetadataOverride, SkillEntry, PackageInfo } from '../shared/types';
@@ -9,7 +11,7 @@ const CONFIG_PATH = path.join(os.homedir(), '.claude', 'youcoded-skills.json');
 
 // Seeded as favorites so a new user's Appearance panel is populated. Keep in sync with BUILTIN_THEMES
 // in theme-context.tsx.
-const DEFAULT_THEME_FAVORITES = ['youcoded', 'youcoded-night', 'light', 'dark', 'midnight', 'creme'];
+export const DEFAULT_THEME_FAVORITES = ['youcoded', 'youcoded-night', 'light', 'dark', 'midnight', 'creme'];
 
 // A profile with favorites but no `themeFavoritesOffered` record was seeded with exactly these.
 const ORIGINAL_BUILTIN_THEMES = ['light', 'dark', 'midnight', 'creme'];
@@ -84,6 +86,15 @@ export class SkillConfigStore {
     if (this.readFailed) return; // never overwrite a file we could not read
     // Atomic with a temp name per write: the dev instance and the installed app both write this file.
     atomicWriteSync(CONFIG_PATH, JSON.stringify(this.config, null, 2));
+    notePrefsChanged();
+  }
+
+  /** These settings as synced-prefs reads and writes them (synced-prefs/rows.ts). */
+  syncedRows(): PrefRow[] {
+    return skillRows({
+      snapshot: () => { if (!this.configExists()) return null; const c = this.load(); return this.readFailed ? null : c; },
+      change: (fn) => { const c = this.load(); if (!this.readFailed && fn(c)) this.save(); },
+    }, { chips: DEFAULT_CHIPS, themes: DEFAULT_THEME_FAVORITES });
   }
 
   configExists(): boolean {

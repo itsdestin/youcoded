@@ -7,6 +7,9 @@ import { readStoreFileAsync } from '../store-file';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { listUserThemes, startThemeWatcher, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
+import { notePrefsChanged, registerPrefRows } from '../synced-prefs/bus';
+import { appearanceRows, type AppearanceFile } from '../synced-prefs/rows';
+import { DEFAULT_THEME_FAVORITES } from '../skill-config-store';
 import { atomicWrite } from '../atomic-write';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -50,7 +53,7 @@ function offerStars(slugs: string[]): Promise<void> {
 
 /** The theme folder watcher. A theme built while the app runs arrives here, not through theme:list. */
 export function watchThemes(tellRemote?: (slug: string) => void): () => void {
-  return startThemeWatcher((slug) => { void offerStars([slug]); tellRemote?.(slug); });
+  return startThemeWatcher((slug) => { void offerStars([slug]); notePrefsChanged(); tellRemote?.(slug); });
 }
 
 const appearancePrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-appearance.json');
@@ -61,7 +64,34 @@ interface ThemeFavorites {
   offeredThemes(): Set<string>; starThemesOnce(seen: string[], star: string[]): boolean;
 }
 let favorites: ThemeFavorites | null = null;
-export function bindAppearance(store: ThemeFavorites): void { favorites = store; }
+export function bindAppearance(store: ThemeFavorites): void {
+  favorites = store;
+  registerPrefRows(...appearanceRows(syncedAppearance, themeIsHere));
+}
+
+/** The appearance file as sync reads and writes it; every open window hears what arrived. */
+const syncedAppearance: AppearanceFile = {
+  read: async () => { try { return await readStoreFileAsync(appearancePrefPath()) ?? {}; } catch { return null; /* benign: left alone until it reads again */ } },
+  write: (patch) => updateAppearanceFile(async () => {
+    const existing = await readStoreFileAsync(appearancePrefPath()) ?? {};
+    if (Object.entries(patch).every(([k, v]) => JSON.stringify(existing[k]) === JSON.stringify(v))) return;
+    await atomicWrite(appearancePrefPath(), JSON.stringify({ ...existing, ...patch }));
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.APPEARANCE_SYNC, patch);
+  }),
+};
+
+/** A built-in, or an installed theme with every file its manifest names. */
+export async function themeIsHere(slug: string): Promise<boolean> {
+  if (DEFAULT_THEME_FAVORITES.includes(slug)) return true;
+  if (!SAFE_SLUG_RE.test(slug)) return false;
+  try {
+    const dir = userThemeDir(slug);
+    const named: string[] = [];
+    JSON.parse(await fs.promises.readFile(userThemeManifest(slug), 'utf8'), (_k, v) => { if (typeof v === 'string' && /^[\w./ -]+\.(png|jpe?g|webp|svg|css)$/i.test(v)) named.push(v); return v; });
+    await Promise.all(named.map((f) => fs.promises.access(path.join(dir, f))));
+    return true;
+  } catch { return false; /* benign: not installed, or not all of it yet */ }
+}
 
 // Saves overlap (callers do not wait), so every read-merge-write of the appearance file goes through this
 // queue and writes atomically; a half-written file reads as "no settings" and gets wiped.
@@ -140,6 +170,7 @@ export const appearanceChannels: MainChannelDef[] = [
         return await updateAppearanceFile(async () => {
           const existing = await readStoreFileAsync(appearancePrefPath()) ?? {};
           await atomicWrite(appearancePrefPath(), JSON.stringify({ ...existing, ...prefs }));
+          notePrefsChanged();
           return true;
         });
       } catch { return false; }

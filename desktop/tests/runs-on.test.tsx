@@ -32,14 +32,14 @@ beforeEach(() => {
   };
   local.mockClear(); started.mockClear();
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as any).__PLATFORM__; });
 
 function Form() {
   const form = useNewSessionForm({ active: true });
   return (
     <>
       <RunsOn form={form}><div>this device's rows</div></RunsOn>
-      <button type="button" disabled={form.blocked} onClick={() => form.create(local, undefined, started)}>Create session</button>
+      <button type="button" disabled={form.createBlocked} onClick={() => form.create(local, undefined, started)}>Create session</button>
     </>
   );
 }
@@ -53,6 +53,27 @@ async function pick(name: string) {
 const press = async () => { await act(async () => { fireEvent.click(screen.getByText('Create session')); }); await settle(); };
 
 describe('Runs on', () => {
+  it('on a phone lists the super-host first and picks it when it is on', async () => {
+    (window as any).__PLATFORM__ = 'android';
+    devices = [row('me', 'Pocket', { isThis: true }), row('lap', 'Laptop'), row('home', 'Home server', { superHost: true })];
+    await mount();
+    expect(screen.queryByText("this device's rows")).toBeNull();   // another device's folder and model rows
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Runs on' })); });
+    expect(screen.getAllByRole('option')[0].textContent).toContain('Home server');
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: 'This phone' })); });
+    await settle();
+    expect(screen.getByText("this device's rows")).toBeTruthy();   // the person's own pick stays
+  });
+
+  it('on a phone with the super-host off starts on the phone, the super-host still first', async () => {
+    (window as any).__PLATFORM__ = 'android';
+    devices = [row('me', 'Pocket', { isThis: true }), row('lap', 'Laptop'), row('home', 'Home server', { superHost: true, online: false })];
+    await mount();
+    expect(screen.getByText("this device's rows")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Runs on' })); });
+    expect(screen.getAllByRole('option')[0].textContent).toContain('Home server');
+  });
+
   it('is not there with only one device, and the form is as it was', async () => {
     devices = [row('me', 'Desk', { isThis: true })];
     await mount();
