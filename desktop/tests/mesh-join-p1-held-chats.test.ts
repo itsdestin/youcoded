@@ -52,4 +52,22 @@ describe('chats held only by the Mesh reach the backed-up folder', () => {
     walk(root);
     expect(found).toEqual([path.join('claude', 'transcripts', 'chats', 'ok.jsonl')]);
   });
+
+  it('one chat that cannot be read does not keep the others out, leaves nothing half-written, and is reported', async () => {
+    const lines = ['{"a":1}\n'];
+    const source = held([row('claude-code:bad', lines), row('claude-code:good', lines)], { 'claude-code:good': lines });
+    await expect(copyHeldChats(source, root)).rejects.toThrow();
+    expect(fs.readdirSync(file('claude/transcripts/Recipes'))).toEqual(['good.jsonl']);
+  });
+
+  it('a shorter copy that says something else is kept beside the longer one', async () => {
+    fs.mkdirSync(file('claude/transcripts/Recipes'), { recursive: true });
+    fs.writeFileSync(file('claude/transcripts/Recipes/one.jsonl'), '{"mine":1}\n');
+    const lines = ['{"a":1}\n', '{"a":2}\n'];
+    await copyHeldChats(held([row('claude-code:one', lines)], { 'claude-code:one': lines }), root);
+    const names = fs.readdirSync(file('claude/transcripts/Recipes')).sort();
+    expect(fs.readFileSync(file('claude/transcripts/Recipes/one.jsonl'), 'utf8')).toBe(lines.join(''));
+    const kept = names.find((n) => n.includes('.diverged-'))!;
+    expect(fs.readFileSync(file(`claude/transcripts/Recipes/${kept}`), 'utf8')).toBe('{"mine":1}\n');
+  });
 });
