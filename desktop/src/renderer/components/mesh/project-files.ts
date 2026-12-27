@@ -2,6 +2,7 @@
 // however many rows and chips show them. The Mesh sends nothing when a download moves, so this asks again.
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { MeshBridge, MeshProjectFile } from '../../../shared/mesh-devices-types';
+import { announce } from '../../utils/announce';
 
 const bridge = (): MeshBridge | undefined => (window as any).claude?.mesh;
 
@@ -116,7 +117,10 @@ export async function lookUpProjectFile(folder: string, path: string): Promise<{
 
 const askAll = (): Promise<unknown> => Promise.all([...folders.keys()].map(ask));
 export async function getProjectFile(file: AwayFile): Promise<void> {
-  await bridge()?.getProjectFile?.({ folder: file.root, path: file.path });
+  const res = await bridge()?.getProjectFile?.({ folder: file.root, path: file.path })
+    ?.catch((cause) => { console.warn('[project-files] could not start a download', cause); return { ok: false }; });
+  // a refused start changes nothing on screen, so it has to be said
+  if (res && !res.ok) announce(`Couldn’t download ${file.path.split('/').pop()}.`, { durationMs: 5000, action: { label: 'Try again', onClick: () => void getProjectFile(file) } });
   await askAll();
 }
 export async function stopProjectFile(file: AwayFile): Promise<void> {

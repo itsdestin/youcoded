@@ -246,7 +246,7 @@ export class MeshProjects {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.mesh.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.mesh.o.deviceName, selfId: selfHex, link, now: () => this.mesh.now(), trash: this.mesh.o.trashItem, counterDir: path.join(this.mesh.dir, 'files', 'seen'),
+      deviceName: this.mesh.o.deviceName, selfId: selfHex, link, now: () => this.mesh.now(), trash: this.mesh.o.trashItem, replaced: this.mesh.o.replacedFile, counterDir: path.join(this.mesh.dir, 'files', 'seen'),
       // phones fetch a large file only when it is asked for (owner decision); so nothing downloads by itself on mobile data
       autoLarge: this.mesh.o.platform !== 'android', largeFileBytes: LARGE_FILE_BYTES,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)

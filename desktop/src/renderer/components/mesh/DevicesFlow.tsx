@@ -148,6 +148,16 @@ function useCodeRenewal({ showing, expired, state, run }: { showing: boolean; ex
   }, [expiredHere, state]);
 }
 
+/** Redraws while `active` so "Codes reset in 5m" and "Last on 2 minutes ago" keep moving: a push only says what changed. Asks the engine nothing. */
+function useRedrawWhile(active: boolean): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => { if (!document.hidden) setTick((n) => n + 1); }, 10_000);
+    return () => clearInterval(t);
+  }, [active]);
+}
+
 /** This device's cog. WHY it is there even for one device: Rename works alone; "Make super-host" is offered once there are two and this one can hold the role (a phone cannot). */
 function deviceCog(s: MeshState | null, on: { rename: (current: string) => void; make: () => void; stop: () => void }): DeviceCog | undefined {
   const me = s?.devices?.find((d) => d.isThis);
@@ -189,7 +199,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   // Closing the popup also closes anything open on the engine's side (a code that is showing, a join in progress).
   const close = () => {
     if (s?.hosting) void b?.addClose();
-    if (s?.joining) void b?.joinCancel();
+    // WHY not while "Finishing": the other device may already have added this one, so a cancel would drop only our half
+    if (s?.joining && s.joining.stage !== 'adding') void b?.joinCancel();
     setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
@@ -260,6 +271,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
   useCodeRenewal({ showing: open && view === 'add', expired: hosting?.stage === 'closed' && !failure && !busy, state: s, run });
+  useRedrawWhile(open);
   const now = Date.now();
   const reportBox = <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />;
 

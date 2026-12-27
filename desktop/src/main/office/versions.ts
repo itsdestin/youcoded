@@ -91,7 +91,7 @@ const byNewest = (a: Entry, b: Entry) => Date.parse(b.at) - Date.parse(a.at);
 function isEntry(x: unknown): x is Entry {
   const e = x as Entry;
   return !!e && typeof e.id === 'string' && ID_RE.test(e.id) && typeof e.at === 'string' && typeof e.bytes === 'number'
-    && typeof e.ext === 'string' && EXT_RE.test(e.ext) && (e.reason === 'opened' || e.reason === 'autosave' || e.reason === 'before-restore' || e.reason === 'assistant');
+    && typeof e.ext === 'string' && EXT_RE.test(e.ext) && (e.reason === 'opened' || e.reason === 'autosave' || e.reason === 'before-restore' || e.reason === 'assistant' || e.reason === 'other-device');
 }
 
 /** A damaged index is rebuilt from the copies, never treated as empty. */

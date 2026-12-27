@@ -67,6 +67,8 @@ export interface MeshServiceOptions {
   homeFolder?: string;
   /** Moves a file to the system trash (boot-hook.ts passes Electron's `shell.trashItem`; the headless build has its own). Files other devices delete here go through it; without it they go to the project's holding place. */
   trashItem?: (absPath: string) => Promise<void>;
+  /** Told before another device's change replaces a project file (MeshProject's `replaced`). */
+  replacedFile?: (absPath: string) => Promise<void>;
   /** The folders the older GitHub-based sync manages (boot-hook.ts passes them). A folder in it is never shared by the mesh: the two systems must not both run over one project. */
   syncSpacesRoots?: () => string[] | Promise<string[]>;
   /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
