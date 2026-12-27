@@ -50,8 +50,11 @@ describe('a chat whose computer is off, asked about from another screen', () => 
     const started = vi.fn((e: Event) => (e as CustomEvent).detail.onResult(true));
     window.addEventListener('youcoded:resume-here', started);
     render(<ContinueAsk />);
-    await act(async () => { await openWhereItRuns(fact.chatId, undefined, vi.fn(), vi.fn()); });
+    // pressed twice while it is being brought
+    await act(async () => { await openWhereItRuns(fact.chatId, undefined, vi.fn(), vi.fn()); await openWhereItRuns(fact.chatId, undefined, vi.fn(), vi.fn()); });
     await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    expect(continueHere.mock.calls.filter(([r]) => !r.startedSession)).toHaveLength(1);
+    expect(started).toHaveBeenCalledTimes(1);
     window.removeEventListener('youcoded:resume-here', started);
     expect(screen.queryByRole('dialog')).toBeNull();
   });

@@ -14,6 +14,7 @@ import { confirmStarted } from './confirm-started';
 import { continueWhenArrived, stopFlag } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
+import { announce } from '../../utils/announce';
 import { isPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
 import { MoveWaits } from './MoveWaits';
 import { moveWords } from './mesh-words';
@@ -41,11 +42,22 @@ export default function ContinueAsk() {
     setElsewhereAsker((q) => {
       const kind = resumeRoute(q.fact); if (kind !== 'offline' && kind !== 'away') return false;
       // a removed computer runs nothing: the chat is simply resumed here, like any ended chat
-      if (kind === 'offline' && q.fact.needsContinue === 'removed') { q.go(); void goRef.current?.({ prompt: { kind, fact: q.fact }, quiet: true }); return true; }
+      if (kind === 'offline' && q.fact.needsContinue === 'removed') {
+        const id = q.fact.chatId;
+        q.go();
+        // WHY guarded and said: no popup holds the screen here, so the same press again would start the chat twice
+        announce('Resuming…');
+        if (!bringing.current.has(id) && !isPending(id)) {
+          bringing.current.add(id);
+          void goRef.current?.({ prompt: { kind, fact: q.fact }, quiet: true }).finally(() => bringing.current.delete(id));
+        }
+        return true;
+      }
       setElsewhere({ ...q, kind }); return true;
     });
     return () => setElsewhereAsker(null);
   }, []);
+  const bringing = useRef(new Set<string>());
   const goRef = useRef<((at: Asked) => Promise<void>) | null>(null);
   // the press being waited on; Cancel stops it
   const press = useRef(stopFlag());
