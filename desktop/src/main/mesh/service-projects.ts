@@ -128,6 +128,9 @@ export class MeshProjects {
   /** Why project files are not running on this device (null = they are, or were never asked for). Machine name only. */
   #filesOffReason: string | null = null;
   filesOffReason(): string | null { return this.#filesOffReason; }
+  /** Project changes written here that have not gone: folders with a save no round has taken, and updates on their way to a connected device. */
+  filesUnsent(): number { return [...this.#projectWatchers.values()].filter((w) => w.busy).length + [...this.#sharedProjects.values()].filter((h) => h.project.sending).length; }
+  flushFiles(): void { for (const w of this.#projectWatchers.values()) w.flush(); }
   stopTimers(): void {
     this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
   }

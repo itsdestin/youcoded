@@ -38,6 +38,8 @@ export const meshLoaded = async (): Promise<void> => {
   void settled;
 };
 let slow = false;
+/** The load ran past its limit and has not ended. */
+export const meshStillLoading = (): boolean => slow;
 
 // WHY: the switch is on but the engine failed to start. `mesh:state` then says so (`startFailed`) instead of the same plain "off" as a switched-off Mesh; the screens decide how to show it.
 let startFailed = false;

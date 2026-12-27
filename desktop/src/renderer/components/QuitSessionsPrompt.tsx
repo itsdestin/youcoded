@@ -6,7 +6,8 @@ import { useAutomations } from './automations/use-automations';
 export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason, unsynced, lastWindow = true }: {
   count: number;
   /** Some finished replies or sent messages have not left this device yet. */
-  unsynced?: boolean;
+  /** 'files': project files are among what is left. */
+  unsynced?: boolean | 'files';
   /** False while another main window stays open: closing this one leaves YouCoded running. */
   lastWindow?: boolean;
   /** Raised by Restart to update or Settings' Restart now, so it says restart, not close. */
@@ -35,7 +36,7 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason,
         <p className="text-2xs text-fg-muted leading-snug">
           {reason ? 'Restarting' : 'Closing this window'} will end your active sessions.
         </p>
-        {unsynced && <p className="text-2xs text-fg leading-snug">Offline - some chats may not have synced.</p>}
+        {unsynced && <p className="text-2xs text-fg leading-snug">Offline - some {unsynced === 'files' ? 'chats or files' : 'chats'} may not have synced.</p>}
         {automationsStop && <p className="text-2xs text-fg-muted leading-snug">Automations don’t run while YouCoded is closed.</p>}
       </div>
     </Dialog>
