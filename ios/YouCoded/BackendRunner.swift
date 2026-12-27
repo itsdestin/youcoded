@@ -78,6 +78,14 @@ final class BackendRunner {
         ]
         // Whether this iPhone can run Claude Code in "the box" (BoxHost.swift); the backend offers it only then.
         if BoxHost.supported { env["YOUCODED_BOX"] = "1" }
+#if DEV_TOOLS
+        // A Mesh test copy: the trial relay's address is put here over the cable, never built in (the repo and its logs are public).
+        let trialFile = AppPaths.home.appendingPathComponent("Logs/mesh-test-relay")
+        if let relay = (try? String(contentsOf: trialFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !relay.isEmpty {
+            try? Data("{\"enabled\": true}".utf8).write(to: AppPaths.userData.appendingPathComponent("mesh-switch.json"), options: .atomic)
+            env["YOUCODED_MESH_TRIAL_RELAY"] = relay
+        }
+#endif
         for (key, value) in env { setenv(key, value, 1) }
         FileManager.default.changeCurrentDirectoryPath(AppPaths.home.path)
 
