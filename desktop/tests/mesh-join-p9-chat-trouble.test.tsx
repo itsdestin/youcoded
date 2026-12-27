@@ -21,6 +21,14 @@ describe('a chat in the Resume list', () => {
     render(<ChatTroubleMark fact={fact(o)} />);
     expect(screen.getByText(words)).toBeTruthy();
   });
+  it('marks a chat whose newer lines are on a device that is off as waiting too, and not while that device is on', () => {
+    const behind = { isThisDevice: false, contents: 'here', bytesHere: 100, bytesTotal: 160 };
+    render(<ChatTroubleMark fact={fact({ ...behind, deviceOnline: false })} />);
+    expect(screen.getByText(/waiting/i)).toBeTruthy();
+    cleanup();
+    const on = render(<ChatTroubleMark fact={fact({ ...behind, deviceOnline: true })} />);
+    expect(on.container.textContent).toBe('');
+  });
 });
 
 describe('in the open chat', () => {
