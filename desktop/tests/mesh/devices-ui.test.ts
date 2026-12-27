@@ -80,6 +80,18 @@ describe('the list', () => {
 });
 
 describe('adding a device', () => {
+  it('with the server unreachable, both sides say a reason: adding says offline, joining says it could not connect', async () => {
+    const A = await first();
+    const code = (await A.ui.addOpen(), (await A.ui.state()).hosting!.code);
+    A.ui.addClose();
+    const away = { relayUrl: 'ws://127.0.0.1:1' };                           // nothing listens there
+    const B = await mk('Bravo', undefined, {}, undefined, away);
+    expect(await B.ui.join(code)).toEqual({ ok: false, failure: { reason: 'cannot-reach' } });
+    const C = await mk('Charlie', undefined, {}, undefined, away);
+    await C.svc.createSet();
+    expect(await C.ui.join(code)).toEqual({ ok: false, failure: { reason: 'cannot-reach' } });   // joining one set to another
+    expect(await C.ui.addOpen()).toEqual({ ok: false, failure: { reason: 'relay-not-ready' } });
+  }, 60_000);
   it('opens a 19-symbol code that expires in about five minutes; closing it ends the invitation', async () => {
     const A = await first();
     expect((await A.ui.addOpen()).ok).toBe(true);

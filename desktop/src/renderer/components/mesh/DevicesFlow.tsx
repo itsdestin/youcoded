@@ -230,7 +230,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     if (startJoin && !joinedAtOpen.current) { joinedAtOpen.current = true; openJoin(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
   }, [open, startJoin]);
-  const join = async (code: string) => { const r = await run(() => b!.join(code)); if (r && !r.ok) setView('join-type'); };
+  const join = async (code: string) => { const r = await run(() => b!.join(code)); if (r && !r.ok) { setTyped(code); setView('join-type'); } };   // the code stays: a scanned one must survive for Try again
   // WHY the yes carries the pairing and the number the person SAW: main refuses a yes meant for a different or newer question (`question-changed`).
   const doAdd = async () => { const r = await run(() => b!.addDecide(true, { id: hosting?.id ?? '', number: hosting?.number ?? '' })); if (r?.ok) setView('list'); };
   const doRemove = async () => {
