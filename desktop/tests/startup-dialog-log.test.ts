@@ -18,6 +18,12 @@ function setup() {
 }
 
 describe('StartupDialogLog', () => {
+  it('says how the session ended when it ends while a dialog is showing (the exit code)', () => {
+    const { log, lines } = setup();
+    log.begin('s9'); log.output('s9', TRUST); log.end('s9', 'exited', 143);
+    const last = lines[lines.length - 1];
+    expect(last.msg).toBe('Session ended while a startup dialog was showing'); expect(last.extra).toMatchObject({ sessionId: 's9', exitCode: 143 });
+  });
   it('logs each startup dialog once, even when Claude Code redraws it', () => {
     const { log, lines } = setup();
     log.begin('s1');

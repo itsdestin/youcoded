@@ -110,6 +110,8 @@ export function bridgeMethods(wire: BridgeWire) {
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
       // A device watching a chat sends its pick for a waiting question to the device that runs it.
       promptAnswer: (sessionId: string, request: Req<'prompt:answer'>['request']) => call('prompt:answer', { sessionId, request }),
+      // Will resuming this Claude Code chat skip permissions, with the switch left alone?
+      resumeMode: (req: Req<'session:resume-mode'>) => call('session:resume-mode', req),
       // includeOpen: also list the chats open now, marked `open` (a page's chat list; a Resume search).
       browse: (opts?: { includeOpen?: boolean }) => call('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
       switch: (sessionId: string) => call('session:switch', { sessionId }),

@@ -623,7 +623,10 @@ describe('handing a chat over to another device', () => {
     if (['timeout', 'send-error', 'kill-error'].includes(failure)) {
       // the fence stays up until a genuine exit
       expect(m.sendInput(info.id, 'late turn\r')).toBe(false);
-      expect(await m.stopSessionForHandoff(info.id)).toEqual({ status: 'unknown' });
+      // asking again forces the end; without a real exit it is still not proof
+      const again = m.stopSessionForHandoff(info.id);
+      await vi.runAllTimersAsync();
+      expect(await again).toEqual({ status: 'unknown' });
     }
     workerMessage({ type: 'exit', exitCode: 0 });
     // A queued exit frame delivered after worker death cannot resurrect proof.

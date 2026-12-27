@@ -242,15 +242,16 @@ describe('typing behind a running reply', () => {
     expect(h.queuedMessagesFor('held')).toEqual([]);
   });
 
-  it.each(['close', 'quit'] as const)('messages held after a failed reply are saved in the chat on %s, not dropped', async (how) => {
+  it.each(['close', 'quit'] as const)('messages held after a failed reply are still waiting, marked not sent, after %s', async (how) => {
     const store = new SessionStore(new NativeHome(t.root));
-    const h = t.make({ store, model: async () => new MockLanguageModelV4({ doStream: async () => { await new Promise((r) => setTimeout(r, 15)); throw new Error('boom'); } }) as any });
+    const h = t.make({ store, home: true, model: async () => new MockLanguageModelV4({ doStream: async () => { await new Promise((r) => setTimeout(r, 15)); throw new Error('boom'); } }) as any });
     await open(h, t.root, 'kept');
     const events = record(h, 'session-error');
     h.send('kept', 'first'); h.send('kept', 'waiting');
     await vi.waitFor(() => expect(events).toHaveLength(1));
     if (how === 'close') await h.destroy('kept'); else await h.destroyAll();
-    expect(userTexts(store.readEvents('kept', t.root))).toEqual(['first', 'waiting']);
+    expect(userTexts(store.readEvents('kept', t.root))).toEqual(['first']);
+    await vi.waitFor(async () => expect((await h.unsentOf('kept')).map((m) => m.text)).toEqual(['waiting']));
   });
 
   it.each(['a skill turn', 'a manual summary'])('a takeover does not resolve while %s is still running', async (kind) => {
@@ -290,6 +291,21 @@ describe('typing behind a running reply', () => {
 describe('Stop, closing, and handing a chat to another device', () => {
   const t = withRig();
   const slow = async (id = 'q', store?: SessionStore) => { const h = t.make({ model: delayedFactory, store }); await open(h, t.root, id); return h; };
+
+  it('a Stop pressed before the sent message\'s turn has begun still stops it: the message stays, no model is asked', async () => {
+    let asked = 0;
+    const h = t.make({ model: async () => { asked++; return factory(); } }); await open(h, t.root, 'early');
+    const events = record(h);
+    expect(h.send('early', 'stop me').status).toBe('sent');
+    h.interrupt('early');   // same tick: the turn is claimed, not started
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'user-interrupt')).toBe(true));
+    await vi.waitFor(() => expect(h.isIdle('early')).toBe(true));
+    expect([userTexts(events), events.some((e) => e.type === 'assistant-text')]).toEqual([['stop me'], false]);
+    const before = asked;
+    h.send('early', 'go on'); await waitForTurnComplete(h, 1);
+    expect(asked).toBeGreaterThanOrEqual(before);
+    expect(userTexts(events)).toEqual(['stop me', 'go on']);
+  });
 
   it('Try again / Keep going is refused for an unknown chat and mid-reply; when idle it runs a turn without a new message', async () => {
     const h = t.make({ model: factory }); await open(h, t.root, 's-ct');

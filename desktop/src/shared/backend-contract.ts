@@ -1164,6 +1164,8 @@ interface SessionBridge {
   /** Somebody at the computer is looking at this terminal. Desktop window only. */
   terminalLooked(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
+  /** Will resuming this Claude Code chat skip permissions, with the switch left alone? null = the device default applies. */
+  resumeMode(req: { sessionId: string; projectPath: string }): Promise<{ skipPermissions: boolean | null }>;
   browse(opts?: { includeOpen?: boolean }): Promise<any[]>;
   switch(sessionId: string): Promise<unknown>;
   noteSelected(sessionId: string | null): void;
