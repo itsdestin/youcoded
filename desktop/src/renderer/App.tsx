@@ -263,6 +263,8 @@ const LibraryScreen = deferredScreen(() => import('./components/library/LibraryS
 /** Screens rendered only while open: fetched ahead once screens may load, so the first open is not a download. */
 const OPENED_ON_DEMAND = [GamePanel, MarketplaceScreen, LibraryScreen];
 
+// The Mesh's start check throws a code, not words for a person: the plain sentence alone says it.
+const sayableReason = (err: unknown): unknown => ((err as { message?: string } | null)?.message?.includes('mesh-start-check-failed') ? null : err);
 const startFailedText = (why: string) => (why ? `Couldn't start the session: ${why}` : "Couldn't start the session.");
 
 /** A chat that has not opened by now gets "Starting your session…". */
@@ -1659,8 +1661,8 @@ function AppInner() {
       // WHY a notice when other chats are open: the in-place error is drawn only on the empty screen, so setting it here would say
       // nothing now and leave a stale error for when the LAST chat is closed.
       const agy = agyErrorCopy(err?.message);
-      // (a code, not words: the plain sentence says it)
-      const why = err?.message && !err.message.includes('mesh-start-check-failed') ? plainMessage(err) : '';
+      const reason = sayableReason(err);
+      const why = reason ? plainMessage(reason) : '';
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
       const again = () => { setStartFailed(null); void (createSession as any)(...startArgs!); };
@@ -1902,7 +1904,7 @@ function AppInner() {
         return true;
       } }, claudeSessionId);
       // The reason when there is one (not synced yet, folder not here ...): without it "Try again" may be pressed forever.
-      else raiseResumeNotice(withReason('resume this conversation', err), { tone: 'error', stay: true, retry: () => again() });
+      else raiseResumeNotice(withReason('resume this conversation', sayableReason(err)), { tone: 'error', stay: true, retry: () => again() });
       return null;
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
