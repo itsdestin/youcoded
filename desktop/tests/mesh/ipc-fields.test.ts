@@ -79,6 +79,7 @@ const ROWS: Table = {
   'mesh:fetch-project-cancel': { full: { job: 'j' }, other: { job: 'j2' } },
   'mesh:resetup-project': { full: { project: 'p' }, other: { project: 'q' } },
   'mesh:rename-for-windows': { full: { project: 'p', changes: [{ path: 'a?', to: 'a' }] }, other: { project: 'q', changes: [] } },
+  'mesh:locate-project': { full: { project: 'p', folder: '/f', confirmed: true }, other: { project: 'q', folder: '/g', confirmed: false } },
   'mesh:project-files': { full: { folder: '/f' }, other: { folder: '/g' } },
   'mesh:watched-files': { full: { chatId: 'c', paths: ['a'] }, other: { chatId: 'c2', paths: ['b'] } },
   'mesh:project-file-get': file,

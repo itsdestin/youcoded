@@ -610,6 +610,15 @@ export const stuckWords = {
   failedShort: 'Chat failed',
 };
 
+/** The page of a synced project whose folder is gone here (simplify#L-34, Q-78: approved). `otherProject` is DRAFT. */
+export const goneWords = {
+  missing: 'Folder missing',
+  locate: 'Locate folder',
+  restore: 'Restore',
+  off: (device: string) => `${device} is off`,
+  otherProject: 'That folder belongs to a different project, so it was not used.',
+};
+
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {
   diverged: 'These copies have diverged',

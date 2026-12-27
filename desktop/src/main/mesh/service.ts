@@ -140,6 +140,8 @@ export interface MeshServiceOptions {
   listProject?: (folder: string) => Promise<(() => void) | null>;
   /** The folders on this device's project list. */
   listedFolders?: () => string[];
+  /** Take a folder off this device's project list (a project that was found somewhere else). */
+  unlistProject?: (folder: string) => void;
   /** The folders inside YouCoded/Projects, synced or not: each is listed on the other devices. */
   managedProjects?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
@@ -390,6 +392,7 @@ export class MeshService {
   registerProject(...a: Parameters<MeshProjects['registerProject']>) { return this.projectOwner.registerProject(...a); }
   resetupProject(...a: Parameters<MeshProjects['resetupProject']>) { return this.projectOwner.resetupProject(...a); }
   renameForWindows(...a: Parameters<MeshProjects['renameForWindows']>) { return this.projectOwner.renameForWindows(...a); }
+  locateProject(...a: Parameters<MeshProjects['locateProject']>) { return this.projectOwner.locateProject(...a); }
   onProjectAttention(...a: Parameters<MeshProjects['onProjectAttention']>) { return this.projectOwner.onProjectAttention(...a); }
   heldFiles(...a: Parameters<MeshProjects['heldFiles']>) { return this.projectOwner.heldFiles(...a); }
   restoreHeldFiles(...a: Parameters<MeshProjects['restoreHeldFiles']>) { return this.projectOwner.restoreHeldFiles(...a); }
