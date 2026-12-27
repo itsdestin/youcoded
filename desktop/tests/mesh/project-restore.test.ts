@@ -81,6 +81,9 @@ describe('Locate folder', () => {
     await live(() => fs.existsSync(path.join(moved, 'newer.txt')), 'the newer file arrives');
     expect(names(s.folderA)).toEqual(['a.txt', 'b.txt', 'newer.txt']);
     expect(s.listed).not.toContain(s.folderB);
+    // a chat that names the old place, or the other computer's, now belongs to the new one (the project's conversations go with it)
+    expect(await s.B.svc.localProjectFolder(s.folderB)).toBe(fs.realpathSync(moved));
+    expect(await s.B.svc.localProjectFolder(s.folderA)).toBe(fs.realpathSync(moved));
   });
 
   it('refuses or asks about a folder that is not this project, and writes nothing into it before a yes', async () => {
