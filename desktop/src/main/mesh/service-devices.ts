@@ -161,6 +161,7 @@ export class MeshDevices {
   /** The group state as saved (keystore.ts); set by load(). */
   get #k(): MeshKeys { return this.mesh.keys.current as MeshKeys; }
   #relay: RelayClient | null = null;
+  serverFull(): boolean { return this.#relay?.full ?? false; }
   #host: PairingHost | null = null;
   #joiner: { j: PairingJoiner; identity: DeviceIdentity } | null = null;
   /** The meeting this device opened as host, and the guest connection (relay `gen`) the host is currently talking to. */

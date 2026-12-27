@@ -60,6 +60,7 @@ export interface MeshFailure {
     | 'code-closed'       // the other device closed it ('closed': used up, timed out or too many wrong tries)
     | 'busy'              // the other device is busy with other pairings
     | 'declined'          // the other device's person said no
+    | 'server-full'       // the chat is only on a device that is off, and our server has no room to have held it
     | 'no-room'           // the computer the chat would run on lacks the disk space; `detail`: bytes free there
     | 'declined-here'     // this device's person said no
     | 'meeting-ended'     // the other device ended the pairing before it finished
@@ -194,6 +195,8 @@ export interface MeshState {
   othersSilentSince?: number;
   /** A device was removed after it had brought others into the group: the removed device, and the devices it listed that are still in. */
   removedInviters?: Array<{ by: MeshDeviceRef; listed: MeshDeviceRef[] }>;
+  /** The super-host is still fetching chats or projects. Only meaningful while its row is online. */
+  superHostCatchingUp?: true;
   /** The super-host will not come back after a restart (it says so to the whole set). */
   superHostRestartRefused?: true;
   /** Projects the super-host could not copy: why, and the device that has each. Read-only on other devices. */
