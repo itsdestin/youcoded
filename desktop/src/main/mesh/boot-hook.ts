@@ -6,6 +6,7 @@
 //
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
+import { chatRootDirs } from './chat-roots';
 import { appAutomationMesh } from './automations-port';
 import os from 'os';
 import path from 'path';
@@ -22,8 +23,8 @@ import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
-import { AgyStore, AGY_LANE_DIR } from '../agy/store';
-import { type MeshChatKind, MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
+import { AgyStore } from '../agy/store';
+import type { MeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface MeshBootInput {
   userData: string;
@@ -61,12 +62,6 @@ async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
   // WHY: keys left in the key file by a role that has ended must still open (and then move back under the keeper)
   return (await (await import('./keystore')).storedKeyKind(path.join(i.userData, 'mesh')).catch(() => null /* benign: a damaged file is reported by the start itself */)) === 'key-file';
 }
-
-/** Where each kind of chat keeps its files under THIS process's home (a dev or rig instance has its own): the folders the app itself reads. */
-const chatRootDirs = (): Array<{ runtime: MeshChatKind; dir: string }> => {
-  const dirs: Record<MeshChatKind, string> = { 'claude-code': path.join(os.homedir(), '.claude', 'projects'), native: path.join(new NativeHome().root, 'sessions'), antigravity: path.join(new NativeHome().root, AGY_LANE_DIR) };
-  return MESH_CHAT_KINDS.map((runtime) => ({ runtime, dir: dirs[runtime] }));
-};
 
 /** The running Mesh of this process (null when off or stopped). WHY here: the desktop's quit sequence has no handle (main.ts keeps none), so it asks this module to stop it. */
 let running: MeshHandle | null = null;
