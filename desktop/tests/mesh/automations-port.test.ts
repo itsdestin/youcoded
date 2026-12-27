@@ -55,7 +55,7 @@ describe('who is on', () => {
 });
 
 describe('switched on but not running (starting, or it failed to start)', () => {
-  const down = (n: string) => appAutomationMesh(() => null, () => ({ userData: W.devs[n].dir, packaged: false }));
+  const down = (n: string) => appAutomationMesh(() => null, Promise.resolve({ userData: W.devs[n].dir, packaged: false }));
   const switchOn = (n: string, enabled: boolean): void => fs.writeFileSync(path.join(W.devs[n].dir, 'mesh-switch.json'), JSON.stringify({ enabled }));
 
   it('a device that is in a set says so, with nobody on and no connection, so nothing is claimed', async () => {
@@ -64,6 +64,19 @@ describe('switched on but not running (starting, or it failed to start)', () => 
     expect(await down('A').peers()).toEqual({ self: '', devices: [], superHost: null, online: [], cloudCaching: true, link: null });
     switchOn('A', false);
     expect(await down('A').peers()).toBeNull();
+  }, 180_000);
+
+  it('waits for the app to start the Mesh before it answers', async () => {
+    await two(); switchOn('A', true);
+    await during(port('A').peers(), 'peers');
+    let start!: (at: { userData: string }) => void; let answer: unknown = 'none yet';
+    const early = appAutomationMesh(() => null, new Promise((r) => { start = r; }));
+    const asked = early.peers().then((p) => { answer = p; });
+    await W.elapse(5_000, 1_000);
+    expect(answer).toBe('none yet');
+    start({ userData: W.devs.A.dir });
+    await during(asked, 'answered');
+    expect(answer).toMatchObject({ link: null, online: [] });
   }, 180_000);
 
   it('a device that is in no set with others is left to run its own', async () => {
