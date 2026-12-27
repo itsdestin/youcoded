@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Button, Dialog, OneJobCard, OneJobText } from '../ui';
 import { useScreenOpen } from '../../shoot-mode';
 import { requestOpenDevices } from './open-devices';
+import { followMeshState } from './mesh-state';
 import { awayWords, repairWords as R } from './mesh-words';
 import { deviceNoun } from '../../platform';
 
@@ -13,8 +14,6 @@ import { deviceNoun } from '../../platform';
 declare const __SHOOT__: boolean;
 let askedThisStart = false;
 
-/** How often to look again for the "away too long" cause: the engine only reports it some minutes after it starts. */
-const LOOK_AGAIN_MS = 60_000;
 
 export function RepairAsk() {
   const [open, setOpen] = useState<null | 'key' | 'away'>(null);
@@ -23,18 +22,10 @@ export function RepairAsk() {
   useScreenOpen('settings/devices-away', () => setOpen('away'));
   useEffect(() => {
     if (typeof __SHOOT__ !== 'undefined' && __SHOOT__) return undefined;
-    let live = true;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const look = (): void => {
-      if (askedThisStart || document.hidden) return;
-      void window.claude?.mesh?.state?.().then((s) => {
-        const why = !s?.on ? null : s.needsRepair ? 'key' : s.pairAgain === 'away' ? 'away' : null;
-        if (live && why && !askedThisStart) { askedThisStart = true; setOpen(why); }
-      }, (cause) => console.warn("[mesh] couldn't check whether this device needs pairing again:", cause instanceof Error ? cause.message : cause));
-    };
-    look();
-    timer = setInterval(look, LOOK_AGAIN_MS);
-    return () => { live = false; clearInterval(timer); };
+    return followMeshState((s) => {
+      const why = !s?.on ? null : s.needsRepair ? 'key' : s.pairAgain === 'away' ? 'away' : null;
+      if (why && !askedThisStart) { askedThisStart = true; setOpen(why); }
+    }, (cause) => console.warn("[mesh] couldn't check whether this device needs pairing again:", cause instanceof Error ? cause.message : cause));
   }, []);
   const close = () => setOpen(null);
   const away = open === 'away';

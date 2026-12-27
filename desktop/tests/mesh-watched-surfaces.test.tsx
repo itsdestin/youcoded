@@ -77,6 +77,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     cleanup();
     render(<TerminalToolbar sessionId={W} />);
     for (const k of ['Ctrl', 'Esc', 'Tab', 'Enter', 'Space', 'Left', 'Right']) expect(screen.getByRole('button', { name: k })).toBeDisabled();
+    expect(screen.getByText(/not currently supported from a remote client/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Esc' }));
     expect(reads).toEqual([]);
   });
