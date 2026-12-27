@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { HoldRefused } from '../../src/main/mesh/link';
-import { KEEP_MAX_BYTES, KEEP_QUIET_MS, keepGapMs } from '../../src/main/mesh/files/keep';
+import { KEEP_MAX_BYTES, keepGapMs, keepQuietMs } from '../../src/main/mesh/files/keep';
 import { serviceWorld, type SDev } from './service-world';
 import { tmp } from './helpers';
 
@@ -70,6 +70,13 @@ describe('a change reaches a device that was asleep', () => {
     await W.until(async () => { await pb.pump(); return t.read('B', 'a.txt') === 'edited while the other app was closed\n'; }, 'the change is applied after the start', 120_000, 500);
   }, 400_000);
 
+  it('the quiet time is 15 s for small changes and grows to a minute near the cap', () => {
+    const MB = 1024 * 1024;
+    expect([0, 2 * MB].map(keepQuietMs)).toEqual([15_000, 15_000]);
+    expect(Math.round(keepQuietMs(3 * MB) / 1000)).toBe(24);
+    expect(keepQuietMs(KEEP_MAX_BYTES)).toBe(60_000);
+  });
+
   it('saving again and again leaves one stored change, the newest', async () => {
     const t = await world(['A', 'B']);
     t.sleep('B');
@@ -110,7 +117,7 @@ describe('a change reaches a device that was asleep', () => {
     const first = await t.P.A.head();
     t.write('A', 'a.txt', 'second\n');
     await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
-    await W.elapse(KEEP_QUIET_MS, 5_000);
+    await W.elapse(keepQuietMs(0), 5_000);
     await storedBy(t, 'A', async () => (await t.isStored('A')) && t.stored() === 2, 'quiet: stored long before the wait is over');
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'second\n'; }, 'the second arrives', 120_000);

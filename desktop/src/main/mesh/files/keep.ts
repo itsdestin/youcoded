@@ -14,8 +14,9 @@ import { reportFailure } from '../../report-failure';
 export const KEEP_MAX_BYTES = 25 * 1024 * 1024;
 /** How long after storing before the next change is stored: 2 minutes, plus half a minute for every MB the last one was (a big one is not sent up again at every save). */
 export const keepGapMs = (bytes: number): number => 120_000 + (bytes / (1024 * 1024)) * 30_000;
-/** A project without a change for this long is stored at once: the wait above holds only while changes keep coming (a lid may be shut next). */
-export const KEEP_QUIET_MS = 15_000;
+/** A project without a change for this long is stored at once: the wait above holds only while changes keep coming (a lid may be shut next).
+ *  15 s for a change of up to 2 MB, up to 60 s near the cap, so that a large one is not uploaded again at every short pause. */
+export const keepQuietMs = (bytes: number): number => Math.min(60_000, 15_000 + 45_000 * Math.sqrt(Math.max(0, bytes / (1024 * 1024) - 2) / 23));
 
 /** What is stored now. `base` null: only the note. `first`: the server's number of its first message (older ones are below it). */
 export interface Kept { head: string; base: string | null; at: number; bytes: number; first?: number; /** a note of something newer still has been stored since */ noted?: true }
@@ -74,7 +75,7 @@ export class Keeping {
     this.unstored = false;
     if (!away.length) return;
     if (kept?.head === head && (kept.base === null || (await this.all(away, async (a) => a.base !== null && p.isAnc(kept.base!, a.base))))) return;
-    if (kept && !hurry && p.now() - this.seen.at < KEEP_QUIET_MS && p.now() - kept.at < keepGapMs(kept.bytes)) {
+    if (kept && !hurry && p.now() - this.seen.at < keepQuietMs(kept.bytes) && p.now() - kept.at < keepGapMs(kept.bytes)) {
       this.unstored = true;
       // WHY the note does not wait: a device waking now must hear that something newer exists. One is enough until the next store (which removes it).
       if (!kept.noted && kept.head !== head) {
