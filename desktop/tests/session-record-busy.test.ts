@@ -43,7 +43,7 @@ describe('busy()', () => {
     r.setLiveSource(() => ({ queued: ['one'] }));
     expect(r.busy(S)).toEqual({ reply: false, waiting: true });
   });
-  it.each([['a built-in chat', { paused: true }], ['a Claude Code chat', { paused: true, takenBack: true, status: 'waiting' }]])('a message %s shows as not sent does not hold a move: it is on its way nowhere', (_kind, mark) => {
+  it.each([['a built-in chat', { paused: true }], ['a Claude Code chat', { paused: true, held: true, status: 'waiting' }]])('a message %s shows as not sent does not hold a move: it is on its way nowhere', (_kind, mark) => {
     const r = new SessionRecords(); r.begin(S);
     r.setLiveSource(() => ({ queued: ['q1'] }));
     r.note(S, 'session:live', { sessionId: S, kind: 'queue', queue: [{ queueId: 'q1', content: 'hi', timestamp: 1, ...mark }], pending: { waiting: 0, delivered: 0 } });

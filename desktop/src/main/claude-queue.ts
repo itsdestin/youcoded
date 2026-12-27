@@ -281,7 +281,7 @@ export class ClaudeQueue {
       if (r.quarantines.length) throw Error('Composer quarantine remains unresolved');
       const i = this.waiting(r, itemId); if (i.checkout) throw Error('Item reserved for checkout');
       this.moving.delete(id);
-      delete i.held; // Send now on this very message is the person asking for it after all
+      delete i.stopped; delete i.held; // Send now on this very message is the person asking for it after all
       r.items.splice(r.items.indexOf(i), 1); r.items.unshift(i); r.paused = false; delete r.pauseCause;
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
@@ -529,7 +529,7 @@ export class ClaudeQueue {
       for (const a of revoked) this.stoppedClaims.add(a.attemptId);
       for (const i of [...r.items]) {
         // WHY marked on the item and saved, whatever its state: a restart must not forget that the person stopped it.
-        if (takeBack.includes(i.queueItemId)) { i.held = true; delete i.immediate; delete i.pauseBypass; }
+        if (takeBack.includes(i.queueItemId)) { i.held = i.stopped = true; delete i.immediate; delete i.pauseBypass; }
         if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
       }
       return revoked;
