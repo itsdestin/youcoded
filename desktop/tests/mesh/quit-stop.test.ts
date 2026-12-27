@@ -166,7 +166,7 @@ describe('quitting does not wait on anything it need not', () => {
     await A.svc.shareFolder(folder);
     let copying = false; B.svc.onFetchEvent((e) => { if (e.type === 'progress') copying = true; });
     await until('the answer', async () => (await B.svc.fetchProjectFacts(CHAT)).ok);
-    expect((await B.svc.fetchProject(CHAT)).ok).toBe(true);
+    expect(await B.svc.fetchProject(CHAT)).toMatchObject({ ok: true });
     await until('the copy is under way', () => copying);
     allowanceUsedUp(); await new Promise((r) => setTimeout(r, 1_500));
     await quit(who === 'the computer copying' ? B : A, `allowance used up, project copy, ${who}`, AT_ONCE_MS);
