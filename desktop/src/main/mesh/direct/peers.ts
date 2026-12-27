@@ -57,6 +57,7 @@ const MAX_INBOUND_QUEUE = 256;
 const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000; const ALONE_RETRY_MS = 60_000;
 const SKEW_TTL_MS = 10 * 60_000;
 
+export interface Remembered { where: Where; mine: number | undefined }
 export interface DirectOptions {
   identity: DeviceIdentity;
   /** Every set secret this device holds, by generation label. */
@@ -75,6 +76,8 @@ export interface DirectOptions {
   port?: number;
   /** Start with listening and discovery OFF (the person's same-wifi setting is off); setActive(true) turns them on later without a restart. */
   startPaused?: boolean;
+  /** The last told addresses, kept by the caller across restarts. */
+  remembered?: { list: Array<[string, Remembered]>; save: (list: Array<[string, Remembered]>) => void };
   /** How other devices are found. Omitted: only devices that dial us (or that `dial()` is told about) connect. */
   discovery?: Discovery | null;
   now?: () => number;
@@ -122,7 +125,7 @@ export class DirectCarrier implements Carrier {
   readonly #change: Array<(what?: 'addresses') => void> = [];
   #recheck: NodeJS.Timeout | null = null;
 
-  constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; }
+  constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; for (const [hex, r] of o.remembered?.list ?? []) this.#last.set(hex, r); }
 
   private now(): number { return (this.#o.now ?? Date.now)(); }
   private log(e: string, f?: Record<string, string | number>): void { this.#o.log?.(e, f); }
@@ -322,7 +325,9 @@ export class DirectCarrier implements Carrier {
   /** Close every connection to a device that is no longer a current member. */
   revalidate(): void {
     for (const p of [...this.#peers.values()]) if (!this.#o.signKeyFor(p.chan.peer)) this.drop(p, 'removed');
-    for (const hex of [...this.#last.keys()]) if (!this.#o.signKeyFor(Buffer.from(hex, 'hex'))) this.#last.delete(hex);
+    let gone = false;
+    for (const hex of [...this.#last.keys()]) if (!this.#o.signKeyFor(Buffer.from(hex, 'hex'))) gone = this.#last.delete(hex);
+    if (gone) this.#o.remembered?.save([...this.#last]);
   }
 
   // ---------------------------------------------------------------- the two sides of a handshake
@@ -401,8 +406,8 @@ export class DirectCarrier implements Carrier {
   readonly #punch = new Map<string, { port: number; at: number }>();
   readonly #punching = new Set<string>();
   readonly #told = new Set<string>();
-  // WHY remembered (in memory only): a firewalled computer can be reached only by a told address, and with the server unreachable nobody tells it again.
-  readonly #last = new Map<string, { where: Where; mine: number | undefined }>();
+  // WHY remembered: a firewalled computer can be reached only by a told address, and with the server unreachable nobody tells it again.
+  readonly #last = new Map<string, Remembered>();
   #aloneSlot = -1;
   /** While a device told about is not connected, call it again each minute. WHY on the clock's minute: two firewalls let the calls through only when both devices call at once. */
   private callRemembered(): void {
@@ -424,7 +429,7 @@ export class DirectCarrier implements Carrier {
   /** A device said where it is: call it (which works when its side can be called), and also call it from the port named to it, at the moment it does the same (which works when neither side can). One try each. */
   reach(peerHex: string, w: Where): void {
     const mine = this.#punch.get(peerHex)?.port;
-    if (this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) this.#last.set(peerHex, { where: w, mine });
+    if (this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) { this.#last.set(peerHex, { where: w, mine }); this.#o.remembered?.save([...this.#last]); }
     this.call(peerHex, w, mine);
   }
   private call(peerHex: string, w: Where, mine: number | undefined): void {

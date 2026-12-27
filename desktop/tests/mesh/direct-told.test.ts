@@ -33,6 +33,21 @@ describe('devices told where each other are through the relay', () => {
     for (let i = 0; i < 2; i++) { await W.elapse(65_000); await new Promise((r) => setTimeout(r, 5_500)); }
     expect(A.svc.status().directPeers).toEqual([]);
   }, 120_000);
+  it('keeps the last told address across a restart with the server gone', async () => {
+    W = serviceWorld(['A', 'B'], { direct: 'told' });
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    const connected = (x: typeof A, y: typeof B) => x.svc.status().directPeers.length === 1 && y.svc.status().directPeers.length === 1;
+    await W.until(() => connected(A, B), 'connected directly', 30_000);
+    // (loopback has no firewall to open, so the call that works here is the one to the listener: each comes back on its old port)
+    const same = (d: typeof A) => ({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'], tell: true, port: d.svc.directPort() as number } });
+    const [a, b] = [same(A), same(B)];
+    await W.stopAll();
+    const A2 = await W.boot('A', a, false); const B2 = await W.boot('B', b, false);   // not signed in to the server
+    await W.elapse(65_000);
+    await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(A2, B2); }, 'connected after the restart', 100_000, 1_000);
+    expect(A2.carrier.online || B2.carrier.online).toBe(false);
+  }, 120_000);
   it('only an address inside one of my own networks is ever called', () => {
     const ifaces = { lan0: [{ family: 'IPv4', address: '192.168.4.46', netmask: '255.255.252.0' }] } as never;
     const pair = (t: string) => sameNetworkPair(['192.168.4.46'], [t], false, ifaces)?.remote ?? null;
