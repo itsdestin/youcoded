@@ -7,6 +7,7 @@
   "files": {
     "main/ipc/mesh.ts": { "count": 1, "reason": "One pasted picture, refused above its size cap before it is decoded." },
     "main/mesh/crypto/no-secret-logging.test.ts": { "count": 2, "reason": "A test beside the code: looks for tiny keys written out in log text." },
+    "main/mesh/claude-notes.ts": { "count": 2, "reason": "One of Claude's notes, compressed, in a signed value of at most 16,000 characters; a note over 1 MB is never read." },
     "main/mesh/files/fetcher.ts": { "count": 2, "reason": "A bitmap of which pieces are here: a few bytes, never file contents." },
     "main/mesh/keystore.ts": { "count": 2, "reason": "The system safe stores text only; the bytes are small keys." },
     "main/mesh/service-devices.ts": { "count": 2, "reason": "One signed device-list entry, a few hundred bytes of public data." },
