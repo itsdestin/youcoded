@@ -310,6 +310,10 @@ const sessionEntries: MainChannelDef[] = [
     handler: ({ sessionId }, ctx) => { ops().requestTerminalRepaint(sessionId, ctx.sender?.id); },
   }),
   // One device at a time answers a menu: the same lock the computer's windows use.
+  // MESH-STANDIN(P12): the real handlers come with the session wiring.
+  defineChannel({ name: IPC.TERMINAL_LOOKED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' }, handler: () => {} }),
+  defineChannel({ name: IPC.NOTE_SEND_REFUSED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' }, handler: () => {} }),
+  defineChannel({ name: IPC.SESSION_RESUME_MODE, kind: 'handle', handler: async () => ({ skipPermissions: null }) }),
   defineChannel({ name: IPC.SESSION_MENU_LOCK, kind: 'handle', handler: ({ sessionId, holder, action }) => menuAnswerLock.handle(sessionId, holder, action) }),
 
   // ── Browsing and history ─────────────────────────────────────────────────────
