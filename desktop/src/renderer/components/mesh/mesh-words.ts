@@ -190,6 +190,7 @@ export const watchWords = {
   continueOffline: (name: string) => `Continuing here moves it to this device, and anything ${name} has not sent yet shows up as a second version.`,
   chipOffline: (name: string) => `${name} (offline)`,
   offline: (name: string) => `${name} is offline.`,
+  behindOffline: (name: string, lines: number) => `${name} has ${lines} newer ${lines === 1 ? 'line' : 'lines'} and is offline`,
   notSent: (name: string) => `Not sent. ${name} went offline.`,
   notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
   stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,

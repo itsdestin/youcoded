@@ -55,6 +55,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
       device: r.hostDevice, deviceName: isThis ? (d.names.get(d.self) ?? UNKNOWN_NAME) : (r.hostDeviceName ?? d.names.get(r.hostDevice) ?? UNKNOWN_NAME),
       isThisDevice: isThis, deviceOnline: hostOn, ...(r.needsContinue ? { needsContinue: r.needsContinue } : {}), ...(r.updateNeeded ? { updateNeeded: true as const } : {}), ...(r.syncStopped ? { syncStopped: true as const } : {}),
       contents, bytesHere, bytesTotal,
+      ...(main && main.behindBy > 0 ? { behindBy: main.behindBy } : {}),
       ...(Object.keys(r.flags ?? {}).length > 0 ? { flags: r.flags } : {}),
       ...(r.empty ? { empty: true as const, ...(r.over ? { over: true as const } : {}) } : {}),
       // WHY the main version's flag: it is the version the chat runs as (talk-only is per version, decide.ts)

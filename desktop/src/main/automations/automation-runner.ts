@@ -77,7 +77,7 @@ export type StartReason = 'schedule' | 'missed' | 'button' | 'event' | 'manual';
 export type StartResult =
   | { started: true; runId: string }
   /** Not started, with the words the screen (or the page's own button) shows. */
-  | { started: false; why: 'missing' | 'paused' | 'limit' | 'money' | 'running'; message: string };
+  | { started: false; why: 'missing' | 'paused' | 'limit' | 'money' | 'running' | 'elsewhere'; message: string };
 
 interface LiveRun {
   jobId: string;
@@ -258,8 +258,8 @@ export class AutomationRunner {
   }
 
   /** A scheduled time that passed while the app was closed, on an automation that skips late runs. */
-  async noteMissed(jobId: string, dueAt: number): Promise<void> {
-    await this.opts.store.updateRun(jobId, { id: this.newId(), startedAt: dueAt, endedAt: dueAt, outcome: 'missed', summary: 'Skipped: the computer was off or YouCoded was closed, and this automation skips late runs.', tokens: 0 });
+  async noteMissed(jobId: string, dueAt: number, why?: string): Promise<void> {
+    await this.opts.store.updateRun(jobId, { id: this.newId(), startedAt: dueAt, endedAt: dueAt, outcome: 'missed', summary: why ?? 'Skipped: the computer was off or YouCoded was closed, and this automation skips late runs.', tokens: 0 });
     this.opts.onChanged();
   }
 

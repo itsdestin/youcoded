@@ -13,7 +13,9 @@ export const WATCHER_LIMITS = [
 export type LimitKey = (typeof WATCHER_LIMITS)[number]['key'];
 
 /** The sentence the owner decided (2.1): "X is not currently supported from a remote client." */
-export const limitSentence = (key: LimitKey): string => `${WATCHER_LIMITS.find((l) => l.key === key)?.label ?? key} is not currently supported from a remote client.`;
+export const limitSentence = (key: LimitKey): string => notFromRemote(WATCHER_LIMITS.find((l) => l.key === key)?.label ?? key);
+/** The same sentence for a gap that is not a capability flag (the raw terminal keys). */
+export const notFromRemote = (what: string): string => `${what} is not currently supported from a remote client.`;
 
 /** Per-chat capabilities: the window's own set, minus the limits when the chat is hosted elsewhere. `typeHere` is false only when the host is not
  *  live (offline, not hosted, gone) or this app is too old for the host's live protocol. There is no host switch for typing (owner decision, design 2.1). */
