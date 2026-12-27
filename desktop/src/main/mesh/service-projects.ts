@@ -1,7 +1,8 @@
 // projects: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
 import path from 'path';
-import { NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
+import { HOME_PROJECT_ID, NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
 import { ownNoFolder } from '../no-folder';
+import { pathKey } from '../saved-folders';
 import { toHex } from './crypto/bytes';
 import { Link, type LinkFrame } from './link';
 import { type ChatRow } from './chat-read';
@@ -30,6 +31,7 @@ import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import type { MeshOtherProject } from '../../shared/mesh-devices-types';
 import { projectFolderIsHere } from './project-here';
+import { renameNames, type NameChange, type RenameNamesResult } from './files/rename-names';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
@@ -201,6 +203,7 @@ export class MeshProjects {
     if (this.isNoFolder(dir) || await realOrResolved(dir).catch(() => dir /* benign: compared as recorded */) === await realOrResolved(own).catch(() => own /* benign: not made yet */)) {
       return { projectId: NO_FOLDER_PROJECT_ID, projectDir: dir, projectRel: '' };
     }
+    if (this.isHomeFolder(dir)) return { projectId: HOME_PROJECT_ID, projectDir: dir, projectRel: '' };
     const ids = this.#projectIds; if (!ids) return {};
     const listed = await ids.all().catch(() => [] as Array<[string, string]>); // benign: an unreadable list is reported at start
     const real = await realOrResolved(dir).catch(() => path.resolve(dir)); // benign: a folder that is gone is compared as recorded
@@ -656,6 +659,16 @@ export class MeshProjects {
    *  (a file another device deleted while this one was gone, and that is still here, comes back there). Answers `{ok:true}` or `{ok:false, reason}`; reasons are a closed list:
    *  'unknown-project' (not registered), 'not-needed' (the history is fine), 'folder-not-here' (missing or unreadable at the registered place), 'folder-is-another-project' (a different project's mark is there),
    *  'not-running' (project files are off), 'failed'. */
+  /** "Rename all" for the names Windows cannot save: only what this project is saying now is renamed. */
+  async renameForWindows(id: string, changes: readonly NameChange[]): Promise<RenameNamesResult> {
+    const held = this.#listedProjects().find((h) => h.id === id);
+    if (!held) throw new Error('rename-refused:not-running');
+    const said = new Set(held.project.attentionNow().filter((a) => a.reason === 'windows-name').map((a) => `${a.path}\0${a.to}`));
+    const asked = changes.filter((c) => said.has(`${c.path}\0${c.to}`));
+    const r = await renameNames(held.folder, asked);
+    held.project.keepNow();
+    return { renamed: r.renamed, left: [...r.left, ...changes.filter((c) => !asked.includes(c)).map((c) => c.path)] };
+  }
   async resetupProject(id: string): Promise<{ ok: true }> {
     const r = await this.resetupResult(id);
     // WHY it throws: the screen layer turns any throw into its one general message; the closed reason is in the error text for the log only
@@ -1230,7 +1243,18 @@ export class MeshProjects {
   // WHY the alias applies on every start of a chat here: after a copy to another path the chat still records the other device's path, and a start there would find no folder
   async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> {
     if (recorded && this.isNoFolder(recorded)) return ownNoFolder(this.mesh.o.userData);
+    // (a phone's home is the app's private folder: there such a chat runs with no folder)
+    if (recorded && this.isHomeFolder(recorded)) return this.mesh.o.platform === 'android' ? ownNoFolder(this.mesh.o.userData) : this.mesh.o.homeFolder ?? recorded;
     return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded;
+  }
+  /** Is `recorded` a home folder, this computer's or one another device marked as its own? Never a project to ask about or copy. */
+  isHomeFolder(recorded: string): boolean {
+    const home = this.mesh.o.homeFolder;
+    if (this.mesh.o.platform !== 'android' && home && pathKey(recorded) === pathKey(home)) return true;
+    if (!this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '')) return false;
+    // WHY: another device's mark never turns a project kept here into the home folder
+    const kept = [...(this.mesh.o.listedFolders?.() ?? []), ...this.#listedProjects().map((h) => h.folder)];
+    return !kept.some((f) => (!home || pathKey(f) !== pathKey(home)) && placeInside(f, recorded) !== null);
   }
   /** Is `recorded` No folder, here or as the device that wrote it named it? Never a project to ask about or copy. */
   isNoFolder(recorded: string): boolean {

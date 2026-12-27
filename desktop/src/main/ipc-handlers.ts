@@ -67,6 +67,7 @@ import { FirstStarts } from './first-start';
 import { adoptChatModes, deviceModes, launchModesOf, launchable, rememberChatMode, setChatModes, chatModesOf } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
+import { mayLookAt } from './peer-folder';
 import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from './carried-start';
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
@@ -1946,6 +1947,8 @@ export function registerIpcHandlers(
     },
     projects: () => listPickerFolders(),
     deviceModes,
+    skipAllowed: async () => (await readDefaults()).skipPermissions === true,
+    ownFolders: [os.homedir(), path.join(app.getPath('userData'), NO_FOLDER_DIR_NAME)],
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
     createNewSession: async (opts, own) => {
       const info = (await createSession(null, opts, own)) as { id: string };
@@ -1989,7 +1992,7 @@ export function registerIpcHandlers(
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     // WHY the kept value for Claude Code (review F3): this one is sealed into a take-over and launched on the other device
     modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.moveMode(id, runtime?.records.facts(id)?.permissionMode ?? null)),
-    modelsFor: (rt, cwd) => byKind(rt, { 'claude-code': async () => ({ ...claudeModels(), claudeOwn: claudeOwnNames(await readSettingsLayers(cwd ?? null), process.env) }), native: () => nativeModels(runtime), antigravity: () => antigravityModels(runtime) })(),
+    modelsFor: (rt, cwd) => byKind(rt, { 'claude-code': async () => ({ ...claudeModels(), claudeOwn: claudeOwnNames(await readSettingsLayers(cwd && mayLookAt(cwd) ? cwd : null), process.env) }), native: () => nativeModels(runtime), antigravity: () => antigravityModels(runtime) })(),
     startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && isClaudeCode(i.provider) && i.resumeSessionId === conversationId),
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.

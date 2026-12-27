@@ -20,8 +20,13 @@ const ENTRY = 'newest';
 const MAX_KEY = 128;
 const MAX_NAME = 64;
 const MAX_VALUE = 16_000;
-/** More from one device than this is not kept: a member must not be able to fill the others' disks. */
-const MAX_PER_WRITER = 100_000;
+/** One signed value on the wire and on disk: the value in any script, its names and the signature. */
+const MAX_ENTRY_BYTES = 64 * 1024;
+/** More from one device than this, in values or in bytes, is not kept: all of it is on disk and in memory on every device. */
+const MAX_PER_WRITER = 50_000;
+const MAX_WRITER_BYTES = 16 * 1024 * 1024;
+/** How far a removed writer's clock may have been ahead of the remover's for a value from before the removal to be kept. */
+const REMOVAL_SKEW_MS = 10 * 60_000;
 const PER_FRAME = 128;
 const FRAME_BYTES = 256 * 1024;
 const PER_LIST = 4_000;
@@ -40,17 +45,19 @@ export interface NewestOptions {
   now: () => number;
   setTimeout: (fn: () => void, ms: number) => { cancel(): void };
   onChange: (key: string) => void;
+  /** When a removed device was removed; undefined for one that was not. What it wrote later than that does not count. */
+  removedAt?: (writer: Buffer) => number | undefined;
   /** A kept value that means nothing any more (a set that was left): deleted at the start. */
   stale?: (key: string, writer: Buffer) => boolean;
 }
-interface Held { key: string; name: string; writer: string; value: string; n: number; entry: SignedEntry }
+interface Held { key: string; name: string; writer: string; value: string; n: number; bytes: number; entry: SignedEntry }
 
 const slotOf = (key: string, name: string, writer: string): string => createHash('sha256').update(`${key}\0${name}\0${writer}`).digest('hex').slice(0, 32);
 
 export class NewestValues {
   readonly #held = new Map<string, Held>();
   readonly #byKey = new Map<string, Set<string>>();
-  readonly #perWriter = new Map<string, number>();
+  readonly #perWriter = new Map<string, { values: number; bytes: number }>();
   /** Slots this device wrote in this run. */
   readonly #mine = new Set<string>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -67,9 +74,10 @@ export class NewestValues {
       const files = await fs.promises.readdir(this.o.dir).catch(() => [] as string[]) /* benign: nothing kept yet */;
       for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(async (f) => {
         try {
-          const h = this.read(parseEntry(await fs.promises.readFile(path.join(this.o.dir, f))));
+          const raw = await fs.promises.readFile(path.join(this.o.dir, f));
+          const h = this.read(parseEntry(raw), raw.length);
           if (slotOf(h.key, h.name, h.writer) !== f) return;
-          if (this.o.stale?.(h.key, h.entry.device)) await fs.promises.rm(path.join(this.o.dir, f), { force: true });
+          if (this.o.stale?.(h.key, h.entry.device) || !this.counts()(h) || !this.fits(f, h)) await fs.promises.rm(path.join(this.o.dir, f), { force: true });
           else this.hold(f, h);
         } catch { /* benign: a damaged or half-written file is as if not held, and another device sends it again */ }
       }));
@@ -77,20 +85,38 @@ export class NewestValues {
   }
 
   private hold(slot: string, h: Held): void {
-    if (!this.#held.has(slot)) {
-      this.#perWriter.set(h.writer, (this.#perWriter.get(h.writer) ?? 0) + 1);
-      (this.#byKey.get(h.key) ?? this.#byKey.set(h.key, new Set()).get(h.key)!).add(slot);
-    }
+    const was = this.#held.get(slot);
+    const w = this.#perWriter.get(h.writer) ?? { values: 0, bytes: 0 };
+    this.#perWriter.set(h.writer, { values: w.values + (was ? 0 : 1), bytes: w.bytes + h.bytes - (was?.bytes ?? 0) });
+    if (!was) (this.#byKey.get(h.key) ?? this.#byKey.set(h.key, new Set()).get(h.key)!).add(slot);
     this.#held.set(slot, h);
   }
 
-  private read(entry: SignedEntry): Held {
-    if (entry.kind !== ENTRY) throw new RangeError('kind');
-    const b = asMap(entry.body, ENTRY);
-    return { key: asText(entry.chat, 'key', MAX_KEY), name: asText(b.name, 'name', MAX_NAME), writer: entry.device.toString('hex'), value: asText(b.value, 'value', MAX_VALUE), n: asUint(b.n, 'n'), entry };
+  /** Room for this writer's value in this slot. */
+  private fits(slot: string, h: Held): boolean {
+    const was = this.#held.get(slot); const w = this.#perWriter.get(h.writer);
+    return (was !== undefined || (w?.values ?? 0) < MAX_PER_WRITER) && (w?.bytes ?? 0) + h.bytes - (was?.bytes ?? 0) <= MAX_WRITER_BYTES;
   }
 
-  private ofKey(key: string): Held[] { return [...(this.#byKey.get(key) ?? [])].map((s) => this.#held.get(s)!); }
+  /** Exactly the shape this build writes: anything more would be kept and passed on without ever being looked at. */
+  private read(entry: SignedEntry, bytes: number): Held {
+    if (entry.kind !== ENTRY || entry.seen.length || entry.must || entry.extra || bytes > MAX_ENTRY_BYTES) throw new RangeError('shape');
+    const b = asMap(entry.body, ENTRY);
+    if (Object.keys(b).length !== 3) throw new RangeError('shape');
+    return { key: asText(entry.chat, 'key', MAX_KEY), name: asText(b.name, 'name', MAX_NAME), writer: entry.device.toString('hex'), value: asText(b.value, 'value', MAX_VALUE), n: asUint(b.n, 'n'), bytes, entry };
+  }
+
+  /** Whether a held value still counts: not one a removed device wrote after its removal. (One look per writer, however many values.) */
+  private counts(): (h: Held) => boolean {
+    const cut = new Map<string, number>();
+    return (h) => {
+      let c = cut.get(h.writer);
+      if (c === undefined) cut.set(h.writer, c = (this.o.removedAt?.(h.entry.device) ?? Infinity) + REMOVAL_SKEW_MS);
+      return h.entry.at <= c;
+    };
+  }
+
+  private ofKey(key: string): Held[] { return [...(this.#byKey.get(key) ?? [])].map((s) => this.#held.get(s)!).filter(this.counts()); }
 
   all(key: string): NewestValue[] {
     return this.ofKey(key).filter((h) => h.value !== '').map((h) => ({ name: h.name, writer: h.writer, value: h.value, at: h.entry.at }));
@@ -125,7 +151,7 @@ export class NewestValues {
     // the time is later than every sensible time of this name seen from any device, so a reader that takes the latest takes this one
     const at = this.ofKey(key).reduce((m, h) => (h.name === name && h.entry.at <= now + AHEAD_MS ? Math.max(m, h.entry.at + 1) : m), now);
     const entry = signEntry(this.o.identity, { kind: ENTRY, chat: key, body: { name, value, n }, at });
-    await this.keep(slot, this.read(entry));
+    await this.keep(slot, this.read(entry, encodeEntry(entry).length));
     this.#mine.add(slot);
     return entry;
   }
@@ -155,7 +181,8 @@ export class NewestValues {
   /** What is held, in 256 parts by the first byte of the slot, each as one short digest: equal parts cost nothing more. */
   private parts(): Array<Array<[string, number]>> {
     const out: Array<Array<[string, number]>> = Array.from({ length: 256 }, () => []);
-    for (const [slot, h] of this.#held) out[parseInt(slot.slice(0, 2), 16)].push([slot, h.n]);
+    const counts = this.counts();
+    for (const [slot, h] of this.#held) if (counts(h)) out[parseInt(slot.slice(0, 2), 16)].push([slot, h.n]);
     return out;
   }
   private static digest(part: Array<[string, number]>): Buffer {
@@ -210,13 +237,14 @@ export class NewestValues {
     try {
       const entry = parseEntry(raw); const key = this.o.signKeyFor(entry.device);
       if (!key || !verifyEntry(entry, key)) return;
-      h = this.read(entry);
+      h = this.read(entry, raw.byteLength);
+      if (!this.counts()(h)) return;
     } catch { return; /* benign: not a value this build can hold; the others in the frame still count */ }
     const slot = slotOf(h.key, h.name, h.writer); const mine = this.#held.get(slot);
     if (mine && mine.n >= h.n) return;
     // WHY: this device is the only writer of its own values. A higher number than one written this run is from before a clock was put right or a backup restored.
     if (mine && this.#mine.has(slot) && mine.value !== h.value) { void this.send([await this.write(mine.key, mine.name, mine.value, h.n)]).catch(() => undefined /* benign: the next comparison carries it */); return; }
-    if (!mine && (this.#perWriter.get(h.writer) ?? 0) >= MAX_PER_WRITER) return;
+    if (!this.fits(slot, h)) return;
     await this.keep(slot, h);
   }
 }

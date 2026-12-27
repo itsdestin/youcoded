@@ -129,7 +129,9 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   // the picked device was removed, or the Mesh switched off: the form goes back to this device
   useEffect(() => { if (away && !picked && !busy) { setDevice(HERE); setFailed(null); } }, [away, picked, busy]);
 
-  const wish = away && state.kind === 'ok' ? wishFor(theirs, form.dangerous) : null;
+  // the chosen device's own setting decides whether its chats may skip
+  const theirSkips = state.kind === 'ok' && state.offer.skipAllowed === true && form.skipSwitch;
+  const wish = away && state.kind === 'ok' ? wishFor(theirs, theirSkips) : null;
   const wishRef = useRef(wish);
   wishRef.current = wish;
   const after = useRef<(() => void) | undefined>(undefined);
@@ -217,14 +219,14 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
                     catalog: [...offer!.nativeModels.catalog, ...offer!.agyModels.map((m) => ({ id: m.id, providerId: 'antigravity', label: m.label }))],
                   }} />
               </div>
-              {theirs.choice?.runtime === 'claude' && form.skipUnlocked && (
+              {theirs.choice?.runtime === 'claude' && offer!.skipAllowed && (
                 <>
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-medium text-fg-muted inline-flex items-center">Skip permissions<SkipPermissionsInfoTooltip /></label>
-                    <Toggle checked={form.dangerous} tone="danger" aria-label="Skip permissions"
+                    <Toggle checked={theirSkips} tone="danger" aria-label="Skip permissions"
                       onChange={(next) => (next ? form.gateSkip(() => form.setDangerous(true)) : form.setDangerous(false))} />
                   </div>
-                  {form.dangerous && <SkipPermissionsCaption />}
+                  {theirSkips && <SkipPermissionsCaption />}
                 </>
               )}
             </>

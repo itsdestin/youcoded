@@ -389,6 +389,7 @@ export class MeshService {
   syncThemes(...a: Parameters<MeshProjects['syncThemes']>) { return this.projectOwner.syncThemes(...a); }
   registerProject(...a: Parameters<MeshProjects['registerProject']>) { return this.projectOwner.registerProject(...a); }
   resetupProject(...a: Parameters<MeshProjects['resetupProject']>) { return this.projectOwner.resetupProject(...a); }
+  renameForWindows(...a: Parameters<MeshProjects['renameForWindows']>) { return this.projectOwner.renameForWindows(...a); }
   onProjectAttention(...a: Parameters<MeshProjects['onProjectAttention']>) { return this.projectOwner.onProjectAttention(...a); }
   heldFiles(...a: Parameters<MeshProjects['heldFiles']>) { return this.projectOwner.heldFiles(...a); }
   restoreHeldFiles(...a: Parameters<MeshProjects['restoreHeldFiles']>) { return this.projectOwner.restoreHeldFiles(...a); }

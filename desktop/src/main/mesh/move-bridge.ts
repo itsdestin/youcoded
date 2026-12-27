@@ -40,7 +40,7 @@ export interface MoveHostApp {
   /** End this chat's live session cleanly (its background commands and helpers stop with it). Resolves the window that showed it (null: none or not known). Nothing is thrown when no session exists. */
   endSession(chat: string): Promise<{ windowId: number | null; /** the session that ended (the window's old tab) */ sessionId?: string }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
-  canStart(a: MoveStart): Promise<StartRefusal | null>;
+  canStart(a: MoveStart & { fresh?: FreshChat }): Promise<StartRefusal | null>;
   /** This device's own models, told to a device whose chat this one refused for lack of its model. */
   offer?(): Promise<MeshModelOffer>;
   /** This device's binding for exactly this assistant model on this provider, or null when it does not have it. */

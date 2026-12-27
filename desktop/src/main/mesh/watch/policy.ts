@@ -4,7 +4,7 @@
 //   2. WATCHER_LIMITS - what a device that is only watching cannot do (the phone's limits, on a computer too).
 //   3. peer context   - who a peer is when the host serves its call.
 import { isChatEffort } from '../../../shared/reasoning-types';
-import { byKind, isMeshChatKind } from '../../../shared/mesh-chat-kind';
+import { byKind, isMeshChatKind, NEW_CHAT_MODES } from '../../../shared/mesh-chat-kind';
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
@@ -355,9 +355,6 @@ export class PeerRegistry {
 // The asker names choices only, never a path of its own, a command, a flag or an id: `project` must equal a folder THIS device offered, and the model, sign-in and
 // folder are judged again by the same gate a moved chat passes. `session:create` stays in NEVER_FOR_PEERS.
 const NEW_CHAT_KEYS = ['kind', 'project', 'model', 'provider', 'preset', 'effort', 'fast', 'mode'];
-const NEW_CHAT_MODES: Record<MeshNewChatWish['kind'], readonly string[]> = {
-  'claude-code': ['normal', 'auto-accept', 'plan', 'auto', 'bypass'], native: ['ask', 'auto-edit', 'full-auto'], antigravity: [],
-};
 export function newChatWish(v: unknown): MeshNewChatWish | null {
   if (!plain(v) || !onlyKeys(v, NEW_CHAT_KEYS)) return null;
   const { kind, project, model, provider, preset, effort, fast, mode } = v as Record<string, unknown>;

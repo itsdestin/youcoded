@@ -65,7 +65,7 @@ export interface MoveWish {
   size?: { chat: number; side: number };
 }
 /** A chat with no message yet has nothing in the store to say where and how it runs, so the device running it says so with the move. `cwd` null: "No folder". */
-export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
+export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null; /** `cwd` is the sender's home folder */ home?: true }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
 interface AskBody { act?: number; size?: string; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
@@ -96,7 +96,7 @@ function parseFresh(s: string): FreshChat {
   try { v = JSON.parse(s) as Partial<FreshChat>; } catch { throw new MeshCryptoError('malformed', 'fresh'); }
   const str = (x: unknown): string | null => { if (x !== null && typeof x !== 'string') throw new MeshCryptoError('malformed', 'fresh'); return x; };
   if (!v || typeof v !== 'object' || (v.fast !== null && typeof v.fast !== 'boolean')) throw new MeshCryptoError('malformed', 'fresh');
-  return { cwd: str(v.cwd), model: str(v.model), mode: str(v.mode), effort: str(v.effort), fast: v.fast };
+  return { cwd: str(v.cwd), model: str(v.model), mode: str(v.mode), effort: str(v.effort), fast: v.fast, ...(v.home === true ? { home: true as const } : {}) };
 }
 function freshText(v: unknown): string { const s = asText(v, 'fresh', FRESH_MAX); parseFresh(s); return s; }
 function parseAsk(body: unknown): AskBody {

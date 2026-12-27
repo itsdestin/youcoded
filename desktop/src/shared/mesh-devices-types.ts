@@ -339,6 +339,8 @@ export interface MeshNewChatOffer {
   /** Its own saved project folders that exist. "No folder" is always possible besides these (`project: null`). */
   projects: Array<{ path: string; name: string }>;
   kinds: MeshNewChatKind[];
+  /** Its own Skip permissions switch: the form offers the switch only when true. */
+  skipAllowed?: boolean;
   /** Claude Code model aliases. */
   claudeModels: string[];
   /** The built-in assistant's models, from that device's own providers. */
@@ -429,6 +431,7 @@ type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersio
 type MeshBackupNowResult = { ok: true } | { ok: false; failure: { reason: 'off' | 'sign-in' | 'private-check' | 'network' | 'failed' } };
 export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
 export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
+export type MeshRenameNamesResult = { ok: true; renamed: number; left: string[] } | { ok: false; failure: { reason: 'off' | 'error' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** a folder is already where the copy would go: ask "Is this the same project?" */ existing?: boolean;
@@ -519,6 +522,7 @@ export interface MeshChannelTypes {
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
+  'mesh:rename-for-windows': { request: { project: string; changes: Array<{ path: string; to: string }> }; response: MeshRenameNamesResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
   'mesh:project-files': { request: { folder: string }; response: MeshProjectFilesResult };
@@ -607,6 +611,8 @@ export interface MeshBridge {
   /** Projects whose sync needs a person, read on demand; and the push that says "ask again" (no payload). Optional like the rest of the project calls. */
   syncProblems?(): Promise<MeshSyncProblemsResult>;
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
+  /** Give files Windows cannot save the names shown; `left` are the ones not renamed. */
+  renameForWindows?(req: { project: string; changes: Array<{ path: string; to: string }> }): Promise<MeshRenameNamesResult>;
   /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
   restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
   /** One-time restore of chats from the chosen backup (GitHub, Google Drive or iCloud: equals, one feature) into this device's Mesh. `not-available` when that provider's restore does not exist (yet) or cannot work on this device. */

@@ -11,8 +11,9 @@ afterEach(() => { client?.stop(); server?.close(); });
 
 async function dial(createSet: boolean) {
   const seen: Array<string | undefined> = [];
+  const member: string[] = [];
   server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-  server.on('connection', (_ws, req) => seen.push(req.headers['mesh-create'] as string | undefined));
+  server.on('connection', (_ws, req) => { seen.push(req.headers['mesh-create'] as string | undefined); member.push(String(req.headers['mesh-member'] ?? '')); });
   await new Promise((r) => server!.on('listening', r));
   const host = `127.0.0.1:${(server.address() as { port: number }).port}`;
   const id = generateIdentity();
@@ -20,7 +21,7 @@ async function dial(createSet: boolean) {
   client = new RelayClient({ url: `ws://${host}`, setId, identity: id, createSet });
   client.start();
   await vi.waitFor(() => expect(seen.length).toBe(1));
-  return { header: seen[0], id, room: setId.toString('hex'), host };
+  return { header: seen[0], member: member[0], id, room: setId.toString('hex'), host };
 }
 
 describe('relay client: the proof that lists a new set', () => {
@@ -32,5 +33,15 @@ describe('relay client: the proof that lists a new set', () => {
   });
   it('any other device sends none', async () => {
     expect((await dial(false)).header).toBeUndefined();
+  });
+});
+
+describe('relay client: the proof that this is a member', () => {
+  it('every connection carries the device, the time and a signature over the host, the set and both', async () => {
+    const { member, id, room, host } = await dial(false);
+    const [dev, at, sig] = member.split('.');
+    expect(dev).toBe(id.deviceId.toString('hex'));
+    expect(Math.abs(Date.now() - Number(at))).toBeLessThan(60_000);
+    expect(verifySig(id.signKey, utf8(`youcoded-mesh/v1/relay-member\0${host}\0${room}\0${dev}\0${at}`), Buffer.from(sig, 'hex'))).toBe(true);
   });
 });
