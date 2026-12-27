@@ -2,7 +2,7 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
-import { SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
+import { RenameNamesDialog, SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
 import { problemWords, sameProjectWords } from '../mesh/mesh-words';
 import { useSyncProblems } from '../../state/sync-problems';
 import { announce, announceFailed } from '../../utils/announce';
@@ -257,12 +257,14 @@ export function ProjectHero({
   const syncNow = spaceId ? syncMenu.choose(() => onSyncNow(spaceId)) : null;
   const { projects: troubled, deviceNames, canResetup } = useSyncProblems();
   const [setUpFor, setSetUpFor] = useState<MeshSyncProblemProject | null>(null);
+  const [renameFor, setRenameFor] = useState<typeof setUpFor>(null);
   // Stopped on purpose outranks anything the engine remembers.
   const problems = sync?.stopped ? null : projectProblems(troubled, project.path, deviceNames);
   // A missing folder another device still has is not a problem to act on: the label says where the files are.
   const onlyThere = problems?.missing && elsewhere ? elsewhere : null;
   // A missing folder outranks sync state, as in the project switcher.
-  const plainPill: { short: string; tone: string; box: SyncBoxState } | null = !sync || project.missing ? null
+  const plainPill: { short: string; tone: string; /** null: the chip is a fact, not a button */ box: SyncBoxState | null } | null = !sync || project.missing ? null
+    : sync.dot.home ? { short: ONLY_HERE, tone: 'text-fg-2', box: null }
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
       ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
@@ -286,13 +288,14 @@ export function ProjectHero({
       // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.
       : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
   const red = !!problems?.red && !onlyThere;
-  const failedBox = plainPill?.box.kind === 'failed';
+  const failedBox = plainPill?.box?.kind === 'failed';
   const syncPill: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
     : red && !failedBox ? {
         short: 'Sync problem', tone: 'text-fg-2',
         box: {
           kind: 'problem', message: problems!.lines.join(' '), onStop,
-          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) } : null,
+          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) }
+            : problems!.renames.length > 0 ? { label: problems!.renames.length > 1 ? problemWords.renameAll : problemWords.renameOne, onClick: syncMenu.choose(() => setRenameFor(problems!.project)) } : null,
           onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
         },
       }
@@ -481,13 +484,14 @@ export function ProjectHero({
                 type="button"
                 ref={syncMenu.anchorRef}
                 onClick={syncMenu.toggle}
+                disabled={!syncPill.box}
                 aria-expanded={syncMenu.open}
                 aria-label={`Sync status: ${syncPill.short}`}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
                   // Unfilled at rest; transparent → bg-inset is the hover that shows in every theme.
                   syncMenu.open
                     ? 'border-edge bg-well'
-                    : 'border-edge-dim hover:bg-inset hover:border-edge'
+                    : syncPill.box ? 'border-edge-dim hover:bg-inset hover:border-edge' : 'border-edge-dim'
                 }`}
               >
                 {/* Plain dot, as in ProjectSwitcher. */}
@@ -564,7 +568,7 @@ export function ProjectHero({
 
       {/* Sync popover, at every width: the only place for the real error and "Enable sync". On <body>,
           so the project card never cuts it off. */}
-      {syncPill && syncMenu.open && syncMenu.pos && createPortal(
+      {syncPill?.box && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
@@ -578,6 +582,7 @@ export function ProjectHero({
       )}
 
       {setUpFor && <SetUpQuestion project={setUpFor} onClose={() => setSetUpFor(null)} />}
+      {renameFor && <RenameNamesDialog project={renameFor} onClose={() => setRenameFor(null)} />}
 
       {confirmingStop && (
         // No onEnter: a destructive action takes a click.

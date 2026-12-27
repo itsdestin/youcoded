@@ -27,13 +27,19 @@ export function projectProblems(all: readonly MeshSyncProblemProject[], folder: 
     // newer files sit on a device that is off: the project's own label says so, in place of "Synced"
     behind: project.items.filter((i) => i.reason === 'newer-files-elsewhere').map((i) => problemLine(i.reason, i.device ? deviceNames.get(i.device) : undefined))[0],
     unknown: project.items.some((i) => problemLine(i.reason, undefined, i) === W.general),
+    renames: nameChanges(project),
   };
 }
 
 /** One sentence per distinct thing, in the order the engine gave them (the same reason for ten files is said once; two different devices are two sentences). */
 function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<string, string>): Array<{ key: string; line: string; stopped: boolean }> {
   const seen = new Set<string>(); const out: Array<{ key: string; line: string; stopped: boolean }> = [];
+  const unsavable = p.items.filter((i) => i.reason === 'windows-name').length;
   for (const it of p.items) {
+    if (it.reason === 'windows-name' && unsavable > 1) {
+      if (!seen.has(it.reason)) { seen.add(it.reason); out.push({ key: it.reason, line: W.windowsNames(unsavable), stopped: false }); }
+      continue;
+    }
     const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined, it);
     if (!seen.has(line)) { seen.add(line); out.push({ key: line, line, stopped: it.reason === STOPPED }); }
   }
@@ -42,7 +48,46 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
 
 const DIVERGED = 'diverged';
 
+/** The files Windows cannot save, each with the name suggested for it. */
+const nameChanges = (p: MeshSyncProblemProject): Array<{ path: string; to: string }> => p.items.flatMap((i) => (i.reason === 'windows-name' && i.path && i.to ? [{ path: i.path, to: i.to }] : []));
+
+/** Old and new names side by side; one press renames them all. */
+export function RenameNamesDialog({ project, onClose }: { project: MeshSyncProblemProject; onClose: () => void }) {
+  const [changes, setChanges] = useState(() => nameChanges(project));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true); setProblem(null);
+    try {
+      const r = await window.claude?.mesh?.renameForWindows?.({ project: project.project, changes });
+      if (!r?.ok) setProblem(W.renameFailed);
+      else {
+        await refreshSyncProblems();
+        const left = changes.filter((c) => r.left.includes(c.path));
+        if (left.length === 0) { onClose(); return; }
+        setChanges(left); setProblem(W.renameLeft(left.length));
+      }
+    } catch (cause) { console.warn('[sync-problems] rename failed', cause); setProblem(W.renameFailed); }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onClose={onClose} busy={busy} layer={3} size="panel" title={W.renameTitle(changes.length)} screen="projects"
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.renameTitle(changes.length)}</Button></div>}>
+      {problem && <div className="mb-2"><ErrorState variant="inline" message={problem} onRetry={() => void go()} busy={busy} /></div>}
+      <div className="text-xs text-fg-2 leading-relaxed">{W.renameBody}</div>
+      <div className="mt-3 grid grid-cols-2 gap-x-3 text-3xs font-bold uppercase text-fg-muted"><span>{W.renameNow}</span><span>{W.renameNew}</span></div>
+      {changes.map((c) => (
+        <div key={c.path} className="grid grid-cols-2 gap-x-3 py-2 text-xs border-b border-edge-dim last:border-b-0">
+          <span className="text-fg-muted break-all">{c.path}</span><span className="text-fg break-all">{c.to}</span>
+        </div>
+      ))}
+    </Dialog>
+  );
+}
+
 const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProject; canResetup: boolean; deviceNames: ReadonlyMap<string, string>; onSetUp: (p: MeshSyncProblemProject) => void }) => {
+  const [renaming, setRenaming] = useState(false);
+  const renames = nameChanges(p).length;
   const lines = distinctLines(p, deviceNames);
   const stopped = lines.some((l) => l.stopped);
   return (
@@ -53,6 +98,8 @@ const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProje
       {stopped && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{W.setUp}</Button>}
       {/* the way out of "These copies have diverged": nothing is combined until the person answers */}
       {p.items.some((i) => i.reason === DIVERGED) && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{SW.title}</Button>}
+      {renames > 0 && <Button size="sm" variant="secondary" onClick={() => setRenaming(true)}>{renames > 1 ? W.renameAll : W.renameOne}</Button>}
+      {renaming && <RenameNamesDialog project={p} onClose={() => setRenaming(false)} />}
     </div>
   );
 };

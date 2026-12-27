@@ -31,6 +31,7 @@ import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import type { MeshOtherProject } from '../../shared/mesh-devices-types';
 import { projectFolderIsHere } from './project-here';
+import { renameNames, type NameChange, type RenameNamesResult } from './files/rename-names';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
@@ -658,6 +659,16 @@ export class MeshProjects {
    *  (a file another device deleted while this one was gone, and that is still here, comes back there). Answers `{ok:true}` or `{ok:false, reason}`; reasons are a closed list:
    *  'unknown-project' (not registered), 'not-needed' (the history is fine), 'folder-not-here' (missing or unreadable at the registered place), 'folder-is-another-project' (a different project's mark is there),
    *  'not-running' (project files are off), 'failed'. */
+  /** "Rename all" for the names Windows cannot save: only what this project is saying now is renamed. */
+  async renameForWindows(id: string, changes: readonly NameChange[]): Promise<RenameNamesResult> {
+    const held = this.#listedProjects().find((h) => h.id === id);
+    if (!held) throw new Error('rename-refused:not-running');
+    const said = new Set(held.project.attentionNow().filter((a) => a.reason === 'windows-name').map((a) => `${a.path}\0${a.to}`));
+    const asked = changes.filter((c) => said.has(`${c.path}\0${c.to}`));
+    const r = await renameNames(held.folder, asked);
+    held.project.keepNow();
+    return { renamed: r.renamed, left: [...r.left, ...changes.filter((c) => !asked.includes(c)).map((c) => c.path)] };
+  }
   async resetupProject(id: string): Promise<{ ok: true }> {
     const r = await this.resetupResult(id);
     // WHY it throws: the screen layer turns any throw into its one general message; the closed reason is in the error text for the log only

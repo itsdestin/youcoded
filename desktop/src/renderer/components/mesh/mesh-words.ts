@@ -309,6 +309,17 @@ export const problemWords = {
   // DRAFT: a file another device deleted could not be moved to the trash, so it stayed
   trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
+  // his picture (Q-79); "Rename" for one file
+  windowsNames: (n: number) => `Windows can’t save ${n} files.`,
+  renameAll: 'Rename all',
+  renameOne: 'Rename',
+  renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
+  renameBody: 'The new names appear on every device. Anything that points to an old name won’t find it.',
+  renameNow: 'Now',
+  renameNew: 'New name',
+  // DRAFT: the ones that were left out
+  renameLeft: (n: number) => `${n === 1 ? 'This file was' : `These ${n} files were`} not renamed: open or changing, or the new name is taken.`,
+  renameFailed: 'The files could not be renamed.',
   general: "This project's sync needs a look.",
   // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
   newerElsewhere: (name?: string) => (name ? `${name} has newer files and is offline` : 'Another device has newer files and is offline'),
