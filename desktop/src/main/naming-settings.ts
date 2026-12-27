@@ -4,6 +4,7 @@
 // NativeHome.mutateJson because the dev and installed apps share the file. The model is deliberately
 // per-machine (providerId is device-local), so it must not sync.
 import { NativeHome } from './native-home';
+import { notePrefsChanged } from './synced-prefs/bus';
 import type { ModelBinding } from '../shared/provider-types';
 
 const CONFIG_FILE = 'config.json';
@@ -63,6 +64,7 @@ export class NamingSettings {
       config.naming = model ? { mode, model } : { mode };
       return config;
     });
+    notePrefsChanged();
     return next;
   }
 }

@@ -11,6 +11,7 @@ import { waitForSent } from '../../src/main/mesh/quit-sync';
 import { SendBudget } from '../../src/main/mesh/send-budget';
 import { disk, resetDisk } from './support/slow-disk';
 import { serviceWorld, type SDev } from './service-world';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { tmp } from './helpers';
 
 vi.setConfig({ testTimeout: 240_000 });
@@ -72,6 +73,18 @@ describe('quitting does not wait on anything it need not', () => {
     const { A, B, say } = await pair(); await W.stop('B'); void B; say('second');
     await quit(A, 'reply just finished, other off', AT_ONCE_MS);
   });
+  it('a chat whose newest lines have not left is marked so, and only until they do', async () => {
+    const { A, say } = await pair();
+    const fact = async () => (await new MeshDevicesUi(A.svc).chatFacts())?.find((c) => c.chatId === CHAT);
+    expect((await fact())?.notSentYet).toBeUndefined();
+    const hold = A.carrier.hold.bind(A.carrier); A.carrier.hold = () => Promise.reject(new Error('the relay is silent')); A.carrier.passFilter = () => 'drop';
+    say('second');
+    await until('the line waits', async () => { await A.svc.chatFeedPoke(); return A.svc.quitPort().waiting() > 0; });
+    expect((await fact())?.notSentYet).toBeUndefined();   // just written: a chat being talked in must not flash the mark
+    await until('it is marked', async () => (await fact())?.notSentYet === true);
+    A.carrier.hold = hold; A.carrier.passFilter = undefined as never;
+    await until('it has left', async () => (await fact())?.notSentYet === undefined);
+  }, 120_000);
   it('a reply just finished, the relay silent', async () => {
     const { A, say } = await pair();
     A.carrier.hold = () => new Promise(() => undefined);

@@ -24,6 +24,8 @@ import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
 import { useReach } from './reach';
+import { useSessionChat } from './session-chat';
+import { ChatTroubleChip } from './ChatTrouble';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -57,6 +59,7 @@ const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && ro
  */
 export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; runtime?: string }) {
   const watch = useWatchState(sessionId);
+  const ownChat = useSessionChat(sessionId ?? '');
   const [open, setOpen] = useState(false);
   const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
@@ -81,6 +84,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   const paired = rows!.filter((d) => !d.pending && !d.updateNeeded && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
   return (
     <>
+      <ChatTroubleChip chatId={watch?.chatId ?? ownChat} />
       <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
         trigger={(
           <button type="button" data-device-chip="" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}

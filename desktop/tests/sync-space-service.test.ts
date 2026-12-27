@@ -551,6 +551,16 @@ describe('projects the Mesh keeps in step', () => {
       await expect(svc.syncSpacesFolderRemoved('/fake/elsewhere/own')).rejects.toThrow();   // so it stays on the list
     } finally { svc.setDeviceSyncProjects(null); }
   });
+
+  it('a rename of a project on the list is passed to device sync', async () => {
+    const svc = await enabledService();
+    const asked: Array<[string, string]> = [];
+    svc.setDeviceSyncProjects({ turnOn: async () => {}, reconcile: async () => {}, renamed: async (f, name) => { asked.push([f, name]); } });
+    try {
+      await svc.syncSpacesFolderRenamed('/fake/elsewhere/own', 'Taxes');
+      expect(asked).toEqual([['/fake/elsewhere/own', 'Taxes']]);
+    } finally { svc.setDeviceSyncProjects(null); }
+  });
 });
 
 describe('after the switch to the Mesh', () => {

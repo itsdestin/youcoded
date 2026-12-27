@@ -114,10 +114,9 @@ describe.each([['computer', false], ['phone', true]] as const)('%s', (_name, nar
     it('goes once the chat runs here', async () => {
       chats[0].startFailed = { version: 'ab12', detail: 'x', from: null };
       watch('desktop'); render(<WatchStrip sessionId={SID} />);
-      await waitFor(() => expect(document.querySelector('[data-watch-strip], [data-stuck-strip]') ?? screen.queryByRole('button', { name: /Try again/ })).not.toBeNull());
-      await screen.findByRole('button', { name: /Try again/ });
+      await screen.findByRole('button', { name: /Report bug/ });
       arrives();
-      await waitFor(() => expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Report bug/ })).toBeNull());
     });
   });
 });

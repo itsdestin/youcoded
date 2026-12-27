@@ -185,7 +185,7 @@ describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version
   it('N7: 300 lines, one rotted byte at line 40, then an app update changes the stamp: every line is served but the rotted one, the conversation chain is flagged stale, a resend heals and the next open recomputes it', async () => {
     const L = rows(300); await build(t.dir, L);
     flipAt(body0(t.dir), lineStart(L, 40) + 7);
-    const o = { replyEnd: { apiErrorsEndReplies: false } };
+    const o = { replyEnd: { apiErrorsEndReplies: true } };
     const s = await ChatStore.open(t.dir, o);
     const h = await s.head(V(1));
     expect(h.lines).toBe(300); expect(h.hash).toBe(refChains(L).raw[300]); expect(h.damagedFromLine).toBe(40);

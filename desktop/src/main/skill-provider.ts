@@ -4,6 +4,7 @@ import path from 'path';
 import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
+import { registerPrefRows } from './synced-prefs/bus';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
 import { withGitInstalled } from './git-on-demand';
 import { pluginInstallDir } from './claude-code-registry';
@@ -131,6 +132,7 @@ export class LocalSkillProvider {
     // Built while the app is loading: a full disk must not stop the launch. Cache writes fail on their own later.
     try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
     catch (err) { log('WARN', 'SkillProvider', 'could not create the cache folder', { error: String(err) }); }
+    registerPrefRows(...this.configStore.syncedRows());
   }
 
   // --- Discovery ---

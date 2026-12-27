@@ -59,12 +59,12 @@ describe('a paired device that is not the writer cannot put lines into my chat',
   });
   it('lines of one chat sent as another chat\'s are refused (guard: the version belongs to the frame\'s chat)', async () => {
     const { world, V } = await trio();
-    await world.create('A', wireId('other'), { chatId: 'synthetic:chat-2' });
+    await world.create('A', wireId('other'), { chatId: 'claude-code:synthetic-chat-2' });
     await world.settle();
     const more = [line('real line, wrong chat', 0)];
     const hash = chainOver(Buffer.from((await world.heads('B', V)).hash, 'hex'), more);
     const head = { lines: 11, hash, sig: signWith(world.ids.A, headMessage(V, 11, hash)) };
-    await world.devs.C.link.sendDurable({ group: chatGroup(world.setId, 'synthetic:chat-2'), kind: KIND_LINES, line: true, body: linesBody({ version: V, from: 10, lines: more, head }) });
+    await world.devs.C.link.sendDurable({ group: chatGroup(world.setId, 'claude-code:synthetic-chat-2'), kind: KIND_LINES, line: true, body: linesBody({ version: V, from: 10, lines: more, head }) });
     await vi.waitFor(() => expect(world.devs.B.rep.counters()['frame-rejected:wrong-chat']).toBeGreaterThanOrEqual(1));
     await world.settle();
     await unchanged(world, 'B', V, 10);

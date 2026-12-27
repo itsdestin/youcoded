@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { shareSetting } from '../../state/shared-settings';
 import { createPortal } from 'react-dom';
 import { Button, ErrorState, fieldClasses, SectionLabel, Tooltip } from '../ui';
 import { FIELD_TRIGGER_STATES } from '../ui/field';
@@ -170,7 +171,7 @@ function loadFavorites(): Set<string> {
 }
 
 function saveFavorites(next: Set<string>): void {
-  try { localStorage.setItem(FAV_KEY, JSON.stringify([...next])); } catch { /* storage blocked */ }
+  try { localStorage.setItem(FAV_KEY, JSON.stringify([...next])); shareSetting(FAV_KEY); } catch { /* storage blocked */ }
 }
 
 // The last few models picked, this device only: switching away from one must not mean searching for it again.

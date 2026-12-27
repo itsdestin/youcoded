@@ -22,7 +22,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   const vs: Buffer[] = [];
   const linesOf = async (n: string): Promise<number> => { let have = 0; for (const V of vs) { const l = await world.devs[n].rep.localId(V).catch(() => null); if (l) have += (await world.devs[n].store.head(l).catch(() => ({ lines: 0 }))).lines; } return have; };
   const q = (): Promise<void> => world.settle(300_000, 15, 3);                        // (the world's own settle: it waits for real quiescence, so work is never behind the virtual clock)
-  for (let i = 0; i < K; i++) { const V = wireId(`cu${i}`); await world.create('A', V, { chatId: `synthetic:chat-${i}` }); await world.append('A', V, lineSet(30, `c${i}`)); vs.push(V); if (i % 50 === 49) await q(); }
+  for (let i = 0; i < K; i++) { const V = wireId(`cu${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-chat-${i}` }); await world.append('A', V, lineSet(30, `c${i}`)); vs.push(V); if (i % 50 === 49) await q(); }
   const STEP = 5000; const tick = async (): Promise<void> => { await world.clock.advance(STEP); await q(); };
   for (let t = 0; t < 240 && (await linesOf('D')) < K * 30; t++) await tick();       // D is fully in sync with A before it loses everything
   expect(await linesOf('D')).toBe(K * 30);
@@ -88,7 +88,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 3_000_000);
   it('an answer is counted in the connection\'s message budget: with the budget spent it waits (the budget never goes over, nothing is dropped) and is sent once there is room', async () => {
     w = await repWorld(['A', 'X'], { discoveryMs: 600_000 }); const world = w; const V = wireId('ans-budget');
-    await world.create('A', V, { chatId: 'synthetic:chat-x' }); await world.append('A', V, lineSet(3, 'q')); await world.settle(300_000, 15, 3);
+    await world.create('A', V, { chatId: 'claude-code:synthetic-chat-x' }); await world.append('A', V, lineSet(3, 'q')); await world.settle(300_000, 15, 3);
     world.devs.X.rep.stop();
     const A = world.devs.A; const aId = world.ids.A.deviceId; const bud = A.link.budget;
     for (let i = 0; i < RELAY_MAX_MESSAGES; i++) bud.spend();                                   // the connection has used everything the relay allows in this window
@@ -107,7 +107,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   // WHY (review 9, finding 5): the link's pacing is what keeps a device inside the relay's limits, so each of its guards is pinned by a test that fails when it is removed.
   it('the link acknowledges received frames only when the connection has room: with one message of room left, the fetch goes and the acknowledgement waits for the window', async () => {
     w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('ack-pace');
-    await world.create('A', V, { chatId: 'synthetic:ack-pace' }); await world.append('A', V, lineSet(2, 'a')); await world.settle(300_000, 15, 3);
+    await world.create('A', V, { chatId: 'claude-code:synthetic-ack-pace' }); await world.append('A', V, lineSet(2, 'a')); await world.settle(300_000, 15, 3);
     const D = world.devs.D; const bud = D.link.budget; const recv = (): number => D.carrier.windowOps().received ?? 0;
     await world.clock.advance(12_000); await world.settle(300_000, 15, 3);                              // a quiet window
     for (let i = 0; i < Math.floor(RELAY_MAX_MESSAGES * RELAY_SELF_SHARE) - 1; i++) bud.spend();                                       // one message of room left
@@ -121,7 +121,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   it('an asker\'s serving is paced by ITS share of the window, which is divided among the devices asking: with thirteen askers, no more than a few batches in a window each', async () => {
     const ys = Array.from({ length: 13 }, (_, i) => `Y${i}`); w = await repWorld(['A', ...ys], { discoveryMs: 600_000 }); const world = w; for (const y of ys) world.devs[y].rep.stop();
     (world.devs.A.link as { pace?: unknown }).pace = undefined;   // (a silent asker would be held to one batch by the link's speed limit, bulk-pace.ts: this is the share behind it)
-    const V = wireId('share-chat'); await world.create('A', V, { chatId: 'synthetic:share-chat' });
+    const V = wireId('share-chat'); await world.create('A', V, { chatId: 'claude-code:synthetic-share-chat' });
     const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
     await world.elapse(20_000, 5_000, true);
@@ -132,7 +132,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 900_000);
   it('a hostile device\'s one empty heads frame every 31 seconds makes no honest device exceed the relay\'s limits, and a live line still reaches the other device within two seconds', async () => {
     w = await repWorld(['A', 'D', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();
-    const vs: Buffer[] = []; for (let i = 0; i < 100; i++) { const V = wireId(`pt${i}`); await world.create('A', V, { chatId: `synthetic:pt-${i}` }); await world.append('A', V, lineSet(3, `p${i}`)); vs.push(V); }
+    const vs: Buffer[] = []; for (let i = 0; i < 100; i++) { const V = wireId(`pt${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-pt-${i}` }); await world.append('A', V, lineSet(3, `p${i}`)); vs.push(V); }
     for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let have = 0; for (const V of vs) have += (await world.heads('D', V)).lines; if (have === 300) break; }
     const base = world.relayStats(); const trigger = (): void => { for (const to of [world.ids.A.deviceId, world.ids.D.deviceId]) world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [] }) }); };
     let delay = -1;
@@ -149,8 +149,8 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 3_600_000);
   it('a greedy asker that acknowledges every batch in advance and asks for the big chats over and over takes no more than its share of what A may send: no connection closed, an honest device still catches up, a live line reaches it within two seconds', async () => {
     w = await repWorld(['A', 'D', 'E', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();                        // X sends its frames by hand, signed with its own key
-    const bigs: Buffer[] = []; for (let i = 0; i < 4; i++) { const V = wireId(`amp-big${i}`); await world.create('A', V, { chatId: `synthetic:amp-big-${i}` }); await world.append('A', V, lineSet(1100, `B${i}`)); bigs.push(V); }   // more than four frames each: an acknowledged session goes on sending
-    const small: Buffer[] = []; for (let i = 0; i < 20; i++) { const V = wireId(`amp${i}`); await world.create('A', V, { chatId: `synthetic:amp-${i}` }); await world.append('A', V, lineSet(3, `a${i}`)); small.push(V); }
+    const bigs: Buffer[] = []; for (let i = 0; i < 4; i++) { const V = wireId(`amp-big${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-amp-big-${i}` }); await world.append('A', V, lineSet(1100, `B${i}`)); bigs.push(V); }   // more than four frames each: an acknowledged session goes on sending
+    const small: Buffer[] = []; for (let i = 0; i < 20; i++) { const V = wireId(`amp${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-amp-${i}` }); await world.append('A', V, lineSet(3, `a${i}`)); small.push(V); }
     const lines = async (n: string, vs: Buffer[]): Promise<number> => { let have = 0; for (const V of vs) have += (await world.heads(n, V)).lines; return have; };
     for (let t = 0; t < 240; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); if ((await lines('E', small)) === 60 && (await lines('E', bigs)) === 4400 && (await lines('D', small)) === 60) break; }
     const aId = world.ids.A.deviceId; const xId = world.devs.X.id; const zero: string[] = []; const full: string[] = [];
@@ -178,8 +178,8 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     w = await repWorld(['A', 'D', 'E'], { discoveryMs: 600_000 }); const world = w;
     const KS = ['store', 'replicator', 'witness']; const snapD = world.dirs.D + '-empty'; fs.rmSync(snapD, { recursive: true, force: true }); fs.mkdirSync(snapD, { recursive: true });
     for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs.D, k))) fs.cpSync(nodePath.join(world.dirs.D, k), nodePath.join(snapD, k), { recursive: true });
-    const bigs: Buffer[] = []; for (let i = 0; i < 8; i++) { const V = wireId(`lv-big${i}`); await world.create('A', V, { chatId: `synthetic:lv-big-${i}` }); await world.append('A', V, lineSet(1100, `L${i}`)); bigs.push(V); }
-    const live = wireId('lv-small'); await world.create('A', live, { chatId: 'synthetic:lv-small' }); await world.append('A', live, lineSet(3, 's'));
+    const bigs: Buffer[] = []; for (let i = 0; i < 8; i++) { const V = wireId(`lv-big${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-lv-big-${i}` }); await world.append('A', V, lineSet(1100, `L${i}`)); bigs.push(V); }
+    const live = wireId('lv-small'); await world.create('A', live, { chatId: 'claude-code:synthetic-lv-small' }); await world.append('A', live, lineSet(3, 's'));
     const all = [...bigs, live];
     for (let t = 0; t < 240; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let ok = true; for (const V of all) for (const n of ['D', 'E']) if ((await world.heads(n, V)).lines === 0) ok = false; if (ok && (await world.heads('D', bigs[7])).lines === 1100 && (await world.heads('E', bigs[7])).lines === 1100) break; }
     await world.devs.D.rep.idle(); world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
@@ -193,7 +193,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 3_600_000);
   it('a hostile device\'s empty heads frame every second queues each announcement once, and the pushes use at most a fifth of A\'s message share', async () => {
     w = await repWorld(['A', 'D', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();
-    for (let i = 0; i < 250; i++) { const V = wireId(`pg${i}`); await world.create('A', V, { chatId: `synthetic:pg-${i}` }); await world.append('A', V, lineSet(2, `p${i}`)); }
+    for (let i = 0; i < 250; i++) { const V = wireId(`pg${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-pg-${i}` }); await world.append('A', V, lineSet(2, `p${i}`)); }
     for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); }
     // X lists nothing, so every empty list from X makes A want to push all 250 announcements to it (X's replicator is stopped: it never learns them)
     const startsBefore = world.devs.A.rep.counters()['intro-push-started'] ?? 0; let peak = 0;
@@ -208,9 +208,9 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   // `part-out-of-order` restarts, two to four times slower). A part leaving is progress.
   it('a 60 MiB line that takes longer than the thirty-second stall timer to send goes out as ONE stream: the session is not released while parts are still leaving', async () => {
     // (every relay call and delivery takes up to 20 real ms: the line must arrive whole when the relay is slow, as the product has to cope with; the virtual clock must not care how long that takes in real time)
-    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('huge-line'); const group = chatGroup(world.setId, 'synthetic:huge-line');
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('huge-line'); const group = chatGroup(world.setId, 'claude-code:synthetic-huge-line');
     world.devs.D.carrier.setOnline(false);
-    await world.create('A', V, { chatId: 'synthetic:huge-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(60 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    await world.create('A', V, { chatId: 'claude-code:synthetic-huge-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(60 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
     for (let i = 0; i < 12; i++) { await world.clock.advance(5_000); await world.settle(300_000, 15, 8); }       // a minute of the clock: the link paces the 120 parts of a 60 MiB line, so the push takes a while; (the writer's own push of the new line is finished before the test slows the link: it must not be a second stream)
     world.hub.releaseThrough(group, 1_000_000);
     const link = world.devs.A.link as unknown as { sendDurable: (a: unknown) => Promise<{ counter: number }> }; const real = link.sendDurable.bind(link);
@@ -224,9 +224,9 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   // WHY (the 60 MiB failure under real-time jitter was the test world's fault, proven by `world-clock.test.ts`; this pins that the PRODUCT does not lose a big line when the relay is slow and repeats frames): a 5 MiB line, every relay
   // call delayed by up to 20 real ms and every held part stored twice, still arrives whole, once.
   it('a big line arrives whole and once when the relay is slow and stores every part twice', async () => {
-    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('dup-line'); const group = chatGroup(world.setId, 'synthetic:dup-line');
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('dup-line'); const group = chatGroup(world.setId, 'claude-code:synthetic-dup-line');
     world.devs.D.carrier.setOnline(false);
-    await world.create('A', V, { chatId: 'synthetic:dup-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(5 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    await world.create('A', V, { chatId: 'claude-code:synthetic-dup-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(5 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
     for (let i = 0; i < 6; i++) { await world.clock.advance(5_000); await world.settle(300_000, 15, 3); }
     world.hub.groups.clear(); world.hub.holdFilter = () => 'dup';
     world.devs.D.carrier.setOnline(true);
@@ -236,9 +236,9 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     void group;
   }, 600_000);
   it('an ask repeated while the first one is still being SENT does not start a second stream of the same big line (the asker would see part 0, part 1, part 0 ... and neither would finish)', async () => {
-    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('big-line'); const group = chatGroup(world.setId, 'synthetic:big-line');
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('big-line'); const group = chatGroup(world.setId, 'claude-code:synthetic-big-line');
     world.devs.D.carrier.setOnline(false);
-    await world.create('A', V, { chatId: 'synthetic:big-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(3 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    await world.create('A', V, { chatId: 'claude-code:synthetic-big-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(3 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
     world.hub.releaseThrough(group, 1_000_000);                                                    // nothing waits at the relay: D can only ask A
     // A's link sends slowly (each part takes a long time to get its hold), longer than D's stall timer
     const link = world.devs.A.link as unknown as { sendDurable: (a: unknown) => Promise<{ counter: number }> }; const real = link.sendDurable.bind(link);
@@ -251,7 +251,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   it('an asker is also held to its share of the BYTES of a window: with a small allowance, an asker is paced after its first batch even though the window would allow four', async () => {
     w = await repWorld(['A', 'X'], { discoveryMs: 600_000, serveQueueLimits: { bytesPerWindow: 1024 * 1024 } }); const world = w; world.devs.X.rep.stop();
     (world.devs.A.link as { pace?: unknown }).pace = undefined;   // (a silent asker would be held to one batch by the link's speed limit, bulk-pace.ts: this is the share behind it)
-    const V = wireId('bytes-chat'); await world.create('A', V, { chatId: 'synthetic:bytes-chat' });
+    const V = wireId('bytes-chat'); await world.create('A', V, { chatId: 'claude-code:synthetic-bytes-chat' });
     const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
     await world.elapse(20_000, 5_000, true);
