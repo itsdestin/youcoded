@@ -100,6 +100,8 @@ export interface ProjectOptions {
   trashMs?: number;
   /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
   onAttention?: () => void;
+  /** Does that device still keep this project? */
+  peerHas?: (deviceHex: string) => Promise<boolean>;
   /** Is the older sync syncing two ways now? Absent: yes. The refusal below applies only then (a push-only backup keeps a remote in the same hidden place and writes no files). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
   deviceName: string;
@@ -264,7 +266,6 @@ export class MeshProject {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly scanCache = new Map<string, Scan>();
   private readonly ownScan = new Map<string, Scan>();
-  private readonly sentHead = new Map<string, string>();
   /** The bundle in flight to each peer (at most one: a newer snapshot REPLACES it, the new bundle holds everything the old one did). */
   private readonly out = new Map<string, Transfer>();
   private readonly offlineNoted = new Set<string>();
@@ -1478,6 +1479,8 @@ export class MeshProject {
     return this.serial(async () => {
       await this.loadState();
       if (!HEX32.test(sender)) return;
+      // WHY not for an answer that repeats the same head: a device that holds our update and cannot write it yet answers that way, and would be sent it for ever
+      if (!b.ack || this.state.peerHeads[sender] !== b.tip) this.tookIn.delete(sender);
       this.state.peerHeads[sender] = b.tip;
       // WHY remembered apart: an all-zero tip from a tip frame means "this device holds the project and has nothing in it"; the same zeros are also a placeholder written when a device only ASKED us for something (onWant), which says nothing about its history
       if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
@@ -1489,7 +1492,7 @@ export class MeshProject {
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
       const t = this.out.get(sender);
-      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention(); }   // a hello after a stop: start from a fresh cut
+      if (t?.stopped) { this.out.delete(sender); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention(); }   // a hello after a stop: start from a fresh cut
       else if (t) t.lastMove = -Infinity;
       this.offlineNoted.delete(sender);
       // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
@@ -1507,11 +1510,11 @@ export class MeshProject {
     // yet, asked for ever and was never answered.
     void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
       .catch((cause) => reportFailure({ what: 'note that another device holds this project', cause, where: 'mesh.files', scope: this.o.projectId }));
-    this.stepped.delete(sender);   // it does not hold what it was taken to hold
+    this.tookIn.delete(sender);   // it does not hold what it said it took in
     // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
     const t = this.out.get(sender);
     if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
-    this.sentHead.delete(sender); void this.dropTransfer(sender);
+    void this.dropTransfer(sender);
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
 
@@ -1576,6 +1579,7 @@ export class MeshProject {
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
+        if (took) this.tookIn.set(done.sender, done.newTip);
         if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
@@ -1626,9 +1630,10 @@ export class MeshProject {
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++;
-        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
-        if (t.head === await this.head()) { this.stepped.delete(sender); return false; }
-        this.stepped.set(sender, t.head); this.sentHead.delete(sender);
+        this.tookIn.set(sender, t.head);
+        // (a report, not a hello: it asks for no answer; the other device states its own head when its folder moves)
+        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, true), to: Buffer.from(sender, 'hex') });
+        if (t.head === await this.head()) return false;
         return true;   // we have moved on (or this was one step of the way): a round now cuts the rest
       }
       // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
@@ -1636,7 +1641,7 @@ export class MeshProject {
       // following at once, and after MAX_RESTARTS the transfer stops, is reported once, and tries again from a fresh cut on the slow retry or the receiver's next hello.
       if (h.have.every((x) => x === 0)) {
         // WHY a thin bundle (cut on top of what we believed the receiver had) that was refused or parked is not sent again as it is: the receiver lacks its base, so the next cut is a FULL one (nothing is assumed held)
-        if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.sentHead.delete(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
+        if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
         t.have.clear(); this.freeRoom(t);
         if (++t.restarts > MAX_RESTARTS) {
           t.stopped = true; this.syncStoppedAttention();
@@ -1863,7 +1868,7 @@ export class MeshProject {
     this.state.older = (await Promise.all((await this.agreed.peers()).map((p) => this.agreed.read(p)))).flatMap((r) => (r ? [r.commit] : []));
     this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
-    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.clearAttention('diverged'); this.noteAttention('history-rebuilt'); }
+    this.state.peerHeads = {}; this.tookIn.clear(); this.unheldTips.clear(); await this.saveState(); this.clearAttention('diverged'); this.noteAttention('history-rebuilt'); }
   /** After rejoinWithoutBase(): has another device's history been taken in yet? */
   async hasJoined(): Promise<boolean> {
     await this.loadState(); if (!this.state.rejoin || this.state.rejoined) return true;
@@ -1904,6 +1909,7 @@ export class MeshProject {
     }
     if (!(await this.hasRoomFor(head, r.head))) return { updated: false, copies: [] };
     const placed = await this.apply(head, r.head);
+    for (const p of this.o.peers()) if (this.state.peerHeads[p]) this.owe.add(p);   // our head moved: each device hears where this one stands
     for (const [peer, tip] of Object.entries(this.state.peerHeads)) await this.noteAgreed(peer, tip);
     // WHY here and not when a tip became a candidate (review S2): a merge that failed or was refused left `rejoined` set, our unrelated root went out and the peer marked us diverged for good. Once another device's history is really taken in, ours is no longer a stranger there and may be sent.
     if (this.state.rejoin && !this.state.rejoined) { this.state.rejoined = true; await this.saveState(); }
@@ -2067,13 +2073,15 @@ export class MeshProject {
       }
       const known = ph && (await this.hist.has(ph));
       if (known && (this.state.lastHeld ??= {})[peer] !== ph) { this.state.lastHeld[peer] = ph; await this.saveState(); }
-      if (known && (await this.hist.isAnc(head, ph))) {
+      if (this.o.online && !this.o.online(peer)) this.tookIn.delete(peer);   // it may come back holding less
+      const has = this.forceFull.has(peer) ? null : await this.heldOr(this.tookIn.get(peer));
+      if ((known && (await this.hist.isAnc(head, ph))) || (has && (await this.hist.isAnc(head, has)))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
         await this.dropTransfer(peer);
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
-      this.owe.delete(peer);
+      const owed = this.owe.delete(peer);
       // A device that is not connected gets no live transfer: what it lacks is stored for it after this loop (files/keep.ts)
       if (this.o.online && !this.o.online(peer)) {
         // (a history it holds that ours does not reach, or an empty folder, is no point to start from)
@@ -2089,16 +2097,13 @@ export class MeshProject {
       // WHY the GitHub version as a second base: a device whose head we do not know most likely has what both last got from GitHub; sending from there spares the whole history (which can exceed the size limit).
       // If it does not have it, it asks and gets everything (forceFull).
       // WHY not for a device that asked or says it is rebuilding: it may hold those objects and still wait for our history before it sends its own, so a bare tip would leave both waiting for good.
-      const shared = !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && !this.askedBy.has(peer) && !this.activeRejoiningPeers().includes(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
+      const shared = !has && !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && !this.askedBy.has(peer) && !this.activeRejoiningPeers().includes(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
       // nothing of ours is newer than what it already has from GitHub: our tip is enough, and it sends us the rest
       if (shared && (await this.hist.isAnc(head, shared))) {
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
-      // WHY the last step comes first: a device with changes of its own answers with a head we do not hold yet, and it has that step all the same
-      const had = this.stepped.get(peer);
-      const past = had && !this.forceFull.has(peer) && (await this.hist.has(had)) && (!known || (await this.hist.isAnc(ph!, had))) ? had : null;
-      const base = past ?? (known && !this.forceFull.has(peer) ? ph : shared);
+      const base = has ?? (known && !this.forceFull.has(peer) ? ph : shared);
       const t = this.out.get(peer);
       // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
       if (t) {
@@ -2112,14 +2117,12 @@ export class MeshProject {
             if ((e as NodeJS.ErrnoException).code !== 'ENOENT') continue;   // the prepared file is gone: it is cut again below
           }
         } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
-        await this.dropTransfer(peer); this.sentHead.delete(peer);   // the slow retry: a fresh cut below
+        await this.dropTransfer(peer);   // the slow retry: a fresh cut below
       }
-      // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
-      const offered = `${head}:${ph ?? ''}`;
-      if (this.sentHead.get(peer) === offered) continue;
-      this.sentHead.set(peer, offered);
+      // WHY the head as well as the update: the other device must know it is behind for as long as the update takes to reach it
+      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
-      catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
+      catch (e) { cutFailures++; this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
     if (!(this.state.rejoin && !this.state.rejoined)) {
       try {
@@ -2157,6 +2160,21 @@ export class MeshProject {
       if (tip && !/^0+$/.test(tip) && this.o.online && !this.o.online(p) && !(await this.hist.has(tip))) out.push(p);
     }
     return out;
+  }
+  /** The devices whose stated version is not this one's: connected ones either way, off ones only when they have something newer. While there are any, the project is not "Synced". */
+  behind: string[] = [];
+  behindOff(): string | undefined { return this.behind.find((p) => !!this.o.online && !this.o.online(p)); }
+  private async noteBehind(head: string | null): Promise<void> {
+    const now: string[] = [];
+    for (const p of this.o.peers()) {
+      const tip = this.state.peerHeads[p];
+      if (!head || !tip || /^0+$/.test(tip) || tip === head || this.state.diverged?.[p] || this.state.refused[tip]) continue;
+      if (this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
+      // one that no longer keeps the project is not waited for
+      if (this.o.peerHas && !(await this.o.peerHas(p))) continue;
+      now.push(p);
+    }
+    if (now.join() !== this.behind.join()) { this.behind = now; this.o.onAttention?.(); }
   }
   private async noteNewer(): Promise<void> {
     const now = (await this.newerElsewhere()).map((p) => p.slice(0, 8));
@@ -2219,8 +2237,9 @@ export class MeshProject {
     }
     return way[fits] ?? head;
   }
-  /** Per device: the last step it took in (memory only; after a restart its own reported head says where it is). */
-  private readonly stepped = new Map<string, string>();
+  /** peer -> the newest version IT has said it took in, until it says anything newer about itself (a hello, or a different head). Never a note of what was sent to it: a device put back from
+   *  an old copy says an old version again and is sent everything since. */
+  private readonly tookIn = new Map<string, string>();
 
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
@@ -2436,6 +2455,7 @@ export class MeshProject {
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
+      await this.noteBehind(head);   // (outside the queue: it may ask another device which projects it has)
       const sendFailures = await plan.finish();
       return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
