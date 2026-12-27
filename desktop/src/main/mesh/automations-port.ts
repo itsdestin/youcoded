@@ -9,7 +9,7 @@ import { asMap, asText, type CborValue } from './crypto/cbor';
 import { toHex } from './crypto/bytes';
 import { encodeEntry } from './crypto/roster';
 import { AUTOMATION_PREFIX } from './control/settings';
-import { mergeUsed, readUsed, writeUsed, type Used } from '../automations/mesh-history';
+import { KEPT, mergeUsed, readHistory, readUsed, writeUsed, type HistoryLine, type Used } from '../automations/mesh-history';
 import type { LinkFrame } from './link';
 import type { MeshService } from './service';
 
@@ -43,6 +43,8 @@ export interface AutomationMesh {
   /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
   leftSet(): Promise<'left' | 'off' | false>;
 }
+/** Fields kept beside the record, newest only. */
+const NEWEST = /^(claimed|claimedBy|runs|used|result\d)$/;
 type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
 
 const NOT_RUNNING: MeshPeers = { self: '', devices: [], superHost: null, online: [], cloudCaching: true, link: null };
@@ -57,7 +59,6 @@ export class AutomationsPort implements AutomationMesh {
   readonly #waiting = new Map<string, (a: MeshAnswer) => void>();
   /** What each request was answered: one sent again because the answer was slow is not acted on again. */
   readonly #asked = new Map<string, Promise<MeshAnswer>>();
-  readonly #used = new Map<string, { newest: string; all: Used }>();
   constructor(private readonly svc: MeshService) {}
 
   answerWith(fn: Answerer): void { this.#answer = fn; }
@@ -112,40 +113,59 @@ export class AutomationsPort implements AutomationMesh {
   async records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }> {
     const log = this.svc.chatOwner.records; const link = this.svc.link;
     const caughtUp = !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
-    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map(async (r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: await this.usedByAll(r.key, await this.claimedByNow(r.key, r.settings)) }));
-    return { caughtUp, self: this.svc.status().deviceId, list: await Promise.all(list) };
+    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map((r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: { ...r.settings, ...this.newest(r.key) } }));
+    return { caughtUp, self: this.svc.status().deviceId, list };
   }
-  /** `claimed` as this device reads it: the largest claim that is not ahead of its clock. WHY not the record's largest: one device with a clock far ahead would outrank every later claim, for good. */
-  private async claimedByNow(key: string, settings: Record<string, string | boolean>): Promise<Record<string, string | boolean>> {
-    const limit = this.svc.now() + AHEAD_MS;
-    if (!(Number(settings.claimed ?? 0) > limit)) return settings;
-    const { claimed: _ahead, ...rest } = settings;
-    let best = 0;
-    for (const e of await this.svc.chatOwner.records!.entries(key)) {
-      const b = e.body;
-      if (b?.kind === 'setting' && b.known && b.field === 'claimed' && Number(b.value) <= limit) best = Math.max(best, Number(b.value));
+  // ---- the fields where only the newest counts (mesh/newest.ts): one value per writing device, so the record does not grow at every run
+
+  /** WHY `claimed` is the largest that is not ahead of this device's clock: one device with a clock far ahead would outrank every later claim, for good.
+   *  Each device's claim only ever rises, so the largest of the newest ones is the largest ever made. */
+  private newest(key: string): Record<string, string> {
+    const self = this.svc.status().deviceId; const now = this.svc.now();
+    const lines: HistoryLine[] = []; let used: Used = {}; const results: unknown[] = []; const out: Record<string, string> = {};
+    let best = 0; let by = '';
+    for (const v of this.svc.allNewest(key)) {
+      if (v.name === 'claim') {
+        const [slot, runner] = v.value.split('|'); const at = Number(slot);
+        if (at <= now + AHEAD_MS && (at > best || (at === best && (runner ?? '') < by))) { best = at; by = runner ?? ''; }
+      } else if (v.name === 'runs') lines.push(...readHistory(v.value).filter((l) => l.by === v.writer));
+      else if (v.name === 'used') used = mergeUsed(used, readUsed(v.value, now));
+      else if (v.name.startsWith('result:')) {
+        try { results.push(JSON.parse(v.value)); } catch { /* benign: a value this build cannot read is not shown */ }
+        if (v.writer === self) out[`result${v.name.slice(7)}`] = v.value;
+      }
     }
-    return best ? { ...rest, claimed: String(best) } : rest;
+    if (best) { out.claimed = String(best); out.claimedBy = by; }
+    if (lines.length) out.runs = JSON.stringify(lines.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, KEPT));
+    if (Object.keys(used).length) out.used = writeUsed(used);
+    if (results.length) out.results = JSON.stringify(results);
+    return out;
   }
 
-  /** WHY every entry and not the newest: a device that had not heard of another's figure writes the field without it. */
-  private async usedByAll(key: string, settings: Record<string, string | boolean>): Promise<Record<string, string | boolean>> {
-    if (!settings.used) return settings;
-    let have = this.#used.get(key);
-    if (have?.newest !== settings.used) { // (walked again only when something was written)
-      let all: Used = have?.all ?? {};
-      for (const e of await this.svc.chatOwner.records!.entries(key)) {
-        const b = e.body;
-        if (b?.kind === 'setting' && b.known && b.field === 'used') all = mergeUsed(all, readUsed(b.value, this.svc.now()));
-      }
-      this.#used.set(key, have = { newest: String(settings.used), all });
+  /** One newest-only value of this device's own; true when the server holds it, as `write` means it. */
+  private async put(key: string, name: string, value: string): Promise<boolean> {
+    const own = this.svc.allNewest(key).find((v) => v.name === name && v.writer === this.svc.status().deviceId)?.value;
+    // (a claim is sent again even when unchanged: true must mean the server holds it, and an earlier try may not have got there)
+    if (name === 'claim' ? Number(own?.split('|')[0] ?? 0) > Number(value.split('|')[0]) : own === value) return this.svc.cloudCaching();
+    return this.within(this.svc.putNewest(key, name, value), STORED_MS + 1000, false);
+  }
+
+  private async writeNewest(key: string, fields: Record<string, string | boolean>): Promise<boolean> {
+    const self = this.svc.status().deviceId; let ok = true;
+    for (const [field, value] of Object.entries(fields)) {
+      if (field === 'claimed') ok = await this.put(key, 'claim', `${value}|${String(fields.claimedBy ?? self)}`) && ok;
+      else if (field === 'runs') ok = await this.put(key, 'runs', JSON.stringify(readHistory(value).filter((l) => l.by === self))) && ok;
+      else if (field === 'used') { const mine = readUsed(value, this.svc.now())[self]; if (mine) ok = await this.put(key, 'used', writeUsed({ [self]: mine })) && ok; }
+      else if (field.startsWith('result')) ok = await this.put(key, `result:${field.slice(6)}`, String(value)) && ok;
     }
-    return { ...settings, used: writeUsed(have.all) };
+    return ok;
   }
 
   async write(id: string, fields: Record<string, string | boolean>): Promise<boolean> {
     const key = AUTOMATION_PREFIX + id; const log = this.svc.chatOwner.records; const link = this.svc.link;
     if (!log || !link) return false;
+    const only = Object.entries(fields).filter(([f]) => NEWEST.test(f));
+    if (only.length) return (await this.writeNewest(key, fields)) && (only.length === Object.keys(fields).length || this.write(id, Object.fromEntries(Object.entries(fields).filter(([f]) => !NEWEST.test(f)))));
     try { for (const [field, value] of Object.entries(fields)) await this.svc.setSetting(key, field, value); }
     catch { return false; /* benign: a field or value the record cannot hold is not saved, and the caller is told */ }
     // with the server keeping nothing there is no receipt to wait for; the entries still go to the devices that are on

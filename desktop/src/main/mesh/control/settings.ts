@@ -55,11 +55,7 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   // an automation (automations-port.ts). `claimed` is the latest due time a device has taken, so it only rises
   def: { scope: 'automation', type: 'text', max: 32_000, multiline: true, merge: 'newest' },
   on: { scope: 'automation', type: 'bool', merge: 'newest' },
-  claimed: { scope: 'automation', type: 'text', max: 20, merge: 'highest' },
-  claimedBy: { scope: 'automation', type: 'text', max: 64, merge: 'newest' },
   cannot: { scope: 'automation', type: 'text', max: 1000, allowEmpty: true, merge: 'newest' },
-  runs: { scope: 'automation', type: 'text', max: 8000, allowEmpty: true, merge: 'newest' },   // the last few runs, as short JSON
-  used: { scope: 'automation', type: 'text', max: 8000, allowEmpty: true, merge: 'newest' },   // what each device has run and spent, for the limits
   // a project (sync-spaces/project-registry.ts: displayName and description each on their own clock; `stopped` dominates; a removal is a marker that is only ever added)
   displayName: { scope: 'project', type: 'text', max: 100, merge: 'newest' },
   description: { scope: 'project', type: 'text', max: 200, allowEmpty: true, multiline: true, merge: 'newest' },

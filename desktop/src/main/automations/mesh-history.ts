@@ -10,6 +10,27 @@ export interface HistoryLine { id: string; at: number; by: string; outcome: Auto
 export interface Question { runId: string; ask: AutomationWaiting }
 export const KEPT = 10;
 export const SHOWN_DETAIL = 600;
+const RESULT_BYTES = 2000;
+
+/** What a finished run says, as the other devices show it. */
+export interface Result { r: string; t: string; sk?: string[] }
+
+export function packResult(run: StoredRun): string {
+  let t = Buffer.from(run.summary).subarray(0, RESULT_BYTES).toString().replace(/\uFFFD+$/, '');
+  if (t !== run.summary) t += '…';
+  return JSON.stringify({ r: run.id, t, ...(run.skipped?.length ? { sk: run.skipped.slice(0, 5).map((x) => x.slice(0, 100)) } : {}) } satisfies Result);
+}
+
+const result = (v: unknown): v is Result => !!v && typeof (v as Result).r === 'string' && typeof (v as Result).t === 'string';
+const parsed = (text: unknown): unknown => { try { return JSON.parse(String(text)); } catch { return null; /* benign: empty or unreadable */ } };
+/** This device's result fields, by slot. */
+export const ownResults = (f: Record<string, string | boolean>): (Result | null)[] => Array.from({ length: KEPT }, (_, i) => { const v = parsed(f[`result${i}`]); return result(v) ? v : null; });
+/** Every device's results. */
+export function readResults(f: Record<string, string | boolean>): Result[] {
+  const all = parsed(f.results);
+  return (Array.isArray(all) ? all : ownResults(f)).filter(result);
+}
+
 export function readHistory(text: unknown): HistoryLine[] {
   try {
     const v = JSON.parse(String(text)) as HistoryLine[];
@@ -31,7 +52,7 @@ export function mergeHistory(shared: HistoryLine[], self: string, mine: StoredRu
 interface Set { self: string; devices: { id: string; name: string }[]; online: string[] }
 
 /** This device's runs and the others', newest first, each saying where it ran. */
-export function historyRows(set: Set, shared: HistoryLine[], local: { at: number; run: AutomationRun }[], now: number): AutomationRun[] {
+export function historyRows(set: Set, shared: HistoryLine[], local: { at: number; run: AutomationRun }[], now: number, results: Result[] = []): AutomationRun[] {
   const name = (id: string): string => set.devices.find((d) => d.id === id)?.name ?? 'another device';
   const where = (by: string, outcome: AutomationOutcome): Pick<AutomationRun, 'where'> => {
     if (outcome === 'missed') return {};
@@ -41,7 +62,8 @@ export function historyRows(set: Set, shared: HistoryLine[], local: { at: number
   const rows = local.map(({ at, run }) => ({ at, run: { ...run, ...where(set.self, run.outcome) } }));
   for (const l of shared) {
     if (l.by === set.self) continue;
-    rows.push({ at: l.at, run: { id: l.id, when: wordWhen(l.at, now), outcome: l.outcome, summary: l.why ?? '', tokens: l.k ?? 0, seconds: l.s ?? 0, ...(l.d !== undefined ? { dollars: l.d } : {}), ...where(l.by, l.outcome) } });
+    const r = results.find((x) => x.r === l.id);
+    rows.push({ at: l.at, run: { id: l.id, when: wordWhen(l.at, now), outcome: l.outcome, summary: r?.t ?? l.why ?? '', ...(r?.sk ? { skipped: r.sk } : {}), tokens: l.k ?? 0, seconds: l.s ?? 0, ...(l.d !== undefined ? { dollars: l.d } : {}), ...where(l.by, l.outcome) } });
   }
   return rows.sort((a, b) => b.at - a.at).map((r) => r.run);
 }
