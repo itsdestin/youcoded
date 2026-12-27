@@ -666,7 +666,9 @@ export class ProjectFetcher {
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }   // the last moment a cancel is honoured: after the rename the project is whole and stays
       // WHY the same up-front checks again: a copy that waited (or was resumed after a restart) may find the world changed: a project synced here now overlaps the destination, or the chat's project is here already
       if (overlapsProject(dest, this.#o.port.syncedFolders())) { result = { reason: 'inside-another-project' }; throw new Stop(); }
-      if (await (this.#o.folderIsHere ?? projectFolderIsHere)(await this.#o.ids.resolve(f.sourceFolder))) { result = { reason: 'already-here' }; throw new Stop(); }
+      // WHY synced as well as present (as in `facts`): the other device's place can exist here as an unrelated folder
+      const local = await this.#o.ids.resolve(f.sourceFolder);
+      if (await (this.#o.folderIsHere ?? projectFolderIsHere)(local) && this.#o.port.syncedFolders().some((x) => path.resolve(x) === path.resolve(local))) { result = { reason: 'already-here' }; throw new Stop(); }
       const st = await destinationState(dest);
       if (st === 'exists') { result = { reason: 'destination-exists' }; throw new Stop(); }
       // WHY rmdir and not rm -r: it removes the folder only if it is still EMPTY; anything that appeared in it meanwhile makes it fail and nothing of the person's is touched
