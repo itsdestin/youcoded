@@ -39,8 +39,8 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { settleNotes, travels as noteTravels, NOTE_MAX_BYTES, type NotesRecord } from './claude-notes';
-import { cannotTravel, neverSyncRule, NOTES_DIR, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { settleNotes, type NotesRecord } from './claude-notes';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -512,36 +512,12 @@ export class MeshProject {
   /** GitTransport's own stage-and-commit: with no remote configured its push() does exactly "stage everything, keep secrets and over-cap
    *  files out, commit" and returns. Reusing it keeps one set of staging rules (the guards, the lock handling, the corruption classifier). */
   /** Claude's notes about this project (claude-notes.ts). Only for a project of the person's. */
-  private async settleNotes(brought?: { from: string | null; to: string }): Promise<Array<{ path: string }>> {
+  private async settleNotes(): Promise<Array<{ path: string }>> {
     const claudeProjects = this.o.claudeProjects;
     if (!claudeProjects) return [];
     await this.loadState();
-    const run = async (): Promise<Array<{ path: string }>> => {
-      let changed: Map<string, Buffer | undefined> | undefined;
-      if (brought) {
-        const before = await this.notesAt(brought.from); const after = await this.notesAt(brought.to);
-        changed = new Map([...new Set([...before.keys(), ...after.keys()])].filter((n) => { const a = before.get(n); const b = after.get(n); return a && b ? !a.equals(b) : true; }).map((n) => [n, after.get(n)]));
-      }
-      return settleNotes({ root: this.root, claudeProjects, saved: async () => this.notesAt(await this.head()), get: () => this.state.notes, set: async (r) => { this.state.notes = r; await this.saveState(); } }, changed);
-    };
-    return run().catch((e) => { this.log(`Claude's notes about this project were left as they are (${(e as Error).message.slice(0, 80)})`); return []; });
-  }
-
-  /** This folder was just made as a copy from another of the person's computers: its history's notes are what that computer sent. */
-  takeNotes(): Promise<void> {
-    return this.serial(async () => { const head = await this.head(); if (head) await this.settleNotes({ from: null, to: head }); });
-  }
-
-  /** The notes a version of the history holds. */
-  private async notesAt(commit: string | null): Promise<Map<string, Buffer>> {
-    const notes = new Map<string, Buffer>();
-    if (!commit) return notes;
-    for (const line of (await this.sgit.run(['ls-tree', '-z', '-l', '--full-tree', commit, '--', NOTES_DIR])).out.split('\0')) {
-      const m = /^100\d{3} blob ([0-9a-f]+) +(\d+)\t(.*)$/s.exec(line); if (!m) continue;
-      const name = m[3].slice(NOTES_DIR.length);
-      if (noteTravels(name) && Number(m[2]) <= NOTE_MAX_BYTES) notes.set(name, (await this.sgit.bytes(['cat-file', 'blob', m[1]])).out);
-    }
-    return notes;
+    return settleNotes({ root: this.root, claudeProjects, get: () => this.state.notes, set: async (r) => { this.state.notes = r; await this.saveState(); } })
+      .catch((e) => { this.log(`Claude's notes about this project were left as they are (${(e as Error).message.slice(0, 80)})`); return []; });
   }
 
   private async snapshot(): Promise<{ commit?: string; oversize: string[]; braked?: number; held?: number }> {
@@ -1972,7 +1948,7 @@ export class MeshProject {
     }
     if (!(await this.hasRoomFor(head, r.head))) return { updated: false, copies: [] };
     const placed = await this.apply(head, r.head);
-    await this.settleNotes({ from: head, to: r.head });
+    await this.settleNotes();
     for (const p of this.o.peers()) if (this.state.peerHeads[p]) this.owe.add(p);   // our head moved: each device hears where this one stands
     for (const [peer, tip] of Object.entries(this.state.peerHeads)) await this.noteAgreed(peer, tip);
     // WHY here and not when a tip became a candidate (review S2): a merge that failed or was refused left `rejoined` set, our unrelated root went out and the peer marked us diverged for good. Once another device's history is really taken in, ours is no longer a stranger there and may be sent.

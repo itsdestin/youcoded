@@ -6,7 +6,7 @@ import { pathKey } from '../saved-folders';
 import { toHex } from './crypto/bytes';
 import { Link, type LinkFrame } from './link';
 import { type ChatRow } from './chat-read';
-import { defaultProjectFolder, transcriptCwds } from './transcript-place';
+import { defaultProjectFolder } from './transcript-place';
 import { randomBytes } from 'crypto';
 import type { CopyStep } from './move-chat';
 import { offHolder } from './files/off-holder';
@@ -47,6 +47,21 @@ import type { MeshService, RemoteCopy } from './service';
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
 /** Begins the token of a stop that only undoes a "sync it again" that came to nothing. */
 const UNDO = 'u-';
+/** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads at most three files, 64 KB each. */
+async function transcriptCwds(dir: string): Promise<string[]> {
+  const out = new Set<string>();
+  const names = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: unreadable means no evidence */)).filter((n) => n.endsWith('.jsonl')).slice(0, 3);
+  for (const n of names) {
+    const fh = await fs.promises.open(path.join(dir, n), 'r').catch(() => null /* benign: unreadable means no evidence */); if (!fh) continue;
+    try {
+      const buf = Buffer.alloc(64 * 1024); const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      for (const line of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+        try { const j = JSON.parse(line) as { cwd?: unknown }; if (typeof j.cwd === 'string' && path.isAbsolute(j.cwd)) { out.add(j.cwd); break; } } catch { /* benign: a cut or non-JSON line carries no folder */ }
+      }
+    } finally { await fh.close().catch(() => { /* benign: nothing more to do with a file that will not close */ }); }
+  }
+  return [...out];
+}
 /** A project id as a file name, as the save counter's file is named (files/project.ts). */
 const projectFileName = (id: string): string => id.replace(/[^\w.-]/g, '_');
 
@@ -385,7 +400,7 @@ export class MeshProjects {
         joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
         markedFolder: (project) => this.markedFolder(project),
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
-        registerSync: async (folder, projectId) => { await (await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId, { chosen: true })).takeNotes(); },
+        registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId, { chosen: true }); },
       },
     });
     const client = this.#fetchClient;

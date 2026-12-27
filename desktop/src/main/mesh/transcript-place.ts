@@ -52,22 +52,6 @@ export function defaultProjectFolder(runtime: RuntimeKind, cwd: string | null): 
   return folder === '.' || folder === '..' ? null : folder;   // the recorded folder can come from another device
 }
 
-/** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads the first 64 KB of at most `files` of them. */
-export async function transcriptCwds(dir: string, files = 3): Promise<string[]> {
-  const out = new Set<string>();
-  const names = (await fsp.readdir(dir).catch(() => [] as string[] /* benign: unreadable means no evidence */)).filter((n) => n.endsWith('.jsonl')).slice(0, files);
-  for (const n of names) {
-    const fh = await fsp.open(nodePath.join(dir, n), 'r').catch(() => null /* benign: unreadable means no evidence */); if (!fh) continue;
-    try {
-      const buf = Buffer.alloc(64 * 1024); const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-      for (const line of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
-        try { const j = JSON.parse(line) as { cwd?: unknown }; if (typeof j.cwd === 'string' && nodePath.isAbsolute(j.cwd)) { out.add(j.cwd); break; } } catch { /* benign: a cut or non-JSON line carries no folder */ }
-      }
-    } finally { await fh.close().catch(() => { /* benign: nothing more to do with a file that will not close */ }); }
-  }
-  return [...out];
-}
-
 /** Remove the leftovers of an earlier, interrupted placement of this file (only `<file>.tmp-<pid>-<n>` beside it). */
 async function sweepOwnTemps(fs: Fs, dest: string): Promise<void> {
   const dir = nodePath.dirname(dest); const base = nodePath.basename(dest);
