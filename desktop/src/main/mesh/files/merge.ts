@@ -18,7 +18,8 @@ import fs from 'fs';
 import path from 'path';
 import { CarrierGit } from './git-run';
 import { conflictCopyName } from '../../sync-spaces/guards';
-import { neverSyncRule } from './inbound';
+import { isCommentsSidecar, neverSyncRule } from './inbound';
+import { mergeCommentSidecars } from '../../doc-comments/merge-sidecars';
 import { Notes } from './large';
 import { isKeynoteBytes } from './keynote';
 
@@ -180,6 +181,12 @@ export class HistoryRepo {
     } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
   }
 
+  private async commentMerge(base: string | null, a: string, b: string): Promise<string | null> {
+    const text = async (oid: string): Promise<string> => (await this.git.bytes(['cat-file', 'blob', oid])).out.toString('utf8');
+    const out = mergeCommentSidecars(base === null ? null : await text(base), await text(a), await text(b));
+    return out === null ? null : (await this.git.run(['hash-object', '-w', '--stdin'], { input: Buffer.from(out) })).out.trim();
+  }
+
   /** Build a tree from `t1` with `lines` applied ("mode oid\tpath", mode 0 removes), through a throwaway index. */
   private async buildTree(t1: string, lines: string[]): Promise<string> {
     const dir = await this.tmp('ix-');
@@ -213,7 +220,9 @@ export class HistoryRepo {
         continue;
       }
       let merged: string | null = null;
-      if (x.base !== null) merged = await this.lineMerge(x.base.oid, x.next.oid, y.next.oid);
+      // comments are merged by what they say, never line by line (that could leave a file nothing can read)
+      if (isCommentsSidecar(p)) merged = await this.commentMerge(x.base?.oid ?? null, x.next.oid, y.next.oid);
+      else if (x.base !== null) merged = await this.lineMerge(x.base.oid, x.next.oid, y.next.oid);
       if (merged) { upd.set(p, { mode: x.next.mode === '100755' || y.next.mode === '100755' ? '100755' : x.next.mode, oid: merged }); continue; }
       if (forBase) { upd.set(p, null); continue; }
       const xWins = x.next.oid < y.next.oid; // lower blob id keeps the name

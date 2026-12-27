@@ -44,6 +44,19 @@ describe('a local save starts a round', () => {
     await vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(3); });   // the poll keeps asking
   });
 
+  it('a saved comment starts a round, though the rest of this app\'s folder does not', async () => {
+    const root = fs.realpathSync(tmp('pw-')); fs.mkdirSync(path.join(root, '.youcoded', 'comments'), { recursive: true }); fs.mkdirSync(path.join(root, '.youcoded', 'mesh-files'));
+    let n = 0;
+    w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    await new Promise<void>((r) => setTimeout(r, 300)); const base = n;
+    fs.writeFileSync(path.join(root, '.youcoded', 'mesh-files', 'state.json'), '{}');
+    await new Promise<void>((r) => setTimeout(r, 900));
+    expect(n).toBe(base);
+    fs.writeFileSync(path.join(root, '.youcoded', 'comments', 'a.txt.json'), '{}');
+    await vi.waitFor(() => { expect(n).toBeGreaterThan(base); }, { timeout: 5_000 });
+  });
+
   it('a round that says a change still waits to be stored is followed by another one by itself, until it is stored', async () => {
     let calls = 0; const root = fs.realpathSync(tmp('pw-'));
     const pump = async (): Promise<{ unstored: boolean }> => ({ unstored: ++calls < 3 });
