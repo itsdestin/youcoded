@@ -2,18 +2,11 @@
   "_why": "What the joined Mesh still lacks. A package that fills its stand-in removes the tag in the code and the line here; one that makes a test type-check removes it from pendingTests and from tsconfig.tests.json.",
   "standins": [
     "P1 desktop/src/main/artifacts/projects-index.ts",
-    "P2 desktop/src/main/harness/session-store.ts",
-    "P3 desktop/src/main/chatsearch-index/index-store.ts",
-    "P3 desktop/src/main/transcript-page.ts",
-    "P3 desktop/src/main/upload-store.ts",
     "P4 desktop/src/main/main.ts",
     "P5 app/src/main/kotlin/com/youcoded/app/bridge/HostJsBridge.kt",
     "P6 desktop/src/renderer/App.tsx",
     "P7 desktop/src/renderer/state/submit-outgoing.ts",
-    "P10 desktop/src/renderer/components/artifact-views/download-file.ts",
-    "P11 desktop/src/renderer/components/SettingsBody.tsx",
-    "P12 desktop/src/main/ipc/session.ts",
-    "P13 desktop/src/main/remote-server.ts"
+    "P12 desktop/src/main/ipc/session.ts"
   ],
   "pendingTests": [
     "src/renderer/components/InputBar.watched.test.tsx",
@@ -21,15 +14,11 @@
     "tests/agy-host.test.ts",
     "tests/agy-store.test.ts",
     "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh-devices-screens.test.tsx",
     "tests/mesh-move-draft-app.test.tsx",
-    "tests/mesh-project-status.test.tsx",
     "tests/mesh-watch-quiet.test.tsx",
-    "tests/mesh-watched-surfaces.test.tsx",
     "tests/mesh/close-everywhere.test.ts",
     "tests/mesh/side-helpers-shown.test.ts",
     "tests/native-session-host-talk-only.test.ts",
-    "tests/open-attached-file.test.ts",
     "tests/resume-mode.test.ts",
     "tests/session-browser-talk-only-scratch.test.ts",
     "tests/session-manager-talk-only.test.ts"

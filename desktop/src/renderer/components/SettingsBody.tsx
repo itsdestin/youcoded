@@ -18,6 +18,7 @@ import BuddyButton from './BuddySettings';
 import NotificationsButton from './SoundSettings';
 import PerformanceButton from './PerformanceButton';
 import SyncSection from './SyncPanel';
+import { MeshRowGate } from './mesh/mesh-gate';
 import ConnectToDesktopButton from './ConnectToDesktop';
 import RemoteAccessSettings from './RemoteAccessSettings';
 import ShortcutsPopup from './ShortcutsPopup';
@@ -120,9 +121,11 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
         {/* cloudSync is false on iPhone: these need programs iOS cannot start. */}
         {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
 
+        {/* Mesh Devices: renders nothing unless the Mesh switch is on (components/mesh/mesh-gate.tsx). */}
+        <MeshRowGate />
+
         {phoneApp
           ? <ConnectToDesktopButton />
-          // MESH-STANDIN(P11): the Devices row and its pages (components/mesh/DevicesFlow.tsx) join these rows.
           : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onLeave={onLeave} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
         {/* Computer only: the export is read and saved here. */}

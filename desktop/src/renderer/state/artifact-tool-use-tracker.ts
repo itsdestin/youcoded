@@ -29,6 +29,8 @@ export interface ArtifactToolUseTrackerDeps {
   onSessionArtifacts: (sessionId: string, artifacts: unknown[]) => void;
   refreshDelayMs?: number;
   log?: (message: string, error: unknown) => void;
+  /** Is this chat one another device runs? Its tool calls name THAT device's files: this device records nothing for them (no sidecar write, no list read). */
+  isWatched?: (sessionId: string) => boolean;
 }
 
 export interface ArtifactToolUseTracker {
@@ -117,6 +119,8 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   const handle = (event: TranscriptEvent) => {
     if (disposed) return;
     if (!event?.type || !event?.sessionId) return;
+    // WHY first: a watched chat's tool calls name the OTHER device's files; recording them would write a sidecar under whatever folder of this device has the same path.
+    if (deps.isWatched?.(event.sessionId)) return;
     if (event.type === 'tool-result') { settleCall(event.data?.toolUseId, event.data?.isError === true, event.data?.toolResult); return; }
     if (event.type !== 'tool-use') return;
     const toolName: string = event.data?.toolName ?? '';

@@ -1,5 +1,10 @@
 import { announce } from '../../utils/announce';
-import { getCapabilities, isRemoteMode } from '../../platform';
+import { getCapabilities, deviceNoun, isRemoteMode } from '../../platform';
+import { phoneOs } from '../../android-page';
+
+// The Android app on its own: the file is on this phone already, and Download copies it into the phone's Downloads.
+// (deviceNoun also answers for the practice app's Android switch; the iPhone app has no saving yet)
+const savesToThisPhone = (): boolean => !isRemoteMode() && deviceNoun() === 'phone' && phoneOs() !== 'ios';
 
 // Save a copy of a file to THIS device; one helper so the places offering it cannot drift.
 // The channel resolves when the host accepts; the browser's own download shows progress, so
@@ -20,13 +25,13 @@ const REFUSALS: Record<string, string> = {
 // Phone-only calls are not part of the shared bridge type.
 const androidApp = () => (window as any).claude?.android as { shareFile?: (path: string) => Promise<{ ok: boolean; reason?: string }> } | undefined;
 
-/** How a file leaves this screen: a computer's file is downloaded to the phone; the phone app's own is shared out. */
-export function fileExit(): 'Download' | 'Share' | null {
-  if (isRemoteMode()) return 'Download';
-  return getCapabilities().shareFiles && androidApp()?.shareFile ? 'Share' : null;
-}
+// How a file leaves this screen. Another device's file is downloaded here; the phone app's own can be saved
+// to the phone's Downloads or shared out, so it offers both.
+export const canDownload = (): boolean => isRemoteMode() || savesToThisPhone();
+export const canShare = (): boolean => !isRemoteMode() && getCapabilities().shareFiles && !!androidApp()?.shareFile;
 
-async function shareFile(absolutePath: string, name: string): Promise<void> {
+export async function shareFile(absolutePath: string): Promise<void> {
+  const name = absolutePath.split(/[\\/]/).pop() ?? absolutePath;
   try {
     const res = await androidApp()!.shareFile!(absolutePath);
     // Success says nothing: the share sheet is on screen.
@@ -39,20 +44,23 @@ async function shareFile(absolutePath: string, name: string): Promise<void> {
 
 export async function downloadFile(absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }): Promise<void> {
   const name = absolutePath.split(/[\\/]/).pop() ?? absolutePath; // a Windows computer's path
-  if (fileExit() === 'Share') return shareFile(absolutePath, name);
   const download = window.claude?.artifacts?.download;
   if (typeof download !== 'function') {
     announce(`Download isn’t available here.`);
     return;
   }
   try {
+    const here = savesToThisPhone();
+    // WHY said first here: the phone answers only once the file is written, which takes a while for a big one
+    if (here) announce(`Saving ${name} to this device…`);
     const res = await download(absolutePath, opts);
     if (res && res.ok) {
-      announce(`Saving ${name} to this device…`);
+      announce(here ? `Saved to Downloads/${res.name ?? name}` : `Saving ${name} to this device…`);
     } else {
       // An unknown host string is technical text: log it, do not show it.
       const code = typeof res?.error === 'string' ? res.error : null;
-      const reason = code ? (REFUSALS[code] ?? null) : null;
+      // the reasons are written for another device's screen
+      const reason = code && !here ? (REFUSALS[code] ?? null) : null;
       if (code && !reason) console.warn('[download] refused:', code);
       announce(reason ? `Couldn’t download ${name}: ${reason}` : `Couldn’t download ${name}.`, { durationMs: 5000 });
     }
@@ -62,6 +70,3 @@ export async function downloadFile(absolutePath: string, opts?: { projectRoot?: 
     announce(`Couldn’t download ${name}.`, { durationMs: 5000 });
   }
 }
-
-// MESH-STANDIN(P10): whether this screen can offer Download for a file.
-export function canDownload(): boolean { return false; }

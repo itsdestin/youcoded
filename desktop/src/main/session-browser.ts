@@ -370,6 +370,10 @@ export function __clearTranscriptMetaCacheForTests() {
   diskMeta = createScanCache(path.join(os.homedir(), '.youcoded', 'cache', 'transcript-meta.json'), 2);
 }
 
+/** The folder name Claude Code files a chat under when it ran in the talk-only scratch folder: never a project the
+ *  person made, so no list may show it as one. */
+export const isTalkOnlyScratchSlug = (slug: string): boolean => /-talk-only-shared$/.test(slug);
+
 /**
  * Past sessions, most recent first, excluding live ones. `nativeEntries` comes from NativeSessionHost
  * (the source of truth for native sessions) and gets the same store overlay as CC rows.
@@ -469,6 +473,7 @@ async function scanPastSessions(
         return {
           sessionId,
           name,
+          ...(topicName === 'Untitled' && meta.fallbackTitle ? { nameIsFallback: true as const } : {}),
           projectSlug: slug,
           projectPath,
           lastModified: meta.lastTimestampMs ?? stat.mtimeMs,
@@ -499,9 +504,13 @@ async function scanPastSessions(
   const deduped = new Map<string, PastSession>();
   for (const s of allSessions) {
     const existing = deduped.get(s.sessionId);
-    if (!existing || s.projectSlug.length > existing.projectSlug.length) {
-      deduped.set(s.sessionId, s);
-    }
+    // WHY the scratch file never beats a real one (live run 2026-12-10): a chat continued without its project once left a copy of its transcript under the talk-only scratch folder's slug
+    // ("...-talk-only-shared"), which is LONGER than the real slug, so the length rule below picked it and the chat showed twice (once as "shared"). A real project's file always wins; the scratch copy stays only when it is the only one.
+    const better = !existing
+      || (isTalkOnlyScratchSlug(existing.projectSlug) !== isTalkOnlyScratchSlug(s.projectSlug)
+        ? isTalkOnlyScratchSlug(existing.projectSlug)
+        : s.projectSlug.length > existing.projectSlug.length);
+    if (better) deduped.set(s.sessionId, s);
   }
 
   // Native rows join BEFORE the store union so it enriches them too. Live ones are excluded:
@@ -516,6 +525,7 @@ async function scanPastSessions(
       lastModified: entry.mtimeMs,
       size: entry.sizeBytes,
       provider: 'native',
+      ...(entry.titleIsOpening ? { nameIsFallback: true as const } : {}),
       // Raw header id, for the preset label only.
       harnessId: entry.harnessId,
     });
@@ -531,6 +541,8 @@ async function scanPastSessions(
       lastModified: entry.mtimeMs,
       size: entry.sizeBytes,
       provider: 'antigravity',
+      // WHY always: a title in the file is Antigravity's or the app's, never one a person typed, and a copied file keeps an old one
+      nameIsFallback: true,
     });
   }
 
@@ -593,6 +605,11 @@ async function scanPastSessions(
           if (rec.lastUsedModel) legacy.lastUsedModel = rec.lastUsedModel;
           // Prefer the store's project resolution (exact name) over the slug walk, only when that
           // folder holds this transcript.
+          // A row whose only file is in the talk-only scratch folder still names the real project, never "shared".
+          if (isTalkOnlyScratchSlug(legacy.projectSlug)) {
+            legacy.projectPath = localPath ?? rec.originalPath ?? legacy.projectPath;
+            if (!localPath) legacy.missingProject = true;
+          }
           if (localPath && transcriptHere) {
             legacy.projectPath = localPath;
             legacy.projectSlug = laneSlug(localPath);

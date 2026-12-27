@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 // The hero's management actions collapse into a cog menu; only "New conversation" stays visible. These
 // keep every action reachable. The path/repo links show at every width and are covered separately.
+import { problemWords } from '../mesh/mesh-words';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ProjectHero } from './ProjectHero';
 import { EscCloseProvider, useEscClose } from '../../hooks/use-esc-close';
+import { resetSyncProblems } from '../../state/sync-problems';
 import { getByHint, queryByHint } from '../../../../tests/helpers/hint-queries';
 
 // The card asks the screen's capabilities whether it can open a folder in the file manager.
@@ -162,17 +164,17 @@ describe('ProjectHero on desktop', () => {
 
   // The state whose action had no home in the refresh-icon shape. Pinned so a
   // later trim can't strand "Turn on sync" behind the narrow cog again.
-  it('offers Turn on sync for an unsynced project', () => {
+  it('offers Enable sync for an unsynced project, without saying "Only on this device" twice', () => {
     renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: null, lastSynced: null, errorMessage: null, stopped: false },
     });
-    fireEvent.click(screen.getByLabelText('Sync status: Not synced'));
-    expect(screen.getByRole('button', { name: /turn on sync/i })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Sync status: Only on this device'));
+    expect(screen.getByRole('button', { name: /enable sync/i })).toBeTruthy();
   });
 
-  // Stop syncing arms the on-card confirm rather than acting at once: stopping is permanent.
-  it('arms the stop-syncing confirm from the sync popover', () => {
+  // Stop syncing asks in a confirm window rather than acting at once: stopping is permanent.
+  it('opens the stop-syncing confirm from the sync popover', () => {
     renderHero({
       canRemove: false,
       sync: { dot: { color: 'green' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: false },
@@ -181,7 +183,7 @@ describe('ProjectHero on desktop', () => {
     expect(screen.queryByText('Stop syncing')).toBeNull();
     fireEvent.click(screen.getByLabelText('Sync status: Synced'));
     fireEvent.click(screen.getByText('Stop syncing'));
-    expect(screen.getByText(/Stop syncing “/)).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
     expect(screen.getByText('Cancel')).toBeTruthy();
   });
 
@@ -195,19 +197,32 @@ describe('ProjectHero on desktop', () => {
     } as any);
     fireEvent.click(screen.getByLabelText('Sync status: Synced'));
     fireEvent.click(screen.getByText('Stop syncing'));
-    fireEvent.click(screen.getAllByText('Stop syncing').at(-1)!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Stop syncing/ }));
     await vi.waitFor(() => expect(said).toEqual(['Not now. Try again.']));
     window.removeEventListener('youcoded:notice', hear);
   });
 
-  // A stopped project is a permanent tombstone — never re-offer the action.
-  it('hides Stop syncing once the project is already stopped', () => {
-    renderHero({
+  it('a folder outside YouCoded Projects has the same Stop syncing box, named to device sync', async () => {
+    const stopProject = vi.fn(async () => ({ ok: true }));
+    (window as any).claude.syncSpaces = { stopProject };
+    renderHero({ canRemove: false, sync: { dot: { color: 'green' }, spaceId: 'mesh:/home/d/proj', lastSynced: null, errorMessage: null, stopped: false } });
+    fireEvent.click(screen.getByLabelText('Sync status: Synced'));
+    fireEvent.click(screen.getByText('Stop syncing'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Stop syncing/ }));
+    await vi.waitFor(() => expect(stopProject).toHaveBeenCalledWith('mesh:/home/d/proj'));
+  });
+
+  // Copies stay on the other devices, so it never claims "Only on this device".
+  it('once stopped it reads Sync paused, offers Enable sync, and never Stop syncing', () => {
+    const { props } = renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: true },
     });
-    fireEvent.click(screen.getByLabelText('Sync status: Sync stopped'));
+    fireEvent.click(screen.getByLabelText('Sync status: Sync paused'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
+    expect(screen.getByRole('button', { name: /enable sync/i })).toBeTruthy();
+    fireEvent.click(screen.getByText('Enable sync'));
+    expect(props.onTurnOnSync).toHaveBeenCalled();
   });
 
   // The red state must surface the ENGINE's message, never a hardcoded guess
@@ -222,6 +237,34 @@ describe('ProjectHero on desktop', () => {
     });
     fireEvent.click(screen.getByLabelText('Sync status: Sync problem'));
     expect(screen.getByText(/remote contains work you do not have locally/)).toBeTruthy();
+  });
+});
+
+describe('ProjectHero sync box, when sync cannot act', () => {
+  const failing = { dot: { color: 'red' }, spaceId: 'project:x', lastSynced: null, errorMessage: null, stopped: false };
+  const openPill = () => fireEvent.click(screen.getByLabelText(/^Sync status:/));
+
+  it('offers only Try again first, and reporting once that has failed too', () => {
+    const onSyncNow = vi.fn();
+    renderHero({ canRemove: false, sync: failing, onSyncNow });
+    openPill();
+    expect(screen.queryByText('Report bug')).toBeNull();
+    fireEvent.click(screen.getByText('Try again'));
+    expect(onSyncNow).toHaveBeenCalledWith('project:x');
+    openPill();
+    expect(screen.getByText('Report bug')).toBeTruthy();
+    expect(screen.getByText(/Diagnose/)).toBeTruthy();
+  });
+
+  it('with sync off in Settings, opens Settings and offers no Stop syncing', () => {
+    const asked = vi.fn();
+    window.addEventListener('youcoded:open-sync', asked);
+    renderHero({ canRemove: false, sync: { dot: { color: 'gray' }, spaceId: 'project:x', lastSynced: null, errorMessage: null, stopped: false } });
+    openPill();
+    expect(screen.queryByText('Stop syncing')).toBeNull();
+    fireEvent.click(screen.getByText('Open Settings'));
+    expect(asked).toHaveBeenCalled();
+    window.removeEventListener('youcoded:open-sync', asked);
   });
 });
 
@@ -256,7 +299,7 @@ describe('ProjectHero action collapse (narrow)', () => {
   it.each([
     ['green', 'sp', 'Sync now', 'Sync now'],
     ['red', 'sp', 'Try syncing again', 'Try again'],
-    ['gray', null, 'Turn on sync for this project', 'Turn on sync for this project'],
+    ['gray', null, 'Enable sync for this project', 'Enable sync'],
   ])('does not offer the %s-state sync action from the cog, but the pill popover does', (color, spaceId, cogLabel, popoverLabel) => {
     renderHero({
       canRemove: false,
@@ -447,5 +490,21 @@ describe('Escape while editing on the project card', () => {
     expect(closeView).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Project nickname')).toBeNull();
     expect((window as any).claude.folders.rename).not.toHaveBeenCalled();
+  });
+});
+
+// A project with no chats has no Resume row, so its "Sync problem" mark is shown here too.
+describe('ProjectHero sync problem mark', () => {
+  it('marks a project whose sync needs a person, and opens the list; no mark otherwise', async () => {
+    resetSyncProblems();
+    (window as any).claude.mesh = { syncProblems: async () => ({ ok: true, canResetup: false, projects: [{ project: 'p', name: 'proj', folder: '/home/d/proj', items: [{ reason: 'not-started', at: 1 }], chatIds: [] }] }) };
+    const first = renderHero({ project: { path: '/home/d/other', name: 'other' } });
+    await act(async () => {});
+    expect(screen.queryByText('Sync problem')).toBeNull();
+    first.unmount();
+    renderHero();
+    fireEvent.click(await screen.findByText('Sync problem'));
+    expect(screen.getByText(problemWords.general)).toBeTruthy();
+    resetSyncProblems();
   });
 });

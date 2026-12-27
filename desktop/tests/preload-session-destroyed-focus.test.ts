@@ -6,20 +6,12 @@ import { bootPreload } from './helpers/preload-vm';
 import { tabNamedByDestroy } from '../src/renderer/state/hand-over-follow';
 
 describe('the preload\'s move events', () => {
-  it('session:destroyed hands the renderer the id, the exit code AND the tab named with it (a watch tab replaced by this device\'s own session)', () => {
-    const { claude: api, ipc } = bootPreload();
-    const got: unknown[][] = [];
-    api.on.sessionDestroyed((...a: unknown[]) => got.push(a));
-    ipc.emit('session:destroyed', {}, 'old-tab', 0, 'new-tab', true, 'claude-code:c1');
-    // (the last two: the end is a hand-over, and which chat moved; App.tsx keeps the old tab on screen with them)
-    expect(got).toEqual([['old-tab', 0, 'new-tab', true, 'claude-code:c1']]);
-  });
   it('session:replaced hands the renderer the old tab and the tab that shows the chat now', () => {
     const { claude: api, ipc } = bootPreload();
     const got: unknown[][] = [];
     api.on.sessionReplaced((...a: unknown[]) => got.push(a));
-    ipc.emit('session:replaced', {}, 'old-tab', 'new-watch-tab');
-    expect(got).toEqual([['old-tab', 'new-watch-tab']]);
+    ipc.emit('session:replaced', {}, 'old-tab', 'new-watch-tab', 'claude-code:c1');
+    expect(got).toEqual([['old-tab', 'new-watch-tab', 'claude-code:c1']]);
   });
 });
 

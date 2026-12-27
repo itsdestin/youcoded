@@ -75,6 +75,7 @@ Object.assign(COMPUTER_ONLY, {
   'pages.chooseFolder': 'a page\'s folder is picked in the computer\'s own folder window',
   'pages.setFolder': 'takes the folder that window handed back',
   'voice.cancelDownload': 'voice typing exists only in the Android app, as the other voice calls do',
+  'mesh.restoreFromGithub': 'restoring writes this computer\'s own files',
 });
 PHONE_ONLY['dialog.uploadFile'] = 'a browser file has no path on the computer, so it is uploaded';
 // Channels the page may call that are answered outside the channel table (see channel-table-rules.test.ts
@@ -118,6 +119,11 @@ Object.assign(PHONE_SILENT, {
   'shell.openExternal': 'a browser opens the link itself, inside the click',
   'tts.ack': 'no speech sound is pushed to a phone, so there is nothing to acknowledge',
 });
+Object.assign(PHONE_SILENT, {
+  'session.noteSendRefused': 'the computer\'s own log; a phone has none there',
+  'session.terminalLooked': 'somebody at the computer looked; a visitor\'s screen is not that',
+});
+
 const DIFFERENT_CHANNEL: Record<string, string> = {
   'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
 };

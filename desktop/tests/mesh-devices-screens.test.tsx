@@ -36,6 +36,7 @@ let pushNotice: (() => void) | null = null;
 const pushAll = (): void => { for (const l of listeners) l(); };
 const bridge: MeshBridge = {
   state: async () => current,
+  onStateChanged: () => () => {},
   addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
   addClose: async () => { calls.push(['addClose']); return ok; },
   cancelMove: async () => ok,

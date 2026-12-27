@@ -1048,7 +1048,7 @@ describe('what the session remembers across a restart', () => {
     s.setBinding({ ...s.binding }, 8_192);   // a pricing or window refresh
     expect(events.filter((e) => e.type === 'model-switch')).toEqual([]);
     s.setBinding({ providerId: 'openrouter', modelId: 'deepseek/deepseek-v4-flash' });
-    expect(events.filter((e) => e.type === 'model-switch').map((e) => e.data)).toEqual([{ model: 'deepseek/deepseek-v4-flash' }]);
+    expect(events.filter((e) => e.type === 'model-switch').map((e) => e.data)).toEqual([{ model: 'deepseek/deepseek-v4-flash', providerId: 'openrouter' }]);
 
     const session = makeSession({});
     expect((session as any).profile.maxToolPresentation).toBe('full');

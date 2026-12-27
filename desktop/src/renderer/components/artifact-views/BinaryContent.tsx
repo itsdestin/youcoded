@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { useArtifactBytes } from './useArtifactBytes';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { Button, ErrorState, LoadingState } from '../ui';
 import { openFile } from '../../utils/open-file';
 import { RemoteFileCard } from './RemoteFileCard';
+import { ChatOriginContext } from '../../utils/chat-shell';
 
 // Shared loading/error shell for every binary viewer, so the inner viewer only ever mounts
 // with real bytes. The child is keyed by absolutePath, so all its state resets on a switch.
@@ -55,6 +56,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
   children: (bytes: Uint8Array) => React.ReactElement;
 }) {
   const { bytes, loading, error, sizeBytes, reload } = useArtifactBytes(absolutePath);
+  const chat = useContext(ChatOriginContext);
   if (loading) return <CenterLoading what={noun} />;
   if (error === 'too-large' && isRemoteMode()) {
     // Over remote access the host refuses a file over the phone's preview ceiling: offer Download.
@@ -70,7 +72,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
           <ErrorState
             message={describeBytesError(code, noun)}
             onRetry={reload}
-            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => openFile(absolutePath) }] : undefined}
+            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => openFile(absolutePath, 'open the file', chat) }] : undefined}
           />
         </div>
       );
@@ -80,7 +82,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
         <div className="flex flex-col items-center gap-3">
           <span>{describeBytesError(code, noun)}</span>
           {canOpenInOs && (
-            <Button size="sm" onClick={() => openFile(absolutePath)}>
+            <Button size="sm" onClick={() => openFile(absolutePath, 'open the file', chat)}>
               Open in default app
             </Button>
           )}

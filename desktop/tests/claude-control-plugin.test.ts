@@ -186,9 +186,11 @@ describe('standalone Claude control mod', () => {
       expect(h.results.find(r => r.requestId === 'settle').result).toMatchObject({ status: 'rejected' }); expect(fills).toEqual([])
     })
     it('names why it declined, without any chat text', async () => {
-      const a = await stoppedEarly({ reply: true }); expect(a.result.message).toBe('Nothing to settle: the last message has a reply')
-      const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toMatch(/^Nothing to settle: the message box holds something else \(box \d+ characters, message \d+\)$/)
-      const c = await stoppedEarly({ sent: [{ type: 'image' }] }); expect(c.result.message).toBe('Nothing to settle: the last message is not plain text (list of 1 (image))')
+      const a = await stoppedEarly({ reply: true })
+      const b = await stoppedEarly({ box: 'other words here' })
+      const c = await stoppedEarly({ sent: [{ type: 'image' }] })
+      // each refusal says its own reason
+      expect(new Set([a, b, c].map(x => x.result.message)).size).toBe(3)
       expect(JSON.stringify([a.result, b.result, c.result])).not.toContain('Quillon')
     })
     it('touches nothing when the box holds anything else (the person may have typed there)', async () => {

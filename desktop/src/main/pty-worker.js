@@ -84,10 +84,15 @@ let flowEverPaused = false; // this PTY's read side has been paused at least onc
 // Date.now(), not hrtime: fake timers in tests/terminal-output-flow.test.ts must drive it.
 function nowMs() { return Date.now(); }
 
+// WHY (two-computer run 19: "Worker stderr ... write EPIPE" logged as an ERROR when a chat moved away): the app ends a session by closing this worker's channel, and the terminal can still print a last chunk in the same
+// instant. Sending it then raised an 'error' event nobody listened for, which prints a stack and, worse, looks like a failed write of the person's text. It is the terminal's OUTPUT going to a parent that is already gone:
+// nothing of the person's is in it, and there is no one left to tell. The send is dropped quietly once the channel is closed.
+process.on('error', (e) => { if (!e || (e.code !== 'EPIPE' && e.code !== 'ERR_IPC_CHANNEL_CLOSED')) throw e; });
 function sendBatch(data) {
   unacked += data.length;
   lastSendAt = nowMs();
-  process.send({ type: 'data', data });
+  if (process.connected === false) return;
+  try { process.send({ type: 'data', data }); } catch (e) { if (!e || (e.code !== 'EPIPE' && e.code !== 'ERR_IPC_CHANNEL_CLOSED')) throw e; return; }
   if (!flowPaused && !flowDisabled && unacked >= FLOW_HIGH) pauseFlow();
 }
 
@@ -426,9 +431,11 @@ process.on('message', (msg) => {
       // inherited-session-env.ts (pinned by pty-worker-writes.test.ts); this script cannot import it.
       const INHERITED_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT'];
       const childEnv = { ...process.env };
+      // WHY (review): the super-host's own settings (same rule as child-env.ts, repeated here because this file is plain JS) never reach a session; ELECTRON_RUN_AS_NODE would turn any Electron app a session starts into plain Node
       for (const key of Object.keys(childEnv)) {
         const upper = key.toUpperCase();
         if (INHERITED_SESSION.includes(upper) || upper.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];
+        else if (key === 'YOUCODED_USER_DATA' || key === 'APPIMAGE' || key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('YOUCODED_SUPERHOST_')) delete childEnv[key];
       }
       // WHY: only this parent-issued pair is admitted.
       if (msg.sessionId && msg.controlEnv) {
@@ -563,7 +570,8 @@ process.on('message', (msg) => {
     case 'stop-for-handoff': {
       // WHY: unlike ordinary kill, no immediate disconnect or synthetic exit;
       // only node-pty's onExit callback may acknowledge this shutdown.
-      if (handoffStopping) break;
+      // WHY force: the program ignored the first, polite kill. Windows' kill takes no signal and is already a hard one.
+      if (handoffStopping) { if (msg.force && ptyProcess) ptyProcess.kill(process.platform === 'win32' ? undefined : 'SIGKILL'); break; }
       handoffStopping = true;
       cancelBounce();
       disableFlow('handoff');

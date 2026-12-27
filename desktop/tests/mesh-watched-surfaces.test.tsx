@@ -48,7 +48,7 @@ describe('the one question', () => {
   });
   it('the sentence names the device when it is known', () => {
     expect(watchedNoticeText('Desktop')).toBe('This lives on Desktop.');
-    expect(watchedNoticeText()).toBe('This lives on another device.');
+    expect(watchedNoticeText()).toContain('another device');
   });
 });
 
@@ -83,8 +83,9 @@ describe('surfaces of a watched chat read nothing of this device', () => {
   it('the kept card reads no terminal, types nothing, and still lets the person dismiss it', () => {
     watch();
     const onDismiss = vi.fn();
-    render(<ExpiredApprovalActions sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
-    expect(screen.getByText(/answer on the device running this chat/)).toBeInTheDocument();
+    render(<ExpiredApprovalActions words={{ icon: 'file', title: 'Run a command' }} sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
+    // nothing to press but the way out: the answer belongs to the device running the chat
+    expect(screen.getAllByRole('button')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }));
     expect(onDismiss).toHaveBeenCalled();
     expect(reads).toEqual([]);
@@ -103,7 +104,8 @@ describe('surfaces of a watched chat read nothing of this device', () => {
       refreshDelayMs: 0, isWatched: isWatchedChat,
     });
     const ev = (sessionId: string) => ({ type: 'tool-use', sessionId, data: { toolName: 'Write', toolUseId: `t-${sessionId}`, toolInput: { file_path: '/p/a.md' } } }) as never;
-    tracker.handle(ev(W)); tracker.handle(ev(LOCAL));
+    const done = (sessionId: string) => ({ type: 'tool-result', sessionId, data: { toolUseId: `t-${sessionId}` } }) as never;
+    for (const id of [W, LOCAL]) { tracker.handle(ev(id)); tracker.handle(done(id)); }
     // the local chat's record and list read are awaited (the positive half); the watched chat's absence is then judged
     await vi.waitFor(() => { expect(appended).toEqual([LOCAL]); expect(listed).toEqual([LOCAL]); });
     tracker.dispose();

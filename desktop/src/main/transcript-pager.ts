@@ -95,6 +95,10 @@ export function createTranscriptPager({ nativeHost, agy, transcriptWatcher, sess
     page,
     /** The watcher's own path for a session, so scroll-back works after the process exits. */
     remember: (sessionId: string, source: ResolvedPageSource): void => { pageSources.remember(sessionId, source); },
+    /** A resume knows its file before any screen has said where the history is (a chat started by a move from another device). */
+    rememberResumed: (sessionId: string, jsonlPath: string): void => { pageSources.rememberResumed(sessionId, jsonlPath); },
+    /** The file this session's history is known to be in, if any. */
+    jsonlPathOf: (sessionId: string): string | undefined => pageSources.get(sessionId)?.jsonlPath,
     noteResumeBoundary: (sessionId: string, boundary: { jsonlPath: string; offset: number }): void => { resumePageBoundaries.set(sessionId, boundary); },
     forget(sessionId: string): void {
       pageSources.forget(sessionId);

@@ -93,9 +93,9 @@ export function WatchedFileRecords({ sessionId, folder }: { sessionId: string; f
   }, [sessionId, folder, dispatch]);
   useEffect(() => {
     if (!chatId) return undefined;
-    // (a delivery is recorded only once it is known to have gone through)
+    // (a file is recorded only once its call is known to have gone through, so a call still running is looked at again)
     const onScreen = [...toolCalls.values()].flatMap((c): Call[] => [c, ...(c.subagentSegments ?? []).flatMap((s) => (s.type === 'tool' ? [s as Call] : []))]);
-    const fresh = [...new Map([...theirs, ...onScreen].map((c) => [c.toolUseId, c])).values()].filter((c) => !done.current.has(c.toolUseId) && (c.toolName !== 'SendUserFile' || c.status === 'complete') && pathsOf(c.toolName, c.input).length > 0);
+    const fresh = [...new Map([...theirs, ...onScreen].map((c) => [c.toolUseId, c])).values()].filter((c) => !done.current.has(c.toolUseId) && (c.toolName === 'Read' || c.status === 'complete') && pathsOf(c.toolName, c.input).length > 0);
     if (fresh.length === 0) return undefined;
     let live = true;
     let again: ReturnType<typeof setTimeout> | undefined;
@@ -108,7 +108,7 @@ export function WatchedFileRecords({ sessionId, folder }: { sessionId: string; f
         done.current.add(c.toolUseId);
         const data = { toolUseId: c.toolUseId, toolName: c.toolName, toolInput: c.toolName === 'SendUserFile' ? { ...c.input, files } : { ...c.input, file_path: files[0] } };
         tracker.current?.handle({ type: 'tool-use', sessionId, data } as never);
-        if (c.toolName === 'SendUserFile') tracker.current?.handle({ type: 'tool-result', sessionId, data: { toolUseId: c.toolUseId } } as never);
+        tracker.current?.handle({ type: 'tool-result', sessionId, data: { toolUseId: c.toolUseId } } as never);
       }
       // WHY on a timer too: the file often arrives after the last thing said in the chat
       if (fresh.some((c) => !done.current.has(c.toolUseId)) && tries.current++ < PLACE_TRIES) again = setTimeout(() => setLook((n) => n + 1), RETRY_MS);

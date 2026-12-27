@@ -1,5 +1,7 @@
 import type { NativeTool } from './types';
 import { hostOs } from '../../headless/host-bridge';
+import { ProjectFilesTool } from './project-files';
+import { activeMeshUi } from '../../mesh/active';
 import { ReadTool } from './read';
 import { WriteTool } from './write';
 import { EditTool } from './edit';
@@ -31,5 +33,7 @@ export const CORE_TOOLS: NativeTool[] = [ReadTool, WriteTool, EditTool, BashTool
 /** The tools a session on this device can be given. One place to withhold a tool if a device needs it: an iPhone
  *  offers no Pages, and an automation is checked and run from the Automations page. */
 export function deviceTools(): NativeTool[] {
-  return hostOs() === 'ios' ? CORE_TOOLS.filter((t) => t !== ProposeAutomationTool) : CORE_TOOLS;
+  // Project files are listed only while devices are synced: otherwise there is nothing it could ever list.
+  const all = activeMeshUi() ? [...CORE_TOOLS, ProjectFilesTool] : CORE_TOOLS;
+  return hostOs() === 'ios' ? all.filter((t) => t !== ProposeAutomationTool) : all;
 }

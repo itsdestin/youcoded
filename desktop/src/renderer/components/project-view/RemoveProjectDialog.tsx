@@ -17,7 +17,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
   /** What the switcher shows (a synced project's display name). */
   name: string;
   kind: RemoveKind;
-  /** A synced project's GitHub page, when this device knows it (its sync remote). */
+  /** A synced project's GitHub page (its sync remote). Null: it never had a GitHub backup, so none is mentioned. */
   githubUrl?: string | null;
   /** Why the last try failed, in the service's own words (never a guessed cause). */
   error?: string | null;
@@ -86,7 +86,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
               </>
             )}
           </OneJobText>
-          {kind === 'synced' && <GithubBackupNote url={githubUrl ?? null} />}
+          {kind === 'synced' && githubUrl && <GithubBackupNote url={githubUrl} />}
           {/* A tick before an action is the whole-line box. */}
           {featureWorks('forget-project-files') && <ConsentRow checked={alsoDeleteHistory} onChange={setAlsoDeleteHistory}>
             Also delete YouCoded's file history for this project
