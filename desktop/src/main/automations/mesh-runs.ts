@@ -8,7 +8,7 @@
 //    the relay keeps no claims, so more than half of all devices must say yes and remember it.
 import type { AutomationRun, AutomationTranscript, AutomationWaiting } from '../../shared/automation-types';
 import type { StoredAutomation, StoredRun } from './automation-store';
-import { historyRows, mergeHistory, mergeUsed, ownUse, readHistory, readUsed, totalUse, writeUsed, type Counts, type Question, type Used } from './mesh-history';
+import { historyRows, mergeHistory, mergeUsed, ownResults, ownUse, packResult, readHistory, readResults, readUsed, totalUse, writeUsed, type Counts, type Question, type Used } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
 import { dueSince, nextDue, wordWhen } from './schedule';
 
@@ -227,6 +227,15 @@ export class MeshRuns {
     const lines = mergeHistory(readHistory(f.runs), set.self, await this.d.runs(id), await this.d.question(id));
     const text = lines.length ? JSON.stringify(lines) : '';
     if (text && text !== f.runs) await this.d.mesh.write(id, { runs: text });
+    // each result once: a slot that names no listed run is free
+    const have = ownResults(f);
+    const listed = new Set(lines.map((l) => l.id));
+    const free = have.map((r, i) => (r && listed.has(r.r) ? -1 : i)).filter((i) => i >= 0);
+    for (const run of await this.d.runs(id)) {
+      if (!listed.has(run.id) || run.outcome === 'missed' || run.outcome === 'running' || run.outcome === 'waiting' || have.some((r) => r?.r === run.id)) continue;
+      const slot = free.shift();
+      if (slot !== undefined) await this.d.mesh.write(id, { [`result${slot}`]: packResult(run) });
+    }
     const counts = await this.d.counts(id);
     // the higher of the record and this device's own file, which may have been restored from an older one
     const used = counts.runsToday || counts.dollars || counts.tokens ? mergeUsed(this.used(id, f), { [set.self]: ownUse(counts, this.d.now()) }) : this.used(id, f);
@@ -278,7 +287,7 @@ export class MeshRuns {
     if (!set?.devices.length) return out;
     const lines = readHistory((await this.fields(id)).runs);
     const newest = lines.find((l) => l.by !== set.self);
-    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now())[0];
+    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now(), readResults(await this.fields(id)))[0];
     for (const l of lines) {
       if (l.by === set.self || !set.online.includes(l.by) || (l.outcome !== 'running' && l.outcome !== 'waiting' && !l.ask)) continue;
       const device = { id: l.by, name: set.devices.find((d) => d.id === l.by)?.name ?? 'another device' };
@@ -302,7 +311,8 @@ export class MeshRuns {
       return [{ id: 'not-started', when: wordWhen(this.d.now(), this.d.now()), outcome: 'missed', summary: NOT_STARTED, tokens: 0, seconds: 0 }, ...local];
     }
     const at = new Map((await this.d.runs(id)).map((r) => [r.id, r.startedAt]));
-    const rows = historyRows(set, readHistory((await this.fields(id)).runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now());
+    const f = await this.fields(id);
+    const rows = historyRows(set, readHistory(f.runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now(), readResults(f));
     const stuck = this.blocked.get(id);
     if (!stuck) return rows;
     const why: Pick<AutomationRun, 'summary' | 'where'> = stuck.why === UNREACHED ? { summary: '', where: 'unreached' } : { summary: stuck.why };

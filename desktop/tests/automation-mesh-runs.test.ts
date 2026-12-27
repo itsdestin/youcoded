@@ -265,13 +265,13 @@ describe('the last runs, on every device', () => {
   }
   const run = (id: string, outcome: string, summary: string) => ({ id, startedAt: START - HOUR, outcome, summary, tokens: 9 });
 
-  it('a run made on one device is listed on the other, without its result', async () => {
+  it('a run made on one device is listed on the other, with its result', async () => {
     const w = pair();
     w.a.local.set('j1', job({ start: { kind: 'button', label: 'Run' } }));
     w.a.runs.push(run('r1', 'news', 'Your balance is 12'));
     await w.a.engine.tick(); await w.b.engine.tick();
     expect(String(w.record.runs)).not.toContain('balance');
-    expect(await w.b.engine.history('j1', [])).toMatchObject([{ id: 'r1', outcome: 'news', summary: '', where: { ranOn: 'Desktop' } }]);
+    expect(await w.b.engine.history('j1', [])).toMatchObject([{ id: 'r1', outcome: 'news', summary: 'Your balance is 12', where: { ranOn: 'Desktop' } }]);
   });
   it('a run still going on a device that is off says it is waiting for it', async () => {
     const w = pair();

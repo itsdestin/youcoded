@@ -182,7 +182,7 @@ describe('what a run said, on the other device', () => {
     const A = await W.boot('A'); await W.boot('B');
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => W.devs.A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both', 60_000);
-    const said = 'done';
+    const said = 'Two  spaces,\na new line, and ' + 'x'.repeat(3000);
     const dirA = tmp('auto-A-'); 
     const mk = (n: string, dir: string, engine: any) => new AutomationsService({ dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
       mesh: { peers: () => W.devs[n].svc.automations.peers(), records: () => W.devs[n].svc.automations.records(), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() } });
@@ -195,7 +195,7 @@ describe('what a run said, on the other device', () => {
     await during(a.tick());
     await W.until(async () => (await W.devs.B.svc.automations.records()).list.some((r) => String(r.fields.runs).includes('"k":7')), 'B has the run', 60_000);
     const [row] = await during(b.runs('j3'));
-    expect([row.summary, row.tokens, row.where]).toEqual(['', 7, { ranOn: 'A' }]);
+    expect([row.summary.startsWith('Two  spaces,\na new line, and x'), row.summary.endsWith('…'), row.summary.length < 2100, row.tokens, row.where]).toEqual([true, true, true, 7, { ranOn: 'A' }]);
     const there = await during(b.transcript('j3', row.id));
     const here = await during(a.transcript('j3', row.id));
     expect(there.ok).toBe(true);
