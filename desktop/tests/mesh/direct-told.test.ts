@@ -25,6 +25,7 @@ describe('devices told where each other are through the relay', () => {
     await W.until(() => A.svc.status().directPeers.length === 0, 'cut', 30_000);
     // (the world's clock passes a minute; the carrier looks at it on its own real 5 s tick)
     await W.elapse(65_000);
+    // settle: the wait below ends on the connection itself; the server staying away afterwards is what is checked
     await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(); }, 'connected again with no server', 600_000, 1_000);
     expect(A.carrier.online || B.carrier.online).toBe(false);
     // a removed device stays out: the link goes and the minute's calls do not bring it back
@@ -45,6 +46,7 @@ describe('devices told where each other are through the relay', () => {
     await W.stopAll();
     const A2 = await W.boot('A', a, false); const B2 = await W.boot('B', b, false);   // not signed in to the server
     await W.elapse(65_000);
+    // settle: the wait below ends on the connection itself; the server staying away afterwards is what is checked
     await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(A2, B2); }, 'connected after the restart', 100_000, 1_000);
     expect(A2.carrier.online || B2.carrier.online).toBe(false);
   }, 120_000);
