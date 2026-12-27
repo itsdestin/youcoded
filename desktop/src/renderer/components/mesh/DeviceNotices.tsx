@@ -16,6 +16,7 @@ import { RepairAsk } from './RepairAsk';
 import { followMeshState } from './mesh-state';
 import { useScreenOpen } from '../../shoot-mode';
 import { DirectAsk } from './DirectAsk';
+import { tellToUpdateOthers } from './update-others';
 
 /** A device that followed a join (nobody touched it) says so in a window with the names (mesh deck round 3, Q-14). */
 function PairedWindow({ names, onDone }: { names: string[]; onDone: () => void }) {
@@ -87,6 +88,7 @@ export default function DeviceNotices() {
     };
     const offState = followMeshState((s) => checkClock(s?.clockSkew), (cause) => console.warn("[mesh] couldn't read the clock check:", cause instanceof Error ? cause.message : cause));
     void check();
+    void tellToUpdateOthers().catch((cause) => console.warn("[mesh] couldn't check which devices still need the update:", cause instanceof Error ? cause.message : cause));
     const off = mesh.onNoticesChanged?.(() => { void check(); });
     return () => { alive = false; off?.(); offState(); };
   }, []);
