@@ -169,6 +169,8 @@ export class RelayClient extends EventEmitter {
     if (this.#stable) clearTimeout(this.#stable);
     this.#timer = this.#keepalive = this.#stable = null;
   }
+  /** How far the server's clock is ahead of this one; null until it has said. */
+  serverAheadMs: number | null = null;
   private failAll(e: Error): void {
     for (const p of this.#pending.values()) { clearTimeout(p.timer); p.reject(e); }
     this.#pending.clear();
@@ -183,6 +185,8 @@ export class RelayClient extends EventEmitter {
     });
     this.#ws = ws;
     this.#lastRx = Date.now();
+    // the server's own time, from the answer that opens the connection (whole seconds)
+    ws.on('upgrade', (res) => { const at = Date.parse(res.headers.date ?? ''); if (!Number.isNaN(at)) this.serverAheadMs = at - Date.now(); });
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (this.#ws !== ws) return;

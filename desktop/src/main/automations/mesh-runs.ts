@@ -24,6 +24,8 @@ export interface MeshPeers {
   cloudCaching: boolean;
   /** Which connection to the relay this is; null when there is none. A new number after every drop. */
   link: number | null;
+  /** The server's time, when it has said. */
+  serverNow?: number;
 }
 
 /** What this needs from the Mesh (implemented in main/mesh). */
@@ -37,6 +39,8 @@ export interface AutomationMesh {
   /** Null: no answer. */
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: (from: string, body: string) => Promise<MeshAnswer>): void;
+  /** True once after this device left its set, was removed, or had the Mesh switched off while in one. */
+  leftSet(): Promise<boolean>;
 }
 
 export interface MeshRunsDeps {
@@ -62,6 +66,11 @@ const CLOCK_SLACK_MS = 5 * 60_000;
 const LOOK_BACK_MS = 8 * 24 * 3600_000;
 // DRAFT words, not yet approved (also automation-words.ts).
 const UNREACHED = 'Not run: couldn’t reach your other devices';
+const PAUSED = 'Turned off here because your other devices still run it.';
+const OWN_CLOCK = 'Not run: this device’s clock is wrong';
+const MY_CLOCK = 'my clock is wrong';
+const NOT_STARTED = 'Not run: syncing with your other devices couldn’t start';
+const CLOCKS = 'the clocks disagree';
 
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
@@ -72,6 +81,8 @@ function shared(f: Fields): Shared | null {
     return v && typeof v.job?.id === 'string' && typeof v.since === 'number' && typeof v.zone === 'string' ? v : null;
   } catch { return null; /* benign: not an automation this build can read: it is left alone */ }
 }
+/** By the server's time: a device that is off has no say in what runs. */
+const wrongClock = (set: MeshPeers, now: number): boolean => set.serverNow !== undefined && Math.abs(now - set.serverNow) > CLOCK_SLACK_MS;
 /** The devices that said they cannot run the run due at `slot`. */
 function passed(f: Fields, slot: number): string[] {
   const [at, ids] = String(f.cannot ?? '').split('|');
@@ -90,8 +101,8 @@ export class MeshRuns {
   private readonly mine = new Set<string>();
   private readonly theirs = new Map<string, string>();
   private readonly presses = new Map<string, Promise<MeshAnswer>>();
-  /** The due time this device was picked for and could not safely claim. */
-  private readonly blocked = new Map<string, number>();
+  /** The due time this device was picked for and could not safely claim, and why. */
+  private readonly blocked = new Map<string, { slot: number; why: string }>();
   private readonly seenRuns = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private pressSeq = 0;
@@ -165,13 +176,26 @@ export class MeshRuns {
 
   /** The due times of every automation. False: there is no set of devices, so the engine's own schedule runs. */
   async tick(): Promise<boolean> {
-    if (!(await this.d.mesh.peers())) return false;
+    if (!(await this.d.mesh.peers())) {
+      // WHY paused: the devices still in the set go on running these; a copy left on here would run them a second time
+      if (await this.d.mesh.leftSet()) await this.pause();
+      return false;
+    }
     await this.sync();
     for (const job of await this.d.store.list()) {
       if (job.enabled && job.start.kind === 'schedule') await this.consider(job);
       await this.publish(job.id);
     }
     return true;
+  }
+
+  private async pause(): Promise<void> {
+    for (const job of await this.d.store.list()) {
+      if (!job.enabled) continue;
+      await this.d.store.save({ ...job, enabled: false });
+      await this.d.noteMissed(job.id, this.d.now(), PAUSED);
+      await this.d.changed(job.id);
+    }
   }
 
   private async publish(id: string): Promise<void> {
@@ -188,12 +212,17 @@ export class MeshRuns {
   /** The run list the person sees: this device's runs with what the others did. */
   async history(id: string, local: AutomationRun[]): Promise<AutomationRun[]> {
     const set = await this.d.mesh.peers();
-    if (!set?.devices.length) return local;
+    if (!set) return local;
+    if (!set.devices.length) {
+      if (!(await this.d.store.get(id))?.enabled) return local;
+      return [{ id: 'not-started', when: wordWhen(this.d.now(), this.d.now()), outcome: 'missed', summary: NOT_STARTED, tokens: 0, seconds: 0 }, ...local];
+    }
     const at = new Map((await this.d.runs(id)).map((r) => [r.id, r.startedAt]));
     const rows = historyRows(set, readHistory((await this.fields(id)).runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now());
-    const slot = this.blocked.get(id);
-    if (slot === undefined) return rows;
-    return [{ id: `blocked-${slot}`, when: wordWhen(slot, this.d.now()), outcome: 'missed', summary: '', tokens: 0, seconds: 0, where: 'unreached' }, ...rows];
+    const stuck = this.blocked.get(id);
+    if (!stuck) return rows;
+    const why: Pick<AutomationRun, 'summary' | 'where'> = stuck.why === UNREACHED ? { summary: '', where: 'unreached' } : { summary: stuck.why };
+    return [{ id: `blocked-${stuck.slot}`, when: wordWhen(stuck.slot, this.d.now()), outcome: 'missed', tokens: 0, seconds: 0, ...why }, ...rows];
   }
 
   private async consider(job: StoredAutomation): Promise<void> {
@@ -206,9 +235,9 @@ export class MeshRuns {
     const due = dueSince(job.start, Math.max(since, Number(f.claimed ?? 0), this.d.now() - LOOK_BACK_MS), this.d.now(), s.zone);
     // A time that could not be claimed and is now past is written down as missed, unless another device took it.
     const was = this.blocked.get(job.id);
-    if (was !== undefined && (due.kind === 'none' || due.dueAt !== was)) {
+    if (was && (due.kind === 'none' || due.dueAt !== was.slot)) {
       this.blocked.delete(job.id);
-      if (Number(f.claimed ?? 0) < was) await this.d.noteMissed(job.id, was, UNREACHED);
+      if (Number(f.claimed ?? 0) < was.slot) await this.d.noteMissed(job.id, was.slot, was.why);
     }
     if (due.kind === 'none') return;
     const slot = due.dueAt;
@@ -226,6 +255,8 @@ export class MeshRuns {
       const not = passed(f, slot);
       const able = pickDevice(set, String(f.claimedBy ?? ''), not);
       if ((able ?? pickDevice(set, String(f.claimedBy ?? ''))) !== set.self) return;
+      // pass it on to a device whose clock is right
+      if (wrongClock(set, this.d.now())) { await mesh.write(job.id, { cannot: `${slot}|${[...not, set.self].join(',')}` }); this.blocked.set(job.id, { slot, why: OWN_CLOCK }); return; }
       let why: string | null = null;
       if (able) {
         why = await this.d.cannotRun(job);
@@ -234,14 +265,22 @@ export class MeshRuns {
       } else why = (await this.d.cannotRun(job)) ?? 'No device that is on can run it.';
 
       const read = await mesh.records();
-      if (set.cloudCaching && (set.link === null || !read.caughtUp)) return void this.blocked.set(job.id, slot);
+      const stuck = (why = UNREACHED): void => { this.blocked.set(job.id, { slot, why }); };
+      if (set.cloudCaching && (set.link === null || !read.caughtUp)) return stuck();
       const latest = read.list.find((r) => r.id === job.id)?.fields;
       if (latest?.deleted === true || Number(latest?.claimed ?? 0) >= slot) return;
       const answers = await Promise.all(set.online.map((d) => mesh.ask(d, JSON.stringify({ t: 'run', id: job.id, slot }))));
-      if (answers.some((a) => a && !a.ok)) return;
-      if (answers.some((a) => !a) || (!set.cloudCaching && (answers.length + 1) * 2 <= set.devices.length)) return void this.blocked.set(job.id, slot);
+      if (answers.some((a) => a && !a.ok && a.reason !== CLOCKS && a.reason !== MY_CLOCK)) return;
+      if (answers.some((a) => !a)) return stuck();
+      // One device with a wrong clock does not hold up the others; when it is as likely to be this one, nothing runs, and says why.
+      const yes = answers.filter((a) => a!.ok).length + 1;
+      const off = set.online.filter((_, i) => !answers[i]!.ok && answers[i]!.reason === CLOCKS);
+      // a device that says its own clock is wrong counts neither way
+      const silent = answers.filter((a) => a!.reason === MY_CLOCK).length;
+      if (off.length >= yes) return stuck(`Not run: the clocks on ${[set.self, ...off].map((d) => set.devices.find((x) => x.id === d)?.name ?? 'another device').join(' and ')} disagree`);
+      if (!set.cloudCaching && yes * 2 <= set.devices.length - silent) return stuck();
       const stored = await mesh.write(job.id, { claimed: String(slot), claimedBy: set.self });
-      if (set.cloudCaching && !(stored && (await mesh.peers())?.link === set.link)) return void this.blocked.set(job.id, slot);
+      if (set.cloudCaching && !(stored && (await mesh.peers())?.link === set.link)) return stuck();
       this.blocked.delete(job.id);
       claimed = true;
 
@@ -299,7 +338,8 @@ export class MeshRuns {
     }
     if (q.t !== 'run' || typeof q.slot !== 'number') return { ok: false, reason: 'unreadable' };
     const key = `${id}@${q.slot}`;
-    if (q.slot > this.d.now() + CLOCK_SLACK_MS) return { ok: false, reason: 'the clocks disagree' };
+    if (wrongClock(set, this.d.now())) return { ok: false, reason: MY_CLOCK };
+    if (q.slot > this.d.now() + CLOCK_SLACK_MS) return { ok: false, reason: CLOCKS };
     if (this.mine.has(key)) return { ok: false, reason: 'taken' };
     if ((this.theirs.get(key) ?? from) !== from) return { ok: false, reason: 'taken' };
     if (job?.overlap === 'skip-new' && this.d.running(id)) return { ok: false, reason: 'still running' };

@@ -506,7 +506,9 @@ export const clockWords = {
     const m = Math.round(Math.abs(seconds) / 60);
     return m < 60 ? `about ${m} minute${m === 1 ? '' : 's'}` : `about ${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'}`;
   },
-  line(c: { peerName: string | null; seconds: number }): string {
+  line(c: { peerName: string | null; seconds: number; own?: boolean }): string {
+    // DRAFT words, not yet approved.
+    if (c.own) return `This device's clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead'}, so automations don't run on it.`;
     const who = c.peerName ?? 'A paired device';
     return `${who}'s clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead of'} this device's, so direct connections at home are paused.`;
   },

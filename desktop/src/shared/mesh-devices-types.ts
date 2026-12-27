@@ -204,7 +204,7 @@ export interface MeshState {
   /** This computer was the super-host and stopped because the device named is. */
   superHostStoodDown?: MeshDeviceRef;
   /** Set while a paired device's same-wifi connection is being refused only because its clock and this one differ by more than 2 minutes. `peer` = its device id, `peerName` its name when known, `seconds` = its clock minus this one's (negative: it is behind). Cleared when a connection to it works, or after 10 minutes without another refusal. Absent otherwise. A clock more than about 15 minutes off cannot be told from a stranger, so it is not reported. */
-  clockSkew?: { peer: string; peerName: string | null; seconds: number };
+  clockSkew?: { peer: string; peerName: string | null; seconds: number; own?: boolean };
   /** The same-wifi setting, so a screen needs no second call. */
   direct?: MeshDirectSetting;
 }
