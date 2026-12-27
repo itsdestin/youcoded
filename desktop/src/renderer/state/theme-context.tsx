@@ -1,5 +1,5 @@
 import { workbenchReducedEffects } from '../workbench-mode';
-import { startSharedSettings } from './shared-settings';
+import { meetSharedSettings, takeSharedSettings } from './shared-settings';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 import { validateTheme } from '../themes/theme-validator';
@@ -476,6 +476,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         const claude = (window as any).claude;
         if (!claude?.appearance?.get) return;
         const prefs = await claude.appearance.get();
+        meetSharedSettings(prefs);
         if (!prefs) return; // first launch: keep localStorage/defaults
 
         // With no theme ever chosen, show the install's default without saving it as a choice.
@@ -534,7 +535,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applyIncomingTheme]);
   useEffect(() => { void loadAppearance(); }, [loadAppearance]);
-  useEffect(() => startSharedSettings(), []);
 
   // theme:reload and appearance:sync are one-shot pushes a sleeping phone misses. Themes are
   // re-read first so a newly installed one exists before the saved slug is looked up.
@@ -551,6 +551,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (typeof onSync !== 'function') return;
     const unsub = onSync((prefs: any) => {
       if (!prefs || typeof prefs !== 'object') return;
+      takeSharedSettings(prefs);
       if (typeof prefs.theme === 'string' && prefs.theme) {
         void applyIncomingTheme(prefs.theme);
       }

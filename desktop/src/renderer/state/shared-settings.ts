@@ -13,7 +13,7 @@ export type SharedStorageKey = keyof typeof SHARED;
 /** Sent on `window` when a setting arrived from another window or device; `detail` is its storage key. */
 export const SHARED_SETTING_EVENT = 'youcoded:shared-setting';
 
-const appearance = (): { get?(): Promise<Record<string, unknown> | null>; set?(p: Record<string, unknown>): unknown; onSync?(cb: (p: Record<string, unknown>) => void): () => void } | undefined => (window as any).claude?.appearance;
+const appearance = (): { set?(p: Record<string, unknown>): unknown } | undefined => (window as any).claude?.appearance;
 // WHY not a browser that is only looking at a computer: its own screen's choices are not that computer's.
 const viewer = (): boolean => (window as any).__PLATFORM__ === 'browser';
 
@@ -34,7 +34,9 @@ export function shareSetting(at: SharedStorageKey): void {
   if (value !== undefined) appearance()?.set?.({ [SHARED[at].key]: value });
 }
 
-function take(prefs: Record<string, unknown>): void {
+/** Another window or device saved something: keep it in this screen's storage. */
+export function takeSharedSettings(prefs: Record<string, unknown>): void {
+  if (viewer()) return;
   for (const at of Object.keys(SHARED) as SharedStorageKey[]) {
     const { key, kind } = SHARED[at];
     const v = prefs[key];
@@ -46,17 +48,13 @@ function take(prefs: Record<string, unknown>): void {
   }
 }
 
-/** Once per window: take what the computer holds, give it what only this screen has, and follow later changes. */
-export function startSharedSettings(): () => void {
-  const api = appearance();
-  if (viewer() || !api?.get) return () => {};
-  void api.get().then((prefs) => {
-    take(prefs ?? {});
-    for (const at of Object.keys(SHARED) as SharedStorageKey[]) {
-      const v = stored(at);
-      // a switch that is off was never touched: it stays unsent
-      if (prefs?.[SHARED[at].key] === undefined && v !== undefined && v !== false) shareSetting(at);
-    }
-  }).catch(() => {}); // benign: asked again when the window next opens
-  return api.onSync?.((p) => take(p ?? {})) ?? (() => {});
+/** At a window's start, with what the computer holds: take it, and give the computer what only this screen has. */
+export function meetSharedSettings(prefs: Record<string, unknown> | null): void {
+  if (viewer()) return;
+  takeSharedSettings(prefs ?? {});
+  for (const at of Object.keys(SHARED) as SharedStorageKey[]) {
+    const v = stored(at);
+    // a switch that is off was never touched: it stays unsent
+    if (prefs?.[SHARED[at].key] === undefined && v !== undefined && v !== false) shareSetting(at);
+  }
 }
