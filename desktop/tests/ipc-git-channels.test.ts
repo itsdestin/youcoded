@@ -22,6 +22,7 @@ vi.mock('../src/main/git/git-service', () => ({
   gitUnstage: vi.fn(async () => ({ ok: true })),
   gitCommit: vi.fn(async () => ({ ok: true })),
   gitDiscard: vi.fn(async () => ({ ok: true })),
+  repoRootOfFile: vi.fn(async () => '/nested'),
 }));
 vi.mock('../src/main/git/git-watcher', () => ({
   watchGit: vi.fn(() => ({ ok: true })),
@@ -177,6 +178,14 @@ describe('git:watch / git:unwatch', () => {
     const again = mkSender(7001);
     await call('git:watch', { projectRoot: '/work/proj' }, ctx({ sender: again }));
     expect(again.once).toHaveBeenCalledTimes(1);
+  });
+
+  it('watches and lets go of the repo the open file is in, which may be nested in the project', async () => {
+    const file = { projectRoot: '/work/proj', relPath: 'inner/a.txt' };
+    await call('git:watch', file, ctx({ sender: mkSender(8) }));
+    await call('git:unwatch', file, ctx({ sender: mkSender(8) }));
+    expect(watcher.watchGit).toHaveBeenCalledWith('/nested', 8);
+    expect(watcher.unwatchGit).toHaveBeenCalledWith('/nested', 8);
   });
 
   it('unwatch always answers ok for a known root, and only unwatches with a repo and a sender', async () => {

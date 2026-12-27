@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/main/artifacts/project-watcher', () => ({ noteOwnWrite: vi.fn() }));
 vi.mock('../../src/main/logger', () => ({ log: vi.fn() }));
 
 import { createOfficeCommands, drainSession } from '../../src/main/office/office-commands';

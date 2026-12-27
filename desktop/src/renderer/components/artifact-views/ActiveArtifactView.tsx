@@ -13,6 +13,7 @@ import { FileVersionsDialog } from './FileVersionsDialog';
 import { getCapabilities } from '../../platform';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import { FileReloadContext } from './useArtifactBytes';
+import { useArtifactWatch } from '../../hooks/useArtifactWatch';
 import { toLf, withLineEndings } from './line-endings';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
@@ -378,6 +379,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead, onRetryRead });
   const [fileChanges, setFileChanges] = useState(0);
   watchRef.current = { dirty, draft, content, onContentChange, onDiskRead, onRetryRead };
+  const refreshRef = useRef<() => void>(() => {});
+  useArtifactWatch(projectRoot, { artifactId: artifact.id }, () => refreshRef.current());
   useEffect(() => {
     const scope = readScope.current;
     // artifacts.onChanged is optional — gracefully skip if IPC not wired yet
@@ -393,6 +396,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }
       refresh(false);
     });
+    refreshRef.current = () => refresh(false);
     function refresh(removed: boolean) {
       if (!scope.active) return;
       setFileChanges((n) => n + 1);

@@ -123,15 +123,15 @@ artifacts.save#2 | invoke artifacts:save {"projectRoot":{"sessionId":"s","id":"i
 artifacts.searchContent#0 | invoke artifacts:search-content {"projectRoot":"<undefined>","query":"<undefined>"} | = | = | =
 artifacts.searchContent#1 | invoke artifacts:search-content {"projectRoot":"s0","query":"s1"} | = | = | =
 artifacts.searchContent#2 | invoke artifacts:search-content {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} | = | = | =
-artifacts.unwatchProject#0 | invoke artifacts:unwatch-project {"projectRoot":"<undefined>"} | = | = | =
-artifacts.unwatchProject#1 | invoke artifacts:unwatch-project {"projectRoot":"s0"} | = | = | =
-artifacts.unwatchProject#2 | invoke artifacts:unwatch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+artifacts.unwatch#0 | invoke artifacts:unwatch {"projectRoot":"<undefined>"} | = | = | =
+artifacts.unwatch#1 | invoke artifacts:unwatch {"0":"s","1":"1","projectRoot":"s0"} | = | = | =
+artifacts.unwatch#2 | invoke artifacts:unwatch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"raw":true} | = | = | =
 artifacts.versions#0 | invoke artifacts:versions {"projectRoot":"<undefined>","artifactId":"<undefined>"} | = | = | =
 artifacts.versions#1 | invoke artifacts:versions {"projectRoot":"s0","artifactId":"s1"} | = | = | =
 artifacts.versions#2 | invoke artifacts:versions {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} | = | = | =
-artifacts.watchProject#0 | invoke artifacts:watch-project {"projectRoot":"<undefined>"} | = | = | =
-artifacts.watchProject#1 | invoke artifacts:watch-project {"projectRoot":"s0"} | = | = | =
-artifacts.watchProject#2 | invoke artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+artifacts.watch#0 | invoke artifacts:watch {"projectRoot":"<undefined>"} | = | = | =
+artifacts.watch#1 | invoke artifacts:watch {"0":"s","1":"1","projectRoot":"s0"} | = | = | =
+artifacts.watch#2 | invoke artifacts:watch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"raw":true} | = | = | =
 assistants.list | invoke assistants:list  | = | = | =
 assistants.remove#0 | invoke assistants:remove {"id":"<undefined>"} | = | = | =
 assistants.remove#1 | invoke assistants:remove {"id":"s0"} | = | = | =
@@ -486,12 +486,12 @@ git.stage#2 | invoke git:stage {"projectRoot":{"sessionId":"s","id":"i","toEnd":
 git.unstage#0 | invoke git:unstage {"projectRoot":"<undefined>","relPath":"<undefined>"} | = | = | =
 git.unstage#1 | invoke git:unstage {"projectRoot":"s0","relPath":"s1"} | = | = | =
 git.unstage#2 | invoke git:unstage {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} | = | = | =
-git.unwatch#0 | invoke git:unwatch {"projectRoot":"<undefined>"} | = | = | =
-git.unwatch#1 | invoke git:unwatch {"projectRoot":"s0"} | = | = | =
-git.unwatch#2 | invoke git:unwatch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-git.watch#0 | invoke git:watch {"projectRoot":"<undefined>"} | = | = | =
-git.watch#1 | invoke git:watch {"projectRoot":"s0"} | = | = | =
-git.watch#2 | invoke git:watch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+git.unwatch#0 | invoke git:unwatch {"projectRoot":"<undefined>","relPath":"<undefined>"} | = | = | =
+git.unwatch#1 | invoke git:unwatch {"projectRoot":"s0","relPath":"s1"} | = | = | =
+git.unwatch#2 | invoke git:unwatch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} | = | = | =
+git.watch#0 | invoke git:watch {"projectRoot":"<undefined>","relPath":"<undefined>"} | = | = | =
+git.watch#1 | invoke git:watch {"projectRoot":"s0","relPath":"s1"} | = | = | =
+git.watch#2 | invoke git:watch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} | = | = | =
 github.connectCancel | invoke github:connect-cancel  | = | = | =
 github.connectStart | invoke github:connect-start  | = | = | =
 github.disconnect | invoke github:disconnect  | = | = | =

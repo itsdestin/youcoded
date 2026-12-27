@@ -373,19 +373,16 @@ export async function restoreArchive(root: string, filter: RestoreFilter = {}, h
 }
 
 const scheduled = new Map<string, ReturnType<typeof setTimeout>>();
-const afterRunListeners = new Map<string, (r: CleanupResult) => void>();
 
 /** Call on every sidecar write. One timer per project; then daily while open. Never throws. */
-export function noteProjectActive(root: string, onRun?: (r: CleanupResult) => void, delayMs = CLEANUP_START_DELAY_MS): void {
-  if (onRun) afterRunListeners.set(root, onRun);
+export function noteProjectActive(root: string, delayMs = CLEANUP_START_DELAY_MS): void {
   if (scheduled.has(root)) return;
   const tick = () => {
     void (async () => {
       try {
         const size = (await fs.promises.stat(sidecarFile(root)).catch(() => null))?.size ?? 0;
         if (size >= CLEANUP_MIN_SIDECAR_BYTES) {
-          const r = await runCleanup(root);
-          if (r.status === 'archived') afterRunListeners.get(root)?.(r);
+          await runCleanup(root);
         }
       } catch (e) {
         log('WARN', 'ArtifactCleanup', 'cleanup pass failed', { root, error: String((e as Error)?.message ?? e) });
@@ -406,5 +403,4 @@ export function noteProjectActive(root: string, onRun?: (r: CleanupResult) => vo
 export function _resetCleanupSchedulingForTests(): void {
   for (const t of scheduled.values()) clearTimeout(t);
   scheduled.clear();
-  afterRunListeners.clear();
 }

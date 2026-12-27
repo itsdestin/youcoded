@@ -18,8 +18,10 @@ import { listProjectsIndex } from '../artifacts/projects-index';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
 import { sweepStaleTmp, renameReplacing, tmpPathFor } from '../artifacts/cas-write';
-import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
-import { authorizeArtifactWrite } from '../artifacts/write-authorization';
+import { watchArtifact, unwatchArtifact, dropArtifactWatches, phoneWatchesTooMany, type WatchedThing } from '../artifacts/artifact-watch';
+import { ownWrite } from '../watch-hub';
+import { locateFolder } from '../artifacts/folder-listing';
+import { authorizeArtifactRead, authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
 import { moveFileComments } from '../doc-comments/doc-comments-store';
 import { noteProjectActive } from '../artifacts/sidecar-cleanup';
@@ -39,9 +41,6 @@ import { getMediaSupport } from '../media/service';
 
 // The central index lives here.
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
-
-// A phone shows two at once; four allows a switch without a socket pinning a watcher per folder.
-const MAX_WATCHED_ROOTS_PER_SOCKET = 4;
 
 const ARTIFACT_CHANGED = IPC.ARTIFACTS_CHANGED;
 /** A phone's change reaches every screen, itself included: own writes are hidden from the folder watcher. */
@@ -96,6 +95,27 @@ async function recordFile(projectRoot: string, artifactId: string) {
     fullPath = resolved;
   }
   return { ok: true as const, artifact, fullPath, mustStayInRoot: !artifact || artifact.kind === 'internal' };
+}
+
+const watchedThing = (p: { projectRoot?: unknown; artifactId?: unknown; relDir?: unknown } | undefined): WatchedThing | null => {
+  if (typeof p?.projectRoot !== 'string' || !p.projectRoot) return null;
+  if (typeof p.artifactId === 'string' && p.artifactId) return { projectRoot: p.projectRoot, artifactId: p.artifactId };
+  return typeof p.relDir === 'string' ? { projectRoot: p.projectRoot, relDir: p.relDir } : null;
+};
+
+/** Where the thing to watch really is, by the same checks as reading it. */
+async function placeOf(thing: WatchedThing, refusePrivate: boolean): Promise<{ ok: true; realPath: string } | { ok: false; error: string }> {
+  if ('relDir' in thing) return locateFolder(thing.projectRoot, thing.relDir, refusePrivate);
+  const file = await recordFile(thing.projectRoot, thing.artifactId);
+  if (!file.ok) return file.refusal;
+  const auth = await authorizeArtifactRead(thing.projectRoot, file.fullPath, file.mustStayInRoot);
+  // A deleted file is watched where it was, so it shows again when it comes back.
+  const folder = !auth.ok && 'orphan' in auth
+    ? await authorizeArtifactRead(thing.projectRoot, path.dirname(file.fullPath), file.mustStayInRoot) : null;
+  if (!auth.ok && !folder?.ok) return { ok: false, error: 'error' in auth ? auth.error : 'artifact-not-found' };
+  const realPath = auth.ok ? auth.realPath : path.join((folder as { realPath: string }).realPath, path.basename(file.fullPath));
+  if (refusePrivate && await isPhoneDeniedFile(file.fullPath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
+  return { ok: true, realPath };
 }
 
 // A crashed or closed renderer never sends unwatch; release its refs on destroy.
@@ -237,60 +257,56 @@ export const artifactsChannels: MainChannelDef[] = [
     },
   }),
 
-  // ── Watching a folder for changes made outside the app ─────────────
-  // Refcounted in project-watcher.ts; ipc-handlers.ts pushes the events.
+  // ── Live refresh of the file or folder on screen (artifact-watch.ts; ipc-handlers.ts pushes) ─────────────
   defineChannel({
-    name: IPC.ARTIFACTS_WATCH_PROJECT, kind: 'handle',
+    name: IPC.ARTIFACTS_WATCH, kind: 'handle',
     remoteOnError: readFailure,
-    // A watcher walks the whole tree on the main thread and holds OS handles, so a phone is
-    // limited in which folders and how many.
+    // The gates of reading it: a file as artifacts:get, a folder as artifacts:list-folder.
     remoteGuard: async (p, ctx) => {
-      const refused = await refuseUnknownRoot(p?.projectRoot, ctx);
-      if (refused) return { ok: false, error: refused.error };
-      const watched = ctx.remote?.watchedRoots;
-      if (watched && !watched.has(p.projectRoot) && watched.size >= MAX_WATCHED_ROOTS_PER_SOCKET) return { ok: false, error: 'too-many' };
-      return undefined;
+      const thing = watchedThing(p);
+      if (!thing) return badRequest;
+      const refused = await refuseUnknownRoot(thing.projectRoot, ctx, { records: 'artifactId' in thing });
+      if (refused) return refused;
+      const phone = ctx.remote?.currentWatchId();
+      return phone !== undefined && phoneWatchesTooMany(thing, phone) ? { ok: false, error: 'too-many' } : undefined;
     },
-    handler: async ({ projectRoot }, ctx) => {
-      if (typeof projectRoot !== 'string' || projectRoot.length === 0) return { ok: false };
-      // A phone's id is negative (never a window id) and dies with its socket.
+    handler: async (p, ctx) => {
+      const thing = watchedThing(p);
+      if (!thing || (!ctx.remote && !ctx.sender)) return { ok: false };
+      const at = await placeOf(thing, isVisitor(ctx));
+      if (!at.ok) return at;
       if (ctx.remote) {
-        ctx.remote.watchedRoots.add(projectRoot);
-        return watchProject(projectRoot, ctx.remote.watchSubscriberId());
+        if (ctx.isConnected?.() !== false) watchArtifact(thing, at.realPath, ctx.remote.watchSubscriberId());
+        return { ok: true };
       }
-      const sender = ctx.sender;
-      if (!sender) return { ok: false };
+      const sender = ctx.sender!;
+      if (sender.isDestroyed?.()) return { ok: false };
       if (!watchedSenders.has(sender.id)) {
         watchedSenders.add(sender.id);
         sender.once?.('destroyed', () => {
           watchedSenders.delete(sender.id);
-          dropSubscriber(sender.id);
+          dropArtifactWatches(sender.id);
         });
         // A reload keeps the window id and never fires 'destroyed'; without this the old page's
-        // counts keep the watcher open. The new page re-subscribes later.
-        const releaseOldPage = () => dropSubscriber(sender.id);
+        // counts keep the watch open. The new page re-subscribes later.
+        const releaseOldPage = () => dropArtifactWatches(sender.id);
         sender.on?.('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
           if (details?.isMainFrame && !details.isSameDocument) releaseOldPage();
         });
         sender.on?.('render-process-gone', releaseOldPage);
       }
-      return watchProject(projectRoot, sender.id);
+      watchArtifact(thing, at.realPath, sender.id);
+      return { ok: true };
     },
   }),
 
   defineChannel({
-    name: IPC.ARTIFACTS_UNWATCH_PROJECT, kind: 'handle',
-    handler: async ({ projectRoot }, ctx) => {
-      if (typeof projectRoot !== 'string' || projectRoot.length === 0) return { ok: false };
-      if (ctx.remote) {
-        const watchId = ctx.remote.currentWatchId();
-        if (watchId !== undefined) {
-          unwatchProject(projectRoot, watchId);
-          ctx.remote.watchedRoots.delete(projectRoot);
-        }
-        return { ok: true };
-      }
-      if (ctx.sender) unwatchProject(projectRoot, ctx.sender.id);
+    name: IPC.ARTIFACTS_UNWATCH, kind: 'handle',
+    handler: async (p, ctx) => {
+      const thing = watchedThing(p);
+      if (!thing) return { ok: false };
+      const screen = ctx.remote ? ctx.remote.currentWatchId() : ctx.sender?.id;
+      if (screen !== undefined) unwatchArtifact(thing, screen);
       return { ok: true };
     },
   }),
@@ -343,7 +359,7 @@ export const artifactsChannels: MainChannelDef[] = [
       const { project } = await ensureProjectCoalesced(CLAUDE_DIR, projectRoot, sessionId);
       await applyGitTreatmentCoalesced(projectRoot);
       // Daily idle cleanup archives records of long-gone files (already hidden, so no change event).
-      noteProjectActive(projectRoot, () => invalidateSidecarIdCache(projectRoot));
+      noteProjectActive(projectRoot);
       const result = await appendVersion(projectRoot, project.id, project.name, {
         path: args.path,
         kind: args.kind,
@@ -357,7 +373,6 @@ export const artifactsChannels: MainChannelDef[] = [
         conversationId: conversationIdFor(ctx, sessionId),
       });
       // AFTER the queued append resolves, or a watcher rebuild could read the OLD sidecar.
-      invalidateSidecarIdCache(projectRoot);
       invalidateDiscoveryCache(projectRoot);
       // A deduped append (replayed tool call) must not announce an edit.
       if (!result.deduped) {
@@ -387,7 +402,6 @@ export const artifactsChannels: MainChannelDef[] = [
       }
       const before = await recordFile(projectRoot, artifactId);
       const result = await renameArtifact(projectRoot, artifactId, newName);
-      invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       if (result.ok) {
         invalidateDiscoveryCache(projectRoot); // or the project's file list keeps the old name
         // Its earlier versions and comments are kept by path, so they move with it.
@@ -408,7 +422,6 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteGuard: phoneFolderGate,
     handler: async ({ projectRoot, artifactId }, ctx) => {
       const result = await removeArtifactRecord(projectRoot, artifactId);
-      invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       if (result.ok) sendChanged(ctx, { projectRoot, artifactId, kind: 'remove', by: 'user' });
       return result;
     },
@@ -443,7 +456,6 @@ export const artifactsChannels: MainChannelDef[] = [
 
       // Atomic write with a pid+time temp name (dev and built app must not share one). It lands in
       // the user's tree and is never overwritten, so sweep orphans and unlink on failure.
-      noteOwnWrite(realPath);
       await sweepStaleTmp(path.dirname(realPath), path.basename(realPath));
       const tmpPath = tmpPathFor(realPath);
       try {
@@ -453,7 +465,7 @@ export const artifactsChannels: MainChannelDef[] = [
         await fs.promises.writeFile(tmpPath, newContent, { encoding: 'utf8', mode: origMode ?? undefined });
         // benign: a network or FUSE folder can refuse chmod; the mode was only being kept.
         if (origMode !== null) await fs.promises.chmod(tmpPath, origMode).catch(() => {});
-        await renameReplacing(tmpPath, realPath);
+        await ownWrite(realPath, () => renameReplacing(tmpPath, realPath));
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }
         throw e;
@@ -461,7 +473,6 @@ export const artifactsChannels: MainChannelDef[] = [
       const st = await fs.promises.stat(realPath).catch(() => null);
 
       if (artifact) {
-        invalidateSidecarIdCache(projectRoot);
         // The file is already written: a history that cannot be updated must not report the save as
         // failed, or the next Save is refused as a conflict with the user's own text.
         try {
@@ -500,7 +511,6 @@ export const artifactsChannels: MainChannelDef[] = [
         // A change like Save: the record's time is what tells a file card to redraw its picture.
         const sidecar = file.artifact ? await readSidecarShared(projectRoot) : null;
         if (file.artifact && sidecar && !('corrupted' in sidecar)) {
-          invalidateSidecarIdCache(projectRoot);
           const { path: recordPath, kind, absolutePath } = file.artifact;
           await appendVersion(projectRoot, sidecar.projectId, sidecar.name, {
             path: recordPath, kind, absolutePath, sessionId: 'project-view', type: 'edit', author: 'user',
@@ -546,7 +556,6 @@ export const artifactsChannels: MainChannelDef[] = [
 
       // type 'read': a pin, not an edit.
       const { project } = await ensureProject(CLAUDE_DIR, projectRoot, 'manual-include');
-      invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       const appendResult = await appendVersion(projectRoot, project.id, project.name, {
         path: isInternal ? canonical.slice(rootCanon.length + 1) : (canonical.split('/').pop() ?? canonical),
         kind: isInternal ? 'internal' : 'external',

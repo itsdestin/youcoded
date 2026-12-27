@@ -13,7 +13,7 @@ beforeEach(() => {
       listAllFiles: vi.fn().mockResolvedValue({ ok: true, files: [] }),
       listFolder: vi.fn().mockResolvedValue({ ok: true, files: [], dirs: [], hasMore: false }),
       onChanged: () => () => {},
-      watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      watch: () => Promise.reject(new Error('no watcher in tests')),
       searchContent,
     },
   };

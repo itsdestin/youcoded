@@ -5,11 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// WHY mocked: the project watcher pulls in chokidar and the artifact store; here only the call
-// matters (a restore must tell the watcher the write is Office's own).
-const watcher = vi.hoisted(() => ({ noteOwnWrite: vi.fn() }));
-vi.mock('../../src/main/artifacts/project-watcher', () => watcher);
-
 import { list, pruneAll, pruneKeep, restore, snapshot, versionsDir } from '../../src/main/office/versions';
 import { awaitSaveDirSweeps } from '../../src/main/office/office-commands';
 
@@ -76,7 +71,6 @@ beforeEach(async () => {
   file = path.join(dir, 'plan.docx');
   memo = await readFile(MEMO);
   await writeFile(file, memo);
-  watcher.noteOwnWrite.mockClear();
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -140,7 +134,6 @@ describe('the versions store', () => {
     expect(versions[0].reason).toBe('before-restore');
     const vdir = versionsDir(userData, file);
     expect((await readFile(path.join(vdir, `${versions[0].id}.before-restore.docx`))).equals(edited)).toBe(true);
-    expect(watcher.noteOwnWrite).toHaveBeenCalledWith(file);
     // Nothing is left beside the file (the private write folder is removed).
     expect((await readdir(dir)).filter((n) => n.startsWith('.'))).toEqual([]);
   });

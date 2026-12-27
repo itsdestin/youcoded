@@ -7,7 +7,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/main/artifacts/project-watcher', () => ({ noteOwnWrite: vi.fn() }));
 
 import { createOfficeCommands, drainSession } from '../../src/main/office/office-commands';
 import { RECOVERY_MAX_AGE_MS, discardRecoveryFor, keepRecoveryIn, offerRecovery, pruneRecovery, resetRecoveryForTests } from '../../src/main/office/office-recovery';

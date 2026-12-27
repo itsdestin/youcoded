@@ -21,7 +21,6 @@ import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
 import { authorizeArtifactRead, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { trackedArtifacts } from './visible-artifacts';
-import { invalidateSidecarIdCache } from './project-watcher';
 import { searchProjectContent } from './content-search';
 import { listFolderPage } from './folder-listing';
 import { openRegularFile, readUpTo } from '../regular-file';
@@ -73,17 +72,11 @@ function tooLarge(sizeBytes: number, limitBytes: number): TooLarge {
   return { ok: false, error: 'too-large', sizeBytes, limitBytes };
 }
 
-/** Once per project per process. The watcher invalidation lives here to avoid an import cycle. */
-async function repairSidecar(projectRoot: string): Promise<void> {
-  const migration = await runSidecarMigration(projectRoot);
-  if (migration.migrated) invalidateSidecarIdCache(projectRoot);
-}
-
 /** conversationId also matches versions an earlier desktop session of the same conversation wrote. */
 export async function listSessionFiles(sessionId: string, projectRoot: string, conversationId?: string) {
   // A chat shown but not continued names its tab "past:<conversation id>".
   if (sessionId.startsWith('past:')) sessionId = sessionId.slice('past:'.length);
-  await repairSidecar(projectRoot);
+  await runSidecarMigration(projectRoot);
   const sidecar = await readSidecarShared(projectRoot);
   if (!sidecar || 'corrupted' in sidecar) return { ok: true, artifacts: [] };
   const result = sidecar.artifacts.filter((a) =>
@@ -99,7 +92,7 @@ export async function listProjectFiles(projectId: string, opts?: { withCount?: b
   const projects = await listProjects(CLAUDE_DIR);
   const p = projects.find((x) => x.id === projectId);
   const projectRoot = p ? p.path : projectId;
-  await repairSidecar(projectRoot);
+  await runSidecarMigration(projectRoot);
   const sidecar = await readSidecarShared(projectRoot);
 
   let tracked: any[] = [];
@@ -127,7 +120,7 @@ export async function listAllFiles(projectId: string, opts?: { force?: boolean }
     return { ok: true, files: [], truncated: false, gated: true, importedChats: undefined };
   }
   // After the gate, so an unforced call never reads or rewrites a home folder's sidecar.
-  await repairSidecar(projectRoot);
+  await runSidecarMigration(projectRoot);
   const [r, importedChats] = await Promise.all([projectAllFiles(projectRoot), importedChatCount(projectRoot)]);
   return { ok: true, files: r.files, truncated: r.truncated, ...(importedChats ? { importedChats } : {}) };
 }

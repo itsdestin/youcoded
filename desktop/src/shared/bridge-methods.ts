@@ -518,8 +518,8 @@ export function bridgeMethods(wire: BridgeWire) {
       removeRecord: (projectRoot: string, artifactId: string) => call('artifacts:remove-record', { projectRoot, artifactId }),
       // Watch a file's comments; onChanged carries the source path. In REJECT_ON_NOT_OK: a failed watch must reject,
       // never read as "subscribed, no changes".
-      watchProject: (projectRoot: string) => call('artifacts:watch-project', { projectRoot }),
-      unwatchProject: (projectRoot: string) => call('artifacts:unwatch-project', { projectRoot }),
+      watch: (projectRoot: string, shown: { artifactId?: string; relDir?: string }) => call('artifacts:watch', { projectRoot, ...shown }),
+      unwatch: (projectRoot: string, shown: { artifactId?: string; relDir?: string }) => call('artifacts:unwatch', { projectRoot, ...shown }),
       // Project-wide content search (ripgrep in main; desktop-only).
       searchContent: (projectRoot: string, query: string) => call('artifacts:search-content', { projectRoot, query }),
     },
@@ -550,8 +550,9 @@ export function bridgeMethods(wire: BridgeWire) {
       unstage: (projectRoot: string, relPath: string) => call('git:unstage', { projectRoot, relPath }),
       commit: (projectRoot: string, message: string, relPath?: string) => call('git:commit', { projectRoot, message, relPath }),
       discard: (projectRoot: string, relPath: string) => call('git:discard', { projectRoot, relPath }),
-      watch: (projectRoot: string) => call('git:watch', { projectRoot }),
-      unwatch: (projectRoot: string) => call('git:unwatch', { projectRoot }),
+      // relPath: the open file, whose repo may be nested inside the project.
+      watch: (projectRoot: string, relPath?: string) => call('git:watch', { projectRoot, relPath }),
+      unwatch: (projectRoot: string, relPath?: string) => call('git:unwatch', { projectRoot, relPath }),
     },
     office: {
       // One object per request, like every other table channel (main/ipc/office.ts).

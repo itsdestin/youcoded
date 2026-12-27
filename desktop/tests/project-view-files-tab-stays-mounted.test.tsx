@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Project View keeps the Files tab mounted: unmounting it re-runs the file list and drops the project
-// watcher, whose rebuild re-walks the tree on the main thread. FilesTab hides by `hidden` without
+// Project View keeps the Files tab mounted: unmounting it re-runs the file list and loses
+// the reader's place. FilesTab hides by `hidden` without
 // refetching; the ast-grep rule filestab-mounted-with-hidden-prop holds ProjectView to passing it.
 // A HIDDEN tab must also not redraw (it holds up to 2,000 cards), whether from inline callbacks or its
 // own read of the app-wide file state.
@@ -15,15 +15,15 @@ import { isRemoteMode } from '../src/renderer/platform';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 import { findByHint, queryByHint } from './helpers/hint-queries';
 
-// The render counter sits on useProjectWatch, which FilesTab calls once per render: a wrapper outside
+// The render counter sits on useArtifactWatch, which FilesTab calls once per render: a wrapper outside
 // its memo would miss renders driven by context FilesTab reads itself.
 const probe = vi.hoisted(() => ({ filesTabRenders: 0 }));
-vi.mock('../src/renderer/hooks/useProjectWatch', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/renderer/hooks/useProjectWatch')>();
+vi.mock('../src/renderer/hooks/useArtifactWatch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/renderer/hooks/useArtifactWatch')>();
   return {
-    useProjectWatch: (...args: Parameters<typeof actual.useProjectWatch>) => {
+    useArtifactWatch: (...args: Parameters<typeof actual.useArtifactWatch>) => {
       probe.filesTabRenders++;
-      return actual.useProjectWatch(...args);
+      return actual.useArtifactWatch(...args);
     },
   };
 });
@@ -73,7 +73,7 @@ beforeEach(() => {
       listFolder,
       listProjectsIndex: () => Promise.resolve({ ok: true, projects: [project] }),
       onChanged: () => () => {},
-      watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      watch: () => Promise.reject(new Error('no watcher in tests')),
       get: () => Promise.resolve({ ok: false }),
       readBinary: () => Promise.resolve({ ok: false }),
       searchContent: () => Promise.resolve({ ok: true, hits: [] }),

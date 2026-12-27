@@ -86,7 +86,8 @@ import { getPagesService } from './pages/pages-service';
 import { getAutomationsService } from './automations/automations-service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
-import { stopProjectWatchers } from './artifacts/project-watcher';
+import { stopAll as stopWatching } from './watch-hub';
+import { recheckDisk } from './recheck-disk';
 // "Welcome back": the per-install list of chats open at last shutdown (userData, never synced).
 import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-store';
 // The quit warning's request and answer state machine.
@@ -712,6 +713,8 @@ void app.whenReady().then(async () => {
   }
   // Look for Tailscale as soon as the laptop wakes.
   powerMonitor.on('resume', () => remoteServer.startAfterWake());
+  powerMonitor.on('resume', recheckDisk);
+  app.on('browser-window-focus', recheckDisk);
   perfMark('main:chore:remote-server:done');
 
 
@@ -852,8 +855,7 @@ async function runShutdown(): Promise<void> {
   try { stopConversationStore(); } catch {}
   try { stopChatsearchIndex(); } catch {}
   try { stopOutboxDrain(); } catch {}
-  // Watchers have a grace period, so they can be alive with no window left.
-  try { stopProjectWatchers(); } catch {}
+  try { stopWatching(); } catch {}
   // Clears the lease renew timers.
   try { leaseClient?.destroy(); } catch {}
   // Stop sync service — clears timer, releases locks

@@ -40,7 +40,7 @@ beforeEach(() => {
     artifacts: {
       listAllFiles: () => Promise.resolve({ ok: true, files: [] }),
       listFolder: () => Promise.resolve({ ok: true, files: [], dirs: [], hasMore: false }),
-      onChanged: () => () => {}, watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      onChanged: () => () => {}, watch: () => Promise.reject(new Error('no watcher in tests')),
       get: () => Promise.resolve({ ok: true, content: null, orphan: false, mtimeMs: 1 }),
       searchContent: () => Promise.resolve({ ok: true, hits: [{ path: 'Costs.xlsx', line: 2, text: 'a needle here' }], truncated: false }),
     },

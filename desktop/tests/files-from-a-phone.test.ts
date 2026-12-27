@@ -35,15 +35,12 @@ vi.mock('../src/main/artifacts/read-service', async (importOriginal) => {
 });
 
 import * as readService from '../src/main/artifacts/read-service';
-import { __resetProjectWatchersForTest, __setWatchGraceMsForTest, __watchersStartedForTest } from '../src/main/artifacts/project-watcher';
+import { stopArtifactWatches } from '../src/main/artifacts/artifact-watch';
 import { decodeBinaryFrame } from '../src/shared/binary-frame';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../src/shared/remote-file-limits';
 import { SIDECAR_SCHEMA_VERSION } from '../src/shared/artifacts/types';
 import { canSymlink } from './helpers/remote-download-host';
 import { openDoors, fakeClient } from './helpers/phone-door';
-
-// chokidar's awaitWriteFinish is 500 ms + 100 ms polling; a created file surfaces ~700 ms after the write.
-const WATCH_EVENT_MS = 8_000;
 
 let root: string; let outside: string; let aliasTarget: string; let alias: string; let sessionRoot: string; let capRoots: string[];
 let doors: ReturnType<typeof openDoors>;
@@ -101,7 +98,7 @@ beforeAll(() => {
 });
 
 afterAll(async () => {
-  __resetProjectWatchersForTest();
+  stopArtifactWatches();
   await doors?.cleanup();
   await fs.promises.unlink(alias).catch(() => {});
   for (const dir of [root, outside, aliasTarget, sessionRoot, ...capRoots]) await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -205,7 +202,7 @@ describe('the folders a phone may name are the ones the computer shows', () => {
       ['project:read-context-file', { projectPath: outside, absolutePath: path.join(outside, 'plain.md') }],
       ['project:list-conversations', { projectPath: outside }],
       ['project:repo-info', { projectPath: outside }],
-      ['artifacts:watch-project', { projectRoot: outside }],
+      ['artifacts:watch', { projectRoot: outside, relDir: '' }],
       // resolve-path is refused BEFORE the lookup, so a missing file and a present one answer alike.
       ['artifacts:resolve-path', { projectRoot: outside, path: path.join(outside, 'plain.md') }],
       ['artifacts:resolve-path', { projectRoot: outside, path: path.join(outside, 'nope.md') }],
@@ -231,7 +228,7 @@ describe('the folders a phone may name are the ones the computer shows', () => {
       ['artifacts:list-all-files', { projectId: sessionRoot }],
       ['artifacts:list-folder', { projectId: sessionRoot, relDir: '' }],
       ['artifacts:search-content', { projectRoot: sessionRoot, query: 'ship' }],
-      ['artifacts:watch-project', { projectRoot: sessionRoot }],
+      ['artifacts:watch', { projectRoot: sessionRoot, relDir: '' }],
       ['project:list-context', { projectPath: sessionRoot }],
     ] as const) {
       expect(await overRemote(type, payload), type).toMatchObject({ ok: false, error: 'not-allowed' });
@@ -248,7 +245,7 @@ describe('the folders a phone may name are the ones the computer shows', () => {
   it('a malformed request answers bad-request, and the path lookup never runs', async () => {
     for (const [type, payload] of [
       ['artifacts:get', { projectRoot: root }], ['artifacts:list-all-files', {}], ['artifacts:list-folder', { projectId: root }],
-      ['artifacts:watch-project', { projectRoot: 42 }],
+      ['artifacts:watch', { projectRoot: 42 }],
       ['artifacts:resolve-path', { projectRoot: root }], ['artifacts:resolve-path', { path: 'notes.md' }], ['artifacts:resolve-path', { projectRoot: root, path: 7 }],
     ] as const) {
       resolveSpy().mockClear();
@@ -287,66 +284,71 @@ describe('the folders a phone may name are the ones the computer shows', () => {
     expect(agyGlobal).toEqual(claudeGlobal);
   });
 
-  it('one socket may watch four folders; the fifth is too-many, re-watching is not a fifth, letting one go frees a slot', async () => {
+  it('one phone may watch four folders and eight files; asking again is not one more, and letting one go frees a place', async () => {
     const who = fakeClient('sock-cap');
     (doors.server as any).clients.add(who.client);
+    const watch = (thing: object) => overRemote('artifacts:watch', thing, who);
     try {
-      for (const cwd of capRoots.slice(0, 4)) expect((await overRemote('artifacts:watch-project', { projectRoot: cwd }, who)).ok).toBe(true);
-      expect(await overRemote('artifacts:watch-project', { projectRoot: capRoots[4] }, who)).toMatchObject({ ok: false, error: 'too-many' });
-      expect((await overRemote('artifacts:watch-project', { projectRoot: capRoots[0] }, who)).ok).toBe(true);
-      await overRemote('artifacts:unwatch-project', { projectRoot: capRoots[0] }, who);
-      expect((await overRemote('artifacts:watch-project', { projectRoot: capRoots[4] }, who)).ok).toBe(true);
+      for (const cwd of capRoots.slice(0, 4)) expect((await watch({ projectRoot: cwd, relDir: '' })).ok).toBe(true);
+      const fifth = { projectRoot: capRoots[4], relDir: '' };
+      expect(await watch(fifth)).toMatchObject({ ok: false, error: 'too-many' });
+      expect((await watch({ projectRoot: capRoots[0], relDir: '' })).ok).toBe(true);
+      for (let i = 0; i < 2; i++) await overRemote('artifacts:unwatch', { projectRoot: capRoots[0], relDir: '' }, who);
+      expect((await watch(fifth)).ok).toBe(true);
+      for (let i = 0; i < 8; i++) expect((await watch({ projectRoot: root, artifactId: `f${i}.md` })).ok).toBe(true);
+      expect(await watch({ projectRoot: root, artifactId: 'f8.md' })).toMatchObject({ ok: false, error: 'too-many' });
     } finally {
       who.ws.emit('close');
       (doors.server as any).clients.delete(who.client);
     }
   });
+
+  it('may watch a recorded file of a chat-only folder, but never a file it may not open', async () => {
+    const who = fakeClient('sock-private');
+    expect((await overRemote('artifacts:watch', { projectRoot: sessionRoot, artifactId: 'rec-todo' }, who)).ok).toBe(true);
+    for (const artifactId of ['.env', '../x.md', ...(canSymlink ? ['innocent-link.txt'] : [])]) {
+      const read = await overRemote('artifacts:get', { projectRoot: root, artifactId }, who);
+      const watched = await overRemote('artifacts:watch', { projectRoot: root, artifactId }, who);
+      expect(read.ok, artifactId).toBe(false);
+      expect(watched, artifactId).toEqual({ ok: false, error: read.error });
+    }
+    who.ws.emit('close');
+  });
 });
 
 describe('live refresh over remote', () => {
-  it('a change on disk reaches the phone that watches, and a phone that disconnected is dropped from the watch', async () => {
-    const a = fakeClient('sock-watch-a');
-    const b = fakeClient('sock-watch-b');
-    (doors.server as any).clients.add(a.client);
-    (doors.server as any).clients.add(b.client);
-    // The shipped grace is 60 s; short here so a dropped socket's watcher is CLOSED before the next subscriber arrives,
-    // making the proof a watcher count rather than a frame count (a closed socket gets nothing either way).
-    __setWatchGraceMsForTest(50);
-    const started = __watchersStartedForTest();
+  it('a change reaches only the phone showing that file or folder, and none that left; the app\'s own save is not called an outside change', async () => {
+    const [a, b, gone] = ['a', 'b', 'gone'].map((n) => fakeClient(`sock-watch-${n}`));
+    for (const c of [a, b, gone]) (doors.server as any).clients.add(c.client);
+    fs.writeFileSync(path.join(root, 'live.md'), 'one');
+    const file = { projectRoot: root, artifactId: 'live.md' };
+    const folder = { projectRoot: root, relDir: '' };
+    const outside = (who: typeof a) => who.frames.filter((f) => f.type === 'artifacts:changed' && f.payload?.by === 'external').map((f) => f.payload);
+    try {
+      expect((await overRemote('artifacts:watch', file, a)).ok).toBe(true);
+      expect((await overRemote('artifacts:watch', folder, b)).ok).toBe(true);
+      expect((await overRemote('artifacts:watch', file, gone)).ok).toBe(true);
+      // The file was written just now, so its first look is itself news; that also shows the watch is running.
+      await vi.waitFor(() => expect(outside(a)).toContainEqual({ ...file, kind: 'edit', by: 'external' }));
+      gone.ws.emit('close');
+      // The look after macOS and Windows have really started watching.
+      await new Promise((r) => setTimeout(r, 1_000));
+      for (const c of [a, b, gone]) c.frames.length = 0;
 
-    expect((await overRemote('artifacts:watch-project', { projectRoot: root }, a))?.ok).toBe(true);
-    expect(__watchersStartedForTest()).toBe(started + 1);
-    // A drops (the phone lost its connection): its subscription must go with it, or a phone that never returns pins the watcher forever.
-    a.ws.emit('close');
-    (doors.server as any).clients.delete(a.client);
-    // With A's ref gone the watcher parks and closes after the grace; B's subscribe then starts a NEW one. Had A's ref
-    // stayed, B would reuse the old one and no second start would be counted.
-    // Each try subscribes B; if the old watcher is still parked (not yet closed) B is let go again so it can close.
-    await vi.waitFor(async () => {
-      await overRemote('artifacts:watch-project', { projectRoot: root }, b);
-      if (__watchersStartedForTest() !== started + 2) {
-        await overRemote('artifacts:unwatch-project', { projectRoot: root }, b);
-        throw new Error('the first watcher has not closed yet');
-      }
-    });
+      const saved = await overRemote('artifacts:save', { projectRoot: root, projectId: 'p', projectName: 'p', sessionId: 's', artifactId: 'live.md', content: 'saved in the app' }, a);
+      expect(saved).toMatchObject({ ok: true });
+      await new Promise((r) => setTimeout(r, 1_000)); // settle: nothing may follow the save
+      expect(outside(a)).toEqual([]);
 
-    // WHY a new file per try: on macOS a watcher can miss what is written in its first moments.
-    let tries = 0;
-    let nextWrite = 0;
-    let evt: any;
-    await vi.waitFor(() => {
-      evt = b.frames.find((f) => f.type === 'artifacts:changed' && f.payload?.kind === 'add');
-      if (!evt && Date.now() >= nextWrite) {
-        fs.writeFileSync(path.join(root, `made-by-the-assistant-${++tries}.md`), '# new\n');
-        nextWrite = Date.now() + 2_000;
-      }
-      expect(evt).toBeDefined();
-    }, { timeout: WATCH_EVENT_MS });
-    expect(evt.payload).toMatchObject({ projectRoot: root, artifactId: expect.stringMatching(/^made-by-the-assistant-\d+\.md$/), by: 'external' });
-    expect(a.frames.filter((f) => f.type === 'artifacts:changed')).toHaveLength(0);
-
-    (doors.server as any).clients.delete(b.client);
-    await overRemote('artifacts:unwatch-project', { projectRoot: root }, b);
+      fs.writeFileSync(path.join(root, 'live.md'), 'edited by something else');
+      await vi.waitFor(() => expect(outside(a)).toEqual([{ ...file, kind: 'edit', by: 'external' }]));
+      fs.writeFileSync(path.join(root, 'made-by-the-assistant.md'), '# new\n');
+      await vi.waitFor(() => expect(outside(b)).toEqual([{ ...folder, kind: 'list', by: 'external' }]));
+      expect(outside(a)).toHaveLength(1);
+      expect(outside(gone)).toEqual([]);
+    } finally {
+      for (const c of [a, b, gone]) { c.ws.emit('close'); (doors.server as any).clients.delete(c.client); }
+    }
   });
 });
 

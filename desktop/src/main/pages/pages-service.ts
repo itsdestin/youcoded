@@ -9,7 +9,7 @@ import { keepChangesDirFor } from './sharing/page-update-chat';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
-import { PagesStore, PAGES_DIR, isUnderPagesDir, type PagesStoreDeps } from './pages-store';
+import { PagesStore, PAGES_DIR, type PagesStoreDeps } from './pages-store';
 import { fingerprint, keyPlacement, savedKeyTarget, withApprovedAddress } from './page-connections';
 import { kindOf } from './page-kinds';
 import { decidePageOpen } from '../../shared/page-open-rule';
@@ -25,7 +25,6 @@ import { checkDeviceSocketAccess, performPageSocket, type DeviceSocketAccess, ty
 import { PageLiveSockets, type LiveWsLike } from './page-live-socket';
 import { PageLiveVideos } from './page-live-video';
 import { PageFiles, type FileLine, type FilesAccess, type PageFilesDeps } from './page-files';
-import type { ExternalChangeEvent } from '../artifacts/project-watcher';
 import type {
   PageApproveResult, PageConnection, PageOpenResult, PageFetchRequest, PageFetchResult,
   PageProgramResult, PageRefreshState, PageSummary, PlaidResult, SavedPageKey,
@@ -251,8 +250,7 @@ class PagesService {
     } catch { this.watcher = null; }
   }
 
-  /** The project watcher only runs while a window has that project open, so each project with pages gets
-   *  its own. */
+  /** One for each project's Pages/ folder, with or without a page in it yet. */
   private projectWatchers = new Map<string, FSWatcher>();
   ensureProjectPagesWatched(projectPaths: string[]): void {
     const wanted = new Set(projectPaths.map((p) => path.join(p, PAGES_DIR)));
@@ -273,10 +271,16 @@ class PagesService {
     }
   }
 
-  /** From the project watcher: a change under a known project's Pages/ folder is a pages change too. */
-  onProjectChange(evt: ExternalChangeEvent): void {
-    const rel = evt.artifactId;
-    if (typeof rel === 'string' && isUnderPagesDir(evt.projectRoot, rel)) this.schedule();
+  private async pagesFoldersInProjects(): Promise<string[]> {
+    const projects = await this.deps.listProjects();
+    // benign: no Pages/ folder in that project
+    const has = await Promise.all(projects.map((p) => fsp.stat(path.join(p.path, PAGES_DIR)).then((s) => s.isDirectory(), () => false)));
+    return projects.filter((_, i) => has[i]).map((p) => p.path);
+  }
+
+  /** A project's first Pages/ folder has no watcher yet, so this is asked whenever one may have been made. */
+  async noticeNewFolders(): Promise<void> {
+    if ((await this.pagesFoldersInProjects()).some((p) => !this.projectWatchers.has(path.join(p, PAGES_DIR)))) this.schedule();
   }
 
   private schedule(): void {
@@ -293,9 +297,7 @@ class PagesService {
     await this.refreshTimes.loaded;
     const pages = await this.store.list();
     this.closeSocketsOfChangedPages(pages);
-    const roots = new Set<string>();
-    for (const p of pages) if (p.home.kind === 'project') roots.add(p.home.path);
-    this.ensureProjectPagesWatched([...roots]);
+    this.ensureProjectPagesWatched(await this.pagesFoldersInProjects());
     return pages;
   }
 

@@ -56,7 +56,7 @@ import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { RemoteServer } from '../src/main/remote-server';
 import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
-import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
+import { stopArtifactWatches } from '../src/main/artifacts/artifact-watch';
 
 const FAMILY = /^(artifacts|project|git|chatsearch|pages):/;
 const SINGLES = ['fs:read-head', 'fs:places', 'fs:list', 'fs:search', 'file:upload'];
@@ -108,7 +108,7 @@ beforeAll(() => {
   handlers = new Map(mockIpcMain.handle.mock.calls.map((c: any) => [c[0], c[1]]));
 });
 afterAll(async () => {
-  __resetProjectWatchersForTest();
+  stopArtifactWatches();
   await cleanup?.();
   for (const dir of [folder, outside, ownHome.dir]) await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   for (const [k, v] of Object.entries(ownHome.saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -139,7 +139,7 @@ describe('which of these a phone may call', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'artifacts:append-version', 'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:import-file', 'artifacts:list-all-files', 'artifacts:list-folder',
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
-      'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
+      'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch', 'artifacts:watch',
       'chatsearch:read', 'chatsearch:resolve', 'chatsearch:search', 'file:upload', 'fs:list', 'fs:places', 'fs:read-head', 'fs:search',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       'pages:approve', 'pages:assistant-chats', 'pages:delete', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
@@ -282,10 +282,10 @@ describe('what only one door does', () => {
   });
 
   it('a phone watching a folder is capped, and an unwatch before any watch is a quiet no-op', async () => {
-    expect(await overRemote('artifacts:unwatch-project', { projectRoot: folder })).toEqual({ ok: true });
+    expect(await overRemote('artifacts:unwatch', { projectRoot: folder, relDir: '' })).toEqual({ ok: true });
     // A folder the computer does not show is refused before any watcher starts.
-    expect(await overRemote('artifacts:watch-project', { projectRoot: outside })).toEqual({ ok: false, error: 'not-allowed' });
-    expect(await overRemote('artifacts:watch-project', {})).toEqual({ ok: false, error: 'bad-request' });
+    expect(await overRemote('artifacts:watch', { projectRoot: outside, relDir: '' })).toEqual({ ok: false, error: 'not-allowed' });
+    expect(await overRemote('artifacts:watch', {})).toEqual({ ok: false, error: 'bad-request' });
   });
 
   it('every phone-allowed folder read is gated: an unshown folder is refused, a malformed call is "bad-request"', async () => {

@@ -12,7 +12,7 @@ import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './off
 import { grantPicked } from './office-pictures';
 import { phoneWindows } from './office-phone-door';
 import { forgetPhoneRecord, keepPhoneRecordsIn } from './office-phone-record';
-import { watchOfficeFile } from './office-watch';
+import { watchPath } from '../watch-hub';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
 import type { PrintOutcome } from './office-print';
@@ -325,7 +325,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     opens.set(sender.id, mine);
     mine.set(session.token, sender.single ? 1 : (mine.get(session.token) ?? 0) + 1);
     const { token: docToken, path: docPath } = session;
-    session.stopWatching ??= watchOfficeFile(docPath, () => tellIfChanged(sender, docToken));
+    session.stopWatching ??= watchPath(docPath, 'file', () => tellIfChanged(sender, docToken));
     // Recent = successfully opened, by real path. Not awaited: it must never delay an open.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));

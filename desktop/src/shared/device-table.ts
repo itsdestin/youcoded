@@ -108,7 +108,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: [], apis: [], capability: 'liveHandoff', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
     note: '' },
   { id: 'browse-files', name: 'Look through a project\'s files', group: 'Chat, files and projects',
-    channels: ['artifacts:list', 'artifacts:get', 'artifacts:read-binary', 'artifacts:download', 'artifacts:check-existence', 'artifacts:resolve-path', 'artifacts:watch-project', 'artifacts:unwatch-project'],
+    channels: ['artifacts:list', 'artifacts:get', 'artifacts:read-binary', 'artifacts:download', 'artifacts:check-existence', 'artifacts:resolve-path', 'artifacts:watch', 'artifacts:unwatch'],
     apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true, note: '' },
   { id: 'search-file-contents', name: 'Search inside the words of a project\'s files', group: 'Chat, files and projects',
     channels: ['artifacts:search-content'], apis: [], capability: 'contentSearch', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,

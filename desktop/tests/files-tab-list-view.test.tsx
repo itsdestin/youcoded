@@ -59,7 +59,7 @@ beforeEach(() => {
       // The tab subscribes to file-change events and renders thumbnails; both
       // are irrelevant here, and both tolerate a rejected/absent channel.
       onChanged: () => () => {},
-      watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      watch: () => Promise.reject(new Error('no watcher in tests')),
       get: () => Promise.resolve({ ok: false }),
       readBinary: () => Promise.resolve({ ok: false }),
       searchContent: () => Promise.resolve({ ok: true, hits: [] }),

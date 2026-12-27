@@ -74,7 +74,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'claudeCode.onInstallProgress',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
-  'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',
+  'artifacts.searchContent', 'artifacts.watch', 'artifacts.unwatch',
   'artifacts.readBinary', 'artifacts.save', 'artifacts.versions', 'artifacts.restoreVersion',
   'syncSpaces.status', 'syncSpaces.syncNow', 'syncSpaces.stopProject', 'syncSpaces.removeProject',
   'syncSpaces.renameProject', 'syncSpaces.setProjectDescription',

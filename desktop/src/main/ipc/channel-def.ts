@@ -24,17 +24,15 @@ interface DesktopSender { id: number; isDestroyed?(): boolean; send?(channel: st
 interface RemoteServices {
   /** The folders of every open session: a folder known only this way answers only that session's own records. */
   sessionRoots(): string[];
-  /** This phone's project-watcher id (negative, never a window id), dropped when its socket closes. */
+  /** This phone's file-watch id (negative, never a window id), dropped when its socket closes. */
   watchSubscriberId(): number;
   /** This phone's watcher id if it has one yet, without making one (an unwatch before any watch is a no-op). */
   currentWatchId(): number | undefined;
   /** Only an open session has a folder, so a phone cannot name its own. */
   sessionCwd(sessionId: string): string | undefined;
-  /** The roots this phone is already watching (capped per socket). */
-  watchedRoots: Set<string>;
   /** A short-lived download link bound to this phone and this socket. */
   mintDownload(request: { absolutePath: unknown; projectRoot?: string; artifactId?: string }): Promise<unknown>;
-  /** Document-comment watcher id, counted apart from the project watcher's. */
+  /** Document-comment watcher id, counted apart from the file watch's. */
   docCommentsSubscriberId(): number;
   /** The id above if this phone has one yet, without making one (an unwatch before any watch is a no-op). */
   currentDocCommentsId(): number | undefined;
