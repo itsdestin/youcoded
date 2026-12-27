@@ -56,6 +56,7 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   claimed: { scope: 'automation', type: 'text', max: 20, merge: 'highest' },
   claimedBy: { scope: 'automation', type: 'text', max: 64, merge: 'newest' },
   cannot: { scope: 'automation', type: 'text', max: 1000, allowEmpty: true, merge: 'newest' },
+  runs: { scope: 'automation', type: 'text', max: 8000, allowEmpty: true, merge: 'newest' },   // the last few runs, as short JSON
   // a project (sync-spaces/project-registry.ts: displayName and description each on their own clock; `stopped` dominates; a removal is a marker that is only ever added)
   displayName: { scope: 'project', type: 'text', max: 100, merge: 'newest' },
   description: { scope: 'project', type: 'text', max: 200, allowEmpty: true, multiline: true, merge: 'newest' },
