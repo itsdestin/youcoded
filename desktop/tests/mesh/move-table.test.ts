@@ -729,6 +729,16 @@ describe('a chat in the home folder', () => {
     expect(await owner.localProjectFolder('C:\\Users\\Sam')).toBe(dev.B.svc.o.homeFolder);
     expect(await owner.localProjectFolder('C:\\Users\\Sam\\code')).toBe('C:\\Users\\Sam\\code');
   });
+  it('a mark from another device never turns a project kept here, or a folder inside one, into the home folder', async () => {
+    await world();
+    const home = path.join(dev.B.dir, 'home'); const project = path.join(home, 'work');
+    dev.B.svc.o.homeFolder = home; dev.B.svc.o.listedFolders = () => [home, project];
+    const owner = dev.B.svc.projectOwner; vi.mocked(owner.localProjectFolder).mockRestore();
+    for (const dir of [project, path.join(project, 'part')]) {
+      owner.projectRefs.add(dir, HOME_PROJECT_ID, '');
+      expect(await owner.localProjectFolder(dir)).toBe(dir);
+    }
+  });
 });
 
 describe('a file attached under a network address', () => {
