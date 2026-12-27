@@ -158,12 +158,17 @@ export function SessionName({ name }: { name: string }) {
   );
 }
 
+/** The project folder's name on a session card; a chat running without its project names that project and says "(Not Available)" (owner deck mesh-sync-talk-only-offer: the only mark). */
+export const projectFolderName = (s: { cwd: string; projectNotHere?: string }): string => (s.projectNotHere ?? s.cwd).replace(/\\/g, '/').split('/').pop() ?? '';
+
 export interface SessionEntry {
   id: string;
   /** Its process crashed: the tab is only a notice, so it cannot move to another window. */
   ended?: boolean;
   name: string;
   cwd: string;
+  /** The chat's real project when this session runs without it (SessionInfo.projectNotHere): named with "(Not Available)" instead of the placeholder folder. */
+  projectNotHere?: string;
   permissionMode: string;
   // Which runtime backend this session runs — 'claude' (default), 'native' or
   // 'shell'. With harnessId and model, drives the "Claude Code · Sonnet" /

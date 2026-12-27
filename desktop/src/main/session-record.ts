@@ -9,6 +9,7 @@
 //   - the TERMINAL STREAM: output bytes with their own epoch and offset, so a phone's terminal resumes.
 //
 // Electron-free on purpose: create-runtime builds it (pinned by tests/create-runtime.test.ts).
+import { START_QUESTION_TITLES } from '../shared/ink-select-parser';
 import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
@@ -25,6 +26,9 @@ import type { ReplyFacts, Unseen } from './reply-attention';
 import { hasNotifyLabel, isNotifyUserToolName, notifyFieldsOf, shortNotifyLabel, NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 import { LONG_RUN_NOTICE_MS } from './harness/shell-registry';
 
+/** How long a taken send counts as "on its way into a turn" when no line of it has been recorded yet. */
+const SEND_IN_FLIGHT_MS = 10_000;
+let orderTick = 0;
 export const RING_MAX_EVENTS = 2000;
 export const RING_MAX_BYTES = 2 * 1024 * 1024;
 /** The fill tail's bounds: merged entries are few, so the byte bound is what matters. */
@@ -306,6 +310,20 @@ interface Rec {
   uncertainSends: Set<string>;
   /** True once an old id was let go: an id that is NOT in `sends` may then be one of those. */
   sendsLetGo: boolean;
+  /** When the computer last took (or began to take) a send for this session, and when a turn last ended: a send newer than the last turn end is on its way into a turn that no fact says is running yet. */
+  lastSendAt: number;
+  lastTurnEndAt: number;
+  /** WHY two more fields (run 19, the 0.1 s lost message): `lastSendAt > lastTurnEndAt` reads "no send in flight" whenever the PREVIOUS turn's end line is folded after the new send (the transcript lags the terminal by a few hundred ms), and a send
+   *  typed straight into the terminal never set `lastSendAt` at all. Input taken is compared with the last USER LINE recorded instead: input newer than the last user line is on its way into Claude and not recorded yet. */
+  inputTakenAt: number;
+  /** Order numbers, not clock readings: an input and a user line in the same millisecond must still order correctly. */
+  inputTick: number;
+  userTick: number;
+  /** Sends whose entry check has passed and whose answer has not come yet (a queued send does its disk work after the check): a move looking now must see them. */
+  sending: number;
+  /** Claude Code queue: messages handed to Claude with no transcript line yet, and when that was last seen to change (for the same cap as any other input on its way in). */
+  queueDelivered: number;
+  queueDeliveredAt: number;
 }
 
 const asObject = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
@@ -336,6 +354,13 @@ export class SessionRecords {
    * Tell `listener` the moment a session's SUMMARY (what a dot and its sound are drawn from) changes.
    * Fires on a change, not per event.
    */
+  /**
+   * Tell `listener` each time a session reports its permission mode (a Claude Code chat's, read off its footer; an assistant chat's, from its host). WHY (2026-12-18): the Mesh keeps the latest one per chat, so a chat taken over while its
+   * device is off can start in a mode no looser than the new device's own default (mesh/carried-mode.ts). One slot, like onSummaryChange.
+   */
+  onModeChange(listener: ((sessionId: string, mode: string) => void) | null): void { this.modeListener = listener; }
+  private modeListener: ((sessionId: string, mode: string) => void) | null = null;
+
   onSummaryChange(listener: ((sessionId: string) => void) | null): void { this.summaryListener = listener; }
 
   // Additive listeners: onSummaryChange is a single slot ipc-handlers owns, and the phone's background notifier must not displace it.
@@ -559,7 +584,7 @@ export class SessionRecords {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
       },
-      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false,
+      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0, inputTakenAt: 0, inputTick: 0, userTick: 0, sending: 0, queueDelivered: 0, queueDeliveredAt: 0,
     });
     // A session appearing is a summary change (the strip learns it exists as "idle, no history").
     this.announceIfChanged(sessionId, this.records.get(sessionId)!);
@@ -602,7 +627,9 @@ export class SessionRecords {
     const seq = ++rec.headSeq;
     const at = this.now();
     rec.facts.lastActivityAt = at;
+    const modeBefore = rec.facts.permissionMode;
     this.fold(rec, type, payload);
+    if (rec.facts.permissionMode && rec.facts.permissionMode !== modeBefore) this.modeListener?.(sessionId, rec.facts.permissionMode);
     this.announceIfChanged(sessionId, rec);
     // A password ask is announced and re-announced by the broker; the ring never holds its command line.
     if (type === 'hook:event' && asObject(payload).type === 'PasswordRequest') return seq;
@@ -763,6 +790,7 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec) return;
     rec.uncertainSends.delete(sendId);
+    rec.lastSendAt = Date.now(); rec.inputTakenAt = rec.lastSendAt; rec.inputTick = ++orderTick;
     rec.sends.add(sendId);
     if (rec.sends.size > SENDS_MAX) {
       const oldest = rec.sends.values().next().value;
@@ -771,12 +799,30 @@ export class SessionRecords {
     }
   }
 
+  /** Text was typed (with Enter) straight into this session's terminal and the write was accepted: it is on its way into Claude and no user line shows it yet. Never sends anything. */
+  noteInputTaken(sessionId: string): void {
+    const rec = this.records.get(sessionId); if (!rec) return;
+    rec.inputTakenAt = Date.now(); rec.inputTick = ++orderTick;
+  }
+
+  /**
+   * A send has passed its entry check and is being taken (a queued send still does its disk work and answers later). Returns the call that says it is over. WHY (run 19): a move that looked at "is anything on its way in" in
+   * that gap saw nothing, handed the chat over and ended the session; the message was then accepted by a session that no longer existed.
+   */
+  beginSend(sessionId: string): () => void {
+    const rec = this.records.get(sessionId); if (!rec) return () => undefined;
+    rec.sending++;
+    let over = false;
+    return () => { if (over) return; over = true; rec.sending = Math.max(0, rec.sending - 1); };
+  }
+
   /** A direct send may have entered Claude even when its acknowledgment never arrives. */
   noteSendPending(sessionId: string, sendId: unknown): boolean {
     if (!isSendId(sendId)) return false;
     const rec = this.records.get(sessionId);
     if (!rec || rec.sends.has(sendId) || rec.uncertainSends.has(sendId)) return false;
     rec.uncertainSends.add(sendId);
+    rec.lastSendAt = Date.now(); rec.inputTakenAt = rec.lastSendAt; rec.inputTick = ++orderTick;
     if (rec.uncertainSends.size > SENDS_MAX) {
       const oldest = rec.uncertainSends.values().next().value;
       if (oldest !== undefined) rec.uncertainSends.delete(oldest);
@@ -889,6 +935,14 @@ export class SessionRecords {
     return rec ? [...rec.prompts.values()].map((p) => ({ promptId: p.promptId, title: p.title, at: rec.promptAt.get(p.promptId) ?? 0 })) : [];
   }
 
+  /** Destin, watching deck W-13: full parity. The open card's own words and buttons, so an answer from another device is checked against THIS device's card, never what that device claims. */
+  promptOf(sessionId: string, promptId: string): { promptId: string; title: string; buttons: Array<{ label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }> } | null {
+    const p = this.records.get(sessionId)?.prompts.get(promptId) as unknown as { promptId: string; title: string; buttons?: unknown } | undefined;
+    return p && Array.isArray(p.buttons) ? (p as never) : null;
+  }
+  /** The open ask (permission, question or plan) with this request id, as its recorded event, or null when it is gone (answered or expired). */
+  askEventOf(sessionId: string, requestId: string): unknown | null { return this.records.get(sessionId)?.asks.get(requestId)?.event ?? null; }
+
   /** Is this card already open? (The host publishes a card once however many screens report it.) */
   hasPrompt(sessionId: string, promptId: string): boolean { return !!this.records.get(sessionId)?.prompts.has(promptId); }
 
@@ -925,6 +979,36 @@ export class SessionRecords {
     if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
     return out;
+  }
+
+  /**
+   * Is a reply being written or about to be, and is anything waiting to be sent? WHY more than `working` (a move must never cut a reply): `working` is only set once the turn's first line is folded, so it reads false (a) between
+   * a send being accepted and its line being recorded, which `lastSendAt` covers for a few seconds until a turn ends, and (b) while messages wait behind a card or pop-up, which `queued` says.
+   */
+  readonly #why = new Map<string, string>();
+  /** Which of busy()'s reasons held at its last reading, for the log ('' = none). */
+  busyWhy(sessionId: string): string { this.busy(sessionId); return this.#why.get(sessionId) ?? ''; }
+  busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
+    const rec = this.records.get(sessionId);
+    if (!rec) return { reply: false, waiting: false };
+    const inFlight = rec.lastSendAt > rec.lastTurnEndAt && now - rec.lastSendAt < SEND_IN_FLIGHT_MS;
+    // WHY an open permission question, password question or pop-up counts as a reply still running: the person has not answered it, and a move now would lose it (it lives only in this device's session). Usually `working` is
+    // already true then (the turn has not ended), but a question kept open after its turn, or a pop-up between turns, must hold the move too: a waiting move, never a lost prompt.
+    // WHY a question asked before the chat starts does not count: nothing is being written, and the computer the chat moves to asks its own.
+    const asking = rec.asks.size > 0 || rec.passwordAsks.size > 0 || [...rec.prompts.values()].some((p) => !START_QUESTION_TITLES.has(p.title));
+    // WHY not tied to turn ends: input newer than the last user line recorded is on its way into Claude, whatever the turns around it did
+    const inputOnItsWay = rec.inputTick > rec.userTick && now - rec.inputTakenAt < SEND_IN_FLIGHT_MS;
+    // WHY the queue's own counts too (run 19): a message queued behind a long reply was noted when it was queued, so the cap above had run out by the time Claude was handed it; and once handed over it is hidden from the queue list until its
+    // line arrives. Handed over and not yet recorded counts from the moment it was handed over, within the same cap; one still waiting for its turn is "waiting", as a native chat's queued message is.
+    const handedOver = rec.queueDelivered > 0 && now - rec.queueDeliveredAt < SEND_IN_FLIGHT_MS;
+    const stillWaiting = (Number((rec.queueSnapshot as { pending?: { waiting?: number } } | undefined)?.pending?.waiting) || 0) > 0;
+    // WHY "not sent" does not count: it is on its way nowhere. A built-in chat marks it `paused`; Claude Code's queue says `takenBack` (its `paused` also means the whole queue is stopped).
+    const notSent = new Set(((rec.queueSnapshot as { queue?: Array<{ queueId: string; status?: string; paused?: boolean; takenBack?: boolean }> } | undefined)?.queue ?? []).filter((q) => q.takenBack || (q.status === undefined && q.paused)).map((q) => q.queueId));
+    // WHY no time limit (mesh move rebuild, step 3): a message the queue shows as "Unconfirmed" stays not proven until it is found or the person presses Check Delivery or Dismiss on that row. It used to stop counting after 10 s.
+    const unconfirmed = !!(rec.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain');
+    const why = Object.entries({ turn: rec.facts.working, 'just-sent': inFlight, 'input-on-its-way': inputOnItsWay, 'handed-over': handedOver && !unconfirmed, sending: rec.sending > 0, question: asking }).filter(([, on]) => on).map(([name]) => name);
+    this.#why.set(sessionId, why.join(','));
+    return { reply: why.length > 0, waiting: unconfirmed || (this.facts(sessionId)?.queued.some((id) => !notSent.has(id)) ?? false) || stillWaiting };
   }
 
   facts(sessionId: string): SessionFacts | null {
@@ -987,6 +1071,7 @@ export class SessionRecords {
   private endTurn(rec: Rec, terminalTimestamp?: number): void {
     // chat-reducer endTurn(): turn over, attention back to ok, orphaned asks failed.
     rec.facts.working = false;
+    rec.lastTurnEndAt = Date.now();
     rec.facts.attention = 'ok';
     rec.runningTools.clear();
     // "May be stuck" cannot outlive its turn, whoever said it (the computer's reading, or a window's relay of it).
@@ -1080,7 +1165,9 @@ export class SessionRecords {
     switch (ev.type) {
       case 'user-message':
         // A picture sent with no words is text '' plus its files, and still starts a turn.
-        if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
+        if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length) && !(Array.isArray(d.attachments) && d.attachments.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
+        rec.userTick = ++orderTick;   // the line the input was waiting for is recorded
+        rec.queueDelivered = 0; rec.queueDeliveredAt = 0;   // a queued message's line has arrived (the next snapshot recounts any other)
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
         // See SessionFacts.humanUserUuid. Nothing replays old events through here; a replay path would have to gate this.
@@ -1094,6 +1181,7 @@ export class SessionRecords {
       case 'skill-invoked':
         if (!this.firstTime(rec, ev.uuid)) return;
         this.startTurn(rec, this.messageAt(rec, ev.timestamp));
+        rec.userTick = ++orderTick;
         f.hasHistory = true; f.working = true; f.attention = 'ok';
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
         return;
@@ -1237,7 +1325,13 @@ export class SessionRecords {
     switch (live.kind) {
       case 'queue':
         // Host queue state is a replacement snapshot, including empty/paused root identity.
-        if (Array.isArray(live.queue) && live.queue.length <= 64) rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
+        if (Array.isArray(live.queue) && live.queue.length <= 64) {
+          rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
+          // WHY (run 19): see busy(); a change in the handed-over count restarts the cap, so it counts from delivery
+          const delivered = Number(live.pending?.delivered) || 0;
+          if (delivered !== rec.queueDelivered) rec.queueDeliveredAt = delivered > 0 ? Date.now() : 0;
+          rec.queueDelivered = delivered;
+        }
         return;
       case 'stop-confirmed':
         if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) { this.endAnswer(rec.reply); this.endTurn(rec, live.at); }

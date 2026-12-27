@@ -12,13 +12,17 @@ import { DailyBackup, BackupTarget, BackupRunResult } from './daily-backup';
 import { importProjectFolder } from './import-project';
 import { MAX_SYNC_FILE_BYTES, validateSyncName } from './guards';
 import { createSyncHubSocket } from '../sync-hub-socket';
-import { getGithubClient } from '../github-client';
+import { getGithubClient, GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { makeRepoVisibilityChecker } from './repo-visibility';
 import type { LeaseResult, SyncHubEvent } from '../sync-hub-socket';
 import { mapLimit } from '../map-limit';
-import { readProjectRegistry, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
+import { readProjectRegistry, projectRecordsReadable, repairProjectRecords, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectOnAgain, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
+import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { setOldChatSyncOff } from '../conversations/old-sync-flag';
+import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -109,13 +113,20 @@ export function setSyncSpacesLeaseEventListener(fn: ((ev: LeaseEvent) => void) |
 
 // The ONE factory for every GitTransport here, so the token provider is never forgotten. A
 // client error means "no token" (system credential helper still works).
-function makeTransport(): GitTransport {
+function makeTransport(backup = false): GitTransport {
   return new GitTransport({
+    // WHY its own repository for the backup (switch-over, old and new never share files): the Mesh keeps each project's history in `.youcoded/sync.git` and moves its `main` there; the old engine commits,
+    // resets and moves `main` in the same place, so a push-only backup running there would have changed the Mesh's own history. The backup keeps to `backup.git`; it only READS the project's files.
+    ...(backup ? { gitDirName: 'backup.git' } : {}),
+    // WHY only the two-way sync: it runs again only when the Mesh no longer does (the Mesh switched off); the backup never writes the Mesh's history
+    takeBackFromMesh: !backup,
     deviceName: selfDeviceName(), // the phone's real name, not "localhost"
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
       catch { return null; }
     },
+    // WHY (card #377): the client remembers what `gh` said for ten minutes; git refusing the token is the signal that it may have changed
+    onAuthRejected: () => { try { getGithubClient()?.invalidate?.(); } catch { /* benign: nothing was remembered to drop */ } },
     // Late-bound: startSyncSpaces reassigns logFn.
     log: (m) => logFn(m),
   });
@@ -163,6 +174,8 @@ function broadcast(e: SpaceSyncEvent): void {
   try {
     if (stamped.type === 'synced' && stamped.at && stamped.contacted !== false) manager?.recordSyncSuccess(stamped.spaceId, stamped.at);
   } catch { /* a failed marker write must never block event delivery */ }
+  // The GitHub backup's own record (push-only mode): the last upload that landed, and every refusal by code. A failure is also written to the log, once per change, so it is never quiet.
+  try { if (backupMode) noteBackupEvent(stamped); } catch (cause) { /* WHY reported, not swallowed: a lost backup record would hide a failed upload; delivery below still goes on */ reportFailure({ what: 'record the GitHub backup result', cause, where: 'sync-spaces.broadcast' }); }
   try { windowBroadcast?.(stamped); } catch { /* window closing */ }
   // Remote clients.
   try { remoteBroadcast?.(stamped); } catch { /* remote server not up / closing */ }
@@ -188,9 +201,114 @@ function broadcast(e: SpaceSyncEvent): void {
   } catch { /* discovery is best-effort — boot/connect retries */ }
 }
 
+// ---- switch-over (mesh/switchover/old-effects.ts): the old sync can be told to stand down and to come back. false = today's behaviour exactly.
+let oldPullOff = false;
+/** The GitHub BACKUP: the old engine kept running in push-only mode (it uploads to `mesh-backup/<id>`, never pulls or merges, never writes `main`). Only meaningful while `oldPullOff`. */
+let backupMode = false;
+const lastBackupFailure = new Map<string, string>();
+function noteBackupEvent(e: SpaceSyncEvent): void {
+  // WHY contacted too (not only pushed): an idle device whose branch GitHub already holds reports contact with nothing to send; that is a confirmed backup, so the time moves on and old failure entries clear.
+  if (e.type === 'synced' && (e.pushed || e.contacted === true)) { recordBackupOk(e.spaceId, e.at); lastBackupFailure.delete(e.spaceId); }
+  else if (e.type === 'error') {
+    const code = e.errorCode ?? 'error';
+    recordBackupFailure({ spaceId: e.spaceId, code, message: e.message });
+    // WHY once per change: the engine repeats a failing cycle every two minutes; the log should say it once, with the real reason
+    if (lastBackupFailure.get(e.spaceId) !== `${code}|${e.message}`) { lastBackupFailure.set(e.spaceId, `${code}|${e.message}`); reportFailure({ what: 'upload the GitHub backup', cause: new Error(e.message), where: 'sync-spaces.backup', scope: e.spaceId }); }
+  }
+}
+let started: Promise<void> = Promise.resolve();
+/** True when GitHub sync has been turned on on this device (the saved setting; the engine need not be running). */
+/** Test seam: is the old pull switched off right now. */
+export const isOldSyncPullOff = (): boolean => oldPullOff;
+export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
+/**
+ * Is the older sync genuinely syncing two ways right now (GitHub sync on AND its pull not switched off)? Only then does it "own" project folders.
+ * WHY (two-computer test, 2026-12-12): `spaces()` lists every folder under YouCoded/Projects whether or not any sync was ever set up, and the Mesh took that list as "kept in sync by the older sync",
+ * so on a fresh install no project could be shared. After the switch the old engine is a push-only backup that reads files and never writes them, so it owns nothing either.
+ */
+export function oldTwoWaySyncActive(): boolean { return (!oldPullOff || oldEngineStopping) && githubSyncConfigured(); }
+// WHY (review): the pull-off flag goes up at once (nothing may start the old engine again meanwhile), but the old engine may be in the MIDDLE of a cycle until its stop completes. Until then it still counts as syncing two ways,
+// so the Mesh's claim check never says "unclaimed" while old files and history are still being written.
+let oldEngineStopping = false;
+/** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
+// WHY: `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
+// backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.
+export async function setOldSyncPullOff(off: boolean, backupPush = false): Promise<void> {
+  const wasBackup = backupMode;
+  oldPullOff = off;
+  // WHY cloudSyncAllowed(): with cloud sync off the push-only backup engine never starts, so nothing is uploaded and mesh:state carries no backup (backupRunning() stays false)
+  backupMode = off && backupPush && cloudSyncAllowed();
+  setOldChatSyncOff(off);
+  setBackupRunning(false); stopBackupSweep();
+  if (off) {
+    teardownHub();
+    const e = engine; engine = null;
+    if (!wasBackup && e) oldEngineStopping = true;
+    try { await e?.stop(); } finally { oldEngineStopping = false; }
+    await manager?.flush().catch(() => { /* benign: the next flush or quit writes it again */ });
+    // WHY a fresh engine in push-only mode instead of leaving it stopped: after the switch GitHub is still the one-way backup (DECISIONS section 8); the engine is the same one, minus pull, hub, lease and discovery.
+    if (backupMode) { await started; if (backupMode && manager?.isEnabled() && !engine && roots) await startEngine(logFn, true); }
+  } else {
+    await started;
+    if (wasBackup) { const e = engine; engine = null; await e?.stop(); }   // the push-only engine must not outlive the switch back to two-way
+    if (manager?.isEnabled() && !engine && roots) await startEngine(logFn);
+  }
+}
+/** ONE real sync of every space, each reported on its own: only a cycle that reached GitHub counts as done. Waits for the start-up to finish first. */
+export async function syncSpacesLastSync(): Promise<Array<{ spaceId: string; ok: boolean; reason: string | null }>> {
+  await started;
+  const eng = engine; const r = roots;
+  if (!eng || !r) return [{ spaceId: 'all', ok: false, reason: 'the sync engine is not running' }];
+  return Promise.all(r.spaces().map(async (s) => {
+    let result: { ok: boolean; reason: string | null } = { ok: false, reason: 'no answer' };
+    const off = onSyncSpacesEvent((e) => {
+      if (e.spaceId !== s.id) return;
+      if (e.type === 'synced') result = e.contacted === false ? { ok: false, reason: 'could not reach GitHub' } : { ok: true, reason: null };
+      else if (e.type === 'error') result = { ok: false, reason: e.errorCode ?? 'error' };
+      else if (e.type === 'conflict') result = { ok: false, reason: 'conflict' };
+    });
+    try { await eng.syncSpace(s); } finally { off(); }
+    return { spaceId: s.id, ...result };
+  }));
+}
+
+export type BackupNowResult = { ok: true } | { ok: false; failure: { reason: 'off' | 'sign-in' | 'private-check' | 'network' | 'failed' } };
+/**
+ * "Back up now": the push-only GitHub backup, once, for every project, right away. It is the SAME push as the scheduled one (the engine's own sync of each space, with its sign-in and private-repository checks),
+ * so nothing is re-implemented. WHY it cannot run twice at once: the engine joins a run already in flight for a space (and waits for its follow-up), so a press during a scheduled run waits for that run.
+ * The answer names the first real reason a space failed: sign-in, the private-repository check, the network, or anything else as `failed`.
+ */
+export async function backupNow(): Promise<BackupNowResult> {
+  await started;
+  const eng = engine;
+  if (!eng || !backupMode) return { ok: false, failure: { reason: 'off' } };
+  await syncBackupSpacesNow().catch(() => { /* benign: a space that cannot be added shows up below as its own failure */ });
+  const live = new Set(eng.liveSpaceIds());
+  const spaces = (await activeSpaces()).filter((sp) => live.has(sp.id));
+  const outcomes = await Promise.all(spaces.map(async (sp) => {
+    let result: BackupNowResult = { ok: false, failure: { reason: 'failed' } };
+    const off = onSyncSpacesEvent((e) => {
+      if (e.spaceId !== sp.id) return;
+      if (e.type === 'synced') result = e.contacted === false ? { ok: false, failure: { reason: 'network' } } : { ok: true };
+      else if (e.type === 'error') {
+        const m = String(e.message ?? '');
+        result = { ok: false, failure: { reason: e.errorCode === GITHUB_AUTH_ERROR_CODE ? 'sign-in' : e.errorCode === 'repo-public' ? 'private-check' : /could not resolve|unable to access|timed out|connection|network/i.test(m) ? 'network' : 'failed' } };
+      }
+    });
+    try { await eng.syncSpace(sp); } finally { off(); }
+    return result;
+  }));
+  return outcomes.find((o) => !o.ok) ?? { ok: true };
+}
+
 /** Called once from main.ts after app ready. Roots always exist (the picker needs them); the
  *  engine starts only with sync enabled. */
-export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
+export function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
+  // WHY the wrapper: the last sync of the switch-over must wait for this start-up; the body below is unchanged and its first lines still run synchronously (main.ts reads getManagedRoots() right after).
+  started = startSyncSpacesBody(getBackupTargets, log, machineIdArg);
+  return started;
+}
+async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null): Promise<void> {
   logFn = log;
   // Set before startEngine, which also runs on a later enable toggle.
   machineId = machineIdArg;
@@ -198,7 +316,7 @@ export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarg
   roots.ensure();
   void refreshRemoved();
   manager = new SpaceManager();
-  if (manager.isEnabled()) await startEngine(logFn);
+  if (manager.isEnabled() && (!oldPullOff || backupMode)) await startEngine(logFn, backupMode);
   backup = new DailyBackup();
   // runIfDue never throws, but resolving targets can; guard the timer.
   const runBackup = async () => {
@@ -286,25 +404,47 @@ async function runDiscovery(): Promise<void> {
   }
 }
 
-async function startEngine(log: (m: string) => void): Promise<void> {
-  const transport = makeTransport();
+let backupSweepTimer: ReturnType<typeof setInterval> | null = null;
+let backupSweepEngine: SpaceSyncEngine | null = null;
+let backupSweepProvision: ((space: SyncSpace) => Promise<void>) | null = null;
+function stopBackupSweep(): void { if (backupSweepTimer) clearInterval(backupSweepTimer); backupSweepTimer = null; backupSweepEngine = null; backupSweepProvision = null; }
+/** Backup mode: add any active space (a project made since the last look) to the push-only engine and upload it. Also called by the timer. */
+export async function syncBackupSpacesNow(): Promise<void> {
+  const e = backupSweepEngine; const provision = backupSweepProvision;
+  if (!e || !provision || engine !== e) return;
+  const live = new Set(e.liveSpaceIds());
+  for (const space of await activeSpaces()) {
+    if (live.has(space.id) || engine !== e) continue;
+    try { await e.addSpace(space); await provision(space); void e.syncSpace(space); }
+    catch (err: any) { broadcast({ type: 'error', spaceId: space.id, message: String(err?.message ?? err), errorCode: typeof err?.syncErrorCode === 'string' ? err.syncErrorCode : undefined }); }
+  }
+}
+
+async function startEngine(log: (m: string) => void, pushOnly = false): Promise<void> {
+  const transport = makeTransport(pushOnly);
   // Every sync cycle of a remote-less space retries provisioning, so a failed enable heals
   // once the cause is fixed.
   const ensureProvisioned = async (space: SyncSpace) => {
+    // WHY the same in backup mode: old sync gave every project its own private repository, so a project made after the switch needs one too or it would quietly be missing from the backup.
     const url = await manager!.ensureRemote(space);
     await transport.setRemote(space, url);
   };
   // Refuse to sync into a public repo. Cached per repo.
+  // WHY a recheck time of 0 in backup mode: the repository must be confirmed private on EVERY push, not trusted for half an hour
   const checkVisibility = makeRepoVisibilityChecker((method, apiPath) => {
     const c = getGithubClient();
     if (!c) throw new Error('no github client');
     return c.api(method, apiPath);
-  });
+  }, Date.now, pushOnly ? 0 : undefined);
   const verifyBeforeSync = async (space: SyncSpace) => {
     const url = manager!.remoteFor(space.id);
     if (url) await checkVisibility(url);
   };
-  const e = new SpaceSyncEngine(transport, { onEvent: broadcast, ensureProvisioned, verifyBeforeSync });
+  const branch = pushOnly ? backupBranch(await backupId()) : '';
+  const e = new SpaceSyncEngine(transport, {
+    onEvent: broadcast, ensureProvisioned, verifyBeforeSync,
+    ...(pushOnly ? { pushOnly: { branch, verifyBeforePush: verifyBeforeSync } } : {}),
+  });
   engine = e;
   // Re-checked after the await: a disable may have landed.
   const initialSpaces = await activeSpaces();
@@ -326,6 +466,16 @@ async function startEngine(log: (m: string) => void): Promise<void> {
   // A superseded run (the boot start is not chained through `transition`) owns NO global
   // state: no socket, no hubStatus. Everything below is synchronous.
   if (engine !== e) return;
+  // Backup mode stops here: no cross-device project discovery, no hub socket, no lease wiring (all of that is the two-way sync, which is over).
+  if (pushOnly) {
+    setBackupRunning(true);
+    // WHY a sweep: discovery is off here, so a project created after the switch would never be added to the engine and would quietly miss the backup. Same spaces old sync backed up (Personal + every active project), added as they appear.
+    backupSweepEngine = e; backupSweepProvision = ensureProvisioned;
+    tellDeviceSync();   // WHY: the Mesh may have started before the project list could be read
+    if (backupSweepTimer) clearInterval(backupSweepTimer);
+    backupSweepTimer = setInterval(() => { void syncBackupSpacesNow(); }, 120_000); (backupSweepTimer as any).unref?.();
+    return;
+  }
 
   // Register this device's projects, then reconcile. Don't await Personal's sync: it can take
   // minutes on a backlog, and discovery re-runs when it lands (broadcast).
@@ -388,6 +538,7 @@ function teardownHub(): void {
 
 export async function stopSyncSpaces(): Promise<void> {
   if (backupTimer) clearInterval(backupTimer);
+  stopBackupSweep();
   teardownHub();
   try {
     await engine?.stop();
@@ -402,14 +553,21 @@ export async function stopSyncSpaces(): Promise<void> {
 // Synchronous "is sync on?". Gates the lease acquire at session start, so users without sync
 // never write leases.
 export function isSyncSpacesEnabled(): boolean {
-  return manager?.isEnabled() ?? false;
+  return !oldPullOff && (manager?.isEnabled() ?? false);
 }
 
 // ---- IPC-facing functions (also used by remote-server cases) ----
-export async function syncSpacesStatus() {
+/** Enable sync on this folder under this name moves nothing: a stopped project already where a synced one lives. One rule for the window's words and for the act. */
+async function staysPut(sourcePath: string, name: string): Promise<boolean> {
+  return !!roots && path.resolve(sourcePath) === path.resolve(path.join(roots.projectsRoot, name)) && (await deviceSync?.stopped?.(sourcePath)) === true;
+}
+
+/** `asked`: the enable-sync window also asks whether its press would move the folder. */
+export async function syncSpacesStatus(asked?: { sourcePath: string; name: string }) {
   const registry = roots ? await readProjectRegistry(roots.personalRoot) : [];
   const byName = new Map(registry.map((e) => [e.name, e]));
   return {
+    ...(asked?.sourcePath ? { staysPut: await staysPut(asked.sourcePath, asked.name) } : {}),
     enabled: manager?.isEnabled() ?? false,
     spaces: roots?.spaces().map((s) => {
       const name = s.id.startsWith('project:') ? s.id.slice('project:'.length) : '';
@@ -423,10 +581,15 @@ export async function syncSpacesStatus() {
         displayName: rec?.displayName ?? name,
         // Unlike displayName, unset is null, not the space's name.
         description: rec?.description ?? null,
-        state: rec?.state ?? (s.kind === 'project' ? 'active' : undefined),
+        state: meshStoppedPaths().includes(path.resolve(s.root)) ? 'stopped' : rec?.state ?? (s.kind === 'project' ? 'active' : undefined),
       };
     }) ?? [],
     recentEvents,
+    // Projects kept in step between the person's own devices. WHY beside `spaces`, not in it: those are GitHub's, and one with no `remote` reads there as a half-finished set-up.
+    mesh: meshEntries(byName),
+    // Shared with other devices and failing to save here, over and over.
+    failing: deviceSync?.failing?.() ?? [],
+    waiting: deviceSync?.waiting?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
     removed: [...removedNames].sort().map((name) => ({
       name,
@@ -514,7 +677,7 @@ export async function syncSpacesRemoveProject(name: string) {
   // and detached, even if the marker fails: worst case equals "Stop syncing", and Remove
   // again finishes.
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be removed. Nothing was changed." };
-  await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+  await stopUnderId(name, await setProjectStopped(roots.personalRoot, name, repoNameFor(name)));
   let marked = true;
   try {
     await markProjectRemoved(roots.personalRoot, name);
@@ -525,33 +688,53 @@ export async function syncSpacesRemoveProject(name: string) {
   }
   await pushPersonal();
   if (engine) await engine.removeSpace(`project:${name}`);
+  tellDeviceSync();
   broadcast({ type: 'projects-changed', spaceId: 'projects' });
   if (!marked) return { ok: false as const, error: "Syncing stopped on all your devices, but the project couldn't be taken off your lists. Try again." };
   return { ok: true as const };
 }
 
+/** WHY under the shared id too: a stop by name alone is escaped by renaming the folder. */
+async function stopUnderId(name: string, tokens: string[]): Promise<void> {
+  const folder = roots?.listProjects().find((p) => p.name === name)?.path;
+  if (folder) await deviceSync?.stop?.(folder, true, tokens)?.catch(deviceSyncFailed);
+}
+
 /** Stop syncing: tombstone the registry record, push it, detach the live space, KEEP the
  *  folder. Peers detach theirs through discovery. */
 export async function syncSpacesStopProject(name: string) {
+  // a folder outside YouCoded Projects is named `mesh:<folder>`: only device sync knows it
+  if (name.startsWith(MESH_SPACE)) {
+    const stopped = await deviceSync?.stop?.(name.slice(MESH_SPACE.length), true).catch((cause) => { deviceSyncFailed(cause); return false; });
+    if (!stopped) return { ok: false as const, error: "Couldn't stop syncing this project. Try again." };
+    notifyProjectsChanged();
+    return { ok: true as const };
+  }
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be stopped. Nothing was changed." };
   try {
-    await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+    await stopUnderId(name, await setProjectStopped(roots.personalRoot, name, repoNameFor(name)));
   } catch (err: any) {
     logFn(`sync-spaces: could not stop "${name}": ${String(err?.message ?? err)}`);
     return { ok: false as const, error: "Couldn't stop syncing this project. Try again." };
   }
   await pushPersonal();
   if (engine) await engine.removeSpace(`project:${name}`);
+  tellDeviceSync();
   return { ok: true as const };
 }
 
+/** The error an enable gets while the old pull is off. WHY an empty message: the Settings panel prints `plainMessage(err)` of a rejected enable, which for an empty message is its own existing "Something went wrong." line, so no new sentence is added; `code` is for code and tests. */
+export class OldSyncPausedError extends Error { readonly code = 'old-sync-paused'; constructor() { super(''); this.name = 'OldSyncPausedError'; } }
+
 export async function syncSpacesEnable(enabled: boolean) {
+  // WHY refused BEFORE anything is saved (review): with the pull off, "on" would be persisted and shown while nothing syncs, and a person would believe chats are backed up. Turning it off stays allowed.
+  if (enabled && oldPullOff) throw new OldSyncPausedError();
   if (!manager) throw new Error('Sync is still starting up — try again in a moment');
   manager.setEnabled(enabled);
   // Chained (see `transition`); the .catch keeps one failure from poisoning later toggles.
   const run = transition.catch(() => { /* previous transition already surfaced its error */ }).then(async () => {
-    if (enabled && !engine) await startEngine(logFn);
+    if (enabled && !engine && !oldPullOff) await startEngine(logFn);
     if (!enabled && engine) {
       // Null BEFORE stopping so an in-flight boot start sees it was superseded.
       const current = engine;
@@ -572,7 +755,27 @@ export async function syncSpacesEnable(enabled: boolean) {
   return syncSpacesStatus();
 }
 
-export async function syncSpacesSyncNow(spaceId?: string) {
+type MeshEntry = { id: string; kind: 'project'; root: string; displayName?: string; description?: string | null; state?: 'active' | 'stopped'; mesh: true };
+/** A folder outside YouCoded Projects has no project record: it says Synced and can be retried, but has no Stop or remove-everywhere (those go by project name). */
+function meshEntries(byName: Map<string, { displayName?: string; description?: string | null; state?: 'active' | 'stopped' }>): MeshEntry[] {
+  const listed = roots?.listProjects() ?? [];
+  const inProjects: MeshEntry[] = listed.filter((p) => isMeshRoot(p.path)).map((p) => {
+    const rec = byName.get(p.name);
+    return { id: `project:${p.name}`, kind: 'project', root: p.path, displayName: rec?.displayName ?? p.name, description: rec?.description ?? null, state: rec?.state ?? 'active', mesh: true };
+  });
+  const names = new Set(listed.map((p) => path.resolve(p.path)));
+  const outside: MeshEntry[] = meshRootPaths().filter((f) => !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, mesh: true }));
+  const stopped: MeshEntry[] = meshStoppedPaths().filter((f) => !isMeshRoot(f) && !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, state: 'stopped', mesh: true }));
+  return [...inProjects, ...outside, ...stopped];
+}
+
+export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
+  // "Try again" on a project that keeps failing to save: `mesh:<folder>` when GitHub sync holds no such project
+  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length)
+    : roots?.spaces().find((s) => s.id === spaceId)?.root ?? roots?.listProjects().find((p) => `project:${p.name}` === spaceId && isMeshRoot(p.path))?.path;
+  if (folder) await deviceSync?.retry?.(folder);
+  if (spaceId?.startsWith(MESH_SPACE)) return { ok: true };
+  if (oldPullOff && !backupMode) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
   // spaceId narrows to one space. Resolves when the syncs FINISH, so "Syncing…" lasts that
   // long; outcomes arrive as events.
   const eng = engine;
@@ -593,6 +796,37 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
     syncSpacesSyncNow(spaceId),
     new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
+}
+
+// ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
+// WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+let deviceSync: DeviceSyncProjects | null = null;
+const MESH_SPACE = 'mesh:';
+const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
+export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { deviceSync = d; tellDeviceSync(); }
+function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }
+/** The project folders for device sync. `off` = the person pressed Stop syncing or Remove (a record says so; no record is never "off"). `on` only for a device that had GitHub sync turned on.
+ *  `all` = every project folder. WHY not spaces(): it leaves out folders the Mesh holds, a set that changes while the records are read, and a project that started in between was taken for stopped. */
+export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[]; unsure: boolean; damaged?: string[] }> {
+  if (!roots) return { on: [], off: [], all: [], unsure: true };
+  const damagedNames = await repairProjectRecords(roots.personalRoot, repoNameFor, async (name) => (await deviceSync?.stoppedByName?.(name)) === true);
+  const unsure = !(await projectRecordsReadable(roots.personalRoot));
+  const registry = await readProjectRegistry(roots.personalRoot);
+  const stopped = new Set(registry.filter((e) => e.state === 'stopped').map((e) => e.name));
+  const projects = roots.listProjects();
+  const all = projects.map((p) => p.path);
+  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all, unsure, damaged: projects.filter((p) => damagedNames.includes(p.name)).map((p) => p.path) };
+}
+/** A folder taken off the saved list must not go on syncing where nothing shows it. YouCoded's own projects are removed by syncSpacesRemoveProject, by name. Throws, so a folder that could not be stopped stays listed. */
+export async function syncSpacesFolderRemoved(folder: string): Promise<void> {
+  if (roots?.listProjects().some((p) => path.resolve(p.path) === path.resolve(folder))) return;
+  if (await deviceSync?.stop?.(folder, false)) notifyProjectsChanged();
+}
+/** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
+async function turnOnAfterSwitch(folder: string): Promise<void> {
+  await syncBackupSpacesNow();
+  await deviceSync?.turnOn(folder).catch(deviceSyncFailed);
 }
 
 // repoName derives purely from the id, so every device writes the same file.
@@ -629,14 +863,28 @@ async function projectNameConflict(name: string): Promise<string | null> {
   return null;
 }
 
+// DRAFT (needs the owner's approval before it is shown as final copy): "This folder is already kept in sync another way, so it can't also be added here."
+// Until approved, the failure is the general, non-committal sentence below (it asserts no cause).
+const MESH_OWNS_ERROR = 'Unable to add this project.';
+// DRAFT, as above.
+const TURN_ON_ERROR = 'Unable to turn on sync.';
+async function meshOwns(folder: string): Promise<boolean> {
+  const real = await fs.promises.realpath(folder).catch(() => path.resolve(folder) /* benign: a folder that does not exist yet is compared by its written path */);
+  if (overlapsMeshRoot(real) || overlapsMeshRoot(path.resolve(folder))) return true;
+  // WHY: the mark of a project the person removed here must not stop them adding it again
+  return await hasMeshMarker(real) && !(await deviceSync?.removed?.(real));
+}
+
 export async function syncSpacesCreateProject(name: string) {
   const conflict = await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
+  if (roots && await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
   // Re-check: sync can be switched off during the await.
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   const result = roots.createProject(name);
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && engine) {
+  if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
+  else if (result.ok && engine) {
     const space = roots.spaces().find(s => s.id === `project:${name}`)!;
     try {
       await engine.addSpace(space);
@@ -656,16 +904,37 @@ export async function syncSpacesCreateProject(name: string) {
  *  caller so this module needs no SessionManager. */
 export async function syncSpacesImportProject(sourcePath: string, name: string, liveCwds: string[]) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
-  const conflict = await projectNameConflict(name);
+  // Enable sync on a project that was stopped: the same button and window; it also lifts the stop, for all the devices that had it
+  const stopped = (await deviceSync?.stopped?.(sourcePath)) === true;
+  const inPlace = await staysPut(sourcePath, name);
+  const conflict = stopped && path.basename(sourcePath) === name ? null : await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
+  // WHY the name's stop is lifted only once the press has worked: one that ends in an error must leave the project stopped everywhere
+  const liftName = stopped && path.basename(sourcePath) === name;
+  const onAgain = async (folder: string): Promise<boolean> => {
+    try { await deviceSync?.again?.(folder); } catch (cause) { reportFailure({ what: 'turn sync back on for a stopped project', cause, where: 'sync-spaces.device-sync' }); return false; }
+    if (liftName && roots) { await setProjectOnAgain(roots.personalRoot, name); await pushPersonal(); }
+    return true;
+  };
+  // already where a synced project lives: nothing to move
+  if (inPlace) {
+    if (!(await onAgain(sourcePath))) return { ok: false as const, error: TURN_ON_ERROR, path: sourcePath };
+    broadcast({ type: 'projects-changed', spaceId: 'projects' });
+    return { ok: true as const, path: sourcePath, warnings: [] as string[] };
+  }
+  // WHY refused before the folder is moved: a folder the project-files sharing already syncs (or one inside or above it) must not become a space of this older sync as well, and moving it would also pull it out from under that sharing
+  if ((!stopped && await meshOwns(sourcePath)) || await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
   const result = await importProjectFolder({
     sourcePath, name, liveCwds,
     projectsRoot: roots.projectsRoot,
     youcodedRoot: roots.youcodedRoot,
   });
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && engine && roots) {
+  // WHY with the new path: the folder has already moved, so Try again has to start from where it is now
+  if (result.ok && stopped && !(await onAgain(result.path))) { broadcast({ type: 'projects-changed', spaceId: 'projects' }); return { ok: false as const, error: TURN_ON_ERROR, path: result.path, warnings: result.warnings }; }
+  if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
+  else if (result.ok && engine && roots) {
     const space = roots.spaces().find(s => s.id === `project:${name}`);
     if (space) {
       try {
@@ -683,3 +952,5 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
 }
 
 export function getManagedRoots(): ManagedRoots | null { return roots; }
+/** Tell the windows the project list changed (a project was renamed, stopped or removed by another device through the Mesh). */
+export function notifyProjectsChanged(): void { tellDeviceSync(); broadcast({ type: 'projects-changed', spaceId: 'projects' }); }

@@ -8,10 +8,11 @@ import { Terminal } from '@xterm/headless';
 import { applyClaudeCodeWidths } from '../shared/terminal-widths';
 import type { SessionRecords } from './session-record';
 import type { SessionLiveFacts } from './session-live';
+import { lineRuns, MAX_SCREEN_COLS, MAX_SCREEN_LINES, type LineLike, type WatchScreen } from '../shared/watch-screen';
 import { screenTextOf, visibleScreenTextOf, type ScreenBuffer } from '../shared/terminal-screen-text';
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tracker';
 import { PromptCardReader } from '../shared/prompt-card-reader';
-import { readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
+import { readBoxDraft, readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
 
 /** The checks read at most 40 rows, so 60 is plenty (1,000 cost 4x the memory). */
 const SCREEN_SCROLLBACK_ROWS = 60;
@@ -149,6 +150,31 @@ export class SessionScreens {
     return n;
   }
   hasTerminal(sessionId: string): boolean { return !!this.per.get(sessionId)?.term; }
+  /** Destin, watching deck W-13: full parity. The visible screen as text, for the menu drivers a peer's answer runs HERE (mesh-prompt-answer.ts): the same text the card reader works from. */
+  visibleScreen(sessionId: string): string | null { const s = this.per.get(sessionId); return s ? this.readScreen(s) : null; }
+  private readonly updateWaiters = new Map<string, Set<() => void>>();
+  /** The terminal as drawn, history included, for the look-only view on another device. null = no terminal here. */
+  styledScreen(sessionId: string): (WatchScreen & { gen: number }) | null {
+    const s = this.per.get(sessionId);
+    const term = s?.term as unknown as { cols?: number; buffer: { active: { length: number; getLine(y: number): LineLike | undefined } } } | null | undefined;
+    if (!s || !term?.cols) return null;
+    const buffer = term.buffer.active; const cols = Math.min(term.cols, MAX_SCREEN_COLS);
+    const lines = [];
+    for (let y = Math.max(0, buffer.length - MAX_SCREEN_LINES); y < buffer.length; y++) lines.push(lineRuns(buffer.getLine(y), cols));
+    // blank rows under the last written one are not part of the picture
+    while (lines.length && lines[lines.length - 1].length === 0) lines.pop();
+    return { gen: s.screenGen, cols, lines };
+  }
+  /** Resolves on the next change to this session's screen, or after `ms`, whichever comes first (what the window's own driver waits on between keystrokes). */
+  nextUpdate(sessionId: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const set = this.updateWaiters.get(sessionId) ?? new Set<() => void>(); this.updateWaiters.set(sessionId, set);
+      const done = (): void => { clearTimeout(timer); set.delete(done); if (!set.size) this.updateWaiters.delete(sessionId); resolve(); };
+      const timer = setTimeout(done, ms); set.add(done);
+    });
+  }
+  /** What is typed in the message box right now ('' = nothing, null = unreadable): a command typed for another device must not be appended to it (watching deck W-13). */
+  boxDraft(sessionId: string): string | null { const s = this.per.get(sessionId); return s ? readBoxDraft(this.readScreen(s)) : null; }
 
   /** The session's visible screen as the computer reads it (the workflow Stop driver checks every key against it). */
   screenText(sessionId: string): string | null {
@@ -205,6 +231,7 @@ export class SessionScreens {
       if (s.pending > 0) return;
       if (s.tickWhenReady) { s.tickWhenReady = false; this.tick(sessionId); }
       for (const notify of [...(this.queueWaiters.get(sessionId) ?? [])]) notify();
+      for (const wake of [...(this.updateWaiters.get(sessionId) ?? [])]) wake();
       // No safety check here: the receiver makes it, and only when a message could move (reading the screen per chunk is not free).
       this.deps.onQueueInputReady?.(sessionId);
     });
@@ -267,6 +294,8 @@ export class SessionScreens {
     if (s) { this.dispose(sessionId, s); this.per.delete(sessionId); }
     this.sizes.delete(sessionId);
     for(const notify of [...(this.queueWaiters.get(sessionId) ?? [])])notify();
+    // WHY: a menu driver waiting on this chat's next screen change must not sit out its timer after the chat ended; waking it also removes its entry (each waiter deletes itself)
+    for (const wake of [...(this.updateWaiters.get(sessionId) ?? [])]) wake();
   }
 
   /** Quit teardown. */

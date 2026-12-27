@@ -8,6 +8,7 @@ export interface ClaudeQueueOptions {
   now?: () => number;
   /** Synchronous authoritative readiness only; transport waits MUST happen outside this service. */
   ready?: (queueId: string, input: QueueClaimInput) => boolean;
+  muted?: (id: string, input: QueueClaimInput) => boolean;
   maxItems?: number;
   maxTombstones?: number;
   /** Cancelled checkouts kept per send epoch (default and ceiling 1024). WHY an option: a test that fills the real 1,024 took ~27 s. */
@@ -27,6 +28,12 @@ function attemptMatches(a: QueueAttempt, b: QueueAttempt): boolean {
   return a.attemptId === b.attemptId && a.queueItemId === b.queueItemId && a.sendId === b.sendId && sameAlias(a.alias, b.alias)
     && a.incarnation === b.incarnation && a.boundaryId === b.boundaryId && a.boundarySeq === b.boundarySeq && a.wireHash === b.wireHash && a.createdAt === b.createdAt;
 }
+
+/** May this item be sent next? A held one (a Stop caught it) never is, until Send now is pressed on it. */
+/** True while a waiting row's pause can lift without the person sending it: an unconfirmed delivery holds the queue, or a Clear is under way. */
+export const pauseEndsByItself = (r: QueueJournal, i: QueueItem): boolean => !i.held && r.paused && !i.pauseBypass
+  && ((!!r.clear && r.clear.phase !== 'rebound') || (!!r.pauseCause && r.items.some(x => x.attempt?.attemptId === r.pauseCause)));
+export const dispatchable = (r: QueueJournal, i: QueueItem): boolean => i.status === 'waiting' && !i.held && (!r.paused || !!i.pauseBypass);
 
 /** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */
 export class ClaudeQueue {
@@ -135,6 +142,15 @@ export class ClaudeQueue {
         if ((existing ? fingerprint(existing) : tomb!.fingerprint) !== fingerprint(p)) throw Error('Send ID already used for different payload');
         return { duplicate: true, item: existing ?? tomb! };
       }
+      // WHY: a message kept here from another computer, now sent from that one under its id, must go once: the copy waiting here gives way, and one already sent or deleted here is not sent again.
+      const gone = r.tombstones.find(t => t.queueItemId === p.sendId);
+      if (gone) return { duplicate: true, item: gone };
+      const twin = r.items.findIndex(i => i.queueItemId === p.sendId);
+      if (twin >= 0) {
+        const old = r.items[twin];
+        if (old.status !== 'waiting' || old.attempt || old.checkout) return { duplicate: true, item: old };
+        r.items.splice(twin, 1);
+      }
       // Reserve one tombstone slot for every active item. Never silently evict a dedup identity.
       if (r.items.length + r.tombstones.length >= this.maxTombstones) throw Error('Queue identity history full');
       if (r.items.length >= this.maxItems) throw Error('Queue full');
@@ -148,8 +164,8 @@ export class ClaudeQueue {
       // never promote a burst in LIFO order or auto-flush the old paused waiting items.
       if (!r.quarantines.length && !r.items.some(i => i.status === 'uncertain' && !i.attempt?.receipt) && !this.hasPendingClear(r)) {
         if (r.paused) item.pauseBypass = true;
-        if (immediate && !r.items.some(i => !r.paused || i.pauseBypass)) item.immediate = true;
-        if (!r.items.length && immediate) { r.paused = false; delete r.pauseCause; }
+        if (immediate && !r.items.some(i => !i.held && (!r.paused || i.pauseBypass))) item.immediate = true;
+        if (r.items.every(i => i.held) && immediate) { r.paused = false; delete r.pauseCause; }
       }
       r.items.push(item);
       return { duplicate: false, item };
@@ -197,7 +213,7 @@ export class ClaudeQueue {
       this.retire(r, i, 'dismissed');
       for (const waiting of r.items) { delete waiting.pauseBypass; delete waiting.immediate; }
       // WHY: keep pre-existing waiting intent paused, but do not poison future queue cycles.
-      if (!r.items.length && !this.hasPendingClear(r)) { r.paused = false; delete r.pauseCause; }
+      if (r.items.every(i => i.held) && !this.hasPendingClear(r)) { r.paused = false; delete r.pauseCause; }
       // If THIS message is what paused a running queue, dismissing it resolves the only unknown, so the rest continue.
       // A pause with another cause (restart, Clear) stays.
       this.releaseCause(r, a.attemptId);
@@ -262,16 +278,93 @@ export class ClaudeQueue {
       this.live(r, incarnation); if (r.clear && r.clear.phase !== 'rebound') throw Error('Clear is still frozen');
       if (r.quarantines.length) throw Error('Composer quarantine remains unresolved');
       const i = this.waiting(r, itemId); if (i.checkout) throw Error('Item reserved for checkout');
+      delete i.held; // Send now on this very message is the person asking for it after all
       r.items.splice(r.items.indexOf(i), 1); r.items.unshift(i); r.paused = false; delete r.pauseCause;
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
   }
+  /** Messages kept for a conversation that runs nowhere here: typed, never handed to Claude. */
+  keptFor(alias: QueueAlias): QueueItem[] {
+    if (!this.restored) return [];
+    const r = [...this.records.values()].find(q => !q.live && q.aliases.some(a => sameAlias(a, alias)));
+    return structuredClone(r?.items.filter(i => !i.attempt?.receipt && !i.checkout) ?? []);
+  }
+  dropKept(alias: QueueAlias, itemId: string): Promise<void> {
+    const r = [...this.records.values()].find(q => !q.live && q.aliases.some(a => sameAlias(a, alias)));
+    if (!r) return Promise.resolve();
+    return this.transition(r.queueId, q => {
+      const i = q.items.find(x => x.queueItemId === itemId);
+      if (q.live || !i || i.attempt?.receipt) return null;
+      this.retire(q, i, i.attempt ? 'dismissed' : 'removed');
+      if (i.attempt) q.quarantines = q.quarantines.filter(x => x !== i.attempt!.attemptId);
+      return true;
+    }).then(() => undefined);
+  }
+  /** Messages typed on another computer for a chat that now runs here: listed as not sent, under the ids they had there. */
+  takeIn(alias: QueueAlias, rows: Array<{ id: string; text: string; content: string; attachments: string[]; timestamp: number }>): Promise<void> {
+    return this.serial(async () => {
+      if (!this.restored) throw Error('Queue service has not restored'); validAlias(alias);
+      const old = [...this.records.values()].find(q => q.aliases.some(a => sameAlias(a, alias)));
+      const r: QueueJournal = old ? structuredClone(old) : { version: 2, sendEpoch: randomUUID(), queueId: randomUUID(), revision: 0, alias: structuredClone(alias), aliases: [structuredClone(alias)], live: null, paused: true, items: [], tombstones: [], cancelledCheckouts: [], boundaryHighWater: 0, quarantines: [], clear: null };
+      r.legacyCheckoutEpoch ??= r.sendEpoch;
+      // (one row the saved list cannot hold must not stop the others: the words came from another computer)
+      const fresh = rows.filter(row => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id) && !!(row.text || row.attachments.length) && !r.items.some(i => i.queueItemId === row.id)).slice(0, this.maxItems - r.items.length);
+      if (!fresh.length) return;
+      // (a message that left this computer and comes back keeps its id, so its old "gone" mark goes)
+      r.tombstones = r.tombstones.filter(t => !fresh.some(row => row.id === t.queueItemId));
+      r.items.push(...fresh.map(row => ({ queueItemId: row.id, sendId: randomUUID(), sendEpoch: r.sendEpoch, originalText: row.text, displayContent: row.content, attachments: [...row.attachments], timestamp: row.timestamp, status: 'waiting' as const, held: true })));
+      await this.commit(r, old ? old.revision : null);
+    });
+  }
+  /** Another computer has this message now: forget it here, whether or not the chat is open. One already being delivered stays. */
+  dropTaken(alias: QueueAlias, itemId: string): Promise<void> {
+    const r = [...this.records.values()].find(q => q.aliases.some(a => sameAlias(a, alias)));
+    if (!r) return Promise.resolve();
+    return this.transition(r.queueId, q => {
+      const i = q.items.find(x => x.queueItemId === itemId);
+      if (!i || i.status !== 'waiting' || i.attempt || i.checkout) return null;
+      this.retire(q, i, 'removed');
+      return true;
+    }).then(() => undefined);
+  }
+  /** A chat that returns under a new conversation id takes the messages kept under its earlier ones. Call before `bind`. */
+  adopt(alias: QueueAlias, earlier: QueueAlias[]): Promise<void> {
+    return this.serial(async () => {
+      if (!this.restored) return;
+      validAlias(alias);
+      const find = (a: QueueAlias) => [...this.records.values()].find(q => q.aliases.some(x => sameAlias(x, a)));
+      for (const old of earlier) {
+        const from = find(old); const into = find(alias);
+        if (!from || from === into || from.live || !from.items.length) continue;
+        if (!into) { const r = structuredClone(from); r.alias = structuredClone(alias); r.aliases = this.requiredAliases(r, alias); await this.commit(r, from.revision); continue; }
+        if (into.live || !sameAlias(into.alias, alias)) continue;
+        const moving = from.items.filter(i => !i.attempt && !i.checkout);
+        if (!moving.length) continue;
+        const r = structuredClone(into);
+        r.items.unshift(...structuredClone(moving).map(i => ({ ...i, sendEpoch: r.sendEpoch, held: true })));
+        await this.commit(r, into.revision);
+        const rest = structuredClone(from); rest.items = rest.items.filter(i => i.attempt || i.checkout);
+        await this.commit(rest, from.revision);
+      }
+    });
+  }
+  /** Every waiting message becomes "not sent": it stays listed and goes only when the person presses Send now. */
+  holdAll(id: string): Promise<void> {
+    return this.transition(id, r => {
+      const waiting = r.items.filter(i => i.status === 'waiting' && !i.held);
+      for (const i of waiting) { i.held = true; delete i.immediate; delete i.pauseBypass; }
+      return waiting.length ? true : null;
+    }).then(() => undefined);
+  }
   claim(id: string, input: QueueClaimInput): Promise<QueueClaim | null> {
     const token = structuredClone(input);
+    // A chat that may take no message (moved away, or waiting for "Continue here") gets no waiting one either: each
+    // is held, so it stays listed as not sent until the person presses Send now.
+    if (this.options.muted?.(id, structuredClone(token))) return this.holdAll(id).then(() => null);
     return this.transition(id, r => {
       validAlias(token.alias);
       if (!identity(token.boundaryId) || !Number.isSafeInteger(token.boundarySeq) || token.boundarySeq < 1 || !/^[a-f0-9]{64}$/.test(token.wireHash)) throw Error('Invalid claim token');
-      const head = r.items.find(i => i.status === 'waiting' && (!r.paused || i.pauseBypass));
+      const head = r.items.find(i => dispatchable(r, i));
       if ((r.paused && !head?.pauseBypass) || r.quarantines.length > 0 || !r.live || r.live.incarnation !== token.incarnation || !sameAlias(r.alias, token.alias)
         || token.boundarySeq <= r.boundaryHighWater
         || r.items.some(i => i.status === 'delivering') || this.options.ready?.(id, structuredClone(token)) !== true) return null;
@@ -331,14 +424,26 @@ export class ClaudeQueue {
       const tomb = r.tombstones.find(t => t.attempt && attemptMatches(t.attempt, a));
       if (tomb) { if (tomb.reason === 'dismissed') return; if (tomb.transcriptUuid !== transcriptUuid) throw Error('Conflicting transcript identity'); return; }
       const i = this.attempted(r, a); this.retire(r, i, 'confirmed', transcriptUuid);
+      // the message that stopped a running queue did arrive: what waits behind it goes by itself
+      this.releaseCause(r, a.attemptId);
     });
+  }
+  /** Attempts a Stop quarantined, so the later proof that nothing was written is still accepted. */
+  private readonly stoppedClaims = new Set<string>();
+  /** A claimed message proven never sent goes back in line; a held one stays held (see QueueItem.held). */
+  private unsent(i: QueueItem): boolean {
+    i.status = 'waiting'; delete i.immediate; delete i.attempt;
+    return !i.held;
   }
   notSent(id: string, attempt: QueueAttempt): Promise<void> {
     const a = structuredClone(attempt);
     return this.transition(id, r => {
       const i = this.attempted(r, a); this.live(r, a.incarnation);
-      if (i.status !== 'delivering' || i.attempt?.admission || i.attempt?.receipt || (r.clear && r.clear.phase !== 'rebound') || !sameAlias(r.alias, a.alias)) throw Error('Claim cannot be retried');
-      i.status = 'waiting'; delete i.immediate; delete i.attempt; // caller must prove NO writes/effect, not merely a timeout
+      // WHY stoppedClaims: a Stop quarantines the claim before this proof arrives; refusing it then left the message
+      // "Unconfirmed" although nothing had ever been written to Claude Code.
+      if ((i.status !== 'delivering' && !this.stoppedClaims.has(a.attemptId)) || i.attempt?.admission || i.attempt?.receipt || (r.clear && r.clear.phase !== 'rebound') || !sameAlias(r.alias, a.alias)) throw Error('Claim cannot be retried');
+      r.quarantines = r.quarantines.filter(q => q !== a.attemptId);
+      this.unsent(i); // caller must prove NO writes/effect, not merely a timeout
     });
   }
   private quarantine(r: QueueJournal, i: QueueItem): void {
@@ -362,7 +467,7 @@ export class ClaudeQueue {
       const i = this.attempted(r, a);
       if (i.attempt!.admission || i.attempt!.receipt) throw Error('Native admission already won');
       r.quarantines = r.quarantines.filter(id => id !== a.attemptId);
-      i.status = 'waiting'; delete i.immediate; delete i.pauseBypass; delete i.attempt; // leave paused/frozen; this is not automatic replay
+      delete i.pauseBypass; this.unsent(i); // leave paused/frozen; this is not automatic replay
     });
   }
   /** Trusted native terminal proof: CAS admitted, but this exact handler NEVER invoked next(e). */
@@ -372,8 +477,9 @@ export class ClaudeQueue {
     return this.transition(id,r => {
       const i = this.attempted(r,a); if (i.attempt!.receipt) throw Error('Native acceptance already observed');
       r.quarantines = r.quarantines.filter(id => id !== a.attemptId);
-      i.status = 'waiting'; delete i.immediate; delete i.pauseBypass; delete i.attempt; // preserve pause; explicit resolution is never permission to replay automatically
-      r.paused = true; delete r.pauseCause;
+      delete i.pauseBypass;
+      // preserve pause; explicit resolution is never permission to replay automatically
+      if (this.unsent(i)) { r.paused = true; delete r.pauseCause; }
     });
   }
   private unresolved(r: QueueJournal): boolean {
@@ -393,12 +499,18 @@ export class ClaudeQueue {
       if (Buffer.byteLength(JSON.stringify(r), 'utf8') + CLEAR_RESERVATION_BYTES > ClaudeQueueStore.MAX_BYTES) throw Error('Clear alias storage reservation unavailable');
     });
   }
-  stop(id: string, incarnation: string): Promise<QueueAttempt[]> {
-    // Stop only invalidates the current claimed work; waiting user intent remains eligible.
+  stop(id: string, incarnation: string, takeBack: readonly string[] = []): Promise<QueueAttempt[]> {
+    // Stop only invalidates the current claimed work; waiting user intent remains eligible. The exception is `takeBack`:
+    // the just-sent message the person pressed Stop on, which must not go out after all (its sender takes it back).
     return this.transition(id, r => {
       this.live(r, incarnation);
       const revoked = r.items.flatMap(i => i.status === 'delivering' && i.attempt ? [this.attemptIdentity(i.attempt)] : []);
-      for (const i of r.items) if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
+      for (const a of revoked) this.stoppedClaims.add(a.attemptId);
+      for (const i of [...r.items]) {
+        // WHY marked on the item and saved, whatever its state: a restart must not forget that the person stopped it.
+        if (takeBack.includes(i.queueItemId)) { i.held = true; delete i.immediate; delete i.pauseBypass; }
+        if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
+      }
       return revoked;
     });
   }

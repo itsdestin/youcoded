@@ -22,7 +22,7 @@ export function matchModelAlias(model?: string | null): ModelAlias | 'unknown' {
   return (model ? claudeAliasForModelId(model) : null) ?? 'unknown';
 }
 
-const PERMISSION_MODES: PermissionMode[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass'];
+export const PERMISSION_MODES: PermissionMode[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass'];
 /** Likewise for the permission mode: 'normal' by default would claim a posture that may not be real. */
 export function matchPermissionMode(mode?: string | null): PermissionMode | 'unknown' {
   return PERMISSION_MODES.includes(mode as PermissionMode) ? (mode as PermissionMode) : 'unknown';

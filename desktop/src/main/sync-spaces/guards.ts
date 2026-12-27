@@ -26,7 +26,8 @@ const NEVER_SYNC: string[] = [
 export const DEFAULT_IGNORES: string[] = [
   // Leases/ are heartbeats rewritten every 30s; versioning them bloats history until real
   // syncs starve. Guards legacy dirs and stray writers.
-  'Leases/',
+  // WHY by the app's own file shape at its own place and not the folder's name: a person's own "Leases" folder (rental papers) must sync.
+  `/Leases/${[8, 4, 4, 4, 12].map((n) => '[0-9a-f]'.repeat(n)).join('-')}*`,
   'node_modules/', '.git/', '.youcoded/', 'dist/', 'build/', 'out/', 'target/',
   '.venv/', 'venv/', '__pycache__/', '.pytest_cache/', '.gradle/',
   '.DS_Store', 'Thumbs.db', 'desktop.ini',
@@ -77,7 +78,10 @@ function matchesAny(relPath: string, patterns: string[], isDirectory = true): bo
   const segments = relPath.split(/[\\/]/).filter(Boolean);
   const base = segments[segments.length - 1] ?? '';
   for (const pattern of patterns) {
-    if (pattern.endsWith('/')) {
+    if (pattern.startsWith('/')) {
+      // one place from the top of the folder, as git reads it: `[..]` as written, `*` within one name
+      if (new RegExp(`^${pattern.slice(1).split('*').join('[^/]*')}$`).test(segments.join('/'))) return true;
+    } else if (pattern.endsWith('/')) {
       const dir = pattern.slice(0, -1);
       // Trailing slash means folders only: a plain FILE named 'build' still syncs.
       // WHY the glob branch: '.swap-*/' (a page update's temp folder) names a family of folders, not one.

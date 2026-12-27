@@ -14,6 +14,8 @@ interface PromptButtonSpec {
 
 export interface InteractivePrompt {
   promptId: string;
+  /** The running device's token for this showing of the card (watching): an answer from another device must carry it. */
+  instance?: string;
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option. `submitInput` is a rare second
@@ -191,7 +193,7 @@ export type TimelineEntry =
   // `boundUuid`: the transcript line it became, so it confirms by identity.
   // `sendStale`: the screen stopped waiting for the echo; still pending, but no longer held
   // at the bottom. `sentAfterTurn`: the reply it was drawn after ('' = none).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string; neverTyped?: true }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; /** Drawn after a line with these words had already arrived, which may or may not be this message. */ echoed?: true; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string; neverTyped?: true }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -305,6 +307,10 @@ export interface SessionChatState {
   /** Transcript line uuids already applied: the dedup key for user and assistant text, which a
    *  crash reload delivers twice (replay and live). Native deltas each get a fresh uuid. */
   seenUuids: Set<string>;
+  /** Set by a fill's reset while a sent bubble waits: the lines this screen had already shown, so the fill's page can tell which of its lines is that message arriving. */
+  shownBeforeReset?: Set<string>;
+  /** Sends whose answer is awaited before their bubble is drawn, with the user lines that arrived meanwhile and confirmed nothing: one of them may be the message itself. */
+  sendsInFlight?: Array<{ sendId: string; landed: string[] }>;
   /**
    * Messages the native host queued behind a running turn, shown in the strip, not the timeline.
    * One leaves when its transcript user message arrives (oldest content match) or the strip's
@@ -399,7 +405,7 @@ export type ChatAction =
   | { type: 'SESSION_REMOVE'; sessionId: string }
   /** A past chat on the phone became a running chat: its timeline moves to the new id, so the
    *  screen does not empty and refill. */
-  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string; /** the old tab keeps what it shows */ keep?: boolean }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
@@ -409,6 +415,8 @@ export type ChatAction =
       attachments?: string[];
       /** This screen's id for the send, so the bubble can say whether the computer got it. */
       sendId?: string;
+      /** The runner already answered that it took it. */
+      accepted?: true;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
       /** Draw the bubble without starting a turn: a past chat's first message, before the chat runs.
@@ -436,7 +444,11 @@ export type ChatAction =
       note: 'unsure' | 'not-sent' | null;
       /** With note null: Dismiss. Hide the note, keep the bubble, never re-add an "unsure" one. */
       dismissed?: true;
+      /** With note null: the runner took it, so it is never called "Not sure" again. */
+      accepted?: true;
     }
+  /** A send left whose bubble is drawn only after the answer (the recorded line can arrive first). */
+  | { type: 'SEND_STARTED'; sessionId: string; sendId: string }
   | {
       // The screen stopped waiting for these bubbles' echo.
       type: 'SENDS_STALE';
@@ -532,6 +544,7 @@ export type ChatAction =
       type: 'SHOW_PROMPT';
       sessionId: string;
       promptId: string;
+      instance?: string;
       title: string;
       description?: string;
       buttons: PromptButtonSpec[];
@@ -553,6 +566,8 @@ export type ChatAction =
       type: 'SESSION_PROCESS_EXITED';
       sessionId: string;
       exitCode: number;
+      /** The app ended it and keeps the tab (a chat that needs an update): never read as a crash. */
+      onPurpose?: boolean;
     }
   | {
       // Native only: model residency changed.
@@ -751,6 +766,8 @@ export type ChatAction =
       requestId: string;
       // Clear without the "answered elsewhere" note, which would name the wrong device.
       silent?: boolean;
+      // Destin, watching deck W-12: the host names the paired device that answered (hook event payload `answeredFrom`).
+      answeredFrom?: { device: string; allowed: boolean };
     }
   | {
       // After a reconnect's replay: awaiting cards not listed were answered while away.
@@ -768,6 +785,8 @@ export type ChatAction =
       slashCommand?: boolean;
       /** Files attached to a Claude Code queue send (TranscriptEvent.data.attachedFiles), drawn as chips. */
       attachedFiles?: string[];
+      /** The id of the send that typed this line, where the computer running the chat names it (built-in and Antigravity chats). */
+      sendId?: string;
       // Host-injected user turn: drawn as a report card, not a bubble.
       injected?: string;
       injectedMeta?: InjectedMeta;
