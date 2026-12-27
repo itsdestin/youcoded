@@ -605,6 +605,7 @@ export class MeshProjects {
     const p = files.register(space, { projectId, extra: { claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
+      const had = fs.existsSync(path.join(space.root, '.youcoded', 'sync.git'));
       await p.init();
       // WHY: a first pairing restarts project files while this may still be starting. Remembered, it looked shared but belonged to the closed connection, and the folder never synced until the app was restarted
       if (this.#files !== files) throw new Error('project files restarted while this folder was being shared');
@@ -614,7 +615,8 @@ export class MeshProjects {
       this.lookAtProjects();
       if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.chatOwner.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       // WHY asked for here: following a group reads nothing by itself. A connection reads what it follows then, so a project registered after it left the change stored while this computer was closed at the server until some other message arrived.
-      void link.sync(`project:${projectId}`);
+      // (not for a folder with no history yet: after a Stop, what is still at the server belongs to the sharing that was stopped)
+      if (had) void link.sync(`project:${projectId}`);
       await p.hello(); this.armAbsent();
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
