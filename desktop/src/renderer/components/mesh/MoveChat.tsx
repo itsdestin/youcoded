@@ -179,9 +179,17 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
     let live = true;
     const b = bridge();
     if (!b) { setStep({ kind: 'ask', facts: null }); return undefined; }
-    void b.moveFacts(req(target.id)).then((r) => { if (live) setStep({ kind: 'ask', facts: r.ok ? r.facts : null }); }, () => { if (live) setStep({ kind: 'ask', facts: null }); });
+    // (an answer that comes after the press changes nothing)
+    const answer = (facts: MeshMoveFacts | null): void => { if (live) setStep((cur) => (cur.kind === 'checking' || cur.kind === 'ask' ? { kind: 'ask', facts } : cur)); };
+    void b.moveFacts(req(target.id)).then((r) => answer(r.ok ? r.facts : null), () => answer(null));
     return () => { live = false; };
   }, [req, target.id]);
+  // WHY: with the other device off, "Continue here" must work (DECISIONS), so the facts are waited for only briefly
+  useEffect(() => {
+    if (!fromOff) return undefined;
+    const t = setTimeout(() => setStep((cur) => (cur.kind === 'checking' ? { kind: 'ask', facts: null } : cur)), FACTS_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [fromOff]);
 
   if (step.kind === 'ask') lastAsk.current = step;
   const situation: MoveSituation = {
@@ -455,6 +463,8 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
     </Dialog>
   );
 }
+
+const FACTS_WAIT_MS = 2000;
 
 /** Answers that are asked again by themselves while the popup is open. */
 const NOT_YET: readonly string[] = ['chat-checking', 'target-busy'];
