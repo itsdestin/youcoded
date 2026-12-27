@@ -88,8 +88,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
       ...(f.model ? byKind(f.runtime, { 'claude-code': { lastUsedModel: { modelId: f.model, providerType: 'claude-code' as const, providerLabel: 'Claude Code' } }, native: {}, antigravity: {} }) : {}),
       ...(f.note ? { note: f.note } : {}),
       ...(f.flags ? { flags: { ...reserved(f) }, ...(tagsOf(f).length ? { tags: tagsOf(f) } : {}) } : {}),
-      // WHY notSyncedYet for a chat of this device: there is no transcript file to resume from yet (the card's existing wording)
-      ...(f.isThisDevice ? { notSyncedYet: true } : {}),
+      // WHY only while its lines are not here: resume writes the file again from what this device holds, so a held chat with no file opens
+      ...(f.isThisDevice && f.contents !== 'here' ? { notSyncedYet: true } : {}),
       mesh: { ...f, transcriptHere: false },
     });
   }

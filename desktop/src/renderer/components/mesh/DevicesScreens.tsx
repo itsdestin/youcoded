@@ -6,7 +6,8 @@ import { Button, Callout, OneJobCard, OneJobText } from '../ui';
 import type { MeshAck, MeshBridge, MeshFailure, MeshHosting, MeshJoining, MeshState } from '../../../shared/mesh-devices-types';
 import { PhoneBackgroundRow } from './BatteryAsk';
 import { CountsBody, DeviceListBody, type DeviceCog, DirectRow, FailureNotice, NumberAskBody, SwitchRow } from './DevicesViews';
-import { clockWords, nothingToCombine, W } from './mesh-words';
+import { ClockBox } from './DeviceNotices';
+import { nothingToCombine, W } from './mesh-words';
 
 export interface Screen { title: string; size: 'panel' | 'prompt'; body: ReactNode; destructive?: boolean; onBack?: () => void; footer?: ReactNode }
 
@@ -79,7 +80,7 @@ export function listScreen(p: {
   const body = (
     <div className="space-y-3">
       {/* the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
-      {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
+      {s.clockSkew && <ClockBox skew={s.clockSkew} />}
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {p.still && <Callout compact tone="info">{p.still}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}

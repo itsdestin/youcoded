@@ -54,6 +54,7 @@ function superHostVariant(v: string): MeshState | null {
     case 'sh-one': return base([me]);
     case 'sh-none': return base([me, homeBase]);
     case 'sh-on': return base([me, home({ superHost: true })]);
+    case 'sh-catching': return base([me, home({ superHost: true })], { superHostCatchingUp: true });
     case 'sh-quiet': return holderDown(30 * MIN);
     case 'sh-down': return holderDown(61 * MIN);
     case 'sh-here': return base([{ ...me, superHost: true }, homeBase]);
@@ -79,10 +80,11 @@ function meshVariant(v: string | null): MeshState {
     // design-2 S-4: the same-wifi switch is shown (available), on or off
     case 'direct': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: true, available: true } });
     case 'direct-off': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: false, available: true } });
-    case 'list': case 'chats': case 'chats-flow': case 'chats-project': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'list': case 'chats': case 'chats-flow': case 'chats-project': case 'chats-trouble': case 'chats-unsettled': case 'chats-removed': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'chats-solo': return base([DESKTOP]);
     // switched on but the engine could not start: `mesh:state` says so and nothing else is filled in
     case 'start-failed': return { on: true, startFailed: true };
+    case 'start-failed-nosafe': return { on: true, startFailed: true, startFailedReason: 'no-secret-store' };
     case 'several': return base([DESKTOP, PHONE, LAPTOP, HOME, TABLET]);
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
@@ -114,7 +116,8 @@ function meshVariant(v: string | null): MeshState {
     case 'backup-auth': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'github-auth' }] } });
     // design-2 S-6: the Laptop's clock is 5 minutes behind this one's (negative seconds), and 2 hours ahead
     // design-2 S-2: this phone lost its key
-    case 'repair': return base([DESKTOP, PHONE, LAPTOP], { needsRepair: true });
+    // a lost key takes the other devices' names with it: only this one is left to draw
+    case 'repair': return base([DESKTOP], { needsRepair: true, inSet: false });
     case 'away': return base([DESKTOP, PHONE, LAPTOP], { pairAgain: 'away' });
     case 'notice-followed': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'clock': case 'notice-clock': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
@@ -301,6 +304,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-kept-changing', path: `big-${i}.mov`, at }], chatIds: [] })) };
       if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] }] };
       if (v === 'diverged') return { ok: true as const, canResetup: true, projects: [{ project: 'pd', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'diverged', device: 'phone', at }], chatIds: [] }] };
+      // newer files sit on a device that is off
+      if (v === 'behind') return { ok: true as const, canResetup: false, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items: [{ reason: 'newer-files-elsewhere', device: 'desktop', at }], chatIds: [] }] };
       // the practice workspace's own project, for its label in Projects
       const here = v === 'here' ? { reason: 'update-never-arrived', device: 'phone', at } : v === 'windows' ? { reason: 'windows-name', path: 'What? notes.md', to: 'What notes.md', at } : v === 'notice' ? { reason: 'trash-failed', path: 'old-notes.txt', at } : null;
       if (here) return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items: [here], chatIds: [] }] };
@@ -321,6 +326,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (watchParam === 'busy') return new Promise<MeshContinueResult>(() => undefined);
       // `?project=missing`: the chat's project is not on this device, so a plain "Continue here" is refused as project-missing (the popup shows), and the popup's own button (talkOnly) starts the chat here
       if (new URLSearchParams(location.search).get('project') === 'missing') return req.talkOnly ? { ok: true, sessionId: 'wb-continued', started: true } : { ok: false, failure: { reason: 'project-missing' } };
+      if (watchParam === 'full') return { ok: false, failure: { reason: 'server-full' } };
       if (watchParam === 'failed') return { ok: false, failure: { reason: 'chat-unreachable' } };
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
       // `?move=model-resume`: the computer says, at the press, that it cannot run the Claude Code chat's model
@@ -352,7 +358,13 @@ export function createMeshMock(variant: string | null): MeshBridge {
     onNoticesChanged: () => () => {},
     onSettingsArrived: () => () => {},
     // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
-    chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },
+    chats: async () => {
+      const v = meshChatsVariant();
+      if (v) return meshChatsFacts(v);
+      // `?behind=N`: this device knows the watched chat's off device holds N newer lines.
+      const behindBy = Number(new URLSearchParams(location.search).get('behind'));
+      return behindBy ? [{ ...meshChatsFacts('chats')[0], chatId: 'claude-code:wb-1', behindBy, deviceOnline: false, isThisDevice: false }] : [];
+    },
     openChat: async (chatId: string) => {
       if (neverAnswers()) return new Promise<never>(() => undefined);
       return meshChatsVariant() === 'chats-project' && meshChatsFacts('chats-project').some((f) => f.chatId === chatId && !f.deviceOnline) ? { ok: false as const, reason: 'device-offline' } : { ok: true as const, sessionId: 'wb-watched' };
@@ -394,6 +406,6 @@ function seedWatch(phoneHere: boolean, scene: string): void {
   const hostDevice = scene === 'offline' || scene === 'failed' ? 'laptop' : there;
   const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' || scene === 'busy' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
   // `?watchId=wb-2`: the assistant chat is the watched one
-  applyWatchState({ sessionId: new URLSearchParams(location.search).get('watchId') ?? 'wb-1', hostDevice, version: 'aa', state });
+  applyWatchState({ sessionId: new URLSearchParams(location.search).get('watchId') ?? 'wb-1', hostDevice, version: 'aa', state, ...(new URLSearchParams(location.search).has('behind') ? { chatId: 'claude-code:wb-1' } : {}) });
   if (scene === 'notsent') noteNotSent('wb-1', 'host-offline');
 }

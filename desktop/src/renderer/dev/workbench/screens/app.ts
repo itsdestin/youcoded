@@ -77,5 +77,8 @@ export const APP: readonly ScreenEntry[] = [
     { name: `dev/toast#device-${w}`, tags: ['dev', 'notice', 'mesh'], session: 'wb-1', params: { toast: 'none', mesh: `notice-${w}` }, waitMs: 500 },
     { name: `dev/toast#device-${w}-phone`, tags: ['dev', 'notice', 'narrow', 'mesh'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: 'none', mesh: `notice-${w}` }, waitMs: 500 },
   ]),
+  // the once-only reminder to update the other devices of the old sync
+  { name: 'dev/toast#device-update', tags: ['dev', 'notice', 'mesh'], session: 'wb-1', params: { toast: 'none', mesh: 'list', updateOthers: '1' }, waitMs: 800 },
+  { name: 'dev/toast#device-update-phone', tags: ['dev', 'notice', 'narrow', 'mesh'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: 'none', mesh: 'list', updateOthers: '1' }, waitMs: 800 },
   { name: 'dev/toast#turned-off-phone', tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: 'turned-off' } },
 ];

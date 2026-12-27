@@ -23,7 +23,8 @@ function routeNotice(d: AppNoticeDetail): void {
 }
 
 export default function FloatingNotices() {
-  const { routine, needsYou } = useSyncExternalStore(subscribeFloatingNotices, getFloatingNotices, getFloatingNotices);
+  const { routine, needsYou: queued, held } = useSyncExternalStore(subscribeFloatingNotices, getFloatingNotices, getFloatingNotices);
+  const needsYou = held?.length ? queued.filter((n) => !n.key || !held.includes(n.key)) : queued;
   const bottom = useToastBottom();
   useEffect(() => {
     const onNotice = (e: Event) => routeNotice((e as CustomEvent<AppNoticeDetail>).detail);

@@ -240,6 +240,7 @@ export const PAGES: readonly ScreenEntry[] = [
   // A card opens Automation details (round 2); its states share the one popup.
   pg('automations/details', 'automations'),
   { ...pg('automations/details#runs', 'automations'), params: { autoView: 'runs' } },
+  { ...pg('automations/details#runs-mesh', 'automations'), params: { autoView: 'runs', autoRuns: 'mesh' } },
   { ...pg('automations/details#subscription', 'automations'), params: { autoView: 'subscription' } },
   // Plan deck round 2: the lower settings (missed runs, still running when due, runs on).
   { ...pg('automations/details#lower', 'automations'), params: { autoView: 'lower' } },

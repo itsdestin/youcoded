@@ -229,6 +229,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#folders-project', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
   { ...chat('chat/session-context#folders-phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
   chat('chat/quit-sessions', 'dialog'),
+  { ...chat('chat/quit-sessions#unsynced', 'dialog'), params: { unsynced: '1' } },
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // localStorage is unwritten in a fresh photo tab, so every warning is unacknowledged.
   ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
@@ -544,6 +545,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/files/versions', 'dialog', 'viewer'),
   { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   { ...chat('chat/files/versions#none', 'dialog', 'viewer'), params: { versions: 'none' } },
+  { ...chat('chat/files/versions#other-device', 'dialog', 'viewer', 'mesh'), params: { versions: 'mesh' } },
   { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
   { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
   { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },
