@@ -63,6 +63,9 @@ const projectFileName = (id: string): string => id.replace(/[^\w.-]/g, '_');
 
 /** How long a quit waits for a project's sync round that is under way. */
 const QUIT_ROUND_MS = 300;
+const RUN = 'run:';
+/** Which run of syncing a project is in, from its record of what was switched on again. */
+const runOf = (onAgain: Parameters<typeof tokensOf>[0]): number => Math.max(0, ...tokensOf(onAgain).filter((t) => t.startsWith(RUN)).map((t) => Number(t.slice(RUN.length)) || 0));
 /** The name of one of YouCoded's own projects (stopped and recorded by name too), from any device's path to it. */
 function projectNameOf(folder: string): string | undefined {
   const [name, parent, root] = folder.split(/[\\/]/).filter(Boolean).reverse();
@@ -602,7 +605,8 @@ export class MeshProjects {
       await this.showProjectName(projectId, space.root);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const run = runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain);
+    const p = files.register(space, { projectId, extra: { run, claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);
@@ -893,6 +897,8 @@ export class MeshProjects {
     return true;
   }
   private async stopHere(folder: string, removed = false): Promise<void> {
+    // (offline it cannot be taken back; the run number keeps it from being read after a new start)
+    if (!removed) await this.#sharedProjects.get(folder)?.project.dropStored().catch((cause) => reportFailure({ what: 'take back a change stored for a device that is off, at a stop', cause, where: 'mesh.service' }));
     const ids = this.#projectIds!;
     const real = await realOrResolved(folder);
     for (const [id, at] of this.#unsynced) if (path.resolve(at) === path.resolve(real)) { this.#unsynced.delete(id); this.#tellAttention(); }
@@ -928,7 +934,9 @@ export class MeshProjects {
   async switchOnAgain(id: string, name?: string, at?: StopsSeen | null): Promise<boolean> {
     at ??= await this.stopsSeen(id, name);
     if (!at) return false;
-    const lift = (at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).join(' ');
+    // WHY the run number rides in the same record as the lift: a device cannot hear of the new start without it
+    const run = runOf((await this.mesh.settingsOf(stopKey(id))).onAgain) + 1;
+    const lift = [...(at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).filter((t) => !t.startsWith(RUN)), `${RUN}${run}`].join(' ');
     await this.mesh.setSetting(stopKey(id), 'onAgain', lift);
     if (name !== undefined && at.byName) await this.mesh.setSetting(projectKey(name), 'onAgain', lift);
     await this.mesh.setSetting(this.keepingKey(id), 'keeping', lift);
