@@ -129,6 +129,19 @@ describe('Q-3 — a finger can reach the hint', () => {
     expect(shown('Session Files')).toBe(true);
   });
 
+  it('a short tap on a greyed control that asks for it says why, and a scroll across it does not', () => {
+    useTimers();
+    render(<Tooltip text="Desktop is offline" tapOpens><button disabled>Enable</button></Tooltip>);
+    const b = screen.getByRole('button');
+    fireEvent.pointerDown(b, { ...finger, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(b, { ...finger, clientX: 0, clientY: 30 });
+    fireEvent.pointerUp(b, finger);
+    expect(shown('Desktop is offline')).toBe(false);
+    fireEvent.pointerDown(b, { ...finger, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(b, finger);
+    expect(shown('Desktop is offline')).toBe(true);
+  });
+
   it('pressing the same control again puts the hint away (the tap may leave the screen)', () => {
     useTimers();
     render(<Tooltip text="Session Files"><button>x</button></Tooltip>);
