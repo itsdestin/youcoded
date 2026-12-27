@@ -25,6 +25,7 @@ import { prefersTouchInput } from '../../utils/touch-input';
 import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
 import { TYPING_SEED, typingSteps } from './soft-typing';
+import { revealFromChat } from '../../utils/chat-shell';
 
 /** A phone or tablet using the computer's browser. Never the computer's own touchscreen. */
 const onPhone = () => isRemoteMode() && prefersTouchInput();
@@ -41,7 +42,7 @@ function DownloadNotice({ sessionId, download: d }: { sessionId: string; downloa
   const file = d.status === 'done' ? d.path : undefined;
   return (
     <Callout tone={d.status === 'failed' ? 'danger' : 'info'} compact className="mx-3 my-2" role="status"
-      actions={file && !isRemoteMode() ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button>
+      actions={file && !isRemoteMode() ? <Button variant="secondary" size="sm" onClick={() => revealFromChat(sessionId, file)}>Show in folder</Button>
         : d.status === 'saving' ? <Button variant="secondary" size="sm" onClick={() => void bridge().open({ sessionId, cancelDownload: d.id }).catch((err) => announceFailed('cancel the download', err))}>Cancel</Button>
         : undefined}
       onDismiss={d.status === 'saving' ? undefined : () => { dismissedDownloads.add(d.id); redraw((n) => n + 1); }}>

@@ -56,7 +56,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-import { activeMeshUi, meshSettled, ownConversation } from './mesh/active';
+import { activeMeshUi, meshBootNoted, meshLoaded, meshSettled, ownConversation } from './mesh/active';
 import { reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
@@ -102,7 +102,7 @@ import { adminCapabilityReady } from './harness/admin-capability';
 // The MCP servers ~/.youcoded/mcp.json configures, their per-session connection pool, and web search.
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
-import { readSessionTranscriptMeta } from './session-browser';
+import { listPastSessions, readSessionTranscriptMeta } from './session-browser';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
@@ -477,9 +477,8 @@ export function registerIpcHandlers(
     // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
     const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: meshKindOf(opts.provider), id: opts.resumeSessionId } : null;
     if (resumed) {
-      // WHY no time limit: just after launch the log is not loaded yet, and going on without it would start a chat another device runs. A failed Mesh start resolves
-      // this too; how long to wait for sign-in or an answer is the Mesh's own (offline is at once).
-      await meshSettled();
+      // Just after launch the log is still loading; going on at once would start a chat another device runs.
+      await meshLoaded();
       const elsewhere = await activeMeshUi()?.startGate(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
@@ -2021,7 +2020,12 @@ export function registerIpcHandlers(
       publish(ended, IPC.SESSION_REPLACED, { oldId: ended, newId: focus, chatId: movedAway.get(ended) }, { everyPhone: true, windows: () => undefined }); } });
   }
   // Last: every door a start goes through is bound by now.
-  if (welcomeBackStore) void reopenOpenChats(welcomeBackStore, (opts) => createSession(null, opts))
+  // Not before the app has started the Mesh: only then can a start ask whether the chat runs on another device.
+  if (welcomeBackStore) void meshBootNoted().then(() => reopenOpenChats(welcomeBackStore, {
+    start: (opts) => createSession(null, opts),
+    past: async () => listPastSessions(undefined, await nativeHost?.listAsync(), undefined, await runtime?.agy.listSaved()),
+    showElsewhere: async (chat) => activeMeshUi()?.openChat(chat, undefined, undefined, undefined, true),
+  }))
     .catch((cause) => log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

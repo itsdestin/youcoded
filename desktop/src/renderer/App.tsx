@@ -25,6 +25,7 @@ import { useShowOpenChat } from './hooks/use-show-open-chat';
 import { arriving, matchModelAlias, matchPermissionMode, PERMISSION_MODES, type EndedInfo } from './state/session-registry';
 import { noteSkipChoice, takeSkipChoice } from './state/skip-choice';
 import { MeshContinueAskGate, MeshStaleGate } from './components/mesh/mesh-gate';
+import { limitSentence } from '../shared/watch-limits';
 import { OPEN_RESUME_LIST_EVENT } from './components/mesh/phone-past-chat';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
@@ -51,7 +52,7 @@ import { sayPickRefused } from './state/refused-pick';
 import { sendClaudeCommand } from './state/claude-control';
 import { getWatchState, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
-import { syncTabs } from './state/chat-draft';
+import { syncTabs, moveDraft } from './state/chat-draft';
 import { keepModelPick } from './components/mesh/model-ask';
 import { useTabReplaced } from './components/mesh/use-tab-replaced';
 import { useResumeHere } from './components/mesh/use-resume-here';
@@ -67,7 +68,7 @@ import { InstallingCard, InstallFailedPane } from './components/ClaudeInstall';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
-import { addToStoredDraft, bringBackDrafts, moveStoredDraft } from './components/composer-draft-recovery';
+import { addToStoredDraft, bringBackDrafts } from './components/composer-draft-recovery';
 import { expandDraftTokens } from './components/context-menu/compose-ref';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
@@ -402,7 +403,7 @@ function AppInner() {
   }, []);
   const moveWords = useCallback((from: string, to: string): void => {
     if (inputBarRef.current) inputBarRef.current.transferDraft(from, to);
-    else moveStoredDraft(from, to);
+    else moveDraft(from, to);
   }, []);
   const [pendingTab, setPendingTab] = useState<PendingTab | null>(null);
   // The window's end-of-tab steps, also run when another tab takes a tab's place (components/mesh/use-tab-replaced.ts).
@@ -1076,6 +1077,16 @@ function AppInner() {
     if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id, s.resumeSessionId ? { resumed: true } : undefined);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
+  // Words saved under an earlier tab of a conversation go into the box of the tab that shows it now: after a quit (main reopens
+  // the chats itself, under new ids) or a window reload. Once per tab.
+  const draftsBroughtRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const s of sessions) {
+      if (!s.resumeSessionId || draftsBroughtRef.current.has(s.id)) continue;
+      draftsBroughtRef.current.add(s.id);
+      bringBackDrafts(s.resumeSessionId, s.id, moveWords);
+    }
+  }, [sessions, moveWords]);
   // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
   // the chat turns out to be open (now, or announced a moment later) both move into its box. Never sent: only the person does that now.
   useEffect(() => {
@@ -1698,7 +1709,7 @@ function AppInner() {
   // The person is done with a chat that ended by itself: the computer is told too, or Welcome back offers it again.
   const dismissEnded = useCallback((id: string) => {
     // benign: the chat is already gone there; this only drops it from Welcome back.
-    void Promise.resolve(window.claude.session.destroy(id)).catch(() => {});
+    void Promise.resolve(window.claude.session.destroy(id, { userClose: true })).catch(() => {});
     removeSessionLocally(id);
   }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
@@ -1747,7 +1758,7 @@ function AppInner() {
       if (launchInNewWindow) (window as any).claude?.detach?.openDetached?.({ sessionId: info.id });
     },
     // The tab was closed while the session was being made: end that session, as the handoff tab does for an orphaned one.
-    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id); },
+    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id, { userClose: true }); },
   };
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
@@ -2396,7 +2407,7 @@ function AppInner() {
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
     <ErrorBoundary name="Browser">
-      {watchedNotice !== null ? <div className="h-full flex items-center justify-center p-4" data-watched-browser><EmptyState message={watchedNotice} /></div> : <BrowserPanel sessionId={sessionId} canAsk={!isShellSession} chatHidden={currentViewMode === 'terminal'} />}
+      {watchedNotice !== null ? <div className="h-full flex items-center justify-center p-4" data-watched-browser><EmptyState message={limitSentence('assistantBrowser')} /></div> : <BrowserPanel sessionId={sessionId} canAsk={!isShellSession} chatHidden={currentViewMode === 'terminal'} />}
     </ErrorBoundary>
   ) : activeGamePane;
 

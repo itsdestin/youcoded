@@ -53,8 +53,8 @@ export async function findResumeBoundary(cwd: string, claudeSessionId: string): 
   if (own || !SAFE_ID_RE.test(claudeSessionId)) return own;
   const projectsDir = path.join(os.homedir(), '.claude', 'projects');
   const slugs = await fs.promises.readdir(projectsDir).catch(() => [] as string[]);
-  for (const slug of slugs) {
-    if (isAutomationSlug(slug)) continue; // an automation's run is never a chat someone resumes
+  // An automation run's saved session is never a chat (see isAutomationSlug).
+  for (const slug of slugs.filter((s) => !isAutomationSlug(s))) {
     const jsonlPath = path.join(projectsDir, slug, `${claudeSessionId}.jsonl`);
     const offset = await fs.promises.stat(jsonlPath).then((st) => st.size, () => 0);
     if (offset > 0) return { jsonlPath, offset };

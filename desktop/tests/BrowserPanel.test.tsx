@@ -110,7 +110,7 @@ describe('Browser panel', () => {
     act(() => setBrowserState(browserState({ download: { id: 1, name: 'report.pdf', status: 'done', path: '/home/a/Downloads/report.pdf' } })));
     expect(screen.getByText('Downloaded report.pdf')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
-    expect(showItemInFolder).toHaveBeenCalledWith('/home/a/Downloads/report.pdf');
+    expect(showItemInFolder).toHaveBeenCalledWith('/home/a/Downloads/report.pdf', expect.any(String));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText('Downloaded report.pdf')).toBeNull();
     act(() => setBrowserState(browserState({ download: { id: 2, name: 'big.zip', status: 'failed' } })));

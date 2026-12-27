@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { lineSet, repWorld, wireId } from './replicator-world';
 
 const N = 40;
-const chat = (i: number): string => `synthetic:h-${i}`;
+const chat = (i: number): string => `claude-code:synthetic-h-${i}`;
 const v = (i: number) => wireId(`h${i}`);
 /** Old chats: written in long before the world's clock, higher number = newer. */
-const recencyOf = (c: string): number => 1 + Number(c.split('-')[1] ?? 0);
+const recencyOf = (c: string): number => 1 + Number(c.split('-').pop() ?? 0);
 
 type Heads = { changes?: boolean; heads: unknown[] };
 type Sender = { sendLive: (a: { kind: string; body: unknown }) => boolean };

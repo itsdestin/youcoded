@@ -505,7 +505,7 @@ describe('a file-pane button that fails says so, and a success stays quiet', () 
   ])('Open with the default app: when %s, announces %i failure(s)', async (_n, openPath, count) => {
     mount({ state, claude: { shell: { openPath } } });
     await press(/default app/i);
-    await vi.waitFor(() => expect(openPath).toHaveBeenCalledWith(`${ROOT}/notes.md`));
+    await vi.waitFor(() => expect(openPath).toHaveBeenCalledWith(`${ROOT}/notes.md`, expect.any(String)));
     await settle();
     expect(toasts).toHaveLength(count);
   });

@@ -18,6 +18,7 @@ import { repoNameForSpace } from './sync-spaces/space-manager';
 import { clampAt } from './mesh/control/clock';
 import { STOP_BY_ID, cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
+import { startPrefsSync } from './synced-prefs/engine';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
 import type { NamingStore } from './conversations/naming-store';
@@ -57,8 +58,12 @@ export interface RecordsMesh {
   syncPersonalPages?(folder: string): Promise<boolean>;
   /** Carry the person's own files in Personal (MeshService.syncPersonalFiles). */
   syncPersonalFiles?(folder: string): Promise<boolean>;
+  /** MeshService.isFirstDeviceOfSet: whose values win when two devices meet with settings of their own. */
+  isFirstDeviceOfSet?(): boolean;
 }
 export interface RecordsBridgeDeps {
+  /** Where the everyday settings' sync keeps what it last agreed on (the Mesh folder). Absent = they are not synced (a test without them). */
+  prefsDir?: string;
   personalRoot(): string | null;
   store(): ConversationStore | null;
   now?: () => number;
@@ -314,5 +319,6 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages(), shareFiles()]);
   // WHY again when the logs start anew: a device pairing for the first time had no set (or its own) when the app started, and must not need a restart. Safe to repeat (see the rule above).
   const offStart = mesh.onLogStart?.(() => { void all(); });
-  return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); }, ready: all().then(() => undefined) };
+  const prefs = d.prefsDir ? startPrefsSync(mesh, { stateFile: path.join(d.prefsDir, 'synced-prefs.json'), replacedFile: path.join(d.prefsDir, 'synced-prefs-replaced.json') }) : null;
+  return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); prefs?.stop(); }, ready: all().then(() => undefined) };
 }
