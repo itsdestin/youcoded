@@ -86,8 +86,6 @@ describe('stopping the old sync', () => {
       await vi.waitFor(() => expect(log.slice(i).some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:personal$/.test(l))).toBe(true));
       expect(log.slice(i).includes('push')).toBe(false);
       expect(isOldSyncPullOff()).toBe(true);
-      expect(await syncSpacesEnable(false).catch(() => null)).not.toBeInstanceOf(OldSyncPausedError);   // turning it off stays allowed; turning on is refused (above)
-      await expect(syncSpacesEnable(true)).rejects.toBeInstanceOf(OldSyncPausedError);
       expect(stop).toHaveBeenCalled();
     } finally { await h?.stop(); }
   });
@@ -146,5 +144,29 @@ describe('stopping the old sync', () => {
     await setOldSyncPullOff(true, true);                                                        // the engine's first cycle answers "nothing new, GitHub reached"
     await vi.waitFor(() => expect(backupStatus().failures).toEqual([]));
     expect(backupStatus().lastOkMs).not.toBe(before); expect(backupStatus().lastOkMs).toBeGreaterThan(0);
+  });
+
+  // WHY: GitHub stays as a backup anyone can turn on at any time (upload only), also someone who never had it on, and a new device.
+  it('after the switch, a device that never had GitHub backup on can turn it on: it uploads only, and off stops it', async () => {
+    fs.writeFileSync(stateFile(), JSON.stringify({ enabled: false, remotes: { personal: 'https://example.invalid/p.git' } }));
+    await start();
+    const d = tmp('profile-'); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}');
+    await decideSwitchover({ userData: d });
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      expect(h).not.toBeNull();
+      expect(log.length).toBe(0);
+      expect((await syncSpacesEnable(true)).enabled).toBe(true);
+      await vi.waitFor(() => expect(log.some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:personal$/.test(l))).toBe(true));
+      expect(log.some((l) => l === 'pull' || l === 'push')).toBe(false);
+      expect(oldTwoWaySyncActive()).toBe(false);
+      expect(await backupNow()).toEqual({ ok: true });
+
+      expect((await syncSpacesEnable(false)).enabled).toBe(false);
+      expect(await backupNow()).toEqual({ ok: false, failure: { reason: 'off' } });
+      const after = log.length;
+      await syncBackupSpacesNow();
+      expect(log.length).toBe(after);
+    } finally { await h?.stop(); }
   });
 });
