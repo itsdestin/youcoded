@@ -72,7 +72,7 @@ import { startWatching } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
 import { SendLedger, withSendLedger } from './watch/send-ledger';
-import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onTranscriptStart } from './watch/app-bridge';
+import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onAfterExit, onTranscriptStart } from './watch/app-bridge';
 import { SLOW_LINK_MS } from './watch/times';
 import { kindOfChatId, type MeshChatKind, byKind, helpersSitAmongChats } from '../../shared/mesh-chat-kind';
 import type { MeshService } from './service';
@@ -137,6 +137,9 @@ export class MeshChats {
   /** Watching chats across devices (mesh/watch): the host router and the watcher's proxies. Created with the replicator, same fence. */
   #watching: ReturnType<typeof startWatching> | null = null;
   #unsubPublish: (() => void) | null = null;
+  #unsubAfterExit: (() => void) | null = null;
+  /** session id -> chat id, for the sessions that ended by a crash in this run. */
+  readonly #exited = new Map<string, string>();
   #unsubTranscript: (() => void) | null = null;
   #unsubStatus: (() => void) | null = null;
   /** chat id -> the id of the claim that makes THIS device the chat's host; null: it just stopped being the host and the hand-over is not done; no key: not the host. Kept from the control log so the router can ask synchronously. */
@@ -242,7 +245,7 @@ export class MeshChats {
   readonly #providerNoted = new Set<string>();
   async stop(): Promise<void> {
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close(); this.#watchOpens?.close();
+    this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubAfterExit?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close(); this.#watchOpens?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     await this.#side?.stop().catch((cause) => reportFailure({ what: 'stop fetching the work beside chats when the mesh stops', cause, where: 'mesh.service' }));
   }
@@ -251,7 +254,7 @@ export class MeshChats {
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
   }
   reset(): void {
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#newest = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubAfterExit = null; this.#exited.clear(); this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#newest = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
     this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
@@ -727,6 +730,12 @@ export class MeshChats {
       if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); this.mesh.bg('close the watch tab of a chat that now runs here', this.adoptWatches(chat, sessionId)); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
+    });
+    this.#unsubAfterExit?.(); this.#unsubAfterExit = onAfterExit((sessionId, push) => {
+      // (remembered: the app forgets which chat a session was as soon as it has ended)
+      const chat = meshHost()?.chatIdForSession(sessionId) ?? this.#exited.get(sessionId); if (!chat) return;
+      this.#exited.set(sessionId, chat);
+      for (const v of this.watchVersionsOf(chat)) this.#watching?.router.afterExit(v, push);
     });
     // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.
     this.#unsubStatus = onHostStatus((data) => {

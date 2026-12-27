@@ -84,3 +84,23 @@ describe('a watched chat that moved to another computer', () => {
     expect(sent.find((m) => m.channel === IPC.SESSION_REPLACED)?.args.slice(0, 2)).toEqual(['run-1', 'run-9']);
   });
 });
+
+describe('a watched chat whose program ends on its device', () => {
+  const crash = (x: Awaited<ReturnType<typeof world>>) => { x.host.chat.running.set('chat-1', null); x.host.watching.router.afterExit('chat-1', { type: IPC.SESSION_DESTROYED, payload: { sessionId: 'run-1', exitCode: 1 } }); };
+  it('a crash reaches the watching tab as the end of its own chat, with the waiting messages that follow, and a restart fills it again', async () => {
+    const x = await world();
+    crash(x); await settle();
+    expect(x.sent.filter((m) => m.channel === IPC.SESSION_DESTROYED).map((m) => m.args.slice(0, 2))).toEqual([['run-1', 1]]);
+    x.host.watching.router.afterExit('chat-1', { type: IPC.SESSION_LIVE, payload: { sessionId: 'run-1', kind: 'queue' } }); await settle();
+    expect(x.sent.filter((m) => m.channel === IPC.SESSION_LIVE).at(-1)?.args[0]).toMatchObject({ sessionId: 'run-1', kind: 'queue' });
+    await x.restart('run-2', 'b');
+    expect(x.sent.some((m) => m.channel === IPC.SESSION_REFILL && m.args[0] === 'run-1')).toBe(true);
+    expect(x.rc.owns('run-1')).toBe(true);
+  });
+  it('closing the crashed chat there closes the watching tab', async () => {
+    const x = await world();
+    crash(x); await settle();
+    x.host.watching.router.afterExit('chat-1', { type: IPC.SESSION_DESTROYED, payload: { sessionId: 'run-1', exitCode: 0 } }); await settle();
+    expect(x.rc.owns('run-1')).toBe(false);
+  });
+});

@@ -53,7 +53,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
+import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyAfterExit as notifyMeshAfterExit, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation } from './mesh/active';
@@ -328,7 +328,9 @@ export function registerIpcHandlers(
     // The held-message card names the sender by your title.
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
-  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'),
+  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,
+    // a crashed chat's waiting messages turn "Not sent" after its record is gone: devices watching it are told directly
+    (id, type, payload) => { publish(id, type, payload); if (crashedChats.has(id)) notifyMeshAfterExit(id, { type, payload }); },()=>app.getPath('userData'),
     // the chat's id, not a placed file's (see chatKeysFor)
     (id, paths) => { const claudeId = sessionIdMap.get(id); if (claudeId) activeMeshUi()?.keepAttachments('claude-code', claudeId, paths); });
   // "Continue when my limit resets": the computer's one timer, for every screen.
@@ -953,6 +955,7 @@ export function registerIpcHandlers(
       // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
       send(IPC.SESSION_DESTROYED, sessionId, 0);
       remoteServer?.announceClosed?.(sessionId);
+      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode: 0 } });
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -1040,7 +1043,11 @@ export function registerIpcHandlers(
     const conversation = sessionIdMap.get(sessionId);
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
-    if (exitCode !== 0) crashedChats.add(sessionId);
+    if (exitCode !== 0) {
+      crashedChats.add(sessionId);
+      // (first, while this session's chat is still known)
+      notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
+    }
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     announceEnded(sessionId, exitCode, ...resume);
     if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
