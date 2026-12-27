@@ -30,6 +30,27 @@ describe('a removed device learns it was removed (checked, never taken on the re
     expect(W.get('C').status().relayRefusesListedDevice).toBe(false); // known, not a retry loop
   }, 90_000);
 
+  for (const away of [false, true]) {
+    it(`a removed device is out of the set for automations (removed while ${away ? 'it was off' : 'on'}): it is told it left, the others are not`, async () => {
+      W = await new JoinWorld().init();
+      for (const n of ['A', 'B']) await W.boot(n);
+      await W.makeSet('A', 'B');
+      for (const n of ['A', 'B']) expect(await W.get(n).automations.peers()).not.toBeNull(); // each notes it is in a set with others
+      if (away) await W.stop('B');
+      await W.get('A').removeDevice(W.deviceId('B'));
+      if (away) { await sleep(500); await W.boot('B'); }
+      await until(() => learned('B'), 'B knows it was removed', 30_000);
+      expect(await W.get('B').automations.peers()).toBeNull();
+      expect(await W.get('B').automations.leftSet()).toBe('left');
+      expect(await W.get('B').automations.leftSet()).toBe(false);
+      expect(await W.get('A').automations.leftSet()).toBe(false);
+      expect(await W.get('A').automations.peers()).toBeNull(); // the remover no longer counts it, and keeps its own on
+      // and after a restart, from what it saved
+      await W.stop('B'); W.relay.removalMode = 'withhold'; await W.boot('B');
+      expect(await W.get('B').automations.peers()).toBeNull();
+    }, 90_000);
+  }
+
   it('a statement of the removal that reaches a device while it is leaving the set is ignored and leaves no removal mark behind', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C']) await W.boot(n);
