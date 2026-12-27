@@ -40,7 +40,12 @@ let pushNotice: (() => void) | null = null;
 const pushAll = (): void => { for (const l of listeners) l(); };
 const bridge: MeshBridge = {
   state: async () => current,
-  onStateChanged: () => () => {},
+  // the computer pushes the state when it changes, so no screen asks on a timer
+  onStateChanged: (cb) => {
+    let last = JSON.stringify(current);
+    const look = setInterval(() => { const now = JSON.stringify(current); if (now !== last) { last = now; cb(current); } }, 20);
+    return () => clearInterval(look);
+  },
   addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
   addClose: async () => { calls.push(['addClose']); return ok; },
   cancelMove: async () => ok,
@@ -404,7 +409,7 @@ describe('Add a device (code and QR together)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
     const n = names().filter((x) => x === 'addOpen').length;
-    // settle: one full 1.5 s poll passes and nothing more must have happened (a negative check)
+    // settle: nothing more may happen (a negative check)
     await new Promise((r) => setTimeout(r, 1700));
     expect(names().filter((x) => x === 'addOpen')).toHaveLength(n);
   });

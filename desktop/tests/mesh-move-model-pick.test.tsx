@@ -10,6 +10,7 @@ import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
 import ContinueAsk from '../src/renderer/components/mesh/ContinueAsk';
 import { MeshPromptDialog } from '../src/renderer/components/MeshChatBits';
 import { continueHereAsking } from '../src/renderer/components/mesh/model-ask';
+import { watchWords } from '../src/renderer/components/mesh/mesh-words';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 const DESK = { id: 'bb', name: 'Desktop', isThis: false, online: true } as never;
@@ -45,7 +46,7 @@ describe('continuing a chat whose computer is off', () => {
   it('says what continuing does at once, while the facts are still being fetched', async () => {
     mesh.moveFacts.mockImplementation(() => new Promise(() => {}));
     open({ version: 'ab12', hostDevice: 'bb', state: 'host-offline' }, HERE); await settle();
-    expect(screen.getByText(/shows up as a second version/)).toBeInTheDocument();
+    expect(screen.getByText(watchWords.continueOffline('Desktop'))).toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
   });
 
