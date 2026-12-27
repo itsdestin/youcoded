@@ -37,9 +37,14 @@ describe('no mesh test can write to the real home folder', () => {
     'side-files/list.ts',
     // boot-service.ts: the person's own "start with this computer" entry lives under the config folder (XDG, else ~/.config); it is not the chats or ~/.claude.
     'boot-service.ts',
+<<<<<<< desktop/tests/mesh/home-guard.test.ts
     // chat-roots.ts names where each kind of chat keeps its files under the process's own HOME (the folders the app itself reads);
     // service-devices.ts only compares a listed folder with Home so Home is not counted as a project.
     'chat-roots.ts', 'service-devices.ts']);
+=======
+    // files/claude-notes.ts: names where Claude keeps a project's notes; it builds no path from the home folder (the folder comes from the chat roots).
+    'claude-notes.ts']);
+>>>>>>> /tmp/tmp.ggh49jzR4P/n
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];
