@@ -3,7 +3,7 @@
 // has read (only ever rises, so a late or repeated reading changes nothing newer); `waits` is the running device's red dot.
 import type { SettingValue } from './control/settings';
 
-export type UnreadKind = 'reply' | 'note' | 'failure';
+type UnreadKind = 'reply' | 'note' | 'failure';
 export type Waits = 'needs-you' | 'error';
 export interface Unread { kind: UnreadKind; label?: string; at: number }
 export interface ReadStateMesh {

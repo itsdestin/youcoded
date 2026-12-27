@@ -7,6 +7,8 @@
     "unreviewed-hot-path-candidate = seeded 2026-09-23 from the code as it stood, not yet judged; converting these to async is welcome — then delete the entry."
   ],
   "startup-or-shutdown-only": [
+    {"file": "headless/superhost-appimage.ts", "fn": "noteWhenAskedToStop", "call": "fs.writeFileSync", "count": 1, "reason": "the super-host was asked to stop and is exiting: an async write would be lost"},
+    {"file": "headless/superhost-entry.ts", "fn": "<top-level>", "call": "spawnSync", "count": 1, "reason": "the super-host command line: this process only waits for its child, and must not return to Electron"},
     {"file": "owned-lock.ts", "fn": "acquireOwnedLock.releaseSync", "call": "fs.readFileSync", "count": 1, "reason": "shutdown only: the app is exiting and cannot await the async release; reads one tiny owner file to confirm the lock is still ours"},
     {"file": "owned-lock.ts", "fn": "acquireOwnedLock.releaseSync", "call": "fs.rmSync", "count": 1, "reason": "shutdown only: removes the lock folder at exit"},
     {"file": "headless/headless-main.ts", "fn": "readSecrets", "call": "fs.readSync", "count": 1, "reason": "Android backend only: reads the owner token and secrets key from stdin once, before anything is loaded or listening (no event loop to block yet)."},
@@ -48,6 +50,13 @@
     {"file": "plugin-home.ts", "fn": "moveMarketplace", "call": "fs.rmdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"}
   ],
   "user-rare": [
+    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "existsSync", "count": 1, "reason": "restoring a missing chat file: the last look and the rename are one step, so a program starting meanwhile is never written over"},
+    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "renameSync", "count": 1, "reason": "see the existsSync above"},
+    {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.lstatSync", "count": 1, "reason": "placing a file from another device: nothing may start between the last check and the rename"},
+    {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.renameSync", "count": 1, "reason": "see the lstatSync above"},
+    {"file": "session-manager.ts", "fn": "writeStartNote", "call": "fs.mkdtempSync", "count": 1, "reason": "only a chat that starts with a note (moved or talk-only); one tiny file, needed before the program starts"},
+    {"file": "session-manager.ts", "fn": "writeStartNote", "call": "fs.writeFileSync", "count": 1, "reason": "see the mkdtempSync above"},
+    {"file": "transcript-page-source.ts", "fn": "chooseTranscriptPath", "call": "fs.existsSync", "count": 2, "reason": "two small looks, once when Claude Code reports a session, before the watcher starts"},
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.failures", "call": "fs.readFileSync", "count": 1, "reason": "once per run, then served from memory: the tiny record of our engine build failing"},
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.memoryKill", "call": "fs.readFileSync", "count": 1, "reason": "a kernel counter in /proc (memory, not a drive), read when our engine is first set up and when it or a model process of it dies"},
     {"file": "engine/own-engine.ts", "fn": "OwnEngine.write", "call": "fs.mkdirSync", "count": 1, "reason": "only when our engine build fails; the choice it changes is read synchronously right after"},
@@ -122,7 +131,6 @@
   ],
   "unreviewed-hot-path-candidate": [
     {"file": "analytics-service.ts", "fn": "readState", "call": "fs.readFileSync", "count": 1},
-    {"file": "artifacts/project-manager.ts", "fn": "applyGitTreatment", "call": "existsSync", "count": 1},
     {"file": "changelog-service.ts", "fn": "readCache", "call": "fs.readFileSync", "count": 1},
     {"file": "chatsearch-index/refresh-core.ts", "fn": "fileExistsOnDisk", "call": "fs.lstatSync", "count": 1},
     {"file": "chatsearch-index/refresh-core.ts", "fn": "hasNonEmptyMeta", "call": "fs.readFileSync", "count": 1},
@@ -380,7 +388,7 @@
     {"file": "native-home.ts", "fn": "NativeHome.readSessionLines", "call": "fs.readFileSync", "count": 1},
     {"file": "native-home.ts", "fn": "NativeHome.writeSessionArtifact", "call": "fs.mkdirSync", "count": 1},
     {"file": "native-home.ts", "fn": "NativeHome.writeSessionArtifact", "call": "fs.writeFileSync", "count": 1},
-    {"file": "no-folder.ts", "fn": "resolveNoFolderCwd", "call": "fs.mkdirSync", "count": 1},
+    {"file": "no-folder.ts", "fn": "ownNoFolder", "call": "fs.mkdirSync", "count": 1},
     {"file": "perf-marks.ts", "fn": "perfMark", "call": "fs.appendFileSync", "count": 1},
     {"file": "performance-config.ts", "fn": "loadConfigSync", "call": "fs.readFileSync", "count": 1},
     {"file": "plugin-installer.ts", "fn": "copyDirSync", "call": "fs.copyFileSync", "count": 2, "reason": "plugin install copy, once per user-pressed Install; the second copy is a symlink that points inside the plugin"},

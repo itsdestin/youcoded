@@ -20,12 +20,12 @@ export interface PrefsMesh {
 }
 
 /** WHY so long: a setting dragged or typed must travel once, not once per step. */
-export const QUIET_MS = 10_000;
+const QUIET_MS = 10_000;
 /** Something changed again and again still travels this often. */
-export const MAX_WAIT_MS = 60_000;
+const MAX_WAIT_MS = 60_000;
 const PREFIX = 'rec:pref:';
 const MAX_ITEM = 150;
-export const MAX_VALUE = 32_000;
+const MAX_VALUE = 32_000;
 export const THEME_SWITCH_ROW = 'themeSync';
 
 interface State {
@@ -39,7 +39,7 @@ interface State {
 }
 
 /** The same value is the same text, whatever order its keys were written in. */
-export function canonical(v: unknown): string {
+function canonical(v: unknown): string {
   return JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x)
     ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
     : x));

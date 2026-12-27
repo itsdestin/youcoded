@@ -26,7 +26,7 @@ export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachmen
 
 /** Make room for `incoming` bytes by removing the oldest files over `keepMs` old, and no more than it takes: an
  *  earlier attachment can still be waiting in an unsent message. False when that is not enough. */
-export async function makeUploadRoom(incoming: number, dir = uploadDir(), keepMs = 3600_000, now = Date.now()): Promise<boolean> {
+async function makeUploadRoom(incoming: number, dir = uploadDir(), keepMs = 3600_000, now = Date.now()): Promise<boolean> {
   const files: Array<{ full: string; size: number; mtimeMs: number }> = [];
   // benign: a folder that cannot be listed holds nothing to remove; the write that follows reports the real error
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {

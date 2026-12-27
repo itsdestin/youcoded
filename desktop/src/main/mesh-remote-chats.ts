@@ -88,6 +88,8 @@ export type ShowResult =
 
 /** Most pushes kept since the last fill (for a window that opens later). More than this and the chat is refilled from the host instead of guessing. */
 const MAX_SINCE = 5000;
+/** The answers that mean the other device took a message, by what was sent. */
+const TAKEN: Record<'queue' | 'native' | 'control', string[]> = { queue: ['queued'], native: ['sent', 'queued'], control: ['accepted'] };
 
 interface Entry {
   proxy: SessionProxy;
@@ -298,8 +300,7 @@ export class RemoteChats {
     e.unconfirmed.delete(callId);
     // WHY the answer is read: the host answering LATE is not the same as the host TAKING the message. Only an answer that is a delivery counts; a late refusal leaves the words in the box.
     const st = (result as { status?: unknown } | null)?.status;
-    const delivered = u.kind === 'queue' ? st === 'queued' : u.kind === 'native' ? st === 'sent' || st === 'queued' : st === 'accepted';
-    if (!delivered) return;
+    if (typeof st !== 'string' || !TAKEN[u.kind].includes(st)) return;
     const ev: WatchStateEvent = { ...this.event(e), lateDelivered: [u.sendId] };
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
   }

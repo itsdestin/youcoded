@@ -202,9 +202,12 @@ export function gameRows(prefs: { getFavorites(): unknown[]; setFavorites(v: unk
 export function defaultModelRow(store: { read(): Promise<Record<string, unknown> | null>; write(patch: Record<string, unknown>): Promise<unknown> }): PrefRow {
   const choice = (v: unknown): Record<string, unknown> | null => {
     if (!isObj(v)) return null;
-    if (v.runtime === 'claude') return isText(v.alias, 80) ? { runtime: 'claude', alias: v.alias } : null;
-    if (v.runtime === 'antigravity') return v.modelId === undefined ? { runtime: 'antigravity' } : isText(v.modelId) ? { runtime: 'antigravity', modelId: v.modelId } : null;
-    return v.runtime === 'native' && isText(v.providerId) && isText(v.modelId) ? { runtime: 'native', providerId: v.providerId, modelId: v.modelId } : null;
+    switch (v.runtime) {
+      case 'claude': return isText(v.alias, 80) ? { runtime: 'claude', alias: v.alias } : null;
+      case 'antigravity': return v.modelId === undefined ? { runtime: 'antigravity' } : isText(v.modelId) ? { runtime: 'antigravity', modelId: v.modelId } : null;
+      case 'native': return isText(v.providerId) && isText(v.modelId) ? { runtime: 'native', providerId: v.providerId, modelId: v.modelId } : null;
+      default: return null;
+    }
   };
   const read = (v: unknown): Record<string, unknown> | null => {
     if (!isObj(v)) return null;
