@@ -83,7 +83,8 @@ export function unsafeNameReason(p: string): string | null {
   if (p.includes('\\')) return 'backslash in path (a separator on Windows)';
   if (p.startsWith('/')) return 'absolute path';
   const parts = p.split('/');
-  for (let i = 0; i < parts.length; i++) {
+  // a project's comments are the one part of this app's folder that travels: every part below it is checked as anyone's name is
+  for (let i = isCommentsSidecar(p) ? 2 : 0; i < parts.length; i++) {
     const c = parts[i];
     if (c === '' ) return 'empty folder name';
     if (c === '.' || c === '..') return 'dot folder';
@@ -97,6 +98,12 @@ export function unsafeNameReason(p: string): string | null {
     if (i < parts.length - 1 && IGNORED_DIRS.has(f)) return `inside a skipped folder (${f})`;
   }
   return null;
+}
+
+export const COMMENTS_DIR = '.youcoded/comments/';
+/** `.youcoded/comments/<file>.json`, spelled exactly so: a project's comments (doc-comments-store.ts). Never `.pending/`, its queue of requests on this computer. */
+export function isCommentsSidecar(p: string): boolean {
+  return p.startsWith(COMMENTS_DIR) && p.endsWith('.json') && !p.startsWith(`${COMMENTS_DIR}.pending/`);
 }
 
 /** A file of ours that every other device would refuse the whole update over, so it stays here instead. */
@@ -168,6 +175,8 @@ const COPY_SUFFIX = / \(from [^()]*\)/g;
  *  `keynotes`: the "*.key" paths shown to be Keynote presentations (keynote.ts). Given it, those are ordinary files, and everything
  *  under any other "*.key" folder is secret. */
 export function neverSyncRule(path: string, keynotes?: ReadonlySet<string>): string | null {
+  // a comment quotes its file, so the comments of a file that never leaves this computer stay here too
+  if (isCommentsSidecar(path)) return neverSyncRule(path.slice(COMMENTS_DIR.length, -'.json'.length), keynotes);
   let p = path;
   if (keynotes) {
     const named = keyNamed(path);
