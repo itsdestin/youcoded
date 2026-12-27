@@ -82,7 +82,6 @@ async function checkContainment(realProjectRoot: string, abs: string): Promise<s
 
 interface Located {
   sidecarPath: string;
-  // The watcher subscribes the whole comments folder, so it needs the root too.
   realProjectRoot: string;
   // Word/Excel comments live inside the file, so those callers need the source path.
   sourceAbsolutePath: string;
@@ -511,14 +510,9 @@ export async function moveFileComments(args: { from: string; to: string; intoPro
 
 // Watching: WHERE to watch, from the same location logic reads and writes use.
 
-/** A project watches its whole comments folder (one watcher for many files); the fallback watches one
- *  sidecar. `sourcePath` is the caller's own path, echoed on `docComments:changed`. */
-export type CommentsWatchTarget =
-  // `projectRoot` rides on the push: two projects can share a relative path.
-  | { kind: 'project'; commentsDir: string; projectRoot: string }
-  | { kind: 'fallback'; sidecarPath: string; sourcePath: string }
-  // A Word/Excel target has no sidecar, so its own bytes are watched instead.
-  | { kind: 'document'; absolutePath: string; sourcePath: string; projectRoot: string | undefined };
+/** `file` holds the comments: the sidecar, or a Word/Excel document itself. `sourcePath` and `projectRoot` name the
+ *  commented file on `docComments:changed`; two projects can share a relative path. */
+export interface CommentsWatchTarget { file: string; sourcePath: string; projectRoot: string | undefined }
 
 export async function resolveWatchTarget(args: {
   path: string;
@@ -537,20 +531,19 @@ export async function resolveWatchTarget(args: {
     }
     return {
       ok: true,
-      target: { kind: 'document', absolutePath: resolved.absolutePath, sourcePath: args.path, projectRoot: args.projectRoot },
+      target: { file: resolved.absolutePath, sourcePath: args.path, projectRoot: args.projectRoot },
     };
   }
   if (args.projectRoot) {
     const located = await locateInProject(args.projectRoot, args.path);
     if ('error' in located) return located;
-    return {
-      ok: true,
-      target: { kind: 'project', commentsDir: path.join(located.realProjectRoot, ...SIDECAR_DIR), projectRoot: located.realProjectRoot },
-    };
+    // Forward slashes on every system: each screen names `docs/live.md`.
+    const sourcePath = path.relative(located.realProjectRoot, located.sourceAbsolutePath).split(path.sep).join('/');
+    return { ok: true, target: { file: located.sidecarPath, sourcePath, projectRoot: located.realProjectRoot } };
   }
   const fb = await locateFallback(args.path);
   if (!fb.ok) return fb;
-  return { ok: true, target: { kind: 'fallback', sidecarPath: fb.sidecarPath, sourcePath: args.path } };
+  return { ok: true, target: { file: fb.sidecarPath, sourcePath: args.path, projectRoot: undefined } };
 }
 
 // Word/Excel: the source file's own verified path, by the same containment rules.

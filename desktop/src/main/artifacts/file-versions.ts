@@ -16,7 +16,7 @@ import { withPathLock } from '../harness/tools/path-lock';
 import { log } from '../logger';
 import { createPruneScheduler } from '../office/prune-schedule';
 import { snapshot as keepOfficeVersion } from '../office/versions';
-import { noteOwnWrite } from './project-watcher';
+import { ownWrite } from '../watch-hub';
 import { authorizeArtifactWrite } from './write-authorization';
 
 export interface FileVersionLimits { maxFileBytes: number; keepMs: number; maxPerFile: number; maxTotalBytes: number }
@@ -236,8 +236,7 @@ export function createFileVersions(
           }
           // A rename would replace a read-only file; the person locked it on purpose.
           if (st) await fsp.access(target, fsp.constants.W_OK);
-          noteOwnWrite(target);
-          await atomicWrite(target, bytes, { fsync: true });
+          await ownWrite(target, () => atomicWrite(target, bytes, { fsync: true }));
         });
         return { ok: true };
       });

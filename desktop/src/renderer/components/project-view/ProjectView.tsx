@@ -933,8 +933,7 @@ export function ProjectView(props: ProjectViewProps) {
             {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
             {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
             {activeProject && tab === 'context' && context && <ScreenMark name="projects/context" />}
-            {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
-                froze the app. It also keeps your folder and open file. */}
+            {/* Files stays MOUNTED when hidden: it keeps your folder, your place in it and the open file. */}
             {activeProject && (
               <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={setFileView} refreshKey={refreshKey} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}

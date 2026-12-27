@@ -71,8 +71,6 @@ export interface PagesStoreDeps {
   deviceId: () => string | null;
   /** Where pins go when there is no Personal space or no device id (never synced). */
   localFallbackDir: () => string;
-  /** project-watcher.noteOwnWrite, so our own data/pin writes are not echoed as external changes. */
-  noteOwnWrite?: (absPath: string) => void;
   /** Approvals and saved keys. Absent on a host without them, where every connection reads as
    *  unapproved (the safe answer). */
   connections?: PageConnectionsStore;
@@ -541,7 +539,6 @@ export class PagesStore {
       const target = path.join(loc.dir, 'data.json');
       // Retried here too: this outlives a window that closes mid-save.
       for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
-        this.deps.noteOwnWrite?.(target);
         let superseded = false;
         const ok = await mutateFileUnderLock(target, async (onDisk) => {
           const disk = this.replacingData(target, onDisk);
@@ -581,7 +578,6 @@ export class PagesStore {
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
       const target = this.pinsPath();
-      this.deps.noteOwnWrite?.(target);
       await mutateFileUnderLock(target, (onDisk) => {
         const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
         const cur: string[] = saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? [];
@@ -674,9 +670,3 @@ function stampOf(text: string | null, field: 'savedAt' | 'updatedAt'): number {
   } catch { return -1; }
 }
 
-/** True when a changed path (from the project watcher) is inside a project's Pages/. */
-export function isUnderPagesDir(projectRoot: string, absOrRelPath: string): boolean {
-  const rel = path.isAbsolute(absOrRelPath) ? path.relative(projectRoot, absOrRelPath) : absOrRelPath;
-  const first = rel.split(/[\\/]/)[0];
-  return first === PAGES_DIR;
-}

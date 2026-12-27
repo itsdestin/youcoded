@@ -121,8 +121,8 @@ import { createAuthStore } from './marketplace-auth-store';
 import { getMachineIdentity } from './device-identity';
 // Shared with remote-server.ts — see that module's header for why these left
 // this file (they were closures, so the remote transport could not reach them).
-import { invalidateDiscoveryCache } from './artifacts/project-file-discovery';
-import { initProjectWatchers, noteOwnWrite } from './artifacts/project-watcher';
+import { initArtifactWatch } from './artifacts/artifact-watch';
+import { recheckDisk } from './recheck-disk';
 import { initGitWatchers } from './git/git-watcher';
 import { broadcastGitChanged } from './ipc/git';
 // Artifact and Project View reads, shared with the phone door.
@@ -1038,6 +1038,7 @@ export function registerIpcHandlers(
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    if (event.type === 'tool-result') recheckDisk();
     if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
     limitResume.noteTranscript(event);
@@ -1083,6 +1084,7 @@ export function registerIpcHandlers(
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     spendPrefill(sessionManager.getSession(event.sessionId), event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    if (event.type === 'tool-result') recheckDisk();
     limitResume.noteTranscript(event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
@@ -1126,6 +1128,7 @@ export function registerIpcHandlers(
       notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
       noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
+      if (event.type === 'tool-result') recheckDisk();
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
@@ -1396,23 +1399,15 @@ export function registerIpcHandlers(
   const sendToWindows = (channel: string, payload: unknown) =>
     webContents.getAllWebContents().forEach((wc) => wc.send(channel, payload));
 
-  // Folder watchers are counted per window (project-watcher.ts). Events use the CHANGED push with by:'external'.
-  initProjectWatchers((evt, subscriberIds) => {
-    // Created/deleted files must show up in the next file-list fetch.
-    if (evt.kind !== 'edit') invalidateDiscoveryCache(evt.projectRoot);
-    // Only windows watching this folder. A phone's id resolves to nothing here; the broadcast below serves it.
-    // Guarded because a throw would also skip that broadcast.
-    const byId = typeof webContents.fromId === 'function' ? webContents.fromId.bind(webContents) : () => undefined;
-    for (const id of subscriberIds) {
+  // Only the windows and phones showing that file or folder.
+  initArtifactWatch((change, screens) => {
+    for (const id of screens) {
       try {
-        const wc = byId(id);
-        if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
+        const wc = id > 0 ? webContents.fromId(id) : undefined;
+        if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, change);
       } catch { /* benign: a window closing mid-send must not cost the others their event */ }
     }
-    // A phone is not a webContents: without this its file list never updates while the assistant works.
-    remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
-    // A change under a known project's Pages/ is a pages change too (F8).
-    getPagesService()?.onProjectChange(evt);
+    remoteServer?.sendToWatchers({ type: IPC.ARTIFACTS_CHANGED, payload: change }, screens);
   });
 
   // YouCoded Pages: one store over every Pages/ folder, one debounced push to windows and phones.
@@ -1437,7 +1432,6 @@ export function registerIpcHandlers(
     // live app's pins (PITFALLS → Shared state); null → local, unsynced pins.
     deviceId: () => getMachineIdentity(app.getPath('userData'))?.id ?? null,
     localFallbackDir: () => app.getPath('userData'),
-    noteOwnWrite,
     automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
     automationsListed: true,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).

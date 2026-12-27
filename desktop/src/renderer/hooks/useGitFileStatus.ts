@@ -1,5 +1,5 @@
 // Footer data for the git surface: git:file-status for the open file, refreshed on
-// artifacts:changed (worktree edits) and git:changed (.git, which chokidar ignores). Where
+// artifacts:changed (worktree edits), git:changed (.git and the repo's own ignore rules) and coming back to the window. Where
 // git is refused every call rejects and the hook settles to null.
 import { useEffect, useRef, useState } from 'react';
 import type { GitFileStatusResult } from '../../shared/git-types';
@@ -16,7 +16,7 @@ const IGNORE_RULE_FILE = /(^|[/\\])\.git(ignore|attributes)$/;
 /** Can this artifacts:changed event alter what git says about the open file? Another file's edit cannot; a null
  *  id means the sender could not name the file (exclude handler, Android append-version). */
 export function changeTouchesFile(evt: any, projectRoot: string, relPath: string, artifactId?: string | null): boolean {
-  if (evt?.projectRoot !== projectRoot) return false;
+  if (evt?.projectRoot !== projectRoot || evt.kind === 'list') return false;
   const id = evt?.artifactId;
   return id == null || IGNORE_RULE_FILE.test(id) || id === relPath || id === artifactId;
 }
@@ -52,11 +52,14 @@ export function useGitFileStatus(
       timer = setTimeout(() => { timer = null; refresh(); }, REFRESH_DEBOUNCE_MS);
     };
     refresh();   // the first answer is immediate; only the re-reads are debounced
-    const watch = () => api.watch?.(projectRoot)?.catch?.(() => {}); // benign: the footer still refreshes when files change
-    watch();
+    // benign: the footer still refreshes when files change
+    const watch = () => Promise.resolve(api.watch?.(projectRoot, relPath)).catch(() => {});
+    let watching = watch();
     // The computer forgets a phone's watch when its connection drops.
-    const onReconnect = () => { watch(); refresh(); };
+    const onReconnect = () => { watching = watch(); refresh(); };
     window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
+    // An ignore file in a folder between here and the repo's own is not watched.
+    window.addEventListener('focus', refreshSoon);
     // git:changed stays unfiltered (any commit or checkout changes the branch and history) and
     // undebounced (producers already coalesce; GitReviewView above must not disagree).
     const offGit = api.onChanged?.(() => refresh()) ?? (() => {});
@@ -68,9 +71,11 @@ export function useGitFileStatus(
       alive = false;
       if (timer) clearTimeout(timer);
       window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
+      window.removeEventListener('focus', refreshSoon);
       offGit();
       offArtifacts();
-      api.unwatch?.(projectRoot)?.catch?.(() => {});
+      // After the answer, or a quick leave would arrive before the watch it ends.
+      void watching.then(() => api.unwatch?.(projectRoot, relPath)).catch(() => {}); // benign: the window's watches go when it does
     };
   }, [projectRoot, relPath, enabled, artifactId]);
 

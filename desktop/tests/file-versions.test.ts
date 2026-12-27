@@ -1,11 +1,10 @@
 // Earlier versions of files the assistant changed: kept by Write and Edit, restored undoably, capped,
 // never for password or key files, and never in the way of the write itself.
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-vi.mock('../src/main/artifacts/project-watcher', () => ({ noteOwnWrite: vi.fn() }));
 
 import { createFileVersions, installFileVersions, neverKept, type FileVersionLimits, type FileVersionStore } from '../src/main/artifacts/file-versions';
 import { artifactsChannels } from '../src/main/ipc/artifacts';

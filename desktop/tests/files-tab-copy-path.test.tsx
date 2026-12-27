@@ -26,7 +26,7 @@ beforeEach(() => {
       listFolder: (_id: string, dir: string, opts: any) => Promise.resolve(folderPageFromRecords(FILES as any, dir, opts)),
       listProjectsIndex: () => Promise.resolve({ ok: true, projects: [project] }),
       onChanged: () => () => {},
-      watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      watch: () => Promise.reject(new Error('no watcher in tests')),
       get: () => Promise.resolve({ ok: false }),
       readBinary: () => Promise.resolve({ ok: false }),
       searchContent: () => Promise.resolve({ ok: true, hits: [] }),

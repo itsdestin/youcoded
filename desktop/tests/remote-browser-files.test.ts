@@ -10,7 +10,7 @@ import { openPage } from './helpers/remote-browser-rig';
 import { closeJsdomPage } from './helpers/remote-browser-jsdom';
 import { encodeBinaryFrame } from '../src/shared/binary-frame';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
-import { useProjectWatch } from '../src/renderer/hooks/useProjectWatch';
+import { useArtifactWatch } from '../src/renderer/hooks/useArtifactWatch';
 
 isolateGlobals();
 closeJsdomPage();
@@ -346,38 +346,38 @@ describe('file lists and watchers after the connection drops and comes back', ()
     window.removeEventListener(REMOTE_RECONNECTED_EVENT, heard);
   });
 
-  it('the Files screen\'s watcher hook re-subscribes and reloads on a reconnect, and stops once gone from the screen', async () => {
-    const watchProject = vi.fn(async () => ({ ok: true }));
-    const unwatchProject = vi.fn(async () => ({ ok: true }));
-    (window as any).claude = { artifacts: { watchProject, unwatchProject } };
+  it('a screen\'s watch is asked for again after a reconnect, which reads again, and is let go once the screen is gone', async () => {
+    const watch = vi.fn(async (): Promise<any> => ({ ok: true }));
+    const unwatch = vi.fn(async () => ({ ok: true }));
+    (window as any).claude = { artifacts: { watch, unwatch } };
     const reloaded = vi.fn();
-    function Host() { useProjectWatch('/home/me/proj', reloaded); return null; }
-    const view = render(React.createElement(Host));
-    expect(watchProject).toHaveBeenCalledTimes(1);
+    function Host(p: { root: string | null }) { useArtifactWatch(p.root, { relDir: 'docs' }, reloaded); return null; }
+    const view = render(React.createElement(Host, { root: '/home/me/proj' }));
+    expect(watch).toHaveBeenCalledTimes(1);
     expect(reloaded).not.toHaveBeenCalled(); // a first connect is not a reconnect: the mount fetch covers it
 
     window.dispatchEvent(new CustomEvent(REMOTE_RECONNECTED_EVENT));
-    // A new socket is a new subscriber on the host, and events during the drop never arrived, so the list is re-read.
-    expect(watchProject).toHaveBeenCalledTimes(2);
-    expect(watchProject).toHaveBeenLastCalledWith('/home/me/proj');
+    // A new socket is a new subscriber on the host, and events during the drop never arrived, so the screen reads again.
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(watch).toHaveBeenLastCalledWith('/home/me/proj', { relDir: 'docs' });
     await vi.waitFor(() => expect(reloaded).toHaveBeenCalledTimes(1));
 
     view.unmount();
-    expect(unwatchProject).toHaveBeenCalledWith('/home/me/proj');
+    await vi.waitFor(() => expect(unwatch).toHaveBeenCalledWith('/home/me/proj', { relDir: 'docs' }));
     window.dispatchEvent(new CustomEvent(REMOTE_RECONNECTED_EVENT));
-    expect(watchProject).toHaveBeenCalledTimes(2);
+    expect(watch).toHaveBeenCalledTimes(2);
 
-    // Nothing to watch (no project open) asks nothing; a platform that refuses the watch has nothing to unwatch.
-    function Other(p: { root: string | null }) { useProjectWatch(p.root, reloaded); return null; }
-    render(React.createElement(Other, { root: null })).unmount();
-    expect(watchProject).toHaveBeenCalledTimes(2);
-    watchProject.mockRejectedValueOnce(new Error('not-implemented'));
-    unwatchProject.mockClear();
-    const refused = render(React.createElement(Other, { root: '/home/me/other' }));
-    await vi.waitFor(() => expect(watchProject).toHaveBeenCalledTimes(3));
-    // Let the refusal land (settle) before leaving: the hook only knows it has nothing to undo once the rejection arrived.
-    await new Promise((r) => setTimeout(r, 0));
-    refused.unmount();
-    expect(unwatchProject).not.toHaveBeenCalled();
+    // Nothing shown asks nothing.
+    render(React.createElement(Host, { root: null })).unmount();
+    expect(watch).toHaveBeenCalledTimes(2);
+
+    // Gone before the answer: letting go waits for it, or it would arrive first and the watch would stay for good.
+    let answer!: (r: any) => void;
+    watch.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    unwatch.mockClear();
+    render(React.createElement(Host, { root: '/home/me/slow' })).unmount();
+    expect(unwatch).not.toHaveBeenCalled();
+    answer({ ok: true });
+    await vi.waitFor(() => expect(unwatch).toHaveBeenCalledWith('/home/me/slow', { relDir: 'docs' }));
   });
 });

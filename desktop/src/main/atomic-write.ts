@@ -17,7 +17,7 @@ export function tmpStem(targetBase: string): string {
   }
   return `${head}~${createHash('sha1').update(targetBase).digest('hex').slice(0, 8)}`;
 }
-// Ends in `.tmp` so the project watcher ignores it: a save must not show a second file.
+// Ends in `.tmp` so a watched folder ignores it (watch-hub.ts): a save must not show a second file.
 const tmpPathFor = (target: string) =>
   path.join(path.dirname(target), `${tmpStem(path.basename(target))}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`);
 

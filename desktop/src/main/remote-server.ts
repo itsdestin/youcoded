@@ -1,6 +1,6 @@
 import { canRunClaudeCode } from './claude-box';
 import http from 'http';
-import { dropSubscriber } from './artifacts/project-watcher';
+import { dropArtifactWatches } from './artifacts/artifact-watch';
 import { dropGitSubscriber } from './git/git-watcher';
 import { serveThemeFile, themeFilesBase } from './remote-theme-files';
 import { RemoteDownloads } from './remote-download';
@@ -100,10 +100,8 @@ interface AuthenticatedClient {
   bytesRead?: number;
   /** When the client last said anything — reported on the drop, so a silent death is visible. */
   lastHeardAt?: number;
-  // Project watcher subscriber id; negative so it never collides with a webContents id.
+  // File and git watch id; negative so it never collides with a webContents id.
   watchId?: number;
-  // Capped in ipc/artifacts.ts.
-  watchedRoots?: Set<string>;
   // Separate from watchId: doc-comments-watcher.ts keeps its own refcounts.
   docCommentsWatchId?: number;
   /** The assistant's Browser sees this phone as a window (browserScreen). */
@@ -1124,7 +1122,6 @@ export class RemoteServer {
           sessionRoots: () => this.sessionRoots(), sessionCwd: (sessionId) => { const s = this.sessionManager.getSession(sessionId); return s && s.status !== 'destroyed' && typeof s.cwd === 'string' && s.cwd.length > 0 ? s.cwd : undefined; },
           watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
-          get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
           mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots(), owner: client.owner === true }, { deviceId: client.deviceId, socketId: client.id }),
           docCommentsSubscriberId: () => this.docCommentsSubscriberId(client),
           currentDocCommentsId: () => client.docCommentsWatchId,
@@ -1239,7 +1236,7 @@ export class RemoteServer {
       client.watchId = watchId;
       // A vanished phone never sends unwatch. Tests pass a bare `{ ws }`.
       if (typeof (client.ws as any).once === 'function') {
-        client.ws.once('close', () => { dropSubscriber(watchId); dropGitSubscriber(watchId); });
+        client.ws.once('close', () => { dropArtifactWatches(watchId); dropGitSubscriber(watchId); });
       }
     }
     return client.watchId;
@@ -1343,6 +1340,13 @@ export class RemoteServer {
       };
       if (hold && client.audienceId !== undefined && hold(client.audienceId, deliver)) continue;
       deliver();
+    }
+  }
+
+  /** Only the phones that asked for this file or folder; `watchIds` may also name windows. */
+  sendToWatchers(msg: { type: string; payload: unknown }, watchIds: readonly number[]): void {
+    for (const client of this.clients) {
+      if (client.watchId !== undefined && watchIds.includes(client.watchId) && client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify(msg));
     }
   }
 

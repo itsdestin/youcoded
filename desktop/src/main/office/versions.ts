@@ -8,7 +8,6 @@ import { constants as fsc, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { OfficeVersion } from '../../shared/office-types';
 import { CAS_REPLACE_ANY, casWrite, renameReplacing, type CasExpectation } from '../artifacts/cas-write';
-import { noteOwnWrite } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { log } from '../logger';
 import { finishCopy, saveDirPrefix, sweepStaleSaveDirsSoon } from './office-commands';
@@ -282,7 +281,6 @@ async function writeBack(target: string, bytes: Buffer): Promise<void> {
     await fsp.writeFile(tmp, bytes);
     await finishCopy(tmp, orig);
     await authorize(target);
-    noteOwnWrite(target);
     await renameReplacing(tmp, target);
   } finally {
     await fsp.rm(priv, { recursive: true, force: true }).catch(() => {});

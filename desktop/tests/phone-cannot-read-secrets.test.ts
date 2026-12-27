@@ -34,7 +34,7 @@ vi.mock('electron', () => {
   };
 });
 
-import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
+import { stopArtifactWatches } from '../src/main/artifacts/artifact-watch';
 import { isPhoneDeniedPath, isCredentialPath } from '../src/main/harness/tools/credential-paths';
 import { normalizeTypedPath, isPhoneDeniedFile, isSettingsFolder } from '../src/main/phone-read-deny';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, UPLOAD_FOLDER_FULL_SENTENCE, MAX_UPLOAD_FOLDER_BYTES, sweepOldUploads, uploadDir } from '../src/main/upload-store';
@@ -77,7 +77,7 @@ beforeAll(() => {
   doors = openDoors();
 });
 afterAll(async () => {
-  __resetProjectWatchersForTest();
+  stopArtifactWatches();
   await doors?.cleanup();
   for (const dir of [project, stranger, home]) await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   for (const [k, v] of Object.entries(ownHome.saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

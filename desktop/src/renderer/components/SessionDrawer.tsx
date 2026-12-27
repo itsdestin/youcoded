@@ -10,7 +10,7 @@ import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactConte
 import { useTheme } from '../state/theme-context';
 import { clampDrawerWidth, applyDrawerWidthVar } from '../state/drawer-width';
 import { useEscClose } from '../hooks/use-esc-close';
-import { useProjectWatch } from '../hooks/useProjectWatch';
+import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
 import { useGitFileStatus } from '../hooks/useGitFileStatus';
 import { useMissingArtifacts, refreshMissingArtifacts, checkableArtifactIds } from '../hooks/useMissingArtifacts';
 import { gitFooterState } from '../utils/git-footer';
@@ -270,9 +270,6 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     previewResume.resetFor(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetFor is redefined every render.
   }, [activePreview?.id, sessionDefaults.model, sessionDefaults.skipPermissions]);
-  // Live external-change events while the drawer is actually visible — the
-  // watcher in main is refcounted, so open drawers on the same project share one.
-  // (Subscribed below, after listRetry exists: a reconnect re-lists through it.)
   // Set when a pill click couldn't resolve; cleared on next click/selection/close.
   const pillError = useArtifactSelector((s) => s.pillError?.[sessionId] ?? null);
   // Set while a tapped file is still being looked up (its name), or the drawer would open onto "Nothing here
@@ -286,9 +283,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const [listError, setListError] = useState<string | null>(null);
   const [listRetry, setListRetry] = useState(0);
   // Over remote access the files the assistant touched while the phone was
-  // disconnected never arrived as events — re-list once the watch is back
-  // (batch 3, R12). The desktop never fires the reconnect.
-  useProjectWatch(drawerOpen && projectRoot ? projectRoot : null, () => setListRetry((n) => n + 1));
+  // disconnected never arrived as events, so list again. The desktop never fires the reconnect.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const relist = () => setListRetry((n) => n + 1);
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, relist);
+    return () => window.removeEventListener(REMOTE_RECONNECTED_EVENT, relist);
+  }, [drawerOpen]);
   useEffect(() => {
     if (!drawerOpen || !projectRoot || !sessionId) return;
     let cancelled = false;

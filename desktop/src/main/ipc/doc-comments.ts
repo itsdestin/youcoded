@@ -10,6 +10,7 @@ import {
   resolveNativeFormat, listNativeComments, nativeComments,
 } from '../doc-comments/doc-comments-dispatch';
 import { refuseUnknownProjectRoot, isValidCommentSelectorShape, missingSelectorField } from '../doc-comments/doc-comments-gate';
+import { pageOf, stillOnPage } from './page-of';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 
 const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
@@ -56,9 +57,6 @@ async function mutate(
   return call(format, { path: filePath, projectRoot, sessionFolders: computerFolders(ctx), ...fields });
 }
 
-/** The windows whose destroy hook is already armed (one hook per window, however many files it watches). */
-const watchedSenders = new Set<number>();
-
 // Unwatch releases the remembered target and does not re-authorize: once a file is deleted or its
 // project forgotten, that would fail and leak the watcher toward the 32-document cap.
 import type { CommentsWatchTarget } from '../doc-comments/doc-comments-store';
@@ -67,6 +65,7 @@ const watchedTargets = new Map<string, CommentsWatchTarget[]>();
 export function forgetWatchedTargetsFor(id: number): void {
   for (const k of [...watchedTargets.keys()]) if (k.startsWith(`${id}\0`)) watchedTargets.delete(k);
 }
+const dropCommentWatches = (id: number): void => { dropDocCommentsSubscriber(id); forgetWatchedTargetsFor(id); };
 /** Test-only: how many bookkeeping keys are held. */
 export const __watchedTargetKeyCountForTest = (): number => watchedTargets.size;
 const watchMemoKey = (id: number, filePath: string, projectRoot: string | undefined) => `${id}\0${filePath}\0${projectRoot ?? ''}`;
@@ -103,7 +102,7 @@ export const docCommentsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.DOC_COMMENTS_DELETE_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId'], (f, a) => byFormat(f, 'deleteReply', deleteReply)(a)) }),
 
   // Watches are refcounted per subscriber. A closed renderer never sends unwatch, so its refs are
-  // dropped on destroy (a phone's on socket close).
+  // dropped when its page goes (a phone's on socket close).
   defineChannel({
     name: IPC.DOC_COMMENTS_WATCH, kind: 'handle',
     handler: async (p, ctx) => {
@@ -112,6 +111,8 @@ export const docCommentsChannels: MainChannelDef[] = [
       const projectRoot = optStr(p?.projectRoot);
       const gated = await refuseUnknownProjectRoot(projectRoot, sessionRoots(ctx));
       if (gated) return gated;
+      const sender = ctx.sender;
+      const page = !ctx.remote && sender ? pageOf(sender, dropCommentWatches) : undefined;
       const target = await resolveWatchTarget({ path: filePath, projectRoot, sessionFolders: computerFolders(ctx) });
       if (!target.ok) return target;
       if (ctx.remote) {
@@ -120,16 +121,8 @@ export const docCommentsChannels: MainChannelDef[] = [
         watchedTargets.set(k, [...(watchedTargets.get(k) ?? []), target.target]);
         return watchComments(target.target, rid);
       }
-      const sender = ctx.sender;
       if (!sender) return { ok: false as const, error: 'no-window' };
-      if (!watchedSenders.has(sender.id)) {
-        watchedSenders.add(sender.id);
-        sender.once?.('destroyed', () => {
-          watchedSenders.delete(sender.id);
-          dropDocCommentsSubscriber(sender.id);
-          forgetWatchedTargetsFor(sender.id);
-        });
-      }
+      if (!stillOnPage(sender, page!)) return { ok: false as const, error: 'page-gone' };
       const wk = watchMemoKey(sender.id, filePath, projectRoot);
       watchedTargets.set(wk, [...(watchedTargets.get(wk) ?? []), target.target]);
       return watchComments(target.target, sender.id);

@@ -192,8 +192,6 @@ export class PageVersions {
       for (const f of ['data.json', 'page.json', 'page.md', 'page.html'] as const) {
         const file = path.join(pageDir, f);
         const want = target.files[f];
-        // WHY never noteOwnWrite here: that hides a data save from the open page (so a page saving its own data
-        // does not reload itself), and after Put back the open page must show what was put back.
         if (want === undefined) await fs.rm(file, { force: true });
         else if (want !== now[f]) await atomicWrite(file, want);
       }

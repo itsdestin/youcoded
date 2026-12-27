@@ -4,7 +4,6 @@ import path from 'node:path';
 import { types as utilTypes } from 'node:util';
 import { EDITOR_BIN_MAX_BYTES, OFFICE_MAX_BYTES } from '../../shared/office-types';
 import { renameReplacing } from '../artifacts/cas-write';
-import { noteOwnWrite } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { log } from '../logger';
 import { acceptHeldRecovery, beforeBinReplaced, beginRecovery, closeRecovery, discardHeldRecovery, discardRecovery, discardRecoveryOwnedBy, loadRecovery, markRecoverySaved, passOnRecovery, recordChanges, recoveryCandidates, recoveryRev } from './office-recovery';
@@ -487,7 +486,6 @@ export function createOfficeCommands(deps: {
       await authorize(s);
       // Quit or close gave up on this save: leave the file as it was.
       if (isClosing(s)) throw userError(MSG.closing, true);
-      noteOwnWrite(s.path);
       // A retried Windows rename must not land after quit gave up.
       await renameReplacing(tmp, s.path, process.platform, () => isClosing(s)).catch((e: NodeJS.ErrnoException) => {
         // Windows: Word holding the file gives EPERM/EBUSY. A lock is only likely, so say it conditionally.
@@ -662,7 +660,6 @@ export function createOfficeCommands(deps: {
       if (!again.ok) throw userError(MSG.copyRefused);
       if (again.realPath === real) throw userError(exporting ? MSG.saveAsSelf : MSG.copyRefused);
       if (deps.sessions.inUse(again.realPath)) throw userError(MSG.copyOpen);
-      noteOwnWrite(target);
       await renameReplacing(tmp, target, process.platform, () => isClosing(s));
     } finally {
       await fsp.rm(priv, { recursive: true, force: true }).catch(() => {});

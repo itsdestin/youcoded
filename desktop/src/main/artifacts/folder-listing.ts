@@ -88,6 +88,24 @@ async function summarize(absDir: string, relDir: string, name: string): Promise<
   }
 }
 
+/** The real folder behind a listing or a watch of it, or why this caller may not have it. Throws what the system says. */
+export async function locateFolder(projectRoot: string, relDir: string, refusePrivate?: boolean): Promise<
+  { ok: true; realPath: string } | { ok: false; error: 'outside-project' | 'not-found' | 'protected-path' | typeof KEPT_ON_COMPUTER }
+> {
+  // path.relative, not canonicalize(), which treats backslash as a separator even on Linux.
+  const absDir = path.resolve(projectRoot, relDir.replace(/\\/g, '/').replace(/^\/+/, ''));
+  const back = path.relative(path.resolve(projectRoot), absDir);
+  if (back === '..' || back.startsWith(`..${path.sep}`) || path.isAbsolute(back)) return { ok: false, error: 'outside-project' };
+  // Same check as artifacts:get, so a link partway along the path cannot leave the project.
+  const auth = await authorizeArtifactRead(projectRoot, absDir, true);
+  if (!auth.ok) {
+    if ('orphan' in auth) return { ok: false, error: 'not-found' };
+    return { ok: false, error: auth.error === 'protected-path' ? 'protected-path' : 'outside-project' };
+  }
+  if (refusePrivate && await isPhoneDeniedFile(absDir, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
+  return auth;
+}
+
 /** relDir is project-relative ('' = root). Files first (by name, or newest first), then folders. */
 export async function listFolderPage(
   projectRoot: unknown,
@@ -110,14 +128,7 @@ export async function listFolderPage(
   const limit = Number.isInteger(opts?.limit) && (opts!.limit as number) > 0
     ? Math.min(opts!.limit as number, MAX_PAGE_SIZE) : FOLDER_PAGE_SIZE;
 
-  // path.relative, not canonicalize(), which treats backslash as a separator even on Linux.
   const rel = relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  const absDir = path.resolve(projectRoot, rel);
-  const back = path.relative(path.resolve(projectRoot), absDir);
-  if (back === '..' || back.startsWith(`..${path.sep}`) || path.isAbsolute(back)) {
-    return { ok: false, error: 'outside-project' };
-  }
-
   const scope = scopeOf(projectRoot, rel, sort);
   let id = offset > 0 && typeof opts?.snapshot === 'string' ? opts.snapshot : '';
   let snap = id ? snapshots.get(id) : undefined;
@@ -128,14 +139,9 @@ export async function listFolderPage(
   if (snap) {
     snap.ts = Date.now();
   } else {
-    // Same check as artifacts:get, so a link partway along the path cannot leave the project.
     try {
-      const auth = await authorizeArtifactRead(projectRoot, absDir, true);
-      if (!auth.ok) {
-        if ('orphan' in auth) return { ok: false, error: 'not-found' };
-        return { ok: false, error: auth.error === 'protected-path' ? 'protected-path' : 'outside-project' };
-      }
-      if (opts?.refusePrivate && await isPhoneDeniedFile(absDir, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
+      const auth = await locateFolder(projectRoot, rel, opts?.refusePrivate);
+      if (!auth.ok) return auth;
       const { files, folders } = await readEntries(auth.realPath);
       folders.sort(byName);
       if (sort === 'recent') {

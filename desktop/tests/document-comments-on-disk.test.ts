@@ -231,13 +231,13 @@ describe('the sidecar store', () => {
     } catch (e: any) { if (e?.code !== 'EPERM') throw e; } finally { await fs.promises.rm(alias, { force: true }); }
   });
 
-  it('a Word/Excel file is watched by its own bytes, a plain file by the project\'s sidecar folder, and unsafe targets are refused', async () => {
+  it('a Word/Excel file is watched by its own bytes, a plain file by its own sidecar, and unsafe targets are refused', async () => {
     const abs = path.join(root, 'report.docx');
     await fs.promises.writeFile(abs, 'not a real docx, just needs to exist');
     const doc = await resolveWatchTarget({ path: 'report.docx', projectRoot: root });
-    expect(doc.ok && doc.target).toEqual({ kind: 'document', absolutePath: await fs.promises.realpath(abs), sourcePath: 'report.docx', projectRoot: root });
+    expect(doc.ok && doc.target).toEqual({ file: await fs.promises.realpath(abs), sourcePath: 'report.docx', projectRoot: root });
     const plain = await resolveWatchTarget({ path: 'notes.md', projectRoot: root });
-    expect(plain.ok && plain.target.kind).toBe('project');
+    expect(plain.ok && plain.target.file).toBe(path.join(await fs.promises.realpath(root), '.youcoded', 'comments', 'notes.md.json'));
     expect(await resolveWatchTarget({ path: '../../etc/passwd.docx', projectRoot: root })).toEqual({ ok: false, error: 'path-outside-project' });
     // A real, readable file that is not a saved folder, indexed project or tracked file is refused with no project folder.
     await fs.promises.writeFile(path.join(root, 'budget.xlsx'), 'x');

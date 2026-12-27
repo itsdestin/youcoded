@@ -81,7 +81,7 @@ describe('git-watcher', () => {
     const watchSpy = vi.spyOn(fs, 'watch');
     expect(watchGit(root, 1).ok).toBe(true);
     await vi.waitFor(() => expect(events.length).toBe(1));
-    (watchSpy.mock.calls[0][1] as () => void)();
+    for (const call of watchSpy.mock.calls as unknown[][]) (call[2] as (e: string, name: null) => void)('change', null);
     // settle (negative assertion): the debounce must pass with no second event.
     await wait(SETTLE_MS);
     expect(events.length).toBe(1);
@@ -106,13 +106,14 @@ describe('git-watcher', () => {
     expect(events).toEqual([]);
   });
 
-  it('survives the watched root being deleted without unwatching first', async () => {
+  // Windows holds no watch (watch-hub.ts).
+  it.skipIf(process.platform === 'win32')('survives the watched root being deleted without unwatching first', async () => {
     // Linux fs.watch does not emit 'error' when a watched directory is deleted, while other platforms do, so
     // capture the real FSWatcher and fire 'error' by hand.
     const watchSpy = vi.spyOn(fs, 'watch');
     expect(watchGit(root, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(watchSpy).toHaveBeenCalledTimes(3)); // .git, its branches, and the repo folder for the ignore files
     const watchers = watchSpy.mock.results.map((r) => r.value as fs.FSWatcher);
-    expect(watchers.length).toBeGreaterThan(0);
 
     // Simulate `git worktree remove` / external surgery: the root (and its
     // .git dir) disappears while we're still subscribed, with no unwatchGit
@@ -121,11 +122,8 @@ describe('git-watcher', () => {
 
     // An unhandled 'error' event would crash the Electron main process.
     expect(() => watchers[0].emit('error', new Error('simulated ENOENT'))).not.toThrow();
-    // No wait: the error handler tears the entry down synchronously inside emit().
 
-    // Confirm the entry actually self-healed: a fresh subscribe on the now-
-    // missing root goes back through the existsSync check and reports
-    // {ok:false}, rather than reusing a stale map entry.
+    // A fresh subscribe on the now-missing root says so, rather than reusing a stale entry.
     expect(watchGit(root, 9).ok).toBe(false);
     watchSpy.mockRestore();
   });

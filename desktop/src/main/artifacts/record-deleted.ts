@@ -7,7 +7,6 @@ import { log } from '../logger';
 import { appendVersion } from './artifact-store';
 import { invalidateDiscoveryCache } from './project-file-discovery';
 import { applyGitTreatmentCoalesced, ensureProjectCoalesced } from './project-manager';
-import { invalidateSidecarIdCache } from './project-watcher';
 
 /** True only when every file is now listed. Never rejects: the command has already run. */
 export async function recordDeletedFiles(
@@ -21,7 +20,6 @@ export async function recordDeletedFiles(
     const results = await Promise.all(files.map((file) => appendVersion(projectRoot, project.id, project.name, {
       ...resolveTrackedPath(file, projectRoot), sessionId, type: 'delete', author: 'agent',
     })));
-    invalidateSidecarIdCache(projectRoot);
     invalidateDiscoveryCache(projectRoot);
     return results.every((r) => r.committed);
   } catch (e) {

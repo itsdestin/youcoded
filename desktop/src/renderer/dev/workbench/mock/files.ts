@@ -538,8 +538,8 @@ export function createFileMocks(ctx: MockContext) {
         .filter(([, body]) => body.toLowerCase().includes(query.toLowerCase()))
         .map(([id]) => ({ artifactId: id })),
     }),
-    watchProject: async () => ({ ok: true }),
-    unwatchProject: async () => ({ ok: true }),
+    watch: async () => ({ ok: true }),
+    unwatch: async () => ({ ok: true }),
   };
   // Without `git` here, fileStatus() resolves `[]` and the "Review Changes" button never renders. Generic
   // on purpose: every file has one uncommitted edit and two commits; stage/commit are accepted, not modelled.

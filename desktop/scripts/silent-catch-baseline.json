@@ -25,12 +25,6 @@
   "main/artifacts/project-manager.ts": {
     "applyGitTreatment": 1
   },
-  "main/artifacts/project-watcher.ts": {
-    "pumpRepoProbes": 1,
-    "done": 1,
-    "resolveArtifactId": 1,
-    "closeEntry": 1
-  },
   "main/artifacts/read-service.ts": {
     "findBesideSessionFiles": 1,
     "withRealForms": 1,
@@ -290,10 +284,6 @@
     "readIdFile": 1,
     "getDeviceIdentity": 1
   },
-  "main/doc-comments/doc-comments-watcher.ts": {
-    "watchComments": 2,
-    "closeEntry": 1
-  },
   "main/doc-comments/live-comments.ts": {
     "xlsxSheetIds": 1
   },
@@ -369,8 +359,7 @@
     "gitBranchLabel": 2
   },
   "main/git/git-watcher.ts": {
-    "resolveGitDirs": 1,
-    "watchGit": 1
+    "resolveGitDirs": 1
   },
   "main/github-auth.ts": {
     "detectGh": 1
@@ -1401,9 +1390,6 @@
   "renderer/hooks/useExpiredSignIns.ts": {
     "useExpiredSignIns": 3
   },
-  "renderer/hooks/useGitFileStatus.ts": {
-    "useGitFileStatus": 1
-  },
   "renderer/hooks/useMatchReport.ts": {
     "useMatchReport": 1
   },
@@ -1413,9 +1399,6 @@
   "renderer/hooks/usePresence.ts": {
     "usePresence": 4,
     "attempt": 1
-  },
-  "renderer/hooks/useProjectWatch.ts": {
-    "useProjectWatch": 1
   },
   "renderer/hooks/useRemoteWatch.ts": {
     "useRemoteWatch": 2

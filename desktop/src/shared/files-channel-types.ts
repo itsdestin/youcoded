@@ -50,8 +50,9 @@ export interface FilesChannelTypes {
   'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number; raw?: boolean; attachment?: boolean }; response: Answer<typeof ReadService.readArtifactBytes> };
   'artifacts:search-content': { request: { projectRoot: string; query: string }; response: Answer<typeof ReadService.searchArtifactContent> };
   'artifacts:check-existence': { request: { projectRoot: string; artifactIds: string[] }; response: Answer<typeof ReadService.checkArtifactExistence> };
-  'artifacts:watch-project': { request: { projectRoot: string }; response: { ok: boolean; error?: string } };
-  'artifacts:unwatch-project': { request: { projectRoot: string }; response: { ok: boolean } };
+  /** One of the two: the file being shown, or the folder being listed. */
+  'artifacts:watch': { request: { projectRoot: string; artifactId?: string; relDir?: string }; response: { ok: boolean; error?: string } };
+  'artifacts:unwatch': { request: { projectRoot: string; artifactId?: string; relDir?: string }; response: { ok: boolean } };
   /** The computer's own windows are never offered a download: they answer { ok:false, code:'not-remote' }. */
   'artifacts:download': { request: { absolutePath: string; projectRoot?: string; artifactId?: string }; response: unknown };
   // ── Artifacts: writes (the computer's windows only; a phone is refused) ──
@@ -89,8 +90,8 @@ export interface FilesChannelTypes {
   'git:unstage': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
   'git:commit': { request: { projectRoot: string; message: string; relPath?: string }; response: { ok: boolean; error?: string; timedOut?: true } };
   'git:discard': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
-  'git:watch': { request: { projectRoot: string }; response: { ok: boolean } };
-  'git:unwatch': { request: { projectRoot: string }; response: { ok: boolean } };
+  'git:watch': { request: { projectRoot: string; relPath?: string }; response: { ok: boolean } };
+  'git:unwatch': { request: { projectRoot: string; relPath?: string }; response: { ok: boolean } };
   // ── Pages ──
   'pages:list': { request: void; response: PagesAnswer<'listAndWatch'> };
   'pages:get': { request: { id: string; dataOnly?: boolean }; response: unknown };

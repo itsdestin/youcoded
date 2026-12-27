@@ -4,13 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// WHY mocked: the real watcher module pulls in chokidar and the artifact store; these tests only need
-// to know a save told it "this write was ours".
-vi.mock('../../src/main/artifacts/project-watcher', () => ({ noteOwnWrite: vi.fn() }));
 // WHY: lets a test read exactly what would reach desktop.log.
 vi.mock('../../src/main/logger', () => ({ log: vi.fn() }));
 
-import { noteOwnWrite } from '../../src/main/artifacts/project-watcher';
 import { log } from '../../src/main/logger';
 import { awaitIdle, awaitSaveDirSweeps, CLOSE_DRAIN_MS, createOfficeCommands, drainSession, OFFICE_COMMANDS, saveDirPrefix } from '../../src/main/office/office-commands';
 import { convert, FORMAT, X2T_TIMEOUT_MS, X2tError } from '../../src/main/office/x2t';
@@ -73,7 +69,6 @@ async function closableDoc(capMs?: number, rel = 'docs/close.docx') {
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'editing-a-document-'));
   sessions = createSessions(path.join(dir, 'base'));
-  vi.mocked(noteOwnWrite).mockClear();
   vi.mocked(log).mockClear();
 });
 afterEach(async () => {
@@ -786,7 +781,6 @@ describe.skipIf(!HAS_ADDON)('with the bundled translator', () => {
     // A zip stores its entry names uncompressed, so the picture's folder is findable in the bytes.
     expect((await readFile(s.path)).includes('word/media/')).toBe(true);
     expect((await stat(s.path)).mtimeMs).not.toBe(old.getTime());
-    expect(noteOwnWrite).toHaveBeenCalledWith(s.path);
     expect(onSaved).toHaveBeenCalledWith(s, before, false);
     expect(await filesBeside(s.path)).toEqual(['pic.docx']);
     expect(typeof (await run(s.token, 'open_file', {}))).toBe('string');

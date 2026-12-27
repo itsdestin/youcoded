@@ -9,7 +9,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 // No useArtifact import: see the memo comment on FilesTab below.
 import type { ArtifactAction } from '../../../state/artifact-actions';
 import { useChunkedReveal } from '../../../hooks/use-chunked-reveal';
-import { useProjectWatch } from '../../../hooks/useProjectWatch';
+import { useArtifactWatch } from '../../../hooks/useArtifactWatch';
+import { useOnWindowFocus } from '../../../hooks/useOnWindowFocus';
 import { dedupeContentHits, groupContentHits, capGroups, MAX_CONTENT_ROWS, type RankableHit } from '../../../utils/content-search-ranking';
 import type { CentralIndexProject, ArtifactRecord } from '../../../../shared/artifacts/types';
 import { FOLDER_PAGE_SIZE, type FolderPage, type FolderSummary } from '../../../../shared/artifacts/folder-page';
@@ -177,7 +178,7 @@ function FilesTabImpl({
   onCurrentDirChange?: (relDir: string) => void;
   // Clears the shared search box from the no-results state.
   onClearSearch?: () => void;
-  // Another tab is showing. The tab stays mounted: unmounting drops the project watcher and list,
+  // Another tab is showing. The tab stays mounted: unmounting drops the list and the reader's place,
   // and rebuilding the watcher froze the app ~300 ms per switch.
   hidden?: boolean;
     // The file open in Project View and the dispatch, passed down (see the memo below).
@@ -247,10 +248,10 @@ function FilesTabImpl({
         setAllError(err?.message ? String(err.message) : '');
       });
   };
-  // Which project/refresh the list is for, so toggling search does not refetch.
+  // Which project/refresh the list is for; forgotten when the search ends, so each search starts from what is there now.
   const allFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!flat) return;
+    if (!flat) { allFor.current = null; return; }
     const key = `${project.id}\0${refreshKey}\0${retryToken}`;
     if (allFor.current === key) return;
     allFor.current = key;
@@ -386,9 +387,10 @@ function FilesTabImpl({
   const refreshRef = useRef(refreshArtifacts);
   refreshRef.current = refreshArtifacts;
 
-  // Live changes on disk, debounced (a checkout emits hundreds). Over remote, the list reloads
-  // once the watch is back. The watcher stops 6 levels down (2 for a home folder).
-  useProjectWatch(project.path, () => refreshRef.current());
+  // The folder on screen, also while hidden. Over remote, the list reloads once the watch is back.
+  useArtifactWatch(project.path, { relDir: currentDir }, () => refreshRef.current());
+  // A search covers every folder, and only the shown one is watched.
+  useOnWindowFocus(() => { if (flat && !hidden) loadAll(); });
   // While hidden, only remember that something changed and refresh once on return.
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
@@ -396,8 +398,10 @@ function FilesTabImpl({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsub = window.claude.artifacts?.onChanged?.((evt: any) => {
-      if (evt.projectRoot !== project.path || evt.by !== 'external') return;
-      if (evt.kind !== 'add' && evt.kind !== 'remove') return;  // edits refetch per-file
+      if (evt.projectRoot !== project.path) return;
+      const thisFolder = evt.kind === 'list' && evt.relDir === currentDir;
+      const appChangedAName = evt.by !== 'external' && evt.kind !== 'edit' && evt.kind !== 'read' && allFor.current !== null;
+      if (!thisFolder && !appChangedAName) return;
       if (hiddenRef.current) { missedChangeRef.current = true; return; }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; refreshRef.current(); }, 500);
@@ -406,7 +410,7 @@ function FilesTabImpl({
       if (timer) clearTimeout(timer);
       if (typeof unsub === 'function') unsub();
     };
-  }, [project.path]);
+  }, [project.path, currentDir]);
   useEffect(() => {
     if (hidden || !missedChangeRef.current) return;
     missedChangeRef.current = false;
@@ -733,7 +737,7 @@ function FilesTabImpl({
   );
   const emptyHere = !flat && !folderLoading && folderError === null && folderEntries.length === 0 && !folderHasMore;
   // Loading state for the request in view.
-  const loading = flat ? allLoading : folderLoading;
+  const loading = flat ? allLoading && artifacts.length === 0 : folderLoading;
 
   return (
     // `hidden` REPLACES the layout classes: with `flex` too, stylesheet order would decide.

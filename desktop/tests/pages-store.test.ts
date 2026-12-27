@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PagesStore, isUnderPagesDir, slugFromId } from '../src/main/pages/pages-store';
+import { PagesStore, slugFromId } from '../src/main/pages/pages-store';
 import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
 import { AUTOMATIONS_PAGE_ID } from '../src/shared/automation-types';
 
@@ -354,11 +354,8 @@ describe('pages that cannot be read, or would be read twice', () => {
 });
 
 describe('helpers', () => {
-  it('slugFromId and isUnderPagesDir', () => {
+  it('slugFromId gives the folder name', () => {
     expect(slugFromId('project:my-app:week-planner')).toBe('week-planner');
-    expect(isUnderPagesDir('/p', '/p/Pages/x/page.html')).toBe(true);
-    expect(isUnderPagesDir('/p', 'Pages/x/data.json')).toBe(true);
-    expect(isUnderPagesDir('/p', '/p/src/Pages.tsx')).toBe(false);
   });
 });
 

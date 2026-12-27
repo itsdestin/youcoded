@@ -59,6 +59,12 @@ async function locate(projectRoot: string, relPath: string): Promise<Located | '
   return { repoRoot, abs, rel, realProject };
 }
 
+/** The repo this file belongs to, which may be nested in the project. */
+export async function repoRootOfFile(projectRoot: string, relPath: string): Promise<string | null> {
+  const at = await locate(projectRoot, relPath);
+  return at && at !== 'outside' ? at.repoRoot : null;
+}
+
 const NOT_REPO: Omit<GitFileStatusResult, 'ok' | 'error'> = {
   isRepo: false, branch: null, counts: null, hasHistory: false, staged: false, conflicted: false,
 };

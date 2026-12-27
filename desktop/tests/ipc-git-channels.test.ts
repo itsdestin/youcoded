@@ -22,6 +22,7 @@ vi.mock('../src/main/git/git-service', () => ({
   gitUnstage: vi.fn(async () => ({ ok: true })),
   gitCommit: vi.fn(async () => ({ ok: true })),
   gitDiscard: vi.fn(async () => ({ ok: true })),
+  repoRootOfFile: vi.fn(async () => '/nested'),
 }));
 vi.mock('../src/main/git/git-watcher', () => ({
   watchGit: vi.fn(() => ({ ok: true })),
@@ -169,7 +170,7 @@ describe('git:watch / git:unwatch', () => {
     const s = mkSender(7001);
     await call('git:watch', { projectRoot: '/work/proj' }, ctx({ sender: s }));
     await call('git:watch', { projectRoot: '/work/proj' }, ctx({ sender: s }));
-    expect(watcher.watchGit).toHaveBeenCalledWith('/repo', 7001);
+    expect(watcher.watchGit).toHaveBeenCalledWith('/repo', 7001, '/work/proj\0');
     expect(s.once).toHaveBeenCalledTimes(1);
     s.handlers.destroyed();
     expect(watcher.dropGitSubscriber).toHaveBeenCalledWith(7001);
@@ -179,13 +180,26 @@ describe('git:watch / git:unwatch', () => {
     expect(again.once).toHaveBeenCalledTimes(1);
   });
 
-  it('unwatch always answers ok for a known root, and only unwatches with a repo and a sender', async () => {
+  it('watches and lets go of the repo the open file is in, which may be nested in the project', async () => {
+    const file = { projectRoot: '/work/proj', relPath: 'inner/a.txt' };
+    await call('git:watch', file, ctx({ sender: mkSender(8) }));
+    await call('git:unwatch', file, ctx({ sender: mkSender(8) }));
+    expect(watcher.watchGit).toHaveBeenCalledWith('/nested', 8, '/work/proj\0inner/a.txt');
+    expect(watcher.unwatchGit).toHaveBeenCalledWith('/work/proj\0inner/a.txt', 8); // even if that repo is gone by now
+  });
+
+  it('a reloaded page leaves no watch behind', async () => {
+    const on = vi.fn();
+    await call('git:watch', { projectRoot: '/work/proj' }, ctx({ sender: { ...mkSender(9), on } }));
+    on.mock.calls.find(([ev]) => ev === 'did-start-navigation')![1]({ isMainFrame: true, isSameDocument: false });
+    expect(watcher.dropGitSubscriber).toHaveBeenCalledWith(9);
+  });
+
+  it('unwatch always answers ok for a known root, and only unwatches with a sender', async () => {
     expect(await call('git:unwatch', { projectRoot: '/work/proj' }, ctx({ sender: mkSender(3) }))).toEqual({ ok: true });
-    expect(watcher.unwatchGit).toHaveBeenCalledWith('/repo', 3);
+    expect(watcher.unwatchGit).toHaveBeenCalledWith('/work/proj\0', 3);
     vi.clearAllMocks();
     expect(await call('git:unwatch', { projectRoot: '/work/proj' }, ctx())).toEqual({ ok: true });
-    h.repoRoot = null;
-    expect(await call('git:unwatch', { projectRoot: '/work/proj' }, ctx({ sender: mkSender(3) }))).toEqual({ ok: true });
     expect(watcher.unwatchGit).not.toHaveBeenCalled();
   });
 });
@@ -220,8 +234,8 @@ describe('from a paired phone', () => {
     await call('git:commit', { projectRoot: '/work/proj', message: 'm', relPath: 'a' }, c);
     expect(c.broadcast).toHaveBeenCalledWith('git:changed', { repoRoot: '/repo' });
     await call('git:watch', { projectRoot: '/work/proj' }, c);
-    expect(watcher.watchGit).toHaveBeenCalledWith('/repo', -4);
+    expect(watcher.watchGit).toHaveBeenCalledWith('/repo', -4, '/work/proj\0');
     await call('git:unwatch', { projectRoot: '/work/proj' }, c);
-    expect(watcher.unwatchGit).toHaveBeenCalledWith('/repo', -4);
+    expect(watcher.unwatchGit).toHaveBeenCalledWith('/work/proj\0', -4);
   });
 });

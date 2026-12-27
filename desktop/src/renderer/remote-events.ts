@@ -1,6 +1,6 @@
 // Window events the remote shim raises. NO imports, so importing a constant does not drag the shim into the desktop bundle.
 
-/** Once per RECONNECT, after auth: hosts key subscriptions by socket, so holders (project watcher) subscribe again. */
+/** Once per RECONNECT, after auth: hosts key subscriptions by socket, so holders (useArtifactWatch) subscribe again. */
 export const REMOTE_RECONNECTED_EVENT = 'youcoded:remote-reconnected';
 
 /** The "may be behind" strip's Refresh: App refills every conversation (the shim does not own chat state) and reports it. */

@@ -5,10 +5,11 @@ import { IPC } from '../../shared/backend-contract';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readFolders } from '../saved-folders';
 import { listProjects } from '../artifacts/central-index';
-import { gitFileStatus, gitFileReview, gitCommitFileDiff, gitStage, gitUnstage, gitCommit, gitDiscard } from '../git/git-service';
+import { gitFileStatus, gitFileReview, gitCommitFileDiff, gitStage, gitUnstage, gitCommit, gitDiscard, repoRootOfFile } from '../git/git-service';
 import { watchGit, unwatchGit, dropGitSubscriber } from '../git/git-watcher';
 import { resolveRepoRoot, invalidateRepoRootCache } from '../git/git-exec';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { pageOf, stillOnPage } from './page-of';
 import { isVisitor } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import fs from 'fs';
@@ -67,8 +68,11 @@ const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Pro
     return result;
   });
 
-// A closed renderer never sends unwatch: drop its refs on destroy, one listener per webContents.
-const gitWatchedSenders = new Set<number>();
+// With no file named, the project's own repo.
+const watchedRepo = (projectRoot: string, relPath: unknown) =>
+  (typeof relPath === 'string' && relPath ? repoRootOfFile(projectRoot, relPath) : resolveRepoRoot(projectRoot));
+
+const askedAs = (projectRoot: string, relPath: unknown) => `${projectRoot}\0${typeof relPath === 'string' ? relPath : ''}`;
 
 export const gitChannels: MainChannelDef[] = [
   defineChannel({
@@ -96,29 +100,24 @@ export const gitChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.GIT_DISCARD, kind: 'handle', remoteGuard: refusePrivateFile, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitDiscard(projectRoot, relPath)) }),
   defineChannel({
     name: IPC.GIT_WATCH, kind: 'handle',
-    handler: ({ projectRoot }, ctx) =>
+    handler: ({ projectRoot, relPath }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
-        const repoRoot = await resolveRepoRoot(projectRoot);
+        const sender = ctx.sender;
+        const page = !ctx.remote && sender ? pageOf(sender, dropGitSubscriber) : undefined;
+        const repoRoot = await watchedRepo(projectRoot, relPath);
         if (!repoRoot) return { ok: false };
         // A phone's id is negative (never a window id) and dies with its socket.
-        if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId());
-        const sender = ctx.sender;
-        if (!sender) return { ok: false };
-        if (!gitWatchedSenders.has(sender.id)) {
-          gitWatchedSenders.add(sender.id);
-          sender.once?.('destroyed', () => { gitWatchedSenders.delete(sender.id); dropGitSubscriber(sender.id); });
-        }
-        return watchGit(repoRoot, sender.id);
+        if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId(), askedAs(projectRoot, relPath));
+        if (!sender || !stillOnPage(sender, page!)) return { ok: false };
+        return watchGit(repoRoot, sender.id, askedAs(projectRoot, relPath));
       }),
   }),
-  // Gated too: unwatch runs rev-parse.
   defineChannel({
     name: IPC.GIT_UNWATCH, kind: 'handle',
-    handler: ({ projectRoot }, ctx) =>
+    handler: ({ projectRoot, relPath }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
-        const repoRoot = await resolveRepoRoot(projectRoot);
         const id = ctx.remote ? ctx.remote.currentWatchId() : ctx.sender?.id;
-        if (repoRoot && id !== undefined) unwatchGit(repoRoot, id);
+        if (id !== undefined) unwatchGit(askedAs(projectRoot, relPath), id);
         return { ok: true };
       }),
   }),

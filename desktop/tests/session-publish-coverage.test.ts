@@ -60,7 +60,6 @@ const ALLOWED: Array<{ file: string; type: string; scope: 'global' | 'split'; wh
   { file: 'local-model-pushes.ts', type: "'models:download-progress'", scope: 'global', why: 'a download, not a session' },
   { file: 'ipc-handlers.ts', type: "'session:renamed'", scope: 'global', why: 'the session list: everyone needs the new name' },
   { file: 'ipc-handlers.ts', type: 'IPC.GITHUB_CONNECT_DONE', scope: 'global', why: 'an account flow' },
-  { file: 'ipc-handlers.ts', type: 'IPC.ARTIFACTS_CHANGED', scope: 'global', why: 'files, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.PAGES_CHANGED', scope: 'global', why: 'pages, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.AUTOMATIONS_CHANGED', scope: 'global', why: 'automations, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.PAGESHARE_UPDATE_CHANGED', scope: 'global', why: 'a newer version of a page you added: about pages, not a session' },

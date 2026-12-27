@@ -6,6 +6,7 @@ import { formatRelativeTime } from '../../utils/format-time';
 import { Button, CheckboxMark, Chip, EmptyState, ErrorState, LoadingState, Pill, Textarea, Tooltip } from '../ui';
 import { GitReviewCard } from './GitReviewCard';
 import { changeTouchesFile } from '../../hooks/useGitFileStatus';
+import { useArtifactWatch } from '../../hooks/useArtifactWatch';
 import type { GitFileReviewResult, GitLogEntry } from '../../../shared/git-types';
 import type { StructuredPatchHunk } from '../../../shared/types';
 
@@ -98,6 +99,7 @@ export function GitReviewView({
       .catch((e: unknown) => { if (aliveRef.current && mine === readSeq.current) { console.warn('[git-review] read failed:', e); setLoadFailed(true); } });
   }, [projectRoot, relPath]);
 
+  useArtifactWatch(projectRoot, { artifactId: artifactId ?? relPath, path: relPath }, refresh);
   useEffect(() => {
     aliveRef.current = true;
     refresh();
@@ -111,7 +113,6 @@ export function GitReviewView({
       if (timer) clearTimeout(timer);
       timer = setTimeout(refresh, 300);
     }) ?? (() => {});
-    // The project watcher skips dot-folders and nested repos; coming back from another editor covers those.
     window.addEventListener('focus', refresh);
     return () => {
       aliveRef.current = false;
