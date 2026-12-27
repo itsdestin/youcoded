@@ -29,6 +29,9 @@ export interface MeetingOptions {
 
 const toArrayBuffer = (b: Buffer): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 
+/** How long pairing waits for the server to take the connection. WHY a limit: a network that drops everything silently otherwise holds the screen at "connecting" for over two minutes. */
+const CONNECT_MS = 20_000;
+
 /** Events: 'joined' ({gen, peer}), 'peer' ({state, gen}), 'message' ({gen, bytes}), 'ended' (why), 'closed'. */
 export class MeetingClient extends EventEmitter {
   #ws: WebSocket | null = null;
@@ -47,7 +50,7 @@ export class MeetingClient extends EventEmitter {
   /** Connect and say who we are. Resolves once the relay accepted the role; rejects if it refused or the socket failed. */
   connect(): Promise<{ gen: number; peer: boolean }> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/meet/${this.#o.id}?v=${MESH_PROTOCOL_VERSION}`, { maxPayload: MAX_MESSAGE_BYTES });
+      const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/meet/${this.#o.id}?v=${MESH_PROTOCOL_VERSION}`, { maxPayload: MAX_MESSAGE_BYTES, handshakeTimeout: CONNECT_MS });
       this.#ws = ws;
       let settled = false;
       const fail = (e: Error): void => { if (!settled) { settled = true; reject(e); } };
