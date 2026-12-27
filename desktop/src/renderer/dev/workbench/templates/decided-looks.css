@@ -47,7 +47,7 @@
 [data-decided-looks] [role='menu'].layer-surface > button { border-radius: calc(var(--radius-xl) - 1px - 0.375rem); }
 [data-decided-looks] [data-select-portal] [role='option'] { border-radius: calc(var(--radius-lg) - 1px - 0.25rem); }
 
-/* SearchFilterPill in a list under its field: as tall as the model menu's, which has a filter button. */
+/* SearchFilterPill in a list you search: as tall as the model menu's, which has a filter button. */
 [data-decided-looks] [data-search-list] > div > div { min-height: 2.375rem; }
 
 /* Pill, PillButton, Chip, TagChip: one height. Facts stay squared; statuses and tags stay round. */

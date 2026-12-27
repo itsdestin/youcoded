@@ -126,7 +126,7 @@ export function buildList() {
   const entry = (t) => line([
     `**${t.name}**: ${t.job}`, `Picture: ${code(words(t.picture))}`, `Copy: \`${rel(t.file)}\``,
     `Use instead of: ${t.instead}`, `Real surfaces: ${code(words(t.surfaces))}`, `Mistake: \`${t.dont}\``,
-    t.approved === 'yes' ? 'Approved' : 'Not approved yet', ...t.questions.map((q) => `Open question: ${q}`),
+    t.approved === 'yes' ? 'Approved' : 'Not approved yet', t.basis, ...t.questions.map((q) => `Open question: ${q}`),
   ]);
   const all = templates();
   return `# Components and surface templates

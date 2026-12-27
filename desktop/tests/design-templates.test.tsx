@@ -62,17 +62,30 @@ it('several groups: nothing is created without a name', () => {
   expect(onCreate).not.toHaveBeenCalled();
 });
 
-it('quick picker: the arrow keys keep the lit row in view', () => {
+it('jump popup with five: no search box, and the arrow keys keep the lit row in view', () => {
   const into = vi.fn();
   Element.prototype.scrollIntoView = into;
-  const notebooks = ['a', 'b', 'c'].map((id) => ({ id, name: `Notebook ${id}`, description: '', notes: 1 }));
+  const notebooks = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `Notebook ${id}`, description: '', notes: 1 }));
+  const onPick = vi.fn();
+  render(<EscCloseProvider><NotebookPicker notebooks={notebooks} currentId="a" onPick={onPick} onRemove={noop} onAdd={noop} onClose={noop} /></EscCloseProvider>);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+  expect(into.mock.contexts[0]).toHaveTextContent('Notebook b');
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+  expect(onPick).toHaveBeenCalledWith('b');
+});
+
+it('jump popup with six: the search box has focus, stays when nothing matches, and Enter picks the match', () => {
+  const notebooks = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: `Notebook ${id}`, description: '', notes: 1 }));
   const onPick = vi.fn();
   render(<EscCloseProvider><NotebookPicker notebooks={notebooks} currentId="a" onPick={onPick} onRemove={noop} onAdd={noop} onClose={noop} /></EscCloseProvider>);
   const box = screen.getByLabelText('Jump to notebook');
-  fireEvent.keyDown(box, { key: 'ArrowDown' });
-  expect(into.mock.contexts[0]).toHaveTextContent('Notebook b');
+  expect(box).toHaveFocus();
+  fireEvent.change(box, { target: { value: 'zzz' } });
+  expect(screen.getByLabelText('Jump to notebook')).toBe(box);
+  fireEvent.change(box, { target: { value: 'book f' } });
   fireEvent.keyDown(box, { key: 'Enter' });
-  expect(onPick).toHaveBeenCalledWith('b');
+  expect(onPick).toHaveBeenCalledWith('f');
 });
 
 describe('search list under its field', () => {

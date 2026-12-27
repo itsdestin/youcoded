@@ -1,24 +1,25 @@
 /**
  * @name Menus and pick lists
  * @kind surface template
- * @job Picking one thing: a small menu under a button, a dropdown, or a list you search, under its field or as a jump popup, with a grey highlight and a centered last row under a thin line.
- * @picture template/small-menu, template/dropdown, template/search-list, template/quick-picker
- * @instead The browser’s own dropdown, a hand-made popover, a last row that looks like one more choice, a second line or a tick on the rows of a list under its field, a black or outlined highlight in a list you search, a highlight squarer than its menu, or a titled popup around a picker
+ * @job Picking one thing: a small menu under a button, a dropdown, or a list you search, under its field or as a titled jump popup, with a search box above five choices, a grey highlight and a centered last row under a thin line.
+ * @picture template/small-menu, template/dropdown, template/search-list, template/quick-picker, template/quick-picker-search
+ * @instead The browser’s own dropdown, a hand-made popover, a last row that looks like one more choice, a second line or a tick on the rows of a list under its field, a black or outlined highlight in a list you search, a highlight squarer than its menu, a search box for five choices or fewer, or an × beside the search
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
  * @approved yes
- * @question Where should the search go in the jump popup (`template/quick-picker`)? Its rows are settled.
+ * @basis For the two lists you search, Destin approved the app’s own folder list and project switcher, not these samples of them.
  */
 import '../../../components/ui/Dialog.css';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CloseButton, Menu, MenuRadioItem, PillButton, SearchFilterPill, SectionLabel, Select } from '../../../components/ui';
 import { ChevronDown } from '../../../components/ui/ChevronDown';
 import { fieldClasses, FIELD_TRIGGER_STATES } from '../../../components/ui/field';
 import { NoteIcon } from '../../../components/Icons';
 import { OverlayPanel, POPOVER_Z, Scrim } from '../../../components/overlays/Overlay';
-import { SearchIcon, TrashIcon } from '../../../components/project-view/icons';
+import { TrashIcon } from '../../../components/project-view/icons';
 import { useEscClose } from '../../../hooks/use-esc-close';
+import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { prefersTouchInput } from '../../../utils/touch-input';
 
@@ -141,15 +142,25 @@ export function NotebookField({ notebooks, value, onChange, onManage }: {
 
 export interface Notebook { id: string; name: string; description: string; notes: number }
 
-/** The jump popup: go to something by typing. The grey highlight rests on the current one and follows the pointer or arrow keys. */
+/** The jump popup: a title and ×, then the search box when there are more than five, then the list. The grey highlight
+ *  rests on the current one and follows the pointer or arrow keys. */
 export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, onClose }: {
   notebooks: Notebook[]; currentId: string; onPick: (id: string) => void; onRemove: (id: string) => void; onAdd: () => void; onClose: () => void;
 }) {
-  const [query, setQuery] = useState('');
+  const [typed, setTyped] = useState('');
+  // Counts every notebook, not the matches, so the box stays while someone types.
+  const hasSearch = notebooks.length > SEARCH_ABOVE;
+  // Removing a notebook can take the box away with words still in it.
+  const query = hasSearch ? typed : '';
+  const narrow = useNarrowViewport();
   const listRef = useScrollFade<HTMLDivElement>();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
   useEscClose(true, onClose);
-  useEffect(() => { if (!prefersTouchInput()) inputRef.current?.focus(); }, []);
+  // The list takes the keys when there is no box. Not the box on touch: the keyboard would cover the list.
+  useEffect(() => {
+    if (!hasSearch) listRef.current?.focus();
+    else if (!prefersTouchInput()) searchRef.current?.querySelector('input')?.focus();
+  }, [hasSearch, listRef]);
 
   const shown = notebooks.filter((n) => n.name.toLowerCase().includes(query.trim().toLowerCase()));
   const rest = query.trim() ? 0 : Math.max(0, shown.findIndex((n) => n.id === currentId));
@@ -159,26 +170,30 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
     setMoved(to);
     listRef.current?.children[to]?.scrollIntoView?.({ block: 'nearest' });
   };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(Math.min(lit + 1, shown.length - 1)); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); move(Math.max(lit - 1, 0)); }
+    // A focused row or bin acts on its own Enter.
+    if (e.key === 'Enter' && shown[lit] && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); onPick(shown[lit].id); }
+  };
 
   return (
     <>
       <Scrim layer={2} onClick={onClose} />
-      <OverlayPanel layer={2} role="dialog" aria-modal={true} aria-label="Switch notebook"
-        className="fixed left-1/2 top-[15%] -translate-x-1/2 w-[min(640px,92vw)] flex flex-col">
-        <div className="dialog-header p-2.5 flex items-center gap-2">
-          <span className="text-fg-muted pl-1"><SearchIcon size={17} /></span>
-          <input ref={inputRef} type="text" value={query} placeholder="Jump to notebook…" aria-label="Jump to notebook"
-            onChange={(e) => { setQuery(e.target.value); setMoved(null); }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') { e.preventDefault(); move(Math.min(lit + 1, shown.length - 1)); }
-              if (e.key === 'ArrowUp') { e.preventDefault(); move(Math.max(lit - 1, 0)); }
-              if (e.key === 'Enter' && shown[lit]) { e.preventDefault(); onPick(shown[lit].id); }
-            }}
-            className="flex-1 min-w-0 bg-transparent outline-none text-base text-fg placeholder:text-fg-muted" />
-          <CloseButton label="Close notebook picker" onClick={onClose} />
+      <OverlayPanel layer={2} role="dialog" aria-modal={true} aria-label="Your notebooks"
+        className="fixed left-1/2 top-[15%] -translate-x-1/2 w-[min(640px,92vw)] max-h-[calc(85vh-0.5rem)] flex flex-col">
+        {/* The title row Dialog draws, by hand: this popup keeps its own panel, so the list can run to its edges. */}
+        <div className={`dialog-header flex items-center justify-between shrink-0 ${narrow ? 'min-h-12 px-3 py-2' : 'min-h-14 px-4 py-3'}`}>
+          <h2 className="min-w-0 text-base font-semibold text-fg truncate">Your notebooks</h2>
+          <CloseButton label="Close Your notebooks" onClick={onClose} />
         </div>
-        <div className="px-4 pt-2"><SectionLabel>Recent</SectionLabel></div>
-        <div ref={listRef} className="scroll-mask overflow-y-auto scrollbar-none p-2 max-h-[50vh] flex flex-col gap-0.5" onMouseLeave={() => setMoved(null)}>
+        {hasSearch && (
+          <div data-search-list className="shrink-0 p-2 pb-0" onKeyDown={onKeyDown}>
+            <SearchFilterPill ref={searchRef} value={query} onChange={(q) => { setTyped(q); setMoved(null); }} placeholder="Jump to notebook…" inputAriaLabel="Jump to notebook" />
+          </div>
+        )}
+        <div className={`px-4 ${hasSearch ? 'pt-2' : narrow ? 'pt-3' : 'pt-4'}`}><SectionLabel>Recent</SectionLabel></div>
+        <div ref={listRef} tabIndex={-1} onKeyDown={onKeyDown} className="outline-none scroll-mask overflow-y-auto scrollbar-none p-2 min-h-0 max-h-[50vh] flex flex-col gap-0.5" onMouseLeave={() => setMoved(null)}>
           {shown.length === 0 && <div className="px-2 py-4 text-sm-tight text-fg-muted">No notebooks match “{query.trim()}”.</div>}
           {shown.map((n, i) => (
             <div key={n.id} onMouseMove={() => setMoved(i)} style={PICKER_ROW}
@@ -197,7 +212,7 @@ export function NotebookPicker({ notebooks, currentId, onPick, onRemove, onAdd, 
           ))}
         </div>
         <button type="button" onClick={onAdd}
-          className="relative flex items-center justify-center px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]">
+          className="relative shrink-0 flex items-center justify-center px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]">
           <span aria-hidden className="absolute inset-x-4 top-0 border-t border-edge-card" style={FOOT_LINE} />
           Add a notebook
         </button>

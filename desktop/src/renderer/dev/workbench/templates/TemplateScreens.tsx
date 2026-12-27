@@ -19,7 +19,7 @@ import { RemindersGroup } from './settings-group';
 import { NewBackupPopup } from './multi-group-popup';
 import { VoiceDetailPage } from './detail-page';
 import { VoiceGrid, type Voice } from './card-grid';
-import { LanguageDropdown, NotebookField, NotebookPicker, StatusMenu } from './menus-and-lists';
+import { LanguageDropdown, NotebookField, NotebookPicker, StatusMenu, type Notebook } from './menus-and-lists';
 import { EmptyNotesList, FirstTimeCard, LoadingNotes, NotesScreenError, NotesList, NothingPicked } from './empty-loading-error';
 import { ProjectCard, SearchableProjects, type Project } from './chips-pills-tags';
 import { RemindersPanel } from './side-panel';
@@ -59,7 +59,11 @@ const NOTEBOOKS = [
   { id: 'reading', name: 'Reading list', description: 'Books people told me to read', notes: 31 },
   { id: 'garden', name: 'Garden', description: 'What was planted where', notes: 1 },
 ];
-const MANY_NOTEBOOKS = [...NOTEBOOKS, { id: 'recipes', name: 'Recipes' }, { id: 'gifts', name: 'Gift ideas' }];
+const MANY_NOTEBOOKS = [
+  ...NOTEBOOKS,
+  { id: 'recipes', name: 'Recipes', description: 'Things to cook again', notes: 22 },
+  { id: 'gifts', name: 'Gift ideas', description: 'For birthdays and holidays', notes: 6 },
+];
 const PROJECTS: Project[] = [
   { name: 'Kitchen plans', status: 'Synced', tone: 'ok', facts: ['9 files', '4 chats', 'Changed today'], tags: [{ label: 'home', color: 'tag-green' }, { label: 'urgent', color: 'tag-red' }] },
   { name: 'Garden', status: 'Sync problem', tone: 'danger', facts: ['212 files', '31 chats', 'Changed yesterday', 'Shared with Theo'], tags: [{ label: 'home', color: 'tag-green' }] },
@@ -109,6 +113,7 @@ const inScreen = (inner: ReactNode, title: keyof typeof PLACES = 'Notes', side?:
 const sheet = (inner: ReactNode): Scene => (close, name) => <Sheet screen={name} onClose={close}>{inner}</Sheet>;
 const panel = (inner: ReactNode) => sheet(<PopupSurface>{inner}</PopupSurface>);
 const overChat = (popup: (close: () => void) => ReactNode): Scene => () => <OverChat popup={popup} />;
+const jumpPopup = (notebooks: Notebook[]): Scene => (_close, name) => <><OverChat popup={(close) => <NotebookPicker notebooks={notebooks} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} />} /><ScreenMark name={name} /></>;
 const card = (inner: ReactNode) => <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>{inner}</div>;
 const words = (text: string) => <p className="text-xs text-fg-2 leading-relaxed">{text}</p>;
 
@@ -164,7 +169,8 @@ const SCENES: Record<string, Scene> = {
   'template/small-menu': panel(card(<div className="flex items-start gap-2 min-h-32"><span className="flex-1 text-sm font-medium text-fg">Maya</span><StatusMenu /></div>)),
   'template/dropdown': panel(card(<div className="min-h-56"><LanguageDropdown /></div>)),
   'template/search-list': panel(card(<div className="min-h-96"><PickedNotebook /></div>)),
-  'template/quick-picker': (_close, name) => <><OverChat popup={(close) => <NotebookPicker notebooks={NOTEBOOKS} currentId="trip" onPick={close} onRemove={noop} onAdd={noop} onClose={close} />} /><ScreenMark name={name} /></>,
+  'template/quick-picker': jumpPopup(NOTEBOOKS),
+  'template/quick-picker-search': jumpPopup(MANY_NOTEBOOKS),
   'template/first-time': inScreen(<FirstTimeCard title="Keep your notes in one place" text="Write notes here, or ask the assistant to save one from any conversation." action="Write a note" onStart={noop} />),
   'template/nothing-picked': inScreen(<NothingPicked />, 'Notes', <NotesList notes={NOTES} onPick={noop} />),
   'template/loading': inScreen(<LoadingNotes />),
