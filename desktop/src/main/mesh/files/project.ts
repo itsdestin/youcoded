@@ -1579,7 +1579,7 @@ export class MeshProject {
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
-        if (took) this.tookIn.set(done.sender, done.newTip);
+        if (took) await this.took(done.sender, done.newTip);
         if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
@@ -1630,7 +1630,7 @@ export class MeshProject {
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++;
-        this.tookIn.set(sender, t.head);
+        await this.took(sender, t.head);
         // (a report, not a hello: it asks for no answer; the other device states its own head when its folder moves)
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, true), to: Buffer.from(sender, 'hex') });
         if (t.head === await this.head()) return false;
@@ -2104,6 +2104,8 @@ export class MeshProject {
         continue;
       }
       const base = has ?? (known && !this.forceFull.has(peer) ? ph : shared);
+      // WHY the head as well as any update: the other device must know it is behind for as long as the update takes to reach it
+      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
       const t = this.out.get(peer);
       // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
       if (t) {
@@ -2119,8 +2121,6 @@ export class MeshProject {
         } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
         await this.dropTransfer(peer);   // the slow retry: a fresh cut below
       }
-      // WHY the head as well as the update: the other device must know it is behind for as long as the update takes to reach it
-      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -2167,7 +2167,7 @@ export class MeshProject {
   private async noteBehind(head: string | null): Promise<void> {
     const now: string[] = [];
     for (const p of this.o.peers()) {
-      const tip = this.state.peerHeads[p];
+      const tip = this.tookIn.get(p) ?? this.state.peerHeads[p];
       if (!head || !tip || /^0+$/.test(tip) || tip === head || this.state.diverged?.[p] || this.state.refused[tip]) continue;
       if (this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
       // one that no longer keeps the project is not waited for
@@ -2240,6 +2240,12 @@ export class MeshProject {
   /** peer -> the newest version IT has said it took in, until it says anything newer about itself (a hello, or a different head). Never a note of what was sent to it: a device put back from
    *  an old copy says an old version again and is sent everything since. */
   private readonly tookIn = new Map<string, string>();
+  /** (never older than what it last stated: a bundle or a "done" can arrive after a newer tip) */
+  private async took(peer: string, head: string): Promise<void> {
+    const said = this.state.peerHeads[peer];
+    if (said && said !== head && (await this.hist.has(said)) && (await this.hist.isAnc(head, said))) return;
+    this.tookIn.set(peer, head);
+  }
 
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
@@ -2455,7 +2461,8 @@ export class MeshProject {
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
-      await this.noteBehind(head);   // (outside the queue: it may ask another device which projects it has)
+      // WHY not awaited: it may ask another device which projects it has, and no file waits on an answer about the screen
+      void this.noteBehind(head).catch((cause) => reportFailure({ what: 'see whether another device is at a different version', cause, where: 'mesh.files', scope: this.o.projectId }));
       const sendFailures = await plan.finish();
       return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
