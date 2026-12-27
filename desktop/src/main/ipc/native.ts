@@ -313,7 +313,8 @@ export const nativeChannels: MainChannelDef[] = [
   }),
   // Thinking effort for ONE chat; the host refuses unknown values.
   defineChannel({
-    name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    name: IPC.NATIVE_SET_EFFORT, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: forwarded(({ effort }: { sessionId: string; effort: string }) => ({ effort }), (r) => ({ status: 'failed' as const, reason: 'error' as const, detail: watchFailureText(r) })),
     holdWhileMoving: { answer: (to) => ({ status: 'failed' as const, reason: 'error' as const, detail: movingWords(to) }) },
     handler: async ({ sessionId, effort }, ctx) => {
       try {
