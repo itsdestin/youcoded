@@ -17,4 +17,16 @@ describe('the Linux package on a server with no desktop', () => {
   it('the youcoded-superhost command drops an APPIMAGE left by some other program, so setup never copies that program', () => {
     expect(read('linux', 'youcoded-superhost')).toContain('exec env -u APPIMAGE ELECTRON_RUN_AS_NODE=1');
   });
+
+  // WHY: naming our own install scripts REPLACES electron-builder's, which link /usr/bin/youcoded, load the AppArmor
+  // profile (without it Ubuntu 24.04+ cannot start the app) and set up the sandbox. Ours must keep all of theirs.
+  it.each([['after-install.sh', 'after-install.tpl'], ['after-remove.sh', 'after-remove.tpl']])('%s keeps every line of electron-builder\'s own %s', (ours, theirs) => {
+    const code = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    const mine = code(read('linux', ours));
+    expect(code(read('node_modules', 'app-builder-lib', 'templates', 'linux', theirs)).filter((l) => !mine.includes(l))).toEqual([]);
+  });
+  it('an upgrade removes nothing: rpm runs the old package\'s removal after the new install', () => {
+    const first = read('linux', 'after-remove.sh').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+    expect(first).toBe('case "$1" in 1|upgrade) exit 0 ;; esac');
+  });
 });
