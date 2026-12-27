@@ -65,7 +65,8 @@ export class StartupDialogLog {
     }
   }
 
-  end(sessionId: string, why: 'started' | 'exited'): void {
+  /** First hook event (Claude Code is running) or the process exited. */
+  end(sessionId: string, why: 'started' | 'exited', exitCode?: number): void {
     const w = this.watches.get(sessionId);
     if (!w) return;
     this.watches.delete(sessionId);
@@ -74,7 +75,8 @@ export class StartupDialogLog {
       this.log('INFO', 'startup-dialog', why === 'started'
         ? 'Startup dialogs answered; session started'
         : 'Session ended while a startup dialog was showing', {
-        sessionId, afterMs: this.now() - w.firstSeenAt, dialogs: w.seen.length,
+        // WHY the exit code (two-computer run 10: a moved-in chat's session ended 35 s into the folder question and nothing said why): 0 = the app closed it on purpose, a signal or 1 = the process itself ended
+        sessionId, afterMs: this.now() - w.firstSeenAt, dialogs: w.seen.length, ...(exitCode !== undefined ? { exitCode } : {}),
       });
     }
   }
@@ -83,7 +85,7 @@ export class StartupDialogLog {
 interface SessionEvents {
   on(event: 'session-created', cb: (info: { id: string; provider?: string }) => void): unknown;
   on(event: 'pty-output', cb: (sessionId: string, data: string) => void): unknown;
-  on(event: 'session-exit', cb: (sessionId: string) => void): unknown;
+  on(event: 'session-exit', cb: (sessionId: string, exitCode?: number) => void): unknown;
 }
 interface HookEvents { on(event: 'hook-event', cb: (event: { sessionId?: string }) => void): unknown }
 
@@ -92,7 +94,7 @@ export function attachStartupDialogLog(sessions: SessionEvents, hooks: HookEvent
   const trail = new StartupDialogLog(log);
   sessions.on('session-created', (info) => { if ((info.provider ?? 'claude') === 'claude') trail.begin(info.id); });
   sessions.on('pty-output', (sessionId, data) => trail.output(sessionId, data));
-  sessions.on('session-exit', (sessionId) => trail.end(sessionId, 'exited'));
+  sessions.on('session-exit', (sessionId, exitCode) => trail.end(sessionId, 'exited', exitCode));
   hooks?.on('hook-event', (event) => {
     if (!event.sessionId) return;
     trail.end(event.sessionId, 'started');

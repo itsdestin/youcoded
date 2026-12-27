@@ -9,8 +9,10 @@ import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import { transcriptSkipReason } from '../conversations/lane-guards';
 import { extractCcReplies, extractCcUserTurns, extractNativeReplies, extractNativeUserTurns, type IndexTurn } from './index-core';
+import { AGY_IGNORE, ignoredInText } from '../agy/lane-file';
 import {
   CHATSEARCH_FORMAT_VERSION,
+  decodeTurnLine,
   encodeTurnLine,
   type ConversationStats,
   type TurnsStateFile,
@@ -109,6 +111,41 @@ function findNextNewlineEnd(p: string, from: number, size: number): number {
 }
 
 /**
+ * Drop these messages of these conversations and no others: a conversation can hold words from a file Claude Code has
+ * since cleaned up, which could never be read back. `reread`: their file was replaced, so read it from the start when
+ * there is one again (an offset into the old file would skip lines). False: a refresh holds the lock, try again.
+ */
+export async function dropTurns(dir: string, ids: ReadonlySet<string>, texts: ReadonlySet<string>, reread: boolean): Promise<boolean> {
+  if ((!texts.size && !reread) || !(await fs.promises.stat(dir).catch(() => null /* benign: nothing indexed yet */))) return true;
+  const release = await acquireBuildLock(dir);
+  if (!release) return false;
+  try {
+    for (const [provider, replies] of ['claude', 'native', 'antigravity'].flatMap((p) => [[p, false], [p, true]] as const)) {
+      const state = readState(dir, provider, replies);
+      const file = turnsPath(dir, provider, replies);
+      let raw: string;
+      try { raw = await fs.promises.readFile(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
+      const lines = raw.split('\n').filter(Boolean);
+      const stale = new Set<string>();
+      const kept = lines.filter((line) => {
+        const turn = decodeTurnLine(line);
+        if (!turn || !ids.has(turn.conversationId) || !texts.has(turn.text)) return true;
+        stale.add(turn.conversationId);
+        return false;
+      });
+      if (reread) for (const id of ids) if (state.conversations[id]) stale.add(id);
+      if (!stale.size) continue;
+      if (kept.length !== lines.length) await atomicWrite(file, kept.length ? `${kept.join('\n')}\n` : '');
+      // a size no file reaches reads as "shrunk", which is what makes the next refresh start over
+      for (const id of stale) if (state.conversations[id]) state.conversations[id].size = Number.MAX_SAFE_INTEGER;
+      state.turnsBytes = (await fs.promises.stat(file)).size;
+      await atomicWrite(statePath(dir, provider, replies), JSON.stringify(state, null, 2));
+    }
+    return true;
+  } finally { release(); }
+}
+
+/**
  * Appends from the recorded offset. A SHRUNK transcript (rewrite, compaction) is re-read from zero. A VANISHED
  * one keeps its indexed turns: tombstone, never prune.
  */
@@ -166,12 +203,23 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
       continue;
     }
 
-    const chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
+    let chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
+    // A newly added "leave that message out" line may name one already indexed: read the file again from the start.
+    let ignored: Set<string> | undefined;
+    if (opts.lane === 'antigravity') {
+      if (from > 0 && chunk.includes(AGY_IGNORE)) {
+        rewrite.add(conv.id);
+        from = 0; startTurn = 1; firstTurnTs = ''; lastTurnTs = '';
+        chunk = readChunk(conv.transcriptPath, 0, Math.min(MAX_CHUNK_BYTES, st.size));
+      }
+      // The whole file: the withdrawing line can be in a later chunk than the message.
+      ignored = ignoredInText(readChunk(conv.transcriptPath, 0, st.size));
+    }
     const isStartOfFile = from === 0;
     const { turns, consumedBytes } =
       // AgyStore writes native-format lines.
       opts.lane === 'native' || opts.lane === 'antigravity'
-        ? (opts.replies ? extractNativeReplies : extractNativeUserTurns)(chunk, conv.id, startTurn, isStartOfFile)
+        ? (opts.replies ? extractNativeReplies : extractNativeUserTurns)(chunk, conv.id, startTurn, isStartOfFile, ignored)
         : (opts.replies ? extractCcReplies : extractCcUserTurns)(chunk, conv.id, startTurn);
 
     // A line bigger than a chunk has no newline, so the offset would never move and later messages would never be
@@ -237,6 +285,3 @@ function statsOf(s: {
     lastTurnTs: s.lastTurnTs,
   };
 }
-
-// MESH-STANDIN(P3): takes messages another version replaced out of past-chat search.
-export async function dropTurns(_dir: string, _ids: ReadonlySet<string>, _texts: ReadonlySet<string>, _reread: boolean): Promise<boolean> { return true; }
