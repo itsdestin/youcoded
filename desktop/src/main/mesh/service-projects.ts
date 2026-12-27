@@ -474,6 +474,7 @@ export class MeshProjects {
     if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
     { const prev = this.#absent.get(id); this.#absent.set(id, { folder, told: why, at: prev?.told === why ? prev.at : this.mesh.now() }); this.#tellAttention(); }
     this.heldAt(folder)?.project.noteAttention(`project-root-gone:${why}`); this.armAbsent();
+    this.lookAtProjects();   // the list of projects must be read again: an open page changes to the missing folder
   }
   private armAbsent(): void {
     // WHY also while projects are running (fifth live run, R7a): a renamed-away root of a RUNNING project gave no file event and no peer traffic for 4.5 minutes, so nothing looked; one cheap look per project each minute does not depend on either
@@ -687,7 +688,8 @@ export class MeshProjects {
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
-      this.#absent.delete(projectId);   // wherever it is now, it is no longer missing
+      // WHY the screens are told: a window that last read the problems while the folder was gone would keep "Sync problem" until something else changed
+      if (this.#absent.delete(projectId)) { this.#tellAttention(); this.lookAtProjects(); }   // wherever it is now, it is no longer missing
       if (stop) { await fs.promises.rm(this.stopRecord(projectId), { force: true }); if (stop.folder) setMeshStopped(stop.folder, false); }
     } catch (e) {
       // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
@@ -851,14 +853,16 @@ export class MeshProjects {
   onFailingSaves: (() => void) | null = null;
   /** Shared project folders whose saves keep failing here. */
   failingProjects(): Array<{ folder: string; why: string }> {
-    const failing = [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why }));
-    const stuck = [...this.#sharedProjects.values()].filter((h) => h.project.notGettingAcross && !failing.some((f) => f.folder === h.folder)).map((h) => ({ folder: h.folder, why: 'another device keeps refusing this project\'s changes' }));
+    // WHY not a gone folder's: the missing-folder page says that, never "Sync problem"
+    const gone = new Set([...this.#absent.values()].map((a) => path.resolve(a.folder)));
+    const failing = [...this.#projectWatchers.values()].filter((w) => w.keepsFailing && !gone.has(w.root)).map((w) => ({ folder: w.root, why: w.why }));
+    const stuck = [...this.#sharedProjects.values()].filter((h) => h.project.notGettingAcross && !gone.has(h.folder) && !failing.some((f) => f.folder === h.folder)).map((h) => ({ folder: h.folder, why: 'another device keeps refusing this project\'s changes' }));
     return [...failing, ...stuck];
   }
   /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
   lookAtProjects(): void {
     if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
-    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects(), this.failingProjects().map((f) => f.folder)]);
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
     if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
   }
   #shown = '';
