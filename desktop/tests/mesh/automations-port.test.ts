@@ -88,6 +88,12 @@ describe('switched on but not running (starting, or it failed to start)', () => 
 });
 
 describe('the claim in the synced record', () => {
+  /** An automation both devices have: what is kept beside its record is only read with it. */
+  const made = async (job = 'job_1'): Promise<void> => {
+    await two();
+    await during(port('A').write(job, { def: '{"a":1}' }), 'made');
+    await W.until(async () => (await get('B', job))?.def !== undefined, 'B has it', 60_000);
+  };
   it('is stored by the relay before write answers, and reaches the other device even if the writer then sleeps', async () => {
     await two();
     expect(await during(port('A').write('job_1', { def: '{"a":1}', on: true }), 'write')).toBe(true);
@@ -98,17 +104,20 @@ describe('the claim in the synced record', () => {
     expect((await during(port('B').records(), 'records')).caughtUp).toBe(true);
   }, 180_000);
 
-  it('the last runs reach the other device, and the list can be emptied', async () => {
-    await two();
-    const runs = JSON.stringify([{ at: 1000, by: id('A'), ok: true }]);
-    expect(await during(port('A').write('job_1', { runs }), 'runs')).toBe(true);
-    await W.until(async () => (await get('B', 'job_1'))?.runs === runs, 'B lists the run', 60_000);
-    await during(port('B').write('job_1', { runs: '' }), 'emptied');
-    await W.until(async () => (await get('A', 'job_1'))?.runs === '', 'A sees it empty', 60_000);
+  it('each device\'s own runs reach the other, and only its own can be taken back', async () => {
+    await made();
+    const line = (n: string, at: number) => ({ id: `r${n}`, at, by: id(n), outcome: 'done' });
+    const listed = async (n: string): Promise<string[]> => (JSON.parse(String((await get(n, 'job_1'))?.runs ?? '[]')) as { id: string }[]).map((l) => l.id);
+    expect(await during(port('A').write('job_1', { runs: JSON.stringify([line('A', 1000)]) }), 'runs')).toBe(true);
+    await during(port('B').write('job_1', { runs: JSON.stringify([line('B', 2000), line('A', 3000)]) }), 'its own');
+    await W.until(async () => (await listed('A')).length === 2, 'A lists both', 60_000);
+    expect([await listed('A'), await listed('B')]).toEqual([['rB', 'rA'], ['rB', 'rA']]);
+    await during(port('B').write('job_1', { runs: '[]' }), 'emptied');
+    await W.until(async () => (await listed('A')).length === 1, 'only its own went', 60_000);
   }, 180_000);
 
   it('only rises, whatever order or clock the writers had', async () => {
-    await two();
+    await made();
     await during(port('A').write('job_1', { claimed: '5000', claimedBy: id('A') }), 'claim');
     await W.until(async () => (await get('B', 'job_1'))?.claimed === '5000', 'B has it', 60_000);
     await W.elapse(60_000, 5_000);
@@ -118,7 +127,7 @@ describe('the claim in the synced record', () => {
   }, 180_000);
 
   it('a claim from a clock far ahead is passed over, so later claims still count', async () => {
-    await two();
+    await made();
     const now = (): number => W.clock.now();
     const year = String(now() + 365 * 24 * 3600_000); const good = String(now());
     await during(port('A').write('job_1', { claimed: good, claimedBy: id('A') }), 'claim');
@@ -133,7 +142,7 @@ describe('the claim in the synced record', () => {
   }, 180_000);
 
   it('a device cut off from the relay is told its claim was not stored, and it is on its own disk', async () => {
-    await two();
+    await made();
     W.devs.B.carrier.setOnline(false);
     expect(await during(port('B').write('job_1', { claimed: '1000', claimedBy: id('B') }), 'write cut off')).toBe(false);
     expect((await get('B', 'job_1'))!.claimed).toBe('1000');
@@ -182,10 +191,14 @@ describe('the question', () => {
 
   it("keeps what an offline device has used when another writes without having heard it", async () => {
     await two();
-    const used = (d: string, dollars: number): string => writeUsed({ [d]: { day: new Date(W.clock.now()).toISOString().slice(0, 10), runsToday: 1, dollars, tokens: 0 } });
-    expect(await during(port('A').write('u1', { used: used('a', 8) }), 'a')).toBe(true);
-    await during(port('A').write('u1', { used: used('b', 1) }), 'b');
-    await W.elapse(10_000, 500);
-    expect(Object.keys(readUsed((await get('B', 'u1'))!.used, W.clock.now())).sort()).toEqual(['a', 'b']);
+    await during(port('A').write('u1', { def: '{"a":1}' }), 'made');
+    await W.until(async () => (await get('B', 'u1')) !== undefined, 'B has it', 60_000);
+    const used = (n: string, dollars: number): string => writeUsed({ [id(n)]: { day: new Date(W.clock.now()).toISOString().slice(0, 10), runsToday: 1, dollars, tokens: 0 } });
+    W.devs.B.carrier.setOnline(false);
+    await during(port('A').write('u1', { used: used('A', 8) }), 'a');
+    await during(port('B').write('u1', { used: used('B', 1) }), 'b, not having heard it');
+    W.devs.B.carrier.setOnline(true);
+    const both = async (n: string): Promise<boolean> => Object.keys(readUsed((await get(n, 'u1'))?.used, W.clock.now())).length === 2;
+    await W.until(async () => (await both('A')) && (await both('B')), 'both figures on both', 120_000);
   }, 180_000);
 });
