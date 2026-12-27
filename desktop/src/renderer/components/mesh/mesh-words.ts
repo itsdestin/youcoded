@@ -99,7 +99,14 @@ export const W = {
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
   remove: 'Remove',
-  listUnpaired: 'This device is not paired with any other yet.',
+  // DRAFT: what pairing lets the other devices do, on the page and behind its (i)
+  trustLine: 'Paired devices can do everything on each other, including running commands.',
+  aboutTitle: 'About Devices',
+  aboutIntro: 'Devices you pair are fully trusted by each other.',
+  aboutHeading: 'What a paired device can do',
+  aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
+  // DRAFT: Linux without a password safe, the one start failure whose cause is known
+  noSafeExplainer: 'This computer has no password safe to keep your device key in. Set one up (GNOME Keyring or KWallet), then restart YouCoded.',
   listJoin: 'Join your devices',
 
   addTitle: 'Add a device',

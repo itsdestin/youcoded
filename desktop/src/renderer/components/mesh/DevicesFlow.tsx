@@ -4,6 +4,7 @@
 // the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
 // of keeping a second copy of the stages. With the Mesh switch off the first answer is `{ on: false }` and the row never appears.
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
+import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
 import DevicesStartFailed from './DevicesStartFailed';
@@ -172,6 +173,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const [note, setNote] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [report, setReport] = useState(false);
+  const [about, setAbout] = useState(false);
+  useScreenOpen('settings/devices/about', () => setAbout(true)); // photo-only build
   const b = bridge();
   const { directBusy, directAsk, setDirectAsk, setDirect, toggleDirect } = useDirectSwitch(s, refresh);
 
@@ -265,6 +268,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const report_ = () => setReport(true);
   const toPlace = () => { setFailure(null); setView('list'); };
   let screen: Screen;
+  let onList = false;
   if (!s) {
     screen = { title: W.listTitle, size: 'panel', body: <OneJobText><p>Loading {W.loading}…</p></OneJobText> };
   } else if (joining) {
@@ -304,6 +308,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     screen = { title: W.joinTypeTitle, size: 'panel', onBack: () => setView(cameraOk ? 'join-scan' : 'list'),
       body: <JoinTypeBody value={typed} onChange={setTyped} busy={busy} failure={failure} onReport={report_} onJoin={() => void join(codeFromScan(typed))} /> };
   } else {
+    onList = true;
     screen = listScreen({
       s, now, busy, note, failure, cog, directBusy, onReport: report_, bridge: b, run,
       onToggleDirect: () => void toggleDirect(), onRemove: (id) => void startRemove(id), onAdd: () => void openAdd(), onJoin: openJoin,
@@ -318,10 +323,12 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   if (s && failure && (view === 'rename' || view === 'super-confirm')) body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   const engineDriven = !!joining || (!!hosting && ENGINE_STAGES.includes(hosting.stage));
   if (s && failure && engineDriven && joining?.stage !== 'failed' && hosting?.stage !== 'ended') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
+  const showAbout = about && onList;
   return (
     <>
-      <Dialog screen="settings/devices" open={open} onClose={close} title={title} size={size} destructive={destructive} onBack={onBack} footer={footer}>
-        {body}
+      <Dialog screen={showAbout ? 'settings/devices/about' : 'settings/devices'} open={open} onClose={() => { setAbout(false); close(); }} title={showAbout ? W.aboutTitle : title} size={size} destructive={destructive}
+        onBack={showAbout ? () => setAbout(false) : onBack} footer={showAbout ? undefined : footer} headerActions={onList && !about ? <InfoIconButton onClick={() => setAbout(true)} /> : undefined}>
+        {showAbout ? <SettingsExplainer intro={W.aboutIntro} sections={[{ heading: W.aboutHeading, paragraphs: [...W.aboutBody] }]} /> : body}
       </Dialog>
       {/* design-2 S-1: right after a pairing succeeds here (this device joined, or added one), a phone is asked once about running in the background */}
       <BatteryAsk trigger={joining?.stage === 'done' || hosting?.stage === 'added'} />

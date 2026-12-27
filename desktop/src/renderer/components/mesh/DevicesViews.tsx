@@ -71,7 +71,8 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything, so only then does the box say so. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   const known = useReach() === 'known';
-  if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
+  // WHY repair is asked first: a device that lost its key is "not in a set" and no longer knows the others, so its red box is all there is to draw
+  if (!inSet && !onRepair) return null;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
   const row = (d: MeshDeviceRow) => {
@@ -95,9 +96,9 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
   return (
     <div className="space-y-4">
       {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
-      {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
-        ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here.name} · {repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
-        : row(here)}</section>}
+      {(here || onRepair) && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
+        ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here ? `${here.name} · ` : ''}{repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
+        : here && row(here)}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
   );

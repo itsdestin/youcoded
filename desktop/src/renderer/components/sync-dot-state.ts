@@ -69,7 +69,7 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
   if (!space) return { color: 'gray', label: ONLY_HERE };
   // WHY not "only here": Stop syncing leaves a copy on every device that had the project
-  if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
+  if (space.state === 'stopped') return { color: 'gray', label: 'Sync paused' };
   const off = waitingOn(folderPath, status);
   if (off !== null) return { color: 'gray', label: off ? copyWords.waiting(off) : 'Waiting' };
   // WHY before anything about GitHub sync: these travel between the devices without it
