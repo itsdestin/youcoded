@@ -47,15 +47,11 @@
     "tests/agy-host.test.ts",
     "tests/agy-store.test.ts",
     "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh-devices-screens.test.tsx",
-    "tests/mesh-watched-browser-ask.test.tsx",
     "tests/mesh/close-everywhere.test.ts",
     "tests/mesh/side-helpers-shown.test.ts",
     "tests/native-session-host-talk-only.test.ts",
     "tests/resume-mode.test.ts",
-    "tests/runs-on.test.tsx",
     "tests/session-browser-talk-only-scratch.test.ts",
-    "tests/session-card-meta-shrink.test.tsx",
     "tests/session-manager-talk-only.test.ts"
   ]
 }

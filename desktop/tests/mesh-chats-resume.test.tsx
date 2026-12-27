@@ -89,7 +89,7 @@ describe('the list', () => {
       expect(screen.getByText('brand new chat')).toBeInTheDocument();
     } finally { vi.useRealTimers(); }
   });
-  it('R2: a quiet read that began before the person changed a row is not applied over it, and is read once more', async () => {
+  it('R2: a quiet read that began before the person changed a row does not undo the change when it answers', async () => {
     const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
     await screen.findByText('first chat');
     const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
@@ -101,7 +101,8 @@ describe('the list', () => {
     await waitFor(() => expect(browse).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: /Mark first chat complete/i }));          // the person's own change, while the read is in flight
     await act(async () => { release([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]); });
-    await waitFor(() => expect(browse).toHaveBeenCalledTimes(3));                                 // the stale answer was dropped and read again
+    expect(screen.getByRole('button', { name: /Mark first chat not complete/i })).toBeInTheDocument();   // the answer was read before the change
+    expect(screen.getByText('brand new chat')).toBeInTheDocument();
   });
   it('Y2: a retry that was blocked (window hidden when it fired) does not leave the chat marked as tried: the next poke asks again', async () => {
     const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
@@ -205,7 +206,7 @@ describe('the list', () => {
   it('the opened card keeps the Model box, as today', async () => {
     mount([row('a', 'on a phone', {})]);
     await open('on a phone');
-    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/);
+    expect(await screen.findByRole('button', { name: /^Model:.*Opus/ })).toBeInTheDocument();
   });
   it('search, the project filter and Show complete reach other devices’ chats like any chat', async () => {
     mount([

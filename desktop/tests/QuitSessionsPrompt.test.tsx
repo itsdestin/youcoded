@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Welcome back — the in-app quit warning's switch default and what each button passes on.
+// The in-app quit warning: what it counts, what it says and what each button does.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -19,25 +19,12 @@ describe('QuitSessionsPrompt', () => {
     expect(one.textContent).not.toMatch(/sessions/); // singular: the plural form is not used for exactly one
   });
 
-  it('"Resume on Next Launch?" starts OFF (design Q-default)', () => {
-    render(<QuitSessionsPrompt count={2} onCancel={() => {}} onConfirm={() => {}} />);
-    const toggle = screen.getByRole('switch', { name: 'Resume on Next Launch?' });
-    expect(toggle).toHaveAttribute('aria-checked', 'false');
-  });
-
-  it('Close window passes the switch\'s value: off by default', () => {
+  it('asks nothing about reopening, and Close window confirms', () => {
     const onConfirm = vi.fn();
     render(<QuitSessionsPrompt count={2} onCancel={() => {}} onConfirm={onConfirm} />);
+    expect(screen.queryByRole('switch')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
-    expect(onConfirm).toHaveBeenCalledWith(false);
-  });
-
-  it('flipping the switch on and confirming passes reopen:true', () => {
-    const onConfirm = vi.fn();
-    render(<QuitSessionsPrompt count={2} onCancel={() => {}} onConfirm={onConfirm} />);
-    fireEvent.click(screen.getByRole('switch', { name: 'Resume on Next Launch?' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
-    expect(onConfirm).toHaveBeenCalledWith(true);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('the ✕ cancels without confirming', () => {
@@ -84,5 +71,15 @@ describe('QuitSessionsPrompt and automations', () => {
     await list(false);
     render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
     expect(screen.queryByText(LINE)).toBeNull();
+  });
+});
+
+describe('chats that have not left this computer', () => {
+  it('are mentioned only when there are some', () => {
+    const none = render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(none.queryByText(/may not have synced/)).toBeNull();
+    none.unmount();
+    const some = render(<QuitSessionsPrompt count={1} unsynced onCancel={() => {}} onConfirm={() => {}} />);
+    expect(some.getByText(/may not have synced/)).toBeTruthy();
   });
 });

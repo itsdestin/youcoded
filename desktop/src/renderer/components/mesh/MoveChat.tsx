@@ -14,7 +14,7 @@ import { SendAwayOffer } from './SendAwayOffer';
 import { followCopyThere } from './copy-there';
 import { getCopy, setSwitching } from '../../state/project-copy';
 import { deviceNoun } from '../../platform';
-import { continueHereAsking, holdPick } from './model-ask';
+import { continueHereAsking, keepModelPick } from './model-ask';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { StatusStrip } from '../ui/StatusStrip';
@@ -303,7 +303,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     go();
   };
   // Cancel on the wait reaches a try already out, and drops a model picked for it
-  const giveUp = (): void => { stopWaiting.current.stopped = true; cancelFollow(sessionId); if (watch) holdPick(watch.version, null); };
+  const giveUp = (): void => { stopWaiting.current.stopped = true; cancelFollow(sessionId); if (watch) keepModelPick(watch.version, null); };
   const go = (): void => {
     const attempted = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap

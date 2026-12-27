@@ -4,7 +4,8 @@ import { type SwitchCause } from '../../state/switch-marks';
 import { SessionStatusColor } from '../StatusDot';
 import { SectionLabel } from '../ui';
 import { ScreenMenuPrevious, useScreenMenuQuery, matchesScreenQuery } from '../header/phone-screen-menu';
-import { openPastChat, isPastTabId } from '../../state/past-chat-reader';
+import { isPastTabId } from '../../state/past-chat-reader';
+import { openPreviousChat } from '../mesh/phone-past-chat';
 import { isAndroid } from '../../platform';
 import { sessionRuntimeLabel } from '../header/session-runtime-label';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -320,7 +321,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
               </div>
             );
           }))}
-          {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={onPastDetails} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
+          {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={onPastDetails} onOpen={openPreviousChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
         </div>
       )}
 

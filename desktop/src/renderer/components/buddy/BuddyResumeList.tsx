@@ -1,3 +1,4 @@
+import { ProjectName } from '../ProjectName';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
@@ -10,6 +11,7 @@ import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
+import { elsewhereChat } from '../mesh/resume-elsewhere';
 
 interface PastSession {
   sessionId: string;
@@ -37,6 +39,15 @@ const MAX_ROWS = 20;
  * picker, never auto-launches a stored binding; the takeover gate never hard-blocks
  * (resume-lease-gate.ts). Pinned by tests/BuddyResumeList.test.tsx.
  */
+/** What the person picked, in the words a handoff to the main window takes. */
+function carriedPick(c: ModelChoice) {
+  switch (c.runtime) {
+    case 'native': return { binding: { providerId: c.providerId, modelId: c.modelId } };
+    case 'claude': return { model: c.alias };
+    case 'antigravity': return {};
+  }
+}
+
 export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [rows, setRows] = useState<PastSession[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -107,6 +118,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     setResuming(s.sessionId);
     setError(null);
     setWarning(null);
+    // what the person picked goes with a handoff to the main window, so it is not asked for there again (an untouched box is no pick)
+    const carried = choice && choice.runtime === picked.runtime ? carriedPick(choice) : {};
     try {
       const native = picked.runtime === 'native';
       if (native) persistLastBinding({ providerId: picked.providerId, modelId: picked.modelId });
@@ -114,7 +127,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         claudeSessionId: s.sessionId,
         askTakeover,
         onHandoff: async () => {
-          await window.claude.buddy.openMain({ resume: s.sessionId });
+          await window.claude.buddy.openMain({ resume: s.sessionId, ...carried });
           onCancel();
         },
         onWarn: setWarning,
@@ -133,13 +146,15 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
     } catch (e) {
+      // Another device has this chat (the start gate). The main window opens it there, or says that device is off.
+      if (elsewhereChat(e)) { await window.claude.buddy.openMain({ resume: s.sessionId, ...carried }); onCancel(); return; }
       if (!(e instanceof AgyNoticeDeclined)) {
         const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
         setError(agy ? agyNoticeText(agy) : withReason('resume this conversation', e));
       }
       setResuming(null);
     }
-  }, [rowChoice, askTakeover, onResumed]);
+  }, [rowChoice, askTakeover, onResumed, onCancel, choice]);
 
   if (takeover) {
     const copy = takeoverDialogCopy(takeover.phase, takeover.device);
@@ -205,11 +220,11 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                   <span className="text-3xs text-fg-muted" style={{ flexShrink: 0 }}>{relativeTime(s.lastModified)}</span>
                 </button>
                 <div className="text-3xs text-fg-muted" style={{ padding: '0 8px 2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {s.missingProject
-                    ? `Its project folder isn't on this device`
-                    : s.notSyncedYet
-                      ? `Hasn't synced to this device yet`
-                      : basename(s.projectPath)}
+                  {/* Say WHY a row can't be picked up rather than leaving a dead
+                      grey line — the two states are genuinely different. */}
+                  {s.notSyncedYet
+                    ? `Hasn't synced to this device yet`
+                    : <ProjectName name={basename(s.projectPath)} missing={s.missingProject} />}
                 </div>
                 {expanded && !blocked && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 8px 8px' }}>

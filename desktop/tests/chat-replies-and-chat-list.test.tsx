@@ -6,9 +6,7 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { NoInternetNotice } from '../src/renderer/components/SignInNotices';
 import SessionRenameDialog from '../src/renderer/components/SessionRenameDialog';
-import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
 import { usePillMenu } from '../src/renderer/components/header/use-pill-menu';
-import { useTipsHeld } from '../src/renderer/components/guide/guide-hold';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
 beforeAll(() => {
@@ -60,19 +58,6 @@ describe('Try again on the No internet card', () => {
     act(() => { vi.advanceTimersByTime(1000); });
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-  });
-});
-
-describe('Welcome back', () => {
-  it('holds tips while it is open', () => {
-    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue([]) }, tags: { list: vi.fn().mockResolvedValue([]) },
-      providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) }, on: {} };
-    const held = renderHook(() => useTipsHeld());
-    const view = render(<EscCloseProvider><ResumeBrowser open onClose={() => {}} onResume={() => {}}
-      welcomeBack={{ ids: [], onResumeMany: vi.fn(), onDone: vi.fn() }} /></EscCloseProvider>);
-    expect(held.result.current).toBe(true);
-    view.unmount();
-    expect(held.result.current).toBe(false);
   });
 });
 

@@ -21,7 +21,8 @@ describe('what a device watching a chat may ask for', () => {
   });
 
   it('every allowed entry says how a watching window reaches the running device', () => {
-    expect(CHANNEL_TABLE.filter((d) => d.peerAllowed && !d.watched).map((d) => d.name)).toEqual([]);
+    // (session:open answers a watched chat itself, so it forwards nothing)
+    expect(CHANNEL_TABLE.filter((d) => d.peerAllowed && !d.watched && d.name !== PEER_OPEN_CHANNEL).map((d) => d.name)).toEqual([]);
   });
 
   // Destin (remote#Q-7): a Remote access visit may not add, remove or rename devices or make a super-host.

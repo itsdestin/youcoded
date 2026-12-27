@@ -65,15 +65,10 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
 /** What the preview says where the conversation would be, for a chat that is not all here yet (every other chat is read, from the Mesh when there is no file). */
 export const meshPreviewWords = (f: MeshChatFact): string => (f.contents === 'arriving' ? COPY.meshArriving : COPY.meshAway);
 
-/**
- * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
- * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
- * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the
- * screen closes. Failure words are the existing ones: the offline popup, or the failure toast.
- */
-export type MeshOpenStep = 'close-list' | 'mark-launched' | 'offline-popup' | 'checking' | 'failure';
-export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined, inWelcomeBack: boolean): MeshOpenStep {
-  if (r?.ok) return inWelcomeBack ? 'mark-launched' : 'close-list';
+/** What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device. */
+export type MeshOpenStep = 'close-list' | 'offline-popup' | 'checking' | 'failure';
+export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined): MeshOpenStep {
+  if (r?.ok) return 'close-list';
   if (r?.reason === 'device-offline') return 'offline-popup';
   // WHY its own step: a chat that just moved answers `copy-not-here-yet` until the new device's copy is listed; that is "still checking", said with the existing words, not the generic failure toast
   if (r?.reason === 'copy-not-here-yet') return 'checking';

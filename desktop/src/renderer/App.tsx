@@ -25,6 +25,7 @@ import { useShowOpenChat } from './hooks/use-show-open-chat';
 import { arriving, matchModelAlias, matchPermissionMode, PERMISSION_MODES, type EndedInfo } from './state/session-registry';
 import { noteSkipChoice, takeSkipChoice } from './state/skip-choice';
 import { MeshContinueAskGate, MeshStaleGate } from './components/mesh/mesh-gate';
+import { OPEN_RESUME_LIST_EVENT } from './components/mesh/phone-past-chat';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -656,6 +657,12 @@ function AppInner() {
     window.addEventListener('youcoded:open-devices', open);
     return () => window.removeEventListener('youcoded:open-devices', open);
   }, []);
+  // A past chat opened on a phone that runs on another device and could not be shown: the Resume list offers it.
+  useEffect(() => {
+    const open = () => setResumeRequested(true);
+    window.addEventListener(OPEN_RESUME_LIST_EVENT, open);
+    return () => window.removeEventListener(OPEN_RESUME_LIST_EVENT, open);
+  }, [setResumeRequested]);
   // "Ask Your Assistant" on a Projects file comment: the same dialog, in that project, with the request in the message box.
   useEffect(() => {
     const onAsk = (e: Event) => {
@@ -2491,7 +2498,6 @@ function AppInner() {
                         // No button: this screen already has Try again and Continue.
                         () => setHandoffNote({ tabId: s.id, text: HANDOFF_TAKEOVER_FAILED })); }} /></ErrorBoundary>
                   ) : <ErrorBoundary name="Chat">
-                    {/* MESH-STANDIN(P6): a chat another device runs draws WatchChat here; a moved chat its divider and MoveWaits. */}
                     <ChatView
                       sessionId={s.id}
                       // currentViewMode, not the raw map: a shell session FORCES
