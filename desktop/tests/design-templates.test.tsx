@@ -12,6 +12,7 @@ import { NewBackupPopup } from '../src/renderer/dev/workbench/templates/multi-gr
 import { Button, Callout, Chip, Dialog, Menu, MenuItem, Pill, PillButton, Select, Toggle } from '../src/renderer/components/ui';
 import { TagChip } from '../src/renderer/components/tags/TagChip';
 import { NotesScreenError } from '../src/renderer/dev/workbench/templates/empty-loading-error';
+import { ProfileForm } from '../src/renderer/dev/workbench/templates/form-controls';
 import { NotebookPicker } from '../src/renderer/dev/workbench/templates/menus-and-lists';
 
 afterEach(cleanup);
@@ -88,6 +89,7 @@ describe('the decided looks still find their components', () => {
           <Menu open onOpenChange={noop} label="Menu" trigger={<PillButton open onClick={noop}>Online</PillButton>}><MenuItem onSelect={noop}>One</MenuItem></Menu>
           <Pill>Synced</Pill><Chip>9 files</Chip><TagChip tag={{ label: 'home', color: 'tag-green' }} />
           <Toggle checked={false} onChange={noop} aria-label="Sound" />
+          <ProfileForm handle="maya" onSaveHandle={noop} />
           <NotesScreenError details="x" onRetry={noop} />
           <Dialog open onClose={noop} title="Popup" noScreen="test">Body</Dialog>
         </div>

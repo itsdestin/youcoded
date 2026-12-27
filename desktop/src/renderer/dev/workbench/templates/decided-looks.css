@@ -23,6 +23,9 @@
 /* Toggle, Radio: off and not picked have an outline you can see. */
 [data-decided-looks] :is([role='radio'], [role='switch'])[aria-checked='false'] { border-color: var(--fg-muted); }
 
+/* InputGroup, TextInput, Textarea: a box with something wrong has a red outline, and its FieldError right under it. */
+[data-decided-looks] :is(:has(> input[aria-invalid='true']), .border[aria-invalid='true']) { border-color: var(--destructive); }
+
 @media (max-width: 639px) {
   /* ScreenError: its host centers it. */
   [data-decided-looks] [data-whole-screen] > .pt-24 { padding-block: 0; }

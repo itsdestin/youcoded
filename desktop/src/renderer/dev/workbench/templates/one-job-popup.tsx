@@ -6,6 +6,7 @@
  * @instead Fields or buttons straight on the popup, or buttons left under the card
  * @surfaces chat/rename-session, projects/remove, settings/assistant/cloud/openrouter/key
  * @dont dont/one-job-popup
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, ConsentRow, Dialog, OneJobCard, OneJobHint, OneJobLabel, OneJobText, TextInput } from '../../../components/ui';

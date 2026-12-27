@@ -6,6 +6,7 @@
  * @instead A notice above buttons that are still there, or a popup that says it failed
  * @surfaces settings/development/bug-report#failed, marketplace/detail/install#failed
  * @dont dont/failed-action
+ * @approved yes
  */
 import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, SectionLabel } from '../../../components/ui';
 

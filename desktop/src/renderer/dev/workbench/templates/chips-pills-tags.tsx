@@ -7,7 +7,7 @@
  * @surfaces marketplace/detail, chat/tags, projects/switcher
  * @dont dont/chips-pills-tags
  * @question Is this a component or a surface template?
- * @question How does a card show its facts and tags with fewer kinds of label? (question/labels-gray-facts, question/labels-one-style, question/labels-status-only, question/labels-two-lines)
+ * @question Which shape do a card’s facts have?
  */
 import { useState } from 'react';
 import { Chip, FilterChip, Pill, SearchFilterPill } from '../../../components/ui';

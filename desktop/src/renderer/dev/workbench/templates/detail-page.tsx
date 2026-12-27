@@ -6,6 +6,7 @@
  * @instead The item’s name as the popup title, chips of different sizes, or one long column on a computer
  * @surfaces marketplace/detail, marketplace/integration-detail
  * @dont dont/detail-page
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, Chip, Pill } from '../../../components/ui';

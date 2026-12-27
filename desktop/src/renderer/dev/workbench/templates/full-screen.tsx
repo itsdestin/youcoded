@@ -6,6 +6,7 @@
  * @instead A popup over the chat, a second title inside the screen, or a filled Back button
  * @surfaces library, projects
  * @dont dont/side-panel-and-full-screen
+ * @approved yes
  */
 import type { ReactNode } from 'react';
 import { ScreenBand } from '../../../components/ScreenBand';

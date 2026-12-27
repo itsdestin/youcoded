@@ -6,8 +6,8 @@
  * @instead Words wrapped early to make room for a button, a button centered beside tall words, a filled button alone at the bottom left, or two outlined buttons with no main one
  * @surfaces chat/rename-session, projects/remove, chat/model-picker/fast-mode, settings/sync
  * @dont dont/button-rows
+ * @approved yes
  * @question Is this a component or a surface template?
- * @question Where does the Marketplace’s Featured banner put View details? (marketplace#featured-whole-banner, marketplace#featured-title-line, marketplace#featured-side-card, marketplace#featured-three-cards)
  */
 import type { ReactNode } from 'react';
 import { Button } from '../../../components/ui';

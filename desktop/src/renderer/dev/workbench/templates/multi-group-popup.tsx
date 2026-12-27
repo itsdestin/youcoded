@@ -6,6 +6,7 @@
  * @instead Buttons under the last card, a line above the buttons, or a label that repeats the title
  * @surfaces chat/close-session, settings/development/bug-report, app/unsaved-before-quit
  * @dont dont/multi-group-popup
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, OneJobLabel, RadioGroup, SectionLabel, SegmentedTabs, SettingRow, TextInput, Toggle } from '../../../components/ui';

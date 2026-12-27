@@ -6,6 +6,7 @@
  * @instead Switches and words straight on the popup, or a line between settings
  * @surfaces settings/remote, settings/performance#fold-open, settings/development/bug-report
  * @dont dont/settings-group
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, FoldRow, SectionLabel, SegmentedTabs, SettingRow, Toggle } from '../../../components/ui';

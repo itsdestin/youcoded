@@ -10,7 +10,7 @@ import { CARD_LEVEL_1, CARD_LEVEL_2, OneJobLabel, SectionLabel, SettingRow, Text
 import { MicIcon, NoteIcon } from '../../../components/Icons';
 import { FolderIcon } from '../../../components/project-view/icons';
 import { ChatFrame, OverChat, PopupSurface, Sheet } from './frames';
-import { COMPONENT_NAMES, DONT_NAMES, QUESTION_NAMES, TEMPLATE_NAMES } from './names';
+import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from './names';
 import { DeletePagePopup, RenamePagePopup } from './one-job-popup';
 import { ErrorNotice, ErrorWithDetailsNotice, InfoNotice, SlimNotice, UnknownErrorNotice, WarningNotice } from './notice';
 import { DownloadAction, ReviewEmailPopup } from './failed-action';
@@ -27,9 +27,6 @@ import { FullScreen } from './full-screen';
 import { DownloadsChip } from './status-chip-popup';
 import { MoveConversations, ProfileForm } from './form-controls';
 import { DownloadCard, SavedToast } from './progress-and-hints';
-import { QUESTION_SCENES } from '../questions/QuestionScenes';
-import { FEATURED_LOOKS, FeaturedBanner } from '../questions/featured-banner';
-import { NoteCards } from '../questions/empty-lists';
 import { DontOneJobPopup } from '../donts/one-job-popup';
 import { DontNotice } from '../donts/notice';
 import { DontFailedAction } from '../donts/failed-action';
@@ -73,6 +70,24 @@ const PROJECTS: Project[] = [
 const NOTES = ['Meeting on Tuesday', 'Packing list', 'Gift ideas', 'Paint colors', 'Books to read'];
 const DOWNLOADS = [{ name: 'Amber', doneMb: 48, totalMb: 82 }, { name: 'Juniper', doneMb: 12, totalMb: 96 }];
 const RAW_ERROR = 'connect ETIMEDOUT 203.0.113.7:587';
+
+/** The list above the empty one. */
+function NoteCards() {
+  const notes = [['Meeting on Tuesday', 'Changed today'], ['Packing list', 'Changed yesterday'], ['Paint colors', 'Changed on Monday']];
+  return (
+    <section>
+      <h2 className="text-base font-medium text-fg px-1 mb-2">Your notes</h2>
+      <div className="grid sm:grid-cols-3 gap-3">
+        {notes.map(([name, when]) => (
+          <button key={name} type="button" className="layer-surface card-raised card-interactive p-4 text-left">
+            <span className="block text-sm font-medium text-fg truncate">{name}</span>
+            <span className="block text-xs text-fg-muted">{when}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 type Scene = (close: () => void, name: string) => ReactNode;
 
@@ -155,7 +170,6 @@ const SCENES: Record<string, Scene> = {
   'template/full-screen': inScreen(<div className="p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{PROJECTS.map((p) => <ProjectCard key={p.name} project={p} onOpen={noop} />)}</div>, 'Projects'),
   'component/form-controls': panel(<><section><SectionLabel className="mb-2">Your profile</SectionLabel><ProfileForm handle="maya" onSaveHandle={noop} /></section><section className="pb-28"><SectionLabel className="mb-2">Move conversations</SectionLabel><MoveConversations names={['Trip to Lisbon', 'Kitchen plans']} /></section></>),
   'component/progress-and-hints': sheet(<><PopupSurface><section><SectionLabel className="mb-2">Voice</SectionLabel><DownloadCard onDelete={noop} /></section></PopupSurface><LastingToast /></>),
-  ...QUESTION_SCENES,
   'dont/one-job-popup': overChat((close) => <DontOneJobPopup onClose={close} />),
   'dont/notice': panel(<DontNotice />),
   'dont/failed-action': overChat((close) => <DontFailedAction onClose={close} />),
@@ -188,13 +202,10 @@ export default function TemplateScreens() {
   const [store] = useState(() => createArtifactStore());
   useScreenOpen('template', (sub) => { if (sub) setName(`template/${sub}`); }, TEMPLATE_NAMES);
   useScreenOpen('component', (sub) => { if (sub) setName(`component/${sub}`); }, COMPONENT_NAMES);
-  useScreenOpen('question', (sub) => { if (sub) setName(`question/${sub}`); }, QUESTION_NAMES);
   useScreenOpen('dont', (sub) => { if (sub) setName(`dont/${sub}`); }, DONT_NAMES);
   // On the body, because popups and dropdowns are drawn outside the template.
   const showing = !!shown;
   useEffect(() => { document.body.toggleAttribute('data-decided-looks', showing); }, [showing]);
-  const featured = new URLSearchParams(location.search).get('featuredBanner');
-  if (featured && FEATURED_LOOKS.includes(featured)) return <FeaturedBanner look={featured} />;
   if (!shown) return null;
   const { name, n } = shown;
   return (

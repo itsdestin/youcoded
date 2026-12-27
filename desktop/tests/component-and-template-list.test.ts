@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SCREENS } from '../src/renderer/dev/workbench/screens';
-import { COMPONENT_NAMES, DONT_NAMES, QUESTION_NAMES, TEMPLATE_NAMES } from '../src/renderer/dev/workbench/templates/names';
+import { COMPONENT_NAMES, DONT_NAMES, TEMPLATE_NAMES } from '../src/renderer/dev/workbench/templates/names';
 import * as list from '../scripts/component-and-template-list.mjs';
 
 type Header = Record<string, string> & { questions: string[] };
@@ -63,13 +63,12 @@ describe('component and template list', () => {
     expect([...found.get('b')!].sort()).toEqual(['Dialog', 'Pill']);
   });
 
-  it('every open question names two pictures that exist, and every question picture is asked about', () => {
-    const asked = [...templates].flatMap((t) => t.questions).flatMap((q) => [...q.matchAll(/\bquestion\/[\w-]+|\bmarketplace(?:#[\w-]+)?/g)].map((m) => m[0]));
+  it('an open question names only pictures that exist', () => {
+    const asked = [...templates].flatMap((t) => t.questions).flatMap((q) => [...q.matchAll(/\b[a-z-]+\/[a-z][\w/#-]*/g)].map((m) => m[0]));
     for (const s of asked) expect(screens.has(s), `no screen "${s}"`).toBe(true);
-    expect([...new Set(asked.filter((s) => s.startsWith('question/')))].sort()).toEqual(QUESTION_NAMES.map((n) => `question/${n}`).sort());
   });
 
-  it('no shipped file uses a template, component, mistake or question screen name', () => {
+  it('no shipped file uses a template, component or mistake screen name', () => {
     const used: string[] = [];
     const root = resolve(__dirname, '../src');
     const walk = (dir: string) => readdirSync(dir, { withFileTypes: true }).forEach((e) => {
@@ -77,7 +76,7 @@ describe('component and template list', () => {
       if (p === join(root, 'renderer/dev/workbench')) return;
       if (e.isDirectory()) return walk(p);
       if (!/\.tsx?$/.test(e.name)) return;
-      const hit = readFileSync(p, 'utf8').match(/\bscreen=\{?["'`](?:template|component|dont|question)\/|(?:useScreenOpen\(|<ScreenMark name=)["'`](?:template|component|dont|question)\b/);
+      const hit = readFileSync(p, 'utf8').match(/\bscreen=\{?["'`](?:template|component|dont)\/|(?:useScreenOpen\(|<ScreenMark name=)["'`](?:template|component|dont)\b/);
       if (hit) used.push(`${p}: ${hit[0]}`);
     });
     walk(root);

@@ -7,7 +7,7 @@
  * @surfaces settings/sync#auth-error, marketplace/detail/install#failed, settings/performance
  * @dont dont/notice
  * @question Is this a component or a surface template?
- * @question Which look do notices have? (question/notice-tinted, question/notice-details-button, question/notice-plain-card)
+ * @question Where does the Details row go?
  */
 import { Button, Callout, ErrorState } from '../../../components/ui';
 

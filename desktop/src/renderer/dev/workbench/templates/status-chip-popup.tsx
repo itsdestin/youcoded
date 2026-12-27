@@ -6,6 +6,7 @@
  * @instead A popup that opens from a top bar button
  * @surfaces chat/open-tasks
  * @dont dont/side-panel-and-full-screen
+ * @approved yes
  */
 import { useState } from 'react';
 import BrailleSpinner from '../../../components/BrailleSpinner';

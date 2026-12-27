@@ -11,11 +11,3 @@ export const DONT_NAMES = [
   'one-job-popup', 'notice', 'failed-action', 'button-rows', 'settings-group', 'multi-group-popup', 'detail-page',
   'card-grid', 'menus-and-lists', 'empty-loading-error', 'chips-pills-tags', 'side-panel-and-full-screen',
 ];
-/** Ways to draw one thing, for a choice still open (../questions/). */
-export const QUESTION_NAMES = [
-  'notice-tinted', 'notice-details-button', 'notice-plain-card',
-  'labels-gray-facts', 'labels-one-style', 'labels-status-only', 'labels-two-lines',
-  'empty-row', 'empty-icon-row', 'empty-heading-button', 'empty-centered',
-  'box-error-under', 'box-error-joined', 'box-error-inside',
-  'phone-title-left', 'phone-title-centered',
-];

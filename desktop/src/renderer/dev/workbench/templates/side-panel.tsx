@@ -6,7 +6,7 @@
  * @instead A popup over the chat. Popups open only from Settings or a status bar chip
  * @surfaces chat/games, chat/files
  * @dont dont/side-panel-and-full-screen
- * @question On a phone, is a screen’s name in the center? (question/phone-title-left, question/phone-title-centered)
+ * @approved yes
  */
 import { useCallback, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, CloseButton, SectionLabel, SettingRow } from '../../../components/ui';

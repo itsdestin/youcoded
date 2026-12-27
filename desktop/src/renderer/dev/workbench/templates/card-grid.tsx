@@ -6,6 +6,7 @@
  * @instead Facts that wrap onto a second line, flat cards, or a description of any length
  * @surfaces library, marketplace/skills
  * @dont dont/card-grid
+ * @approved yes
  */
 import { useState } from 'react';
 import { Button, Chip, Pill } from '../../../components/ui';

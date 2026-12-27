@@ -6,7 +6,8 @@
  * @instead Anything that stands for the whole screen left at its top, a small error box on an empty screen, a button on the nothing-picked line, or a blank screen while loading
  * @surfaces pages#empty, library#empty, library#load-failed
  * @dont dont/empty-loading-error
- * @question What does one empty list show, on a screen with other things? (question/empty-row, question/empty-icon-row, question/empty-heading-button, question/empty-centered)
+ * @approved yes
+ * @question What does one empty list show, on a screen with other things?
  */
 import { Button, EmptyState, LoadingState, ScreenError } from '../../../components/ui';
 import { NoteIcon } from '../../../components/Icons';

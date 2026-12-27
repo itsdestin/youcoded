@@ -6,6 +6,7 @@
  * @instead The browser’s own dropdown, a hand-made popover, an icon on the last row, a highlight squarer than its menu, or a titled popup around a picker
  * @surfaces marketplace/skills#account-menu, projects/switcher
  * @dont dont/menus-and-lists
+ * @approved yes
  */
 import '../../../components/ui/Dialog.css';
 import { useEffect, useRef, useState } from 'react';
