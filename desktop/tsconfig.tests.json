@@ -49,7 +49,6 @@
     "tests/agy-host.test.ts",
     "tests/agy-store.test.ts",
     "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh-devices-screens.test.tsx",
     "tests/mesh-move-draft-app.test.tsx",
     "tests/mesh-watch-quiet.test.tsx",
     "tests/mesh-watched-browser-ask.test.tsx",
