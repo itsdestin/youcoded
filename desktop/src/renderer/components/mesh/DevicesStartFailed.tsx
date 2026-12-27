@@ -1,7 +1,7 @@
 // DevicesStartFailed.tsx — the Devices row when the feature is switched on but could not start (`mesh:state` answers { on: true, startFailed: true }).
 // WHY a row and a popup, and nothing else: this is the only place the person could look for their devices, so it is the only place that says so. Everything else (device labels, the chip, pairing) behaves as "off" (mesh-gate.tsx).
-// The cause is NOT known (the engine deliberately logs none of it), so it is the shared general error: no invented cause, Report bug and Diagnose, no Try again (nothing in the app can start the Mesh again before the next launch).
-import { useState } from 'react';
+// Only a missing password safe is named (`startFailedReason`). Otherwise the cause is NOT known: no invented cause, Report bug and Diagnose, no Try again (nothing in the app can start the Mesh again before the next launch).
+import { useEffect, useState } from 'react';
 import { Dialog, ErrorState, SettingRow } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
@@ -16,12 +16,16 @@ const icon = (
 export default function DevicesStartFailed({ startOpen = false }: { startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
   const [report, setReport] = useState(false);
+  const [noSafe, setNoSafe] = useState(false);
+  useEffect(() => {
+    void window.claude.mesh?.state().then((s) => setNoSafe(s?.startFailedReason === 'no-secret-store'), () => { /* benign: the general words stay */ });
+  }, []);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   return (
     <>
       <SettingRow icon={icon} title={W.rowTitle} description={W.rowStartFailed} onClick={() => setOpen(true)} />
       <Dialog screen="settings/devices" open={open} onClose={() => setOpen(false)} title={W.rowTitle} size="panel">
-        <ErrorState title={W.startFailedTitle} explainer={W.startFailedExplainer} onReportBug={() => setReport(true)} onDiagnose={() => setReport(true)} />
+        <ErrorState title={W.startFailedTitle} explainer={noSafe ? W.noSafeExplainer : W.startFailedExplainer} onReportBug={() => setReport(true)} onDiagnose={() => setReport(true)} />
       </Dialog>
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />
     </>

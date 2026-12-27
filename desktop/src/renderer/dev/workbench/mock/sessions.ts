@@ -1,5 +1,6 @@
 import { formatAgyError } from '../../../../shared/agy-errors';
 import { setLimitResume } from '../../../state/limit-resume-store';
+import { elsewhereChatOf } from '../mesh-chats';
 import type { TranscriptEvent } from '../../../../shared/types';
 import { resolveFixture } from '../fixtures/chatsearch';
 import type { MockState, MockSessionMeta } from '../scenarios';
@@ -10,6 +11,7 @@ import { type Ns, focusSessionSubs, type MockContext } from './context';
 import { createAccountMocks } from './accounts';
 import { createFileMocks } from './files';
 import { delay } from './latency';
+import { withCopyChat } from '../mesh-mock';
 import { agyNotice, agyNoticeNeeded } from './usage';
 
 // Workbench fake: chats: create, reply, hand off, move between windows, tags and permissions.
@@ -129,7 +131,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
   };
   const session: Ns<'session'> & UntypedSessionWrites = {
     handoff: handoff as any,
-    list: async () => store.getState().sessions,
+    list: async () => withCopyChat(store.getState().sessions),
     // The seeded window already has its conversations, so answer "you have everything"; a resumed session's
     // history comes back as a page.
     open: async (req: { sessionId: string; claudeSessionId?: string }) => {
@@ -140,9 +142,12 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     },
     play: () => {},
     onRefill: () => () => {},
+    onWatchState: () => () => {},
     browse: async () => store.getState().past,
     // Two installed programs, so the Terminal's "Start with" list has something to offer.
     terminalPrograms: async () => delay([{ id: 'opencode', name: 'OpenCode' }, { id: 'codex', name: 'Codex' }]),
+    // The practice app keeps no record of a past chat's mode: the Resume switch shows the default.
+    resumeMode: async () => ({ skipPermissions: null }),
 
     create: async (opts) => {
       // `?agyNotice=needed`: refused until accepted, as main does.
@@ -155,6 +160,9 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
       // The same refusals main sends.
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
+      // `?mesh=chats-project`: main's refusal for a chat another computer has.
+      const elsewhere = elsewhereChatOf(opts.resumeSessionId);
+      if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
       // No Date.now(): ids stay stable across reloads.
       // Never an id already handed out: a closed chat's number stays taken.
       made = Math.max(made, store.getState().sessions.length) + 1;

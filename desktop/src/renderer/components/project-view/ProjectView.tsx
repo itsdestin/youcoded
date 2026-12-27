@@ -2,6 +2,7 @@
 // Conversations, Instructions & memories) and their overlays. Renders nothing while closed.
 // z-40, the SCREEN layer shared with Marketplace and Library: screens sit BELOW every L1-L4
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
+import { shareSetting } from '../../state/shared-settings';
 import { useMeshPaired } from '../mesh/use-mesh-paired';
 import { useAwayProjects, awayDevice } from '../../state/away-projects';
 import { pathKey } from '../../state/sync-problems';
@@ -221,6 +222,11 @@ export function ProjectView(props: ProjectViewProps) {
   useEffect(() => {
     try { localStorage.setItem(FILE_VIEW_KEY, fileView); } catch { /* storage blocked */ }
   }, [fileView]);
+  // Shared only when the person chooses: the save above also runs at first draw, which would push this screen's default to the others.
+  const chooseFileView = useCallback((next: FileViewMode) => {
+    setFileView(next);
+    try { localStorage.setItem(FILE_VIEW_KEY, next); shareSetting(FILE_VIEW_KEY); } catch { /* storage blocked */ }
+  }, []);
   // Click-outside is handled here, with a ref around both trigger and popover; inside the popover
   // it would race the trigger's click and re-open.
   const [filterOpen, setFilterOpen] = useState(false);
@@ -987,7 +993,7 @@ export function ProjectView(props: ProjectViewProps) {
             {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
                 froze the app. It also keeps your folder and open file. */}
             {activeProject && (
-              <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={setFileView} refreshKey={refreshKey} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
+              <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={chooseFileView} refreshKey={refreshKey} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}
             {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tab === 'conversations' && (

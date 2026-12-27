@@ -3,6 +3,7 @@ import type { TagRecord } from '../../../shared/tags';
 import type { StoredProject } from '../../../shared/permission-types';
 import type { FlagName } from '../../components/resume-browser-filters';
 import { FIXTURE_BASE } from './fixtures/clock';
+import { meshChatsPast, meshChatsVariant } from './mesh-chats';
 import { sessions, siteSessions, studentSessions } from './fixtures/sessions';
 import { permissions as seedPermissions, stressPermissions } from './fixtures/permissions';
 import { providers as seedProviders, catalog as seedCatalog, type ProviderRow, type CatalogRow } from './fixtures/providers';
@@ -15,15 +16,13 @@ export type ScenarioId =
   | 'statusbar-cc' | 'statusbar-local' | 'statusbar-metered' | 'statusbar-unpriced' | 'statusbar-delegated'
   | 'usage-large-change'
   | 'site'
-  // A cold start after a crash: nothing open, four conversations to reopen.
-  | 'welcome-back'
-  // Past conversations, nothing open or to reopen: the welcome page's New + Resume buttons.
+  // Past conversations, nothing open: the welcome page's New + Resume buttons.
   | 'returning';
 
 export const SCENARIO_IDS: readonly ScenarioId[] = [
   'default', 'empty', 'no-providers', 'refused', 'stress',
   'statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated', 'usage-large-change',
-  'site', 'welcome-back', 'returning',
+  'site', 'returning',
 ];
 
 /** Hand-kept copy of ResumeBrowser.tsx's unexported `PastSession`. */
@@ -128,6 +127,12 @@ function stressPast(): PastSession[] {
     const extra: Partial<PastSession> = {};
     if (i % 5 === 0) extra.tags = ['tag_work', 'tag_bug', 'tag_idea'];
     if (i % 11 === 0) extra.missingProject = true;
+    // `?notAvailable=1` (photo screens "chat/resume#stress-not-available"): the first rows are chats whose project is not on this device, with long folder names, so the "(Not Available)" mark can be seen where space is short
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('notAvailable') && i < 6) {
+      // D2: short names (projT, projT4, projT6 as seen live) and very long ones, each with the mark, size and age
+      extra.missingProject = true; delete extra.notSyncedYet;
+      extra.projectPath = i === 1 ? '/home/x/projT' : i === 4 ? '/home/x/projT4' : i === 5 ? '/home/x/projT6' : '/home/x/a-rather-long-project-folder-name-for-a-narrow-row';
+    }
     if (i % 13 === 0) extra.notSyncedYet = true;
     if (i % 7 === 0) extra.note = 'a note long enough to wrap past the row it belongs to, which is the point';
     if (i % 4 === 0) extra.provider = 'native';
@@ -204,7 +209,8 @@ function siteParam(name: 'title' | 'model' | 'student'): string | null {
 export function seed(scenario: ScenarioId): MockState {
   const base: MockState = {
     sessions: sessions(),
-    past: defaultPast(),
+    // WHY: the Mesh Resume list's practice chats (mesh-chats.ts) on `?mesh=chats...`; the plain list otherwise.
+    past: (() => { const v = meshChatsVariant(); const m = v ? meshChatsPast(v) : []; return m.length ? m : defaultPast(); })(),
     // One session starts with a tag and Priority so the chip and close prompt have content.
     meta: {
       'wb-1': { tags: ['tag_work'], note: '', flags: { priority: true } },
@@ -255,17 +261,6 @@ export function seed(scenario: ScenarioId): MockState {
     case 'statusbar-delegated':
     case 'usage-large-change':
       return { ...base, sessions: base.sessions.filter((s) => s.id === 'wb-2') };
-    case 'welcome-back':
-      // Rows 0–2 and 4: reuse-the-model and model-not-here cases. Row 3 was closed, not crashed. Row 2's local
-      // model is NOT installed: the "pick a model first" case.
-      return {
-        ...base,
-        sessions: [],
-        past: base.past.map((r) =>
-          r.sessionId === 'wb-past-1' ? { ...r, lastUsedModel: { modelId: 'gpt-5.6-sol', providerType: 'chatgpt', providerLabel: 'ChatGPT Plan' } }
-          : r.sessionId === 'wb-past-4' ? { ...r, lastUsedModel: { modelId: 'anthropic/claude-sonnet-4-6', providerType: 'openrouter', providerLabel: 'OpenRouter' } }
-          : r),
-      };
     case 'returning':
       return { ...base, sessions: [] };
     case 'refused':

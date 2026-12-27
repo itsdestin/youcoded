@@ -86,12 +86,17 @@ export class MeshProjects {
     const holder = this.mesh.superHostId();
     return holder ? readStatus((await this.mesh.settingsOf(SET_PREFS_KEY)).superHostStatus, holder) : null;
   }
+  #catchingUp(): true | undefined {
+    const copying = this.fetchActive().some((e) => e.type === 'progress' && e.phase !== 'waiting');
+    return copying || this.mesh.chatOwner.fetchingChats() ? true : undefined;
+  }
   async #publishSuperHostStatus(waiting: WaitingProject[]): Promise<void> {
     if (!this.mesh.holdsRole()) return;
     const restartRefused = (await this.mesh.o.restartRefused?.()) ?? false;
     const cur = (await this.mesh.settingsOf(SET_PREFS_KEY)).superHostStatus;
-    const text = statusText(toHex(this.mesh.id.deviceId), { restartRefused, waiting });
-    if (cur === text || (cur === undefined && !restartRefused && !waiting.length)) return;
+    const catchingUp = this.#catchingUp();
+    const text = statusText(toHex(this.mesh.id.deviceId), { restartRefused, waiting, ...(catchingUp ? { catchingUp } : {}) });
+    if (cur === text || (cur === undefined && !restartRefused && !waiting.length && !catchingUp)) return;
     await this.mesh.setSetting(SET_PREFS_KEY, 'superHostStatus', text);
     this.mesh.o.onPresenceChange?.();
   }
@@ -405,6 +410,7 @@ export class MeshProjects {
     });
     if (home) this.#superProjects = new SuperHostProjects({
       holdsRole: () => this.mesh.holdsRole(),
+      catchingUp: () => this.#catchingUp() === true,
       online: async () => (await this.mesh.devicesOnline()).filter((h) => h !== selfHex && this.mesh.isMember(h)),
       list: (h) => client.list(h),
       // WHY removed counts here too: nobody is at this screen to choose it again

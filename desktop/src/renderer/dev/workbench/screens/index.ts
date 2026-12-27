@@ -20,6 +20,8 @@ import { COVERAGE_A } from './coverage-a';
 import { COVERAGE_B } from './coverage-b';
 import { COVERAGE_C } from './coverage-c';
 import { WHATS_NEW } from './whats-new';
+import { MESH } from './mesh';
+import { MESH_CHATS } from './mesh-chats';
 
 export type { ScreenEntry } from './types';
 
@@ -39,6 +41,8 @@ const LISTED: readonly ScreenEntry[] = [
   ...BUDDY,
   ...COVERAGE_A,
   ...COVERAGE_B,
+  ...MESH,
+  ...MESH_CHATS,
 ];
 
 // WHY joined here (whats-new.ts says why): one place for the sentences, read beside the `newIn` marks

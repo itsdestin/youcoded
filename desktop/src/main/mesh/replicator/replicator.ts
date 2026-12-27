@@ -899,6 +899,8 @@ export class Replicator {
   readonly #asking = new Map<string, Buffer>();
   readonly #backlog = new Map<string, Buffer>();
   #pumping = false;
+  /** Chats are still on their way here. */
+  fetching(): boolean { return this.#asking.size + this.#backlog.size > 0; }
   private pump(): void {
     if (this.#pumping) return;
     this.#pumping = true;

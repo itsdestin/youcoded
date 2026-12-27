@@ -46,7 +46,8 @@ export function RemoteFileCard({ path, sizeBytes, reason, projectRoot, artifactI
           </p>
         )}
         <div className="mt-3 flex gap-2">
-          {canDownload() && <Button variant="primary" size="sm" onClick={download}>Download</Button>}
+          {/* This card is for a screen that cannot preview, so Download stays unless sharing replaces it. */}
+          {(canDownload() || !canShare()) && <Button variant="primary" size="sm" onClick={download}>Download</Button>}
           {canShare() && <Button variant="primary" size="sm" onClick={() => { void shareFile(path); }}>Share</Button>}
         </div>
       </div>

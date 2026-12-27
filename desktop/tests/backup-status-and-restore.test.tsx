@@ -8,6 +8,7 @@ let ownBackup = true;
 vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, getCapabilities: () => ({ ...m.getCapabilities(), ownBackup }) }; });
 import { AMBER_AFTER_MS, BackupStatusAndRestore, BackupStatusRow, backupLook, backupProviders, wiredProviders } from '../src/renderer/components/mesh/BackupStatusAndRestore';
 import { DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { backupWords } from '../src/renderer/components/mesh/mesh-words';
 
 const NOW = 1_800_000_000_000; const H = 3_600_000;
 const mesh = (o: Record<string, unknown>) => { (window as unknown as { claude: unknown }).claude = { mesh: o }; };
@@ -27,7 +28,7 @@ describe('the status ladder', () => {
     const { rerender } = render(<BackupStatusRow backup={{ lastOkMs: NOW - 2 * H, failures: [] }} now={NOW} />);
     expect(screen.getByText('2 hours ago')).toBeInTheDocument(); expect(screen.queryByRole('button')).toBeNull();
     rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'error' }] }} now={NOW} />);
-    expect(screen.getByText('Failed')).toBeInTheDocument(); expect(screen.getByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument(); expect(screen.getByText(backupWords.failedBody)).toBeInTheDocument();
     expect(screen.queryByText('Reconnect GitHub')).toBeNull();
     // the row itself draws Try again only when given the engine's call (BackupStatusAndRestore does)
     expect(screen.queryByRole('button')).toBeNull();
@@ -66,18 +67,18 @@ describe('Try again on a failed upload (the engine\'s back-up-now)', () => {
   it.each(['private-check', 'network', 'failed'])('%s: the general failure sentence with Try again, naming no cause', async (reason) => {
     mount(vi.fn(async () => ({ ok: false, failure: { reason } })));
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
+    expect(await screen.findByText(backupWords.failedBody)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reconnect GitHub' })).toBeNull();
   });
   it('a call that throws is the general failure too', async () => {
     mount(vi.fn(async () => { throw new Error('x'); }));
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
+    expect(await screen.findByText(backupWords.failedBody)).toBeInTheDocument();
   });
   it('without the engine call there is no Try again (a button must do what it says)', async () => {
     mount(undefined);
-    await screen.findByText("Couldn't upload your backup to GitHub.");
+    await screen.findByText(backupWords.failedBody);
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });
@@ -89,7 +90,7 @@ describe('Restore from backup', () => {
     on({ restoreFromGithub });
     render(<BackupStatusAndRestore configured={['github']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
-    expect(await screen.findByText('Brought 12 chats from your backup onto this device.')).toBeInTheDocument();
+    expect(await screen.findByText(backupWords.restored(12))).toBeInTheDocument();
     expect(restoreFromGithub).toHaveBeenCalledTimes(1);
   });
   it('never a dead button: a provider whose restore is not wired is not offered, and with none wired there is no row', async () => {
@@ -121,7 +122,7 @@ describe('Restore from backup', () => {
     on({ restoreFromGithub });
     render(<BackupStatusAndRestore configured={['github']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
-    expect(await screen.findByText('Join your devices first, then restore.')).toBeInTheDocument();
+    expect(await screen.findByText(backupWords.notPaired)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     expect(await screen.findByText("Couldn't restore from your backup.")).toBeInTheDocument();
   });

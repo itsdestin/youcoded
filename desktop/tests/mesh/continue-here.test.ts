@@ -108,3 +108,16 @@ describe('the mesh:continue-here channel', () => {
     expect(continueHere).toHaveBeenCalledWith({ chatId: undefined, version: 'ab12' });
   });
 });
+
+describe('a resume our full server blocked says so', () => {
+  const press = async (full: boolean, deviceOnline: boolean, said = 'chat-body-on-no-device-that-is-on: Phone') => {
+    const t = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => { throw new Error(said); }, moveChatTo: async () => ({ ok: false, reason: 'chat-unreachable' }), serverFull: () => full, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'Phone', deviceName: 'Phone', isThisDevice: false, deviceOnline, cwd: null }];
+    const r = await t.continueHere({ version: 'ab12' });
+    return r.ok ? 'ok' : r.failure.reason;
+  };
+  it('when the chat is only on a device that is off and the server has no room', async () => { expect(await press(true, false)).toBe('server-full'); });
+  it('not when the server has room', async () => { expect(await press(false, false)).toBe('chat-unreachable'); });
+  it('not when the other device is on: the server is not what stands in the way', async () => { expect(await press(true, true)).toBe('chat-unreachable'); });
+  it('not for a refusal with a cause of its own', async () => { expect(await press(true, false, 'chat-too-big')).toBe('chat-too-big'); });
+});
