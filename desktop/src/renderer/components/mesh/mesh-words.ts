@@ -78,6 +78,8 @@ export const W = {
   lastOn: (ago: string) => `Last on ${ago}`,
   // Super-host (approved pictures cog-menu, confirm, warn, tag). DRAFT, wording pass later: rename window, first-time lines.
   superHostTag: 'Super-host',
+  // DRAFT: the holder's own line while it is still fetching
+  catchingUp: 'Catching up',
   cogLabel: 'This device settings',
   cogRename: 'Rename',
   cogMake: 'Make super-host',
@@ -99,7 +101,14 @@ export const W = {
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
   remove: 'Remove',
-  listUnpaired: 'This device is not paired with any other yet.',
+  // DRAFT: what pairing lets the other devices do, on the page and behind its (i)
+  trustLine: 'Paired devices can do everything on each other, including running commands.',
+  aboutTitle: 'About Devices',
+  aboutIntro: 'Devices you pair are fully trusted by each other.',
+  aboutHeading: 'What a paired device can do',
+  aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
+  // DRAFT: Linux without a password safe, the one start failure whose cause is known
+  noSafeExplainer: 'This computer has no password safe to keep your device key in. Set one up (GNOME Keyring or KWallet), then restart YouCoded.',
   listJoin: 'Join your devices',
 
   addTitle: 'Add a device',
@@ -301,9 +310,11 @@ export const problemWords = {
   trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
   general: "This project's sync needs a look.",
+  // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
+  newerElsewhere: (name?: string) => (name ? `${name} has newer files and is offline` : 'Another device has newer files and is offline'),
 } as const;
 /** Reasons the person need do nothing about, with every file still getting across: the project's label stays as it is and the sentence waits inside its box. */
-export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 'history-rebuilt', 'trash-failed']);
+export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 'history-rebuilt', 'trash-failed', 'newer-files-elsewhere']);
 
 /** The sentence for one reason code. `file` is what the engine named, with the name it suggests. */
 export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }): string {
@@ -312,6 +323,7 @@ export function problemLine(reason: string, deviceName?: string, file?: { path?:
   if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
+  if (reason === 'newer-files-elsewhere') return P.newerElsewhere(deviceName);
   if (reason === 'project-root-gone:history-gone') return P.stopped;
   if (reason === 'project-root-gone:missing') return P.rootMissing;
   if (reason === 'project-root-gone:unreadable') return P.rootUnreadable;
@@ -420,6 +432,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
     case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
+    // DRAFT wording: Destin has not approved it.
+    case 'server-full': return { message: `Our server is full, so this chat can’t be brought here until ${deviceName ?? 'the device that has it'} is on.` };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };

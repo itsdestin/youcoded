@@ -135,7 +135,7 @@ async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
             return runSwitchover2(i);
           }
         }
-        log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true, e.code === 'key-lost' ? 'key-lost' : undefined); return null;
+        log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true, e.code === 'key-lost' ? 'key-lost' : namedRefusal(e.code)); return null;
       }
       throw e;
     }
@@ -146,6 +146,9 @@ async function runSwitchover2(i: MeshBootInput): Promise<MeshHandle | null> {
   const { runSwitchover } = await import('./switchover/boot');
   return runSwitchover({ userData: i.userData, packaged: i.packaged }, (dry) => startMeshNow(i, dry === true));
 }
+
+/** The one refusal the Devices window names: a Linux computer with no password safe ('unavailable' there means the same). */
+const namedRefusal = (code: string): string | undefined => (code === 'no-secret-store' || (code === 'unavailable' && process.platform === 'linux') ? 'no-secret-store' : undefined);
 
 /** The secret store the Mesh keys are sealed with; null when this computer has none that will do (the start is marked failed for a reason outside this version).
  *  WHY its own function: it is the one part of the start that needs nothing already started, so it can leave `startMeshNow` whole. */
@@ -163,7 +166,7 @@ async function chooseSealer(i: MeshBootInput, testMode: boolean, event: (e: stri
     } else
     sealer = testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
   } catch (e) {
-    if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); setMeshStartTrouble('other'); return null; }
+    if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true, namedRefusal(e.code)); setMeshStartTrouble('other'); return null; }
     throw e;
   }
   return sealer;

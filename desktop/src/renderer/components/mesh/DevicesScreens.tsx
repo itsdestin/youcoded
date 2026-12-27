@@ -69,7 +69,7 @@ export function listScreen(p: {
   // WHY Join is a real outlined button under the filled Add (the pair Backup & sync uses), not a link-looking ghost.
   const footer = s.inSet
     ? <div className="space-y-2"><Button className="w-full" onClick={p.onAdd}>{W.addDevice}</Button><Button variant="secondary" className="w-full" onClick={p.onJoin}>{W.joinOther}</Button></div>
-    : <Button className="w-full" onClick={p.onJoin}>{W.listJoin}</Button>;
+    : s.needsRepair ? undefined : <Button className="w-full" onClick={p.onJoin}>{W.listJoin}</Button>;
   const old = s.inSet && s.keepOldChats !== undefined && deviceNoun() !== 'phone' && b?.setKeepOldChats
     ? <SwitchRow kind="old" enabled={s.keepOldChats} bytes={s.keepOldChatsBytes} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> : null;
   const cache = s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching
@@ -83,9 +83,10 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
       {s.listBroken && <FailureNotice failure={{ reason: 'error' }} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} catchingUp={!!s.superHostCatchingUp} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
       {/* every switch sits under the device lists, in one group; only warning boxes go above them */}
       {(direct || old || cache || phone) && <div className="space-y-2" data-devices-switches="">{direct}{old}{cache}{phone}</div>}
+      <p className="text-xs text-fg-muted">{W.trustLine}</p>
     </div>
   );
   return { title: W.listTitle, size: 'panel', body, footer };

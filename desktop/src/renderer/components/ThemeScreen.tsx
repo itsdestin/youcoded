@@ -8,6 +8,7 @@ import { ThemeCard } from './appearance/ThemeCard';
 import { LayoutSettings, LookSettings } from './appearance/LookSettings';
 import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
 import { TextSizeRow } from './appearance/TextSizeRow';
+import { ThemeSyncRow } from './appearance/ThemeSyncRow';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { Button, ErrorState, SectionLabel, Toggle, SettingRow } from './ui';
@@ -195,6 +196,8 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
           </div>
         </div>
       </section>
+
+      <ThemeSyncRow />
 
       <section>
         <SectionLabel>Layout</SectionLabel>
