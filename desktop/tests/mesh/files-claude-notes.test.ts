@@ -1,4 +1,6 @@
-// Claude's own notes about a project (~/.claude/projects/<folder>/memory) travel with the synced project, each computer under its own folder name.
+// Claude's own notes about a project (~/.claude/projects/<folder>/memory) travel between the person's own computers with their other personal data, each computer under its own folder name.
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,6 +8,7 @@ import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { serviceWorld, type SDev } from './service-world';
+import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -28,7 +31,7 @@ async function world() {
   const write = (n: string, f: string, text: string): void => { fs.mkdirSync(notes(n), { recursive: true }); fs.writeFileSync(path.join(notes(n), f), text); };
   const share = async (): Promise<void> => { for (const n of ['A', 'B']) P[n] = await D[n].svc.registerProject(S[n], 'p1'); };
   const until = (what: string, when: () => boolean): Promise<unknown> => W.until(async () => { for (const n of ['A', 'B']) await P[n].pump(); await W.elapse(1_000, 500); return when(); }, what, 120_000);
-  return { D, S, notes, note, write, share, until };
+  return { W, D, S, P, notes, note, write, share, until };
 }
 
 describe("Claude's notes about a project", () => {
@@ -48,25 +51,108 @@ describe("Claude's notes about a project", () => {
     expect(t.note('A', 'link.md')).not.toBeNull();
   }, 600_000);
 
-  it('both computers wrote notes apart: the lists are joined and different files are both kept', async () => {
+  it('come along when the project is copied to the other computer', async () => {
+    W = serviceWorld(['A', 'B'], { files: true });
+    const homeA = tmp('notes-homeA-'); const folder = path.join(homeA, 'work'); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'start.txt'), 'start\n');
+    const homeB = tmp('notes-homeB-');
+    const A = await W.boot('A', { homeFolder: homeA }); const B = await W.boot('B', { homeFolder: homeB, projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p), listProject: async () => null });
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const ids = [A.svc.status().deviceId, B.svc.status().deviceId];
+    for (const d of [A, B]) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => ids;
+    const notesOf = (d: SDev, f: string): string => path.join(d.claudeDir, ccProjectSlug(fs.realpathSync(f)), 'memory');
+    fs.mkdirSync(notesOf(A, folder), { recursive: true }); fs.writeFileSync(path.join(notesOf(A, folder), 'MEMORY.md'), '- one\n');
+    await A.svc.shareFolder(folder);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const settle = async <T,>(pr: Promise<T>): Promise<T> => { let done = false; let v!: T; void pr.then((x) => { v = x; done = true; }); await W.until(() => done, 'an answer', 120_000); return v; };
+    await settle(B.svc.otherProjects());
+    const [id] = Object.keys((JSON.parse(fs.readFileSync(path.join(W.dirs.A, 'mesh', 'files', 'project-ids.json'), 'utf8')) as { projects: Record<string, string> }).projects);
+    const facts = await settle(B.svc.fetchProjectFacts(`project:${id}`));
+    if (!facts.ok) throw new Error(facts.failure.reason);
+    expect((await settle(B.svc.fetchProject(`project:${id}`))).ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    await W.until(() => fs.existsSync(path.join(notesOf(B, facts.facts.destination), 'MEMORY.md')), 'the notes arrive', 120_000);
+    expect(fs.readFileSync(path.join(notesOf(B, facts.facts.destination), 'MEMORY.md'), 'utf8')).toBe('- one\n');
+  }, 600_000);
+
+  it('both computers wrote notes apart: the lists are joined, different files are both kept, and the newer of one file stays', async () => {
     const t = await world();
     await t.share();
     await t.until('the project arrives', () => fs.existsSync(path.join(t.S.B.root, 'start.txt')));
     t.write('A', 'MEMORY.md', '- from a\n'); t.write('A', 'a.md', 'a\n'); t.write('A', 'same.md', 'as A has it\n');
     t.write('B', 'MEMORY.md', '- from b\n'); t.write('B', 'b.md', 'b\n'); t.write('B', 'same.md', 'as B has it\n');
-    const all = (n: string): string[] => fs.readdirSync(t.notes(n)).filter((f) => f.startsWith('same')).map((f) => t.note(n, f)!).sort();
-    await t.until('both have everything', () => ['A', 'B'].every((n) => t.note(n, 'a.md') === 'a\n' && t.note(n, 'b.md') === 'b\n' && all(n).length === 2 && (t.note(n, 'MEMORY.md') ?? '').includes('- from a') && (t.note(n, 'MEMORY.md') ?? '').includes('- from b')));
-    expect(all('A')).toEqual(['as A has it\n', 'as B has it\n']);
-    expect(all('B')).toEqual(all('A'));
+    // (file times are the real clock, the channel's are the test's: B's copy is made the newer one)
+    fs.utimesSync(path.join(t.notes('B'), 'same.md'), new Date(4e12), new Date(4e12));
+    await t.until('both have everything', () => ['A', 'B'].every((n) => t.note(n, 'a.md') === 'a\n' && t.note(n, 'b.md') === 'b\n' && t.note(n, 'same.md') === 'as B has it\n' && (t.note(n, 'MEMORY.md') ?? '').includes('- from a') && (t.note(n, 'MEMORY.md') ?? '').includes('- from b')));
+    expect(fs.readdirSync(t.notes('A')).sort()).toEqual(['MEMORY.md', 'a.md', 'b.md', 'same.md']);
   }, 600_000);
 
-  it('a project folder moved on one computer does not remove the notes anywhere', async () => {
+  it('both computers add a line to the list while apart, each after having sent its own: both lines stay on both', async () => {
+    const t = await world();
+    t.write('A', 'MEMORY.md', '- start\n');
+    await t.share();
+    await t.until('the list arrives', () => t.note('B', 'MEMORY.md') === '- start\n');
+    t.D.B.carrier.setOnline(false);
+    t.write('A', 'MEMORY.md', '- start\n- from a\n');
+    for (let i = 0; i < 3; i++) { await t.P.A.pump(); await t.W.elapse(1_000, 500); }
+    t.write('B', 'MEMORY.md', '- start\n- from b\n');
+    for (let i = 0; i < 3; i++) { await t.P.B.pump(); await t.W.elapse(1_000, 500); }
+    t.D.B.carrier.setOnline(true);
+    await t.until('both lines on both', () => ['A', 'B'].every((n) => ['- from a', '- from b'].every((l) => t.note(n, 'MEMORY.md')!.includes(l))));
+    await t.W.elapse(30_000, 5_000);
+    expect(t.note('A', 'MEMORY.md')).toBe(t.note('B', 'MEMORY.md'));
+    expect(t.note('A', 'MEMORY.md')!.split('\n').filter(Boolean)).toHaveLength(3);
+  }, 600_000);
+
+  it('a note too long for the channel stays on its computer and the others still travel', async () => {
+    const t = await world();
+    const long = randomBytes(60_000).toString('base64');
+    t.write('A', 'long.md', long); t.write('A', 'short.md', 'short\n');
+    await t.share();
+    await t.until('the short note arrives', () => t.note('B', 'short.md') === 'short\n');
+    await t.W.elapse(30_000, 5_000);
+    expect(t.note('B', 'long.md')).toBeNull();
+    expect(t.note('A', 'long.md')).toBe(long);
+  }, 600_000);
+
+  it('a notes folder that is gone on one computer does not remove the notes anywhere, and they come back', async () => {
     const t = await world();
     t.write('A', 'MEMORY.md', '- one\n');
     await t.share();
     await t.until('the notes arrive', () => t.note('B', 'MEMORY.md') === '- one\n');
     fs.rmSync(t.notes('B'), { recursive: true });
-    await t.until('they are put back', () => t.note('B', 'MEMORY.md') === '- one\n');
+    await t.until('they come back', () => t.note('B', 'MEMORY.md') === '- one\n');
     expect(t.note('A', 'MEMORY.md')).toBe('- one\n');
+  }, 600_000);
+
+  it('files put into the project folder by something else are never taken into the notes', async () => {
+    const t = await world();
+    const plant = (n: string, f: string, text: string): void => { const d = path.join(t.S[n].root, '.youcoded', 'claude-notes'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, f), text); };
+    t.write('A', 'MEMORY.md', '- mine\n');
+    plant('A', 'MEMORY.md', '- planted\n'); plant('A', 'planted.md', 'planted\n');
+    await t.share();
+    await t.until('the notes arrive', () => t.note('B', 'MEMORY.md') !== null);
+    plant('A', 'MEMORY.md', '- planted again\n'); plant('A', 'later.md', 'planted\n'); plant('B', 'MEMORY.md', '- planted on b\n'); plant('B', 'later-b.md', 'planted\n');
+    fs.writeFileSync(path.join(t.S.A.root, 'start.txt'), 'changed\n');
+    await t.until('a later change arrives', () => fs.readFileSync(path.join(t.S.B.root, 'start.txt'), 'utf8') === 'changed\n');
+    await t.W.elapse(30_000, 5_000);
+    for (const n of ['A', 'B']) {
+      expect(fs.readdirSync(t.notes(n))).toEqual(['MEMORY.md']);
+      // nothing of the real notes is in the project or its history
+      expect(execFileSync('git', ['--git-dir', path.join(t.S[n].root, '.youcoded', 'sync.git'), 'log', '--all', '--name-only', '--format=']).toString()).not.toMatch(/notes|MEMORY/);
+      expect(t.note(n, 'MEMORY.md')).toBe('- mine\n');
+    }
+  }, 600_000);
+
+  it('a notes folder that two different folders share does not travel', async () => {
+    const t = await world();
+    t.write('A', 'MEMORY.md', '- of the other folder\n');
+    // Claude's name for a folder drops punctuation: `work-A` and `work.A` share one
+    const other = t.S.A.root.replace(/work-A$/, 'work.A'); fs.mkdirSync(other);
+    fs.writeFileSync(path.join(t.notes('A'), '..', 'one.jsonl'), `${JSON.stringify({ type: 'user', cwd: fs.realpathSync(other) })}\n`);
+    await t.share();
+    await t.until('the project arrives', () => fs.existsSync(path.join(t.S.B.root, 'start.txt')));
+    await t.W.elapse(30_000, 5_000);
+    expect(t.note('B', 'MEMORY.md')).toBeNull();
   }, 600_000);
 });
