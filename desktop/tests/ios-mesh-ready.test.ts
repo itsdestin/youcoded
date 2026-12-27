@@ -14,6 +14,11 @@ describe.skipIf(!meshPresent)('the Mesh can start on an iPhone', () => {
     expect(boot).not.toMatch(/startMeshIfWanted\(\{[^}]*platform: 'android'/);
   });
 
+  it('the phone backend tells the Mesh whether other programs can run at all (git cannot on an iPhone)', () => {
+    const boot = fs.readFileSync(path.join(MAIN, 'headless', 'headless-boot.ts'), 'utf8');
+    expect(boot).toMatch(/startMeshIfWanted\(\{[^}]*canRunPrograms: canRunPrograms\(\)/);
+  });
+
   it("the iPhone's Keychain counts as a real secret store (the Swift app sends keyStore: 'ios_keychain')", async () => {
     const shim = (await import('../src/main/headless/electron-headless')) as unknown as { holdSecretStoreBackend(w?: string): void; hostSecretStoreBackend(): string };
     shim.holdSecretStoreBackend('ios_keychain');
