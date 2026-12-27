@@ -8,7 +8,7 @@ import { log } from './logger';
 /** `shell` sessions have no conversation id. */
 export type WelcomeBackProvider = Exclude<SessionProvider, 'shell'>;
 
-export interface WelcomeBackEntry {
+interface WelcomeBackEntry {
   conversationId: string;
   // The chat's folder, to start it again in.
   cwd?: string;

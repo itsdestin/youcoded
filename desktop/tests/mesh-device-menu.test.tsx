@@ -81,8 +81,9 @@ describe('the menu of devices', () => {
   });
   it('opens above the chip, and Escape closes it', async () => {
     await openMenu('This computer');
-    // styling-hook: opening upwards is a position class, the only handle jsdom gives
-    expect(screen.getByRole('menu').className).toContain('bottom-full');
+    // drawn in the page body and placed from the bottom edge, so the sideways row cannot clip it
+    expect(screen.getByRole('menu').parentElement).toBe(document.body);
+    expect(screen.getByRole('menu').style.bottom).not.toBe('');
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });

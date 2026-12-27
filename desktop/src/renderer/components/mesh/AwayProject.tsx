@@ -107,7 +107,7 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
             <p className="text-sm text-fg-muted max-w-sm">This project is not synced to this device. Enable sync, or create a new project.</p>
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="secondary" size="lg" onClick={onAdd}>Create a new project</Button>
-              {!project.available && why ? <Tooltip text={why} anchorToParent>{enable}</Tooltip> : enable}
+              {!project.available && why ? <Tooltip text={why} anchorToParent tapOpens>{enable}</Tooltip> : enable}
             </div>
           </>
         )}

@@ -1007,7 +1007,8 @@ export class MeshDevices {
   async refreshHoldings(): Promise<void> {
     try {
       // (Home is on every device's list without anyone having made it a project)
-      const mine = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()) && fs.existsSync(f));
+      const listed = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()));
+      const mine = listed && (await Promise.all(listed.map((f) => fs.promises.access(f).then(() => [f], () => [] as string[] /* benign: the folder is gone, so it is not counted */)))).flat();
       this.#holdings = this.mesh.o.holdings ? await this.mesh.o.holdings() : { chats: this.mesh.chatOwner.repNow ? (await this.mesh.chats()).length : 0, projects: mine?.length ?? null };
     } catch (cause) { reportFailure({ what: 'count what this device holds for the join screen (the counts are left out)', cause, where: 'mesh.service' }); this.#holdings = null; }
   }

@@ -256,6 +256,8 @@ export class MeshProject {
   private readonly warnedOutgoing = new Set<string>();
   readonly stats = { bundlesSent: 0, imports: 0, parked: 0, rejected: 0 };
 
+  private ignores: string[] = [];
+
   constructor(readonly o: ProjectOptions) {
     this.root = o.space.root;
     this.histDir = path.join(this.root, '.youcoded', 'sync.git');
@@ -270,7 +272,7 @@ export class MeshProject {
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
     this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
-      extraIgnores: ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : []), ...(o.projectId === THEMES_ID ? themeExcludeLines(this.root) : [])] });
+      extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
@@ -365,6 +367,8 @@ export class MeshProject {
       }
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
+      // (read here and not in the constructor: it sizes every theme, which must not hold the app up)
+      if (this.o.projectId === THEMES_ID) for (const line of await themeExcludeLines(this.root)) if (!this.ignores.includes(line)) this.ignores.push(line);
       await this.inner.init(this.o.space);
       if (this.o.projectId === PERSONAL_FILES_ID) await this.startPersonalHistory();
       else if (this.o.seedRoot) await this.seedSharedRoot();

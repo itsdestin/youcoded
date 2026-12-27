@@ -33,14 +33,15 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
   const shown = useRef(0);
   const open = useRef<Promise<MeshState | null> | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const refresh = useCallback(() => {
+  const retry = useRef(true); // one more try if the first read fails; after that the push
+  const refresh = useCallback((): Promise<MeshState | null> => {
     // A call made while another is open gets that one's answer, plus one more afterwards so a change made just now is not missed.
     const b = bridge();
     if (!b) return Promise.resolve(null);
     const go = (): Promise<MeshState | null> => {
       const mine = ++started.current;
       // WHY a failed read is "off": a host that cannot answer has nothing to show, and inventing a state would be worse than hiding the row.
-      const p = b.state().catch(() => ({ on: false }) as MeshState).then((s) => {
+      const p = b.state().catch(() => { if (retry.current) { retry.current = false; setTimeout(() => { if (alive.current) void refresh(); }, 5_000); } return { on: false } as MeshState; }).then((s) => {
         if (alive.current && mine > shown.current) { shown.current = mine; setState(s); }
         return s;
       });
@@ -146,6 +147,16 @@ function useCodeRenewal({ showing, expired, state, run }: { showing: boolean; ex
   }, [expiredHere, state]);
 }
 
+/** Redraws while `active` so "Codes reset in 5m" and "Last on 2 minutes ago" keep moving: a push only says what changed. Asks the engine nothing. */
+function useRedrawWhile(active: boolean): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => { if (!document.hidden) setTick((n) => n + 1); }, 10_000);
+    return () => clearInterval(t);
+  }, [active]);
+}
+
 /** This device's cog. WHY it is there even for one device: Rename works alone; "Make super-host" is offered once there are two and this one can hold the role (a phone cannot). */
 function deviceCog(s: MeshState | null, on: { rename: (current: string) => void; make: () => void; stop: () => void }): DeviceCog | undefined {
   const me = s?.devices?.find((d) => d.isThis);
@@ -186,7 +197,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   // Closing the popup also closes anything open on the engine's side (a code that is showing, a join in progress).
   const close = () => {
     if (s?.hosting) void b?.addClose();
-    if (s?.joining) void b?.joinCancel();
+    // WHY not while "Finishing": the other device may already have added this one, so a cancel would drop only our half
+    if (s?.joining && s.joining.stage !== 'adding') void b?.joinCancel();
     setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
@@ -257,6 +269,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
   useCodeRenewal({ showing: open && view === 'add', expired: hosting?.stage === 'closed' && !failure && !busy, state: s, run });
+  useRedrawWhile(open);
   const now = Date.now();
   const reportBox = <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />;
 

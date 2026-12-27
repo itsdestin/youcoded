@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useEscClose } from '../../hooks/use-esc-close';
 
 /**
@@ -10,7 +11,7 @@ import { useEscClose } from '../../hooks/use-esc-close';
 
 // WHY two sides (Mesh device menu, watching deck 2 T-3): a chip at the foot of the window (the status bar) has no room below it, so its menu opens ABOVE it, as the model picker does.
 // Every existing menu keeps hanging under its trigger (the default).
-const MENU = 'layer-surface absolute rounded-md p-1.5 text-xs shadow-md';
+const MENU = 'layer-surface rounded-md p-1.5 text-xs shadow-md';
 const ITEM = 'w-full text-left px-2 py-1.5 rounded text-fg-2 hover:text-fg hover:bg-inset focus:outline-none focus-visible:text-fg focus-visible:bg-inset disabled:opacity-40 transition-colors';
 const ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
@@ -27,6 +28,14 @@ function revealInScroller(menu: HTMLElement | null): void {
     if (over > 0) el.scrollTop += over + 8;
     return;
   }
+}
+
+/** Puts an upward menu, which is drawn in the page body, above its trigger and inside the window. */
+function placeAbove(menu: HTMLElement, trigger: DOMRect, align: 'left' | 'right'): void {
+  const left = align === 'right' ? trigger.right - menu.offsetWidth : trigger.left;
+  menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.bottom = `${window.innerHeight - trigger.top + 4}px`;
+  menu.style.maxHeight = `${Math.max(0, trigger.top - 12)}px`;
 }
 
 /** Closes the menu after an item's own action (and gives focus back to the trigger). */
@@ -61,10 +70,25 @@ export function Menu({ open, onOpenChange, trigger, align = 'left', side = 'down
   // mousedown, so the menu is gone before the pressed thing reacts.
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) onOpenChange(false); };
+    const onDoc = (e: MouseEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) onOpenChange(false); };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open, onOpenChange]);
+  // An upward menu does not move with its trigger, so it closes when the row scrolls or the window changes.
+  useEffect(() => {
+    if (!open || side !== 'up') return;
+    const moved = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) onOpenChange(false); };
+    const resized = () => onOpenChange(false);
+    // (capture: the scroll of a row does not bubble)
+    document.addEventListener('scroll', moved, true);
+    window.addEventListener('resize', resized);
+    return () => { document.removeEventListener('scroll', moved, true); window.removeEventListener('resize', resized); };
+  }, [open, side, onOpenChange]);
+  // Declared before the focus effect below: the menu is placed before anything in it takes focus.
+  useLayoutEffect(() => {
+    const t = trig();
+    if (open && side === 'up' && menuRef.current && t) placeAbove(menuRef.current, t.getBoundingClientRect(), align);
+  });
   useEscClose(open, () => close(focusInside()));
 
   // Opened from the trigger: focus the chosen item (else first).
@@ -76,7 +100,7 @@ export function Menu({ open, onOpenChange, trigger, align = 'left', side = 'down
         const all = items();
         (all.find((el) => el.getAttribute('aria-checked') === 'true') ?? all[0])?.focus({ preventScroll: true });
       }
-      revealInScroller(menuRef.current);
+      if (side === 'down') revealInScroller(menuRef.current);
     }
     wasOpen.current = open;
   }, [open]);
@@ -95,26 +119,30 @@ export function Menu({ open, onOpenChange, trigger, align = 'left', side = 'down
     else if (e.key === 'ArrowUp') go(at < 0 ? all.length - 1 : at - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(all.length - 1);
-    else if (e.key === 'Tab') onOpenChange(false);
+    // (from a menu drawn in the body, Tab would go on from the end of the page: it goes on from the trigger instead)
+    else if (e.key === 'Tab') { if (side === 'up') trig()?.focus(); onOpenChange(false); }
   };
 
   const choose = useCallback((fn: () => void) => { const back = focusInside(); fn(); close(back); }, [close]);
 
+  const menu = open && (
+    // 62: one above L2 popup content.
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={label}
+      className={`${MENU} ${side === 'up' ? 'fixed overflow-y-auto' : `absolute top-full mt-1 ${align === 'right' ? 'right-0' : 'left-0'}`} ${className}`.trim()}
+      style={{ zIndex: 62 }}
+    >
+      <ChooseContext.Provider value={choose}>{children}</ChooseContext.Provider>
+    </div>
+  );
+
   return (
     <div ref={wrapRef} className="relative shrink-0 flex" onKeyDown={onKeyDown}>
       {trigger}
-      {open && (
-        // 62: one above L2 popup content.
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={label}
-          className={`${MENU} ${side === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'} ${align === 'right' ? 'right-0' : 'left-0'} ${className}`.trim()}
-          style={{ zIndex: 62 }}
-        >
-          <ChooseContext.Provider value={choose}>{children}</ChooseContext.Provider>
-        </div>
-      )}
+      {/* WHY the body for an upward menu: its chip sits in a row that scrolls sideways, which would clip it away */}
+      {menu && side === 'up' ? createPortal(menu, document.body) : menu}
     </div>
   );
 }

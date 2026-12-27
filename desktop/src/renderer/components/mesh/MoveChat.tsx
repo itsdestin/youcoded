@@ -331,7 +331,7 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
     confirm();
   };
 
-  const title = fromOff && reach === 'known' ? (behindBy ? watchWords.behindOffline(fromName, behindBy) : `${fromName} is offline`) : toHere ? M.here : M.to(target.name);
+  const title = fromOff && reach === 'known' ? `${fromName} is offline` : toHere ? M.here : M.to(target.name);
   const asked = step.kind === 'ask' && step.facts?.targetRefuses && !NOT_YET.includes(step.facts.targetRefuses) ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
@@ -420,7 +420,11 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
           <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
         ) : fromOff ? (
           // WHY before the check: with the device off there is nothing to wait for before saying what continuing does
-          <OneJobText><p>{watchWords.continueOffline(fromName)}</p></OneJobText>
+          <OneJobText>
+            {/* (in the body, not the title: a title is cut short at a phone's width) */}
+            {behindBy && reach === 'known' ? <p>{watchWords.behindOffline(fromName, behindBy)}.</p> : null}
+            <p>{watchWords.continueOffline(fromName)}</p>
+          </OneJobText>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
         ) : lines.length === 0 ? null : (

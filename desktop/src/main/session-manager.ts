@@ -21,7 +21,7 @@ import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { terminalProgram } from './terminal-programs';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
-import { talkOnlySettingsPath } from './talk-only-settings';
+import { talkOnlySettingsPath, talkOnlySignInEnv } from './talk-only-settings';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -518,8 +518,8 @@ export class SessionManager extends EventEmitter {
     }
     // A box session's worker is a thread running this same pty-worker.js (ios/runtime/box/).
     const worker = box ? box.startWorker(id) as ChildProcess : spawn(nodePath, [workerPath], {
-      // The worker passes its environment on: strip another session's identity.
-      env: withoutInheritedSession(process.env),
+      // The worker passes its environment on: strip another session's identity. A talk-only chat also gets the person's own sign-in.
+      env: { ...withoutInheritedSession(process.env), ...(opts.talkOnly ? talkOnlySignInEnv() : {}) },
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
