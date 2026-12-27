@@ -24,7 +24,7 @@ function seedJobs(): AutomationSummary[] {
       usage: { dollars: 1.84, tokens: 612_000 },
       lastRun: { id: 'r-e1', when: 'Today at 9:12', outcome: 'waiting', summary: 'Labelled it "Plans" and drafted a reply to Sam Lee.', dollars: 0.02, tokens: 6_400, seconds: 14 },
       waiting: {
-        runId: 'r-e1', toolId: 't-send', action: 'Send a reply to Sam Lee',
+        runId: 'r-e1', question: 'q1', toolId: 't-send', action: 'Send a reply to Sam Lee',
         detail: 'Hi Sam, Thursday at 3 works for me. See you then. Destin',
         asked: 'Asked 2 h ago', until: 'If you don’t answer by 9:12 tonight, it leaves the draft unsent.',
       },

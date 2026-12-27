@@ -1,3 +1,4 @@
+import { readUsed, writeUsed } from '../src/main/automations/mesh-history';
 // Automations on several devices (main/automations/mesh-runs.ts): no due time ever runs twice.
 // A made-up world of devices, a relay and clocks, shaken at random: devices drop and come back, restart, are cut into two
 // groups, have wrong clocks, and lose messages and receipts, also in the middle of a claim.
@@ -98,7 +99,7 @@ function world(o: Opts) {
 
   const start = (d: Dev): void => {
     d.engine = new MeshRuns({
-      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
       mesh: port(d), zone: 'UTC', now: () => now + d.skew,
       store: { list: async () => [job()], get: async () => job(), save: async () => {}, remove: async () => {} },
       start: async () => {
@@ -182,7 +183,7 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
     const unsent = new Set<string>();
     let now = START + 3 * HOUR + 1000;
     const engine = new MeshRuns({
-      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
       zone: 'UTC', now: () => now,
       mesh: {
         peers: async () => ({ self: 'a', devices: state.blocked ? [] : [{ id: 'a', name: 'a', phone: false }, { id: 'b', name: 'b', phone: false }], superHost: null, online: [], cloudCaching: true, link: state.blocked ? null : state.link }),
@@ -242,7 +243,7 @@ describe('the last runs, on every device', () => {
       const other = self === 'a' ? 'b' : 'a';
       let answers = true;
       const engine = new MeshRuns({
-      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
         mesh: {
           peers: async () => ({ self, devices: [{ id: 'a', name: 'Desktop', phone: false }, { id: 'b', name: 'Laptop', phone: false }], superHost: 'a', online: up.a && up.b ? [other] : [], cloudCaching: true, link: up[self] ? 1 : null }),
           records: async () => ({ caughtUp: up[self], list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),
@@ -302,5 +303,40 @@ describe('the last runs, on every device', () => {
     await w.b.engine.sync();
     expect(w.b.local.has('j1')).toBe(false);
     expect(w.record.deleted).toBe(true);
+  });
+});
+
+const LATER = Date.UTC(2027, 0, 15, 12);
+const def = JSON.stringify({ job: { id: 'j1', enabled: true, start: { kind: 'manual' } }, zone: 'UTC', since: 0 });
+function usedBy(record: Record<string, any>, self: string, mine: { runsToday: number; dollars: number; tokens: number }) {
+  return new MeshRuns({
+    mesh: { peers: async () => ({ self, devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
+      records: async () => ({ caughtUp: true, list: [{ id: 'j1', fields: record }] }), write: async (_i, f) => { Object.assign(record, f); return true; }, ask: async () => null, answerWith: () => {}, leftSet: async () => false },
+    store: { list: async () => [], get: async () => undefined, save: async () => {}, remove: async () => {} }, now: () => LATER, zone: 'UTC',
+    runs: async () => [], counts: async () => mine, question: async () => undefined, control: async () => ({ ok: true }), transcript: async () => ({ ok: false, error: 'x' }), changed: async () => {},
+    start: async () => ({ started: true, runId: 'r' }), noteMissed: async () => {}, running: () => false, cannotRun: async () => null,
+    unsent: { list: async () => [], add: async () => {}, remove: async () => {} },
+  });
+}
+const day = '2027-01-15';
+describe('what each device has used', () => {
+  it('a restored older usage file does not give money back', async () => {
+    const rec = { def, used: writeUsed({ a: { day, runsToday: 5, dollars: 9, tokens: 1 } }) };
+    await usedBy(rec, 'a', { runsToday: 0, dollars: 1, tokens: 0 }).note('j1');
+    expect(readUsed(rec.used, LATER).a.dollars).toBe(9);
+  });
+  it('a clock that was once a year ahead does not hide that device\'s later spending', async () => {
+    const rec = { def, used: writeUsed({ b: { day: '2028-01-15', runsToday: 1, dollars: 1, tokens: 0 } }) };
+    await usedBy(rec, 'b', { runsToday: 1, dollars: 9, tokens: 0 }).note('j1');
+    expect((await usedBy(rec, 'a', { runsToday: 0, dollars: 0, tokens: 0 }).total('j1', { runsToday: 0, dollars: 0, tokens: 0 })).dollars).toBe(9);
+  });
+  it('after one device\'s clock is put right, the two stop rewriting each other', async () => {
+    const rec: any = { def, used: writeUsed({ b: { day: '2028-01-15', runsToday: 1, dollars: 1, tokens: 0 } }) };
+    const a = usedBy(rec, 'a', { runsToday: 1, dollars: 1, tokens: 0 }); const b = usedBy(rec, 'b', { runsToday: 1, dollars: 9, tokens: 0 });
+    await a.note('j1');
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) { await b.note('j1'); seen.push(readUsed(rec.used, LATER).b.day); await a.note('j1'); seen.push(readUsed(rec.used, LATER).b.day); }
+    expect(new Set(seen).size).toBe(1);
+    expect((await a.total('j1', { runsToday: 0, dollars: 0, tokens: 0 })).dollars).toBe(10);
   });
 });

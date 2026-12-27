@@ -194,7 +194,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
   const answer = async (allow: boolean, fromNowOn = false) => {
     const b = automationsBridge();
     // A failure keeps the note, to be sent again.
-    try { if (b) publishAutomations(await b.answer(job.id, allow, note.trim() || undefined, fromNowOn)); }
+    try { if (b) publishAutomations(await b.answer(job.id, allow, note.trim() || undefined, fromNowOn, job.waiting?.question)); }
     catch (e) { announceFailed('send your answer', e); return; }
     setNote('');
   };
@@ -236,12 +236,14 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
             <Tooltip text={note.trim() ? '' : 'Say what to do instead'} placement="bottom">
               <span className="inline-flex"><Button variant="secondary" size="sm" disabled={!note.trim()} onClick={() => void answer(false)}>Don&rsquo;t allow</Button></span>
             </Tooltip>
-            {job.waiting.toolId && <Button variant="secondary" size="sm" onClick={() => void answer(true, true)}>Allow from now on</Button>}
-            <Button variant="primary" size="sm" onClick={() => void answer(true)}>Allow</Button>
+            {!job.waiting.cut && job.waiting.toolId && <Button variant="secondary" size="sm" onClick={() => void answer(true, true)}>Allow from now on</Button>}
+            {!job.waiting.cut && <Button variant="primary" size="sm" onClick={() => void answer(true)}>Allow</Button>}
           </>}>
           <div className="flex flex-col gap-2">
             <span>{job.waiting.action}</span>
             {job.waiting.detail && <div className={`${CARD_LEVEL_2} px-3 py-2 text-xs text-fg-2 whitespace-pre-wrap select-text`}>{job.waiting.detail}</div>}
+            {/* DRAFT words, not yet approved. */}
+            {job.waiting.cut && <span className="text-xs text-fg-2">Too long to show here. Allow it on {job.waiting.on}.</span>}
             <Textarea rows={2} value={note} placeholder="Note for the assistant (needed for Don't allow)" onChange={(e) => setNote(e.target.value)} aria-label="Note for the assistant" />
           </div>
         </Callout>

@@ -93,7 +93,7 @@ interface LiveRun {
 }
 
 interface Waiting {
-  action: string; detail?: string; toolId?: string; askedAt: number; until: number | null;
+  id: string; action: string; detail?: string; toolId?: string; askedAt: number; until: number | null;
   settle: (a: { allow: boolean; note: string }) => void; timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -107,8 +107,8 @@ export class RunStopped extends Error {
 export class PlainRunFailure extends Error {}
 
 export interface RunnerOpts {
-  /** What other devices have run and spent: the limits count all of them. */
-  others?: (jobId: string) => Promise<{ runsToday: number; dollars: number; tokens: number }>;
+  /** What every device has run and spent, given what this one has: the limits count all of them. */
+  total?: (jobId: string, own: { runsToday: number; dollars: number; tokens: number }) => Promise<{ runsToday: number; dollars: number; tokens: number }>;
   store: AutomationStore;
   /** The engine for an automation, chosen by its model. */
   engineFor: (job: StoredAutomation) => RunEngine;
@@ -142,8 +142,8 @@ export class AutomationRunner {
   isRunning(jobId: string): boolean { return this.liveFor(jobId).length > 0; }
 
   private async counts(jobId: string, now: number): Promise<{ runsToday: number; dollars: number; tokens: number }> {
-    const [own, others] = await Promise.all([this.opts.store.counts(jobId, now), this.opts.others?.(jobId)]);
-    return others ? { runsToday: own.runsToday + others.runsToday, dollars: own.dollars + others.dollars, tokens: own.tokens + others.tokens } : own;
+    const own = await this.opts.store.counts(jobId, now);
+    return this.opts.total ? this.opts.total(jobId, own) : own;
   }
 
   // ---- starting ----------------------------------------------------------------------------------------------
@@ -284,7 +284,7 @@ export class AutomationRunner {
     const until = job.waitHours != null ? askedAt + job.waitHours * 3600_000
       : job.start.kind === 'schedule' ? nextDue(job.start, askedAt) : null;
     return new Promise((settle) => {
-      const w: Waiting = { ...q, askedAt, until, settle };
+      const w: Waiting = { id: this.newId(), ...q, askedAt, until, settle };
       if (until !== null) {
         // Each question has its own clock, and its timer only ever ends that one question.
         w.timer = setTimeout(() => this.unanswered(run, w), Math.max(0, until - askedAt));
@@ -329,8 +329,8 @@ export class AutomationRunner {
 
   /** The person answered the question shown on an automation (its oldest). The first answer wins; a later
    *  one from another window finds either the next question or nothing waiting. */
-  async answer(jobId: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<boolean> {
-    const run = this.liveFor(jobId).find((r) => r.waiting.length > 0);
+  async answer(jobId: string, allow: boolean, note?: string, fromNowOn?: boolean, question?: string): Promise<boolean> {
+    const run = this.liveFor(jobId).find((r) => r.waiting.length > 0 && (question === undefined || r.waiting[0].id === question));
     if (!run) return false;
     const [w] = this.takeWaiting(run, run.waiting[0]);
     // "Allow from now on" (plan-d Q-fromnow): that one permission becomes Always allowed for this automation.
@@ -430,7 +430,7 @@ export class AutomationRunner {
         ...(job.enabled && job.start.kind === 'schedule' ? { next: wordWhen(nextDue(job.start, now), now) } : {}),
         ...(w && waitingRun ? {
           waiting: {
-            runId: waitingRun.record.id, action: w.action, ...(w.detail ? { detail: w.detail } : {}), ...(w.toolId ? { toolId: w.toolId } : {}),
+            runId: waitingRun.record.id, question: w.id, action: w.action, ...(w.detail ? { detail: w.detail } : {}), ...(w.toolId ? { toolId: w.toolId } : {}),
             asked: wordAsked(w.askedAt, now),
             until: w.until === null ? 'It waits until you answer.' : `If you don’t answer by ${wordWhen(w.until, now).replace(/^Today at /, '')}, ${job.noAnswer === 'stop' ? 'the run stops' : job.noAnswer === 'fallback' ? 'it does its stand-in instead' : 'it skips that step'}.`,
           },
