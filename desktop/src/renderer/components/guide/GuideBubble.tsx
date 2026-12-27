@@ -1,10 +1,13 @@
 // A speech bubble at the bottom right: the one voice of the tour and every tip, with the coach
-// mark's accent shape.
+// mark's accent shape. A tip is said by the buddy (`pose`); the tour is not.
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPanel, CONTENT_Z } from '../overlays/Overlay';
 import { Button, CloseButton } from '../ui';
+import { ThemeMascot, WelcomeAppIcon } from '../Icons';
 import { HINT_FILL, HINT_EDGE } from '../ViewToggleHint';
+
+const TAIL_PX = 12;
 
 export interface GuideBubbleButton {
   label: string;
@@ -18,6 +21,8 @@ interface Props {
   eyebrow: string;
   children: React.ReactNode;
   buttons: GuideBubbleButton[];
+  /** Given only for tips: the buddy speaks the bubble. */
+  pose?: 'welcome' | 'inquisitive';
   /** Accessible name. */
   label: string;
   /** Shows the ✕. */
@@ -28,7 +33,7 @@ interface Props {
   underPopups?: boolean;
 }
 
-export default function GuideBubble({ eyebrow, children, buttons, label, onClose, atTop, underPopups }: Props) {
+export default function GuideBubble({ eyebrow, children, buttons, pose, label, onClose, atTop, underPopups }: Props) {
   return createPortal(
     <div
       role="dialog"
@@ -86,7 +91,25 @@ export default function GuideBubble({ eyebrow, children, buttons, label, onClose
             ))}
           </div>
         </OverlayPanel>
+        {/* The tail comes AFTER the bubble so its fill hides the border where they meet. */}
+        {pose && <div
+          aria-hidden="true"
+          className="absolute rotate-45"
+          style={{
+            width: TAIL_PX,
+            height: TAIL_PX,
+            right: -TAIL_PX / 2,
+            bottom: 18,
+            background: HINT_FILL,
+            borderTop: `1px solid ${HINT_EDGE}`,
+            borderRight: `1px solid ${HINT_EDGE}`,
+          }}
+        />}
       </div>
+      {/* Not `scene`: companions need a big canvas. */}
+      {pose && <div className="pointer-events-none shrink-0" data-guide-buddy="">
+        <ThemeMascot small={false} variant={pose} fallback={WelcomeAppIcon} className="w-24 h-24 text-fg-dim" />
+      </div>}
     </div>,
     document.body,
   );
