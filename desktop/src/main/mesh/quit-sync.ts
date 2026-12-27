@@ -11,6 +11,8 @@ export interface QuitSyncPort {
   poke(): Promise<void>;
   /** Chat lines still waiting to reach the relay or another device. */
   waiting(): number;
+  /** Project files are among what waits. */
+  filesLeft?(): boolean;
   connected(): boolean;
   /** No relay keeps copies, no super-host, and no other device is on: every quit would say it. */
   nobodyToReach(): Promise<boolean>;
@@ -44,12 +46,13 @@ export async function waitForSent(p: QuitSyncPort, limitMs = QUIT_SYNC_WAIT_MS):
   }
 }
 
-/** True = the close window says "some chats may not have synced". With nobody to reach at all it is said once, and not again. */
-export async function warnAtQuit(p: QuitSyncPort, limitMs?: number): Promise<boolean> {
+/** True = the close window says "some chats may not have synced"; 'files' = "chats or files". With nobody to reach at all it is said once, and not again. */
+export async function warnAtQuit(p: QuitSyncPort, limitMs?: number): Promise<boolean | 'files'> {
   if (await waitForSent(p, limitMs)) return false;
-  if (!(await p.nobodyToReach())) return true;
+  const said = p.filesLeft?.() ? 'files' : true;
+  if (!(await p.nobodyToReach())) return said;
   const told = path.join(p.dir, 'quit-warned.json');
   if (await readFileIfExists(told)) return false;
   await writeFileDurable(told, Buffer.from('{}'));
-  return true;
+  return said;
 }
