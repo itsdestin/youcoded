@@ -122,6 +122,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         {phoneApp
           ? <ConnectToDesktopButton />
+          // MESH-STANDIN(P11): the Devices row and its pages (components/mesh/DevicesFlow.tsx) join these rows.
           : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onLeave={onLeave} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
         {/* Computer only: the export is read and saved here. */}

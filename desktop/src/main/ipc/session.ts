@@ -613,3 +613,6 @@ export const sessionChannels: MainChannelDef[] = sessionEntries.map((def) => NEE
     return def.handler(payload, ctx);
   })),
 }));
+
+// MESH-STANDIN(P12): true when the request came from a tab that only watches a chat another device runs (ipc/shell.ts refuses to open its paths here).
+export function isWatchedOrigin(_originSessionId: unknown): boolean { return false; }

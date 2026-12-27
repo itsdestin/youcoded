@@ -171,9 +171,9 @@ function asTab<T>(value: T, from: string, to: string): T {
 export function phoneMessages(channel: string, args: unknown[]): Array<{ type: string; payload: unknown }> {
   const [a, b, c] = args as [any, any, any];
   // WHY nothing: a phone hears a hand-over from publish (ipc-handlers.ts endedInto); a second copy would be the same news twice
-  if (channel === IPC.SESSION_HANDED_OVER) return [];
+  if (channel === IPC.SESSION_REPLACED) return [];
   // WHY a named replacement is sent as a hand-over: a window reads the third value as the new tab; a phone reads it as the computer's focus, and would drop the chat off the screen
-  if (channel === IPC.SESSION_DESTROYED) return [{ type: channel, payload: { sessionId: a, exitCode: b, ...(c ? { handingOver: true } : {}) } }, ...(c ? [{ type: IPC.SESSION_HANDED_OVER, payload: { oldId: a, newId: c } }] : [])];
+  if (channel === IPC.SESSION_DESTROYED) return [{ type: channel, payload: { sessionId: a, exitCode: b, ...(c ? { handingOver: true } : {}) } }, ...(c ? [{ type: IPC.SESSION_REPLACED, payload: { oldId: a, newId: c } }] : [])];
   if (channel === IPC.SESSION_REFILL) return [{ type: channel, payload: { sessionId: a } }];
   if (channel === IPC.SESSION_RENAMED) return [{ type: channel, payload: { sessionId: a, name: b } }];
   if (channel === IPC.SESSION_META_CHANGED) return [{ type: channel, payload: { sessionId: a, ...b } }];
@@ -606,8 +606,8 @@ if (r.state === 'sent') {
    */
   /** The window's own tab of a chat that moved away has ended (the hand-over); the chat now shows in `focusSessionId`. The same end-of-tab event a watch tab gets, with the new tab named: the window keeps the typed-but-unsent text (run 10). */
   endedInto(windowId: number, endedSessionId: string, focusSessionId: string): void {
-    // WHY its own event (not a second session:destroyed with a third value): see IPC.SESSION_HANDED_OVER
-    this.#d.toWindow(windowId, IPC.SESSION_HANDED_OVER, [endedSessionId, focusSessionId]);
+    // WHY its own event (not a second session:destroyed with a third value): see IPC.SESSION_REPLACED
+    this.#d.toWindow(windowId, IPC.SESSION_REPLACED, [endedSessionId, focusSessionId]);
   }
   closeWatchesOf(chatId: string, focusSessionId?: string): void {
     for (const e of [...this.#by.values()]) {

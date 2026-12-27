@@ -10,7 +10,11 @@ export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onMa
   onBinding: (binding: ModelBinding) => void;
   onCancel: () => void;
   onResume: (binding: ModelBinding) => Promise<void>;
-  onManageModels: (page?: 'local') => void;
+  onManageModels?: (page?: 'local') => void;
+  // MESH-STANDIN(P9): another device's models, a Claude Code model choice, and asking over another popup.
+  hostLists?: unknown;
+  claude?: { model: string | null; onModel: (model: string) => void; onResume: () => void };
+  layer?: 3;
 }) {
   const [resuming, setResuming] = useState(false);
   return (

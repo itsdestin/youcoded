@@ -1,7 +1,7 @@
 // hand-over-follow.ts — what THIS window does with its tabs when a chat is taken to another device (two-computer runs 11, 12 and 19).
 //
 // The engine tells the losing window in steps: the chat's own tab ends (`session:destroyed [old, 0, null, true]`); the new watch tab is created WITH `replacesTab: old` (the main process names the replacement
-// in the creation itself); then it says so again (`session:handed-over [old, new]`), which is when the old tab goes. Rules, all about the PERSON's place and words:
+// in the creation itself); then it says so again (`session:replaced [old, new]`), which is when the old tab goes. Rules, all about the PERSON's place and words:
 //  * the words in the old tab's box need no carrying: main's naming makes the two tabs views of ONE draft (state/chat-draft.ts shareDraft), so the box never changes under the person's hands;
 //  * a tab that is named as the replacement of a tab still on screen is NOT selected when it appears (the old tab stays until the swap, so box and focus do not jump); it is selected when the old tab goes, only if the old one was on screen;
 //  * a person looking at a DIFFERENT chat is never moved. Every other new tab is selected as usual: nothing is held back for a replacement that was never named.
@@ -51,7 +51,7 @@ export function createHandOverFollow(): HandOverFollow {
   };
 }
 
-/** The replacement tab a `session:destroyed` names. WHY only on a computer's own window: for a phone or the web the third value is the DESKTOP's focused tab (batch 2 §3), which has nothing to do with a moved chat; those learn of a move from `session:handed-over`. */
+/** The replacement tab a `session:destroyed` names. WHY only on a computer's own window: for a phone or the web the third value is the DESKTOP's focused tab (batch 2 §3), which has nothing to do with a moved chat; those learn of a move from `session:replaced`. */
 export function tabNamedByDestroy(remote: boolean, third: string | null | undefined): string | null { return remote ? null : (third ?? null); }
 
 /** How long an ended old tab waits to be named before it SAYS so (it is never removed or replaced on a timer). About the time the main process keeps asking for the new device's copy after a brief "gone". */
@@ -62,12 +62,12 @@ export function lingersAtHandOver(i: { handingOver?: boolean; replacedBy: string
 }
 
 /** The old tab of a moved chat whose replacement was never named says so, and (when the chat's id is known) offers to open the chat where it runs now. Shown by a timer ({@link MOVED_NOTICE_MS}); the timer never removes or replaces the tab. */
-/** The swap of an old tab for its named replacement happens ONCE, on whichever of its two announcements arrives first (the new tab created with `replacesTab`, or `session:handed-over`); the other finds it done. */
+/** The swap of an old tab for its named replacement happens ONCE, on whichever of its two announcements arrives first (the new tab created with `replacesTab`, or `session:replaced`); the other finds it done. */
 export function createSwapGate(): { claim(oldId: string, newId: string): boolean } {
   const done = new Set<string>();
   return { claim(oldId, newId) { const k = `${oldId}>${newId}`; if (done.has(k)) return false; done.add(k); if (done.size > 100) done.delete(done.values().next().value as string); return true; } };
 }
-/** A tab created with `replacesTab` swaps at once when the old tab is still listed and its session has ended: then it cannot linger as a duplicate if `session:handed-over` never comes. */
+/** A tab created with `replacesTab` swaps at once when the old tab is still listed and its session has ended: then it cannot linger as a duplicate if `session:replaced` never comes. */
 export function swapsOnCreate(replacesTab: string | undefined, oldListed: boolean): boolean { return !!replacesTab && oldListed && isGone(replacesTab); }
 
 /** The old tab's "Open chat". WHY it never ends in an error: the computer the chat went to may be off or removed, and the Resume list's own row is where "Continue here" is. */

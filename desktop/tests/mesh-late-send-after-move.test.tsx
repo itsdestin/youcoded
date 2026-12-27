@@ -35,7 +35,7 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
   const waitRef = useRef<string | null>(null);
   const gate = useRef(createSwapGate());
   const pendingSwap = useRef<Array<{ old: string; to: string }>>([]);
-  // like App.tsx: a tab created with `replacesTab` whose old tab already ended swaps as soon as both are listed (not waiting for session:handed-over)
+  // like App.tsx: a tab created with `replacesTab` whose old tab already ended swaps as soon as both are listed (not waiting for session:replaced)
   React.useEffect(() => {
     syncTabs(ids);
     const ready = pendingSwap.current.filter((p) => ids.includes(p.old) && ids.includes(p.to));

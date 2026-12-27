@@ -77,6 +77,7 @@ class HostJsBridge(
     }
 
     private fun handle(id: String, type: String, p: JSONObject) {
+        // MESH-STANDIN(P5): the Mesh's phone messages (key store, QR pairing, multicast, battery, downloads) are answered here.
         when (type) {
             "android:get-about" -> {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)

@@ -23,6 +23,7 @@ export const ROW_FIELDS: Record<keyof PastSession, 'same' | 'how the list draws 
   nameIsFallback: 'how the list draws it', mesh: 'how the list draws it',
   sessionId: 'about this computer', // a chat that moved away and back runs under a second id
   projectSlug: 'about this computer', device: 'about this computer', missingProject: 'about this computer', notSyncedYet: 'about this computer', open: 'about this computer',
+  openSessionId: 'about this computer', folderGone: 'about this computer',
   size: 'not sent to other devices', // an estimate without the file
   branch: 'not sent to other devices', created: 'not sent to other devices',
   harnessId: 'not sent to other devices', // a built-in chat's preset

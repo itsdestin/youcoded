@@ -1122,7 +1122,9 @@ export class RemoteServer {
         // What only this phone's socket holds.
         remote: {
           sessionRoots: () => this.sessionRoots(), sessionCwd: (sessionId) => { const s = this.sessionManager.getSession(sessionId); return s && s.status !== 'destroyed' && typeof s.cwd === 'string' && s.cwd.length > 0 ? s.cwd : undefined; },
-          watchSubscriberId: () => this.watchSubscriberId(client),
+          // MESH-STANDIN(P13): this connection's part in a lent terminal size (main/lent-size.ts VisitorSizes).
+      terminal: { resize: () => {}, opened: () => {}, closed: () => {} },
+      watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
           get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
           mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots(), owner: client.owner === true }, { deviceId: client.deviceId, socketId: client.id }),

@@ -446,6 +446,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
+  // MESH-STANDIN(P4): start the Mesh here (mesh/boot-hook.ts startMeshIfEnabled, switchover first) and stop it at quit; the super-host's headless-boot.ts too.
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     conversationLeases.wiring, nativeRuntime, welcomeBackStore);
   cleanupIpcHandlers = ipcWiring.cleanup;

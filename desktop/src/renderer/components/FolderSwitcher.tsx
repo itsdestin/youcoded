@@ -22,6 +22,8 @@ interface SavedFolder {
 }
 
 interface Props {
+  // MESH-STANDIN(P9): another device's project folders, for a chat about to run there.
+  hostFolders?: { path: string; nickname: string; exists: boolean; addedAt: number }[];
   /** Currently selected folder path */
   value: string;
   /** Called when user selects a folder */

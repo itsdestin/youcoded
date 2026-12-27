@@ -149,3 +149,6 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
   }));
   return { ok: true, projects: computed };
 }
+
+// MESH-STANDIN(P1): a project row's file and chat counts, as told to the person's other devices.
+export async function countsForPeer(_folder: string): Promise<{ files: number; more?: true; chats: number } | undefined> { return undefined; }

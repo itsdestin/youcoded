@@ -75,3 +75,6 @@ export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = ATTACHMENT_M
   }
   return removed;
 }
+
+// MESH-STANDIN(P3): the one upload path a phone's file:upload and a paired device's attachment both end in.
+export async function storeUpload(_name: unknown, _buffer: Buffer): Promise<{ path: string } | { error: string }> { return { error: 'Upload failed' }; }

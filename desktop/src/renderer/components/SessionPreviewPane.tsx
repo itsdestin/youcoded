@@ -25,6 +25,8 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   title: string;
   /** Fired once a first load settles. The Resume browser holds its arrival animation until then. */
   onSettled?: (id: string) => void;
+  // MESH-STANDIN(P9): read one saved second version of a chat instead of the chat.
+  version?: string;
   /** With it, main opens the file without an index lookup. */
   projectSlug?: string;
   /** False when the host paints the preview surface itself over a larger area. */

@@ -48,7 +48,18 @@ function nativeLineEvents(line: string, sessionId: string): TranscriptEvent[] {
   return [{ ...e, sessionId } as TranscriptEvent];
 }
 
-interface ScannedLine { offset: number; text: string }
+export interface ScannedLine { offset: number; text: string }
+
+// MESH-STANDIN(P3): paging over a source that is not a file here (mesh/preview-page.ts). The file reader below must use the same code.
+export interface PageSource {
+  path: string;
+  size: number;
+  window(end: number): Promise<{ lines: ScannedLine[]; scanStart: number }>;
+  after(end: number): Promise<string>;
+}
+export async function pageOf(_source: PageSource, _args: Pick<PageArgs, 'sessionId' | 'endOffset' | 'subagentsDir' | 'format'>): Promise<TranscriptPageResult> {
+  return { events: [], cursor: null, hasMore: false };
+}
 
 /** Complete lines in [readFrom, end) with their offsets. Reads one byte earlier so the first segment can always
  *  be dropped. */

@@ -492,3 +492,6 @@ export function sendAgain(args: {
   }
   // WHY nothing for a shell: it has no chat sends to repeat (never type them into the user's shell).
 }
+
+// MESH-STANDIN(P7): puts a taken-back message's words and files back in the box, with the notice.
+export function putWordsBack(_w: { sessionId: string; text: string; paths: string[] }): void { /* P7 */ }

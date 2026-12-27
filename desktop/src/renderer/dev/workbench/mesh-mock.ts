@@ -348,6 +348,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     cancelMove: async () => ({ ok: true }),
     notices: async () => pending,
     ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
+    onStateChanged: () => () => {},
     onNoticesChanged: () => () => {},
     // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
     chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },

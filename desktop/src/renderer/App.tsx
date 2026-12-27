@@ -2492,6 +2492,7 @@ function AppInner() {
                         // No button: this screen already has Try again and Continue.
                         () => setHandoffNote({ tabId: s.id, text: HANDOFF_TAKEOVER_FAILED })); }} /></ErrorBoundary>
                   ) : <ErrorBoundary name="Chat">
+                    {/* MESH-STANDIN(P6): a chat another device runs draws WatchChat here; a moved chat its divider and MoveWaits. */}
                     <ChatView
                       sessionId={s.id}
                       // currentViewMode, not the raw map: a shell session FORCES

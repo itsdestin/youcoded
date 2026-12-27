@@ -486,3 +486,6 @@ export class SessionStore {
     return h;
   }
 }
+
+// MESH-STANDIN(P2): a built-in chat's automatic name, from the first lines of its file.
+export function openingName(_lines: unknown[]): string { return ''; }

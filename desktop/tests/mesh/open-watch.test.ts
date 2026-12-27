@@ -52,7 +52,7 @@ describe('the end-of-tab event of the old tab names the new tab', () => {
     const sent: Array<{ w: number; channel: string; args: unknown[] }> = [];
     const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (w, channel, args) => { sent.push({ w, channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
     rc.endedInto(3, 'old-tab', 'watch-1');
-    expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_HANDED_OVER, args: ['old-tab', 'watch-1'] }]);
+    expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_REPLACED, args: ['old-tab', 'watch-1'] }]);
   });
 });
 

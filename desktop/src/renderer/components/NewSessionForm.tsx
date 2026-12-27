@@ -197,6 +197,8 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
   };
 
   return {
+    // MESH-STANDIN(P9): "Runs on" hands the form another device's start.
+    setAway: (_away: { ready: boolean; busy: boolean; skips: boolean; start: () => unknown } | null): void => {},
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,

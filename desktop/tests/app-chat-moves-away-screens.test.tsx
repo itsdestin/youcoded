@@ -114,7 +114,7 @@ function computer(screen: Screen) {
   bindSessionOps({} as never); // the computer's session handlers answer once bound; a watched chat needs nothing more from them
 }
 
-const WINDOW_EVENTS: Record<string, string> = { 'session:created': 'sessionCreated', 'session:handed-over': 'sessionHandedOver', 'transcript:event': 'transcriptEvent', 'session:destroyed': 'sessionDestroyed' };
+const WINDOW_EVENTS: Record<string, string> = { 'session:created': 'sessionCreated', 'session:replaced': 'sessionReplaced', 'transcript:event': 'transcriptEvent', 'session:destroyed': 'sessionDestroyed' };
 
 async function mount(screen: Screen): Promise<void> {
   computer(screen);
@@ -140,7 +140,7 @@ async function mount(screen: Screen): Promise<void> {
 }
 /** What the phone's shim hears is what the App is told. */
 function listenThroughShim(): void {
-  const channels = { sessionCreated: 'session:created', sessionDestroyed: 'session:destroyed', sessionHandedOver: 'session:handed-over', transcriptEvent: 'transcript:event' };
+  const channels = { sessionCreated: 'session:created', sessionDestroyed: 'session:destroyed', sessionReplaced: 'session:replaced', transcriptEvent: 'transcript:event' };
   for (const [key, channel] of Object.entries(channels)) offs.push([channel, shim.on[key]((...a: unknown[]) => { fireBridge(key, ...a); })]);
 }
 /** From here the app has the phone's layout. Set after mounting because the harness opens tabs through the computer's tab menu. */
@@ -165,7 +165,7 @@ async function movesAway(screen: Screen, old: string, next: string, provider: 'c
   expect(shown()).toContain('BASE words');
   await act(async () => {
     await chats.show(there as never, { name: 'the chat', cwd: '/p', provider, replacesTab: old });
-    if (screen === 'computer') chats.endedInto(WINDOW, old, next); else server.broadcast({ type: 'session:handed-over', payload: { oldId: old, newId: next } });
+    if (screen === 'computer') chats.endedInto(WINDOW, old, next); else server.broadcast({ type: 'session:replaced', payload: { oldId: old, newId: next } });
   });
   await app.wait(2000);
   return there;

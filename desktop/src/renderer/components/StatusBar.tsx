@@ -589,6 +589,7 @@ const formatCostUsd = (usd: number) => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(
 
 const INPUT_NOTE = 'Every step of a long reply sends the conversation again, and you are billed for each time.';
 
+// MESH-STANDIN(P8): per-chat model, Effort and Fast that follow the chat, and the chips for a chat watched from here.
 export default memo(function StatusBar({ // WHY memo: App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
   permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,

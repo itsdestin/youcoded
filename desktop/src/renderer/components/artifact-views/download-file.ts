@@ -62,3 +62,6 @@ export async function downloadFile(absolutePath: string, opts?: { projectRoot?: 
     announce(`Couldn’t download ${name}.`, { durationMs: 5000 });
   }
 }
+
+// MESH-STANDIN(P10): whether this screen can offer Download for a file.
+export function canDownload(): boolean { return false; }

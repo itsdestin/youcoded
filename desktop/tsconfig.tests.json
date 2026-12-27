@@ -41,6 +41,28 @@
   "include": ["src/**/*", "tests/**/*", "vitest.config.ts", "vite.config.ts"],
   "exclude": [
     "node_modules",
-    "dist"
+    "dist",
+    // MESH JOIN, temporary: tests that wait for a later package, matched to tests/mesh-join-pending.json by
+    // tests/mesh-join-standins.test.ts. This list only ever shrinks, and goes when the join is done.
+    "src/renderer/components/InputBar.watched.test.tsx",
+    "src/renderer/state/watch-parity-send.test.ts",
+    "tests/agy-host.test.ts",
+    "tests/agy-store.test.ts",
+    "tests/app-chat-moves-away-screens.test.tsx",
+    "tests/mesh-devices-screens.test.tsx",
+    "tests/mesh-move-draft-app.test.tsx",
+    "tests/mesh-project-status.test.tsx",
+    "tests/mesh-watch-quiet.test.tsx",
+    "tests/mesh-watched-browser-ask.test.tsx",
+    "tests/mesh-watched-surfaces.test.tsx",
+    "tests/mesh/close-everywhere.test.ts",
+    "tests/mesh/side-helpers-shown.test.ts",
+    "tests/native-session-host-talk-only.test.ts",
+    "tests/open-attached-file.test.ts",
+    "tests/resume-mode.test.ts",
+    "tests/runs-on.test.tsx",
+    "tests/session-browser-talk-only-scratch.test.ts",
+    "tests/session-card-meta-shrink.test.tsx",
+    "tests/session-manager-talk-only.test.ts"
   ]
 }

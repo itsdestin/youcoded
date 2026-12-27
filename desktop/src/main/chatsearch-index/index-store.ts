@@ -237,3 +237,6 @@ function statsOf(s: {
     lastTurnTs: s.lastTurnTs,
   };
 }
+
+// MESH-STANDIN(P3): takes messages another version replaced out of past-chat search.
+export async function dropTurns(_dir: string, _ids: ReadonlySet<string>, _texts: ReadonlySet<string>, _reread: boolean): Promise<boolean> { return true; }

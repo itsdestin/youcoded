@@ -2,7 +2,7 @@
 // Two-computer runs 11-13, through the REAL App: the window that LOST a chat to a move. The engine's events on that device, in the order the run logs show:
 //   1. session:destroyed [old, 0]          (the chat's own tab ends)
 //   2. session:created   {new watch tab}   (the window selects every new tab)
-//   3. session:handed-over [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
+//   3. session:replaced [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
 // The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
@@ -39,7 +39,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
       await act(async () => {
         if (step === 'end') fireBridge('sessionDestroyed', old, 0);
         else if (step === 'create') fireBridge('sessionCreated', WATCH);
-        else fireBridge('sessionHandedOver', old, WATCH.id);
+        else fireBridge('sessionReplaced', old, WATCH.id);
       });
       if (step === 'create') await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
       await app.wait(100);
@@ -83,7 +83,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
     await app.wait(100);
   };
-  const handedOver = async (old: string) => { await act(async () => { fireBridge('sessionHandedOver', old, WATCH.id); }); await app.wait(500); };
+  const handedOver = async (old: string) => { await act(async () => { fireBridge('sessionReplaced', old, WATCH.id); }); await app.wait(500); };
 
   it('a late watch tab does not pull a person who has since gone to another chat', async () => {
     const [x, y] = app.sessionIds;
@@ -116,7 +116,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     if (elsewhere) await app.switchTo(y);
     await endForMove(x);
     await act(async () => { fireBridge('sessionCreated', { ...WATCH, id: x, replacesTab: x }); });
-    await act(async () => { fireBridge('sessionHandedOver', x, x); });
+    await act(async () => { fireBridge('sessionReplaced', x, x); });
     await app.wait(20_000);   // past the time an unnamed old tab starts saying it moved
     if (elsewhere) { expect(app.visibleId()).toBe(y); await app.switchTo(x); }
     expect(composer().value).toBe('DRAFT-S1');
