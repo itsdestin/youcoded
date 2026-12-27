@@ -270,7 +270,8 @@ export class MeshChats {
       // what was done on a device removed since. Who may SEND anything is checked where frames arrive (onFrame: current members only).
       crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.mesh.roster.knownSignKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.mesh.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); }, verifyFormer: (d, m, sig) => { const k = this.mesh.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.mesh.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
-      discoveryMs: this.mesh.o.headsEveryMs,
+      // the service says when the chat summaries go again (standing.ts); what is written here counts as a change
+      repeats: false, onWrote: () => this.mesh.deviceOwner.standingSoon(),
       recencyOf: (chat) => this.#ctl?.lastLineAt(chat) ?? 0,
       clock: this.mesh.clock,
       // the writer's own chat file is the last source for lines that its copy lost and no other device holds
@@ -281,7 +282,7 @@ export class MeshChats {
     this.#newest = new NewestValues({
       dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: controlGroup(setId, 'records'), signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
       setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
-      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); },
+      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); this.mesh.deviceOwner.standingSoon(); },
     });
     await this.#newest.start();
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
@@ -290,13 +291,13 @@ export class MeshChats {
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
       scope: { name: '', owns: isChatLogKey }, beside: this.#newest,
-      onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
+      onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); this.mesh.deviceOwner.standingSoon(); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
     const records = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
       scope: { name: 'records', owns: isRecordKey },
-      onChange: (key) => { if (key === SET_PREFS_KEY) { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.mesh.deviceOwner.applyCloudCaching()); this.mesh.o.onPresenceChange?.(); /* the super-host's status lives here too: the screens read again */ } this.tellRecordListeners(key); },
+      onChange: (key) => { if (key === SET_PREFS_KEY) { this.mesh.bg('apply the cloud caching switch (it is tried again within half a minute)', this.mesh.deviceOwner.applyCloudCaching()); this.mesh.o.onPresenceChange?.(); /* the super-host's status lives here too: the screens read again */ } this.tellRecordListeners(key); this.mesh.deviceOwner.standingSoon(); },
     });
     this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.mesh.roster, rep: this.#rep, store, self: id.deviceId, log: this.mesh.quietWhenStopped, openHere: (c) => this.openHere(c) });
