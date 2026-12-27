@@ -10,6 +10,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { notePrefsChanged } from '../synced-prefs/bus';
 import { mapLimit } from '../map-limit';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { programProblem } from './page-interpreter';
@@ -619,6 +620,7 @@ export class PagesStore {
         }
         return JSON.stringify({ pinned: [...set], updatedAt: new Date().toISOString() });
       });
+      notePrefsChanged();
     }
     return this.list();
   }
