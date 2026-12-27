@@ -5,6 +5,7 @@
 // (`missingProject`), the same flag the conversation-store rows already carry.
 import fs from 'fs';
 import path from 'path';
+import { peerFolderIsDir } from '../peer-folder';
 import type { PastSession } from '../../shared/types';
 
 const TTL_MS = 30_000;
@@ -14,7 +15,7 @@ const cache = new Map<string, { here: boolean; at: number }>();
 /** Is this project folder on this device AND whole? A folder with the in-progress marker is a copy still being made (or one that failed): it is NOT here.
  *  WHY the marker: the copy normally lives in a sibling temp folder and only takes its real name at the end (fetcher.ts), so this is the second lock on the same door. */
 export async function projectFolderIsHere(dir: string): Promise<boolean> {
-  const isDir = await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
+  const isDir = await peerFolderIsDir(dir);   // (the path can be another device's word)
   if (!isDir) return false;
   return fs.promises.lstat(path.join(dir, '.youcoded', 'fetch-in-progress')).then(() => false, () => true /* benign: no marker = a whole folder */);
 }
