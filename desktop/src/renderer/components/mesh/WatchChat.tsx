@@ -17,7 +17,7 @@ import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshChatFact, MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
-import { watchWords as T, moveWords as M, deviceLabel, failureWords } from './mesh-words';
+import { watchWords as T, moveWords as M, deviceLabel, failureWords, problemWords } from './mesh-words';
 import { MoveDialog, SignInHere } from './MoveChat';
 import { SIGN_IN_STOP_EVENT, TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
@@ -26,6 +26,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import { useReach } from './reach';
 import { followMeshState } from './mesh-state';
 import { useSessionChat } from './session-chat';
+import { useSyncProblems } from '../../state/sync-problems';
 import { ChatTroubleChip } from './ChatTrouble';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
@@ -167,7 +168,23 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
-  return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /> : null;
+  if (watch) return sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /> : null;
+  return sessionId ? <NewerFilesElsewhere sessionId={sessionId} /> : null;
+}
+
+/** This chat's project has newer files on a device that is off (owner q10#Q-2). Not a fault: nothing to do but turn that device on. */
+function NewerFilesElsewhere({ sessionId }: { sessionId: string }) {
+  const { projects, deviceNames } = useSyncProblems();
+  const behind = projects.filter((p) => p.items.some((i) => i.reason === 'newer-files-elsewhere'));
+  // the tab is only looked up while some project is behind at all
+  return behind.length ? <NewerFilesLine sessionId={sessionId} behind={behind} deviceNames={deviceNames} /> : null;
+}
+
+function NewerFilesLine({ sessionId, behind, deviceNames }: { sessionId: string; behind: ReturnType<typeof useSyncProblems>['projects']; deviceNames: ReadonlyMap<string, string> }) {
+  const chatId = useSessionChat(sessionId);
+  const item = chatId ? behind.find((p) => p.chatIds?.includes(chatId))?.items.find((i) => i.reason === 'newer-files-elsewhere') : undefined;
+  if (!item) return null;
+  return <div className="px-2 sm:px-3 pb-1.5" data-watch-strip=""><StatusStrip>{problemWords.newerElsewhere(item.device ? deviceNames.get(item.device) : undefined)}.</StatusStrip></div>;
 }
 
 /** The chat's own computer could not start it: said here too, with that computer asked again by "Try again". */
