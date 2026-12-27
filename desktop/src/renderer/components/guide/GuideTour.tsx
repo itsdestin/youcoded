@@ -83,7 +83,7 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     <>
       <TourEscape key={escKey} onSkip={onExit} />
       {stop.anchor && <GuideRing anchor={stop.anchor} />}
-      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={(narrow && stop.screen === 'welcome-form') || (dockTop && (stop.screen === 'welcome' || stop.screen === 'welcome-form'))} onClose={() => onExit(false, true)}>
+      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} label="Tour" atTop={(narrow && stop.screen === 'welcome-form') || (dockTop && (stop.screen === 'welcome' || stop.screen === 'welcome-form'))} onClose={() => onExit(false, true)}>
         {(download === 'downloading' || download === 'finishing') && stop.textWhileDownloading ? stop.textWhileDownloading
           : download === 'stopped' && stop.textWhenDownloadStopped ? stop.textWhenDownloadStopped
           : !anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}

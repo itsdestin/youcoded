@@ -3,6 +3,11 @@
 // click-to-rename, copy, download and fullscreen.
 import { announceFailed } from '../utils/announce';
 import { openFile } from '../utils/open-file';
+import { useWatchedNotice } from '../state/watch-state';
+import { useCopyFolder, WatchedFileRecords } from './mesh/WatchedFiles';
+import { useProjectFiles } from './mesh/project-files';
+import { useActiveProject } from '../hooks/useActiveProject';
+import { revealFromChat } from '../utils/chat-shell';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { copyText } from './context-menu/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,7 +39,7 @@ import type { FileTypeGroup } from '../../shared/artifacts/categorization';
 import { getCapabilities } from '../platform';
 import { useFileVersionsScreen } from './artifact-views/use-file-versions-screen';
 import { HistoryGlyph } from './office/office-icons';
-import { downloadFile, fileExit } from './artifact-views/download-file';
+import { canDownload, canShare, downloadFile, shareFile } from './artifact-views/download-file';
 import { formatRelativeTime } from '../utils/format-time';
 import { Button, CloseButton, Dialog, EmptyState, ErrorState, FieldError, Pill, SearchFilterPill, SectionLabel, Tooltip } from './ui';
 import { FileFilterPopover } from './project-view/FileFilterPopover';
@@ -182,7 +187,7 @@ function MoreDots() {
 // subscription of its own; the one thing it does watch is ITS session's slice
 // of the artifact store (per-key selectors below), so another session's file
 // activity does not redraw it either.
-export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, projectRoot, projectId, projectName, cwd }: Props) {
+const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, projectRoot, projectId, projectName, cwd, watched }: Props & { /** the synced copy of a chat another device runs */ watched?: boolean }) {
   // One selector per value: each reads only THIS session's entry, so another session's file write does not
   // redraw this drawer. Defaults (`?? []`) stay outside the selectors: a fresh array inside reads as a change.
   const dispatch = useArtifactDispatch();
@@ -328,14 +333,16 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     // or re-created file changes what is on disk without changing ids. Back-to-back requests coalesce.
   }, [drawerOpen, cwd, allArtifacts, checkableIds]);
 
+  // Files of a synced project that are not on this device yet are not on disk, and are not deleted either.
+  const away = useProjectFiles(projectRoot);
   const artifacts = useMemo(() => {
     return allArtifacts.filter((a) => {
       if (types.size > 0 && !types.has(fileTypeGroup(a.path))) return false;
-      const isDeleted = a.status === 'deleted' || orphanIds.has(a.id);
+      const isDeleted = a.status === 'deleted' || (orphanIds.has(a.id) && !away.has(a.path));
       if (isDeleted && !showDeletedArtifacts) return false;
       return true;
     });
-  }, [allArtifacts, showDeletedArtifacts, orphanIds, types]);
+  }, [allArtifacts, showDeletedArtifacts, orphanIds, types, away]);
   const hiddenCount = allArtifacts.length - artifacts.length;
   // Deleted files "Show deleted" would add to the list as it is filtered and searched now.
   const hiddenDeletedCount = useMemo(() => {
@@ -549,8 +556,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [absolutePath]);
 
   const handleReveal = useCallback(() => {
-    if (absolutePath) window.claude.shell?.showItemInFolder?.(absolutePath);
-  }, [absolutePath]);
+    if (absolutePath) revealFromChat(sessionId, absolutePath);
+  }, [absolutePath, sessionId]);
 
   const officeVersions = useOfficeVersions(active ? absolutePath : null, () => { retryRead(); setListRetry((n) => n + 1); });
 
@@ -558,14 +565,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
-    if (absolutePath) openFile(absolutePath);
-  }, [absolutePath]);
+    if (absolutePath) openFile(absolutePath, 'open the file', sessionId);
+  }, [absolutePath, sessionId]);
 
   // A phone cannot reveal or open a file on another computer, so it gets Download. The project and record go
   // along so the host can authorize a tracked file through its record.
   const handleDownload = useCallback(() => {
     if (absolutePath) void downloadFile(absolutePath, active ? { projectRoot, artifactId: active.id } : undefined);
   }, [absolutePath, active, projectRoot]);
+  const handleShare = useCallback(() => { if (absolutePath) void shareFile(absolutePath); }, [absolutePath]);
 
   // Rows to render: the filtered set, narrowed by the search box and sorted.
   // Search/sort affect ONLY the rendered list — not `artifacts`, which still
@@ -1118,7 +1126,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
         <FileActions folded={tightPanel} copied={copiedPath} actions={!active ? [] : [
           editState.versions && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: () => editRef.current?.openVersions() },
           officeVersions.open && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: officeVersions.open },
-          fileExit() && { label: fileExit()!, name: fileExit() === 'Share' ? 'share' as const : 'download' as const, run: handleDownload },
+          canDownload() && { label: 'Download', name: 'download' as const, run: handleDownload },
+          canShare() && { label: 'Share', name: 'share' as const, run: handleShare },
           { label: 'Copy path', name: 'copypath' as const, run: handleCopyPath },
           canOpenInOs && { label: 'Reveal in folder', glyph: <RevealFolderIc />, run: handleReveal },
         ]} />
@@ -1203,6 +1212,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               onRequestDiscard={(willTrash) => setDiscardAsk({ willTrash })}
               externalError={discardError}
               onExternalErrorClear={() => setDiscardError(null)}
+              readOnly={watched}
             />
           ) : active ? (
             // `active` is guaranteed non-null here: past the early return,
@@ -1268,7 +1278,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
                       pane the send happens out of sight and the button seems dead. */}
                   {/* Same comment location as the open file's own panel (comment-target.ts). */}
-                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.showChat()} />
+                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.showChat()} watchedSession={watched ? sessionId : undefined} />
                 </div>
               )}
               {active && (
@@ -1406,3 +1416,34 @@ export function GitFooterEntry({
     </>
   );
 }
+
+/**
+ * The files panel (file viewer, session file list, git review, Office documents) for ONE chat.
+ * A chat another device runs shows this device's synced copy of its project (mesh/WatchedFiles.tsx). WHY only the notice without one: every path, folder and id of that chat belongs to the
+ * other device, so reading them here would find nothing or, worse, show a DIFFERENT file of this device that happens to have the same path.
+ */
+export const SessionDrawer = React.memo(function SessionDrawer(props: Props) {
+  const notice = useWatchedNotice(props.sessionId);
+  const dispatch = useArtifactDispatch();
+  const drawerOpen = useArtifactSelector((s) => s.drawerOpenBySession[props.sessionId] ?? false);
+  const copy = useCopyFolder(props.sessionId, notice !== null && drawerOpen);
+  const project = useActiveProject(copy ?? undefined, drawerOpen);
+  if (notice === null) return <LocalSessionDrawer {...props} />;
+  if (copy) {
+    return (<>
+      <WatchedFileRecords sessionId={props.sessionId} folder={copy} />
+      <LocalSessionDrawer sessionId={props.sessionId} cwd={copy} projectRoot={project?.path ?? ''} projectId={project?.id ?? ''} projectName={project?.name ?? 'project'} watched />
+    </>);
+  }
+  if (!drawerOpen) return null;
+  return (
+    <aside className="h-full flex flex-col" data-watched-drawer>
+      <div className="flex items-center justify-between min-h-14 px-4 py-3 shrink-0">
+        <span className="text-base font-semibold text-fg">Session files</span>
+        <CloseButton onClick={() => dispatch({ type: 'DRAWER_CLOSED', sessionId: props.sessionId })} label="Close drawer" />
+      </div>
+      {/* (empty while the copy is being looked for, so the notice never flashes before the files) */}
+      {copy === null && <EmptyState message={notice} />}
+    </aside>
+  );
+});

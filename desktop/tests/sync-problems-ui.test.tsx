@@ -46,7 +46,7 @@ describe('the words', () => {
       expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
     }
     expect(problemLine('something-new')).toBe(problemWords.general);
-    expect(problemLine('windows-name', undefined, { path: 'What? notes.md', to: 'What notes.md' })).toBe('Windows can’t save “What? notes.md”. Rename it to “What notes.md” to sync it there.');
+    expect(problemLine('windows-name', undefined, { path: 'What? notes.md', to: 'What notes.md' })).toBe(problemWords.windowsName('What? notes.md', 'What notes.md'));
   });
 });
 
@@ -72,7 +72,7 @@ describe('the mark and the list', () => {
     install([{ ...proj('a', 'notes', 'file-kept-changing', 'a.mov'), items: [{ reason: 'file-kept-changing', path: 'a.mov', at: 1 }, { reason: 'file-kept-changing', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
     render(<SyncProblemMark projectPath="/home/x/notes" />);
     fireEvent.click(await screen.findByText('Sync problem'));
-    expect(await screen.findAllByText('A file kept changing, so it was not synced yet. It will be tried again by itself.')).toHaveLength(1);
+    expect(await screen.findAllByText(problemWords.keptChanging)).toHaveLength(1);
     expect(screen.queryByText('other')).toBeNull();
   });
   it('"Set up sync again" shows only for a stopped project, asks first, and asks the engine only after the yes', async () => {
@@ -100,7 +100,7 @@ describe('the mark and the list', () => {
     const p1 = { ...proj('a', 'notes', 'update-never-arrived'), items: [{ reason: 'update-never-arrived', device: 'ab12cd34', at: 1 }, { reason: 'update-never-arrived', device: 'ffffffff', at: 2 }] };
     install([p1], { state: vi.fn(async () => ({ on: true, devices: [{ id: 'ab12cd34ef567890', name: 'Phone' }] })) });
     render(<SyncProblemsDialogHost />);
-    expect(await screen.findByText('An update from Phone has not arrived yet. It will carry on by itself.')).toBeInTheDocument();
+    expect(await screen.findByText(problemWords.neverArrivedFrom('Phone'))).toBeInTheDocument();
     expect(screen.getByText(problemWords.neverArrived)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/ab12cd34|ffffffff/);
   });
@@ -128,7 +128,7 @@ describe('the mark and the list', () => {
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
     expect(screen.getByTestId('mine')).toHaveTextContent('Sync problem');
     fireEvent.click(screen.getByText('Sync problem'));
-    expect(await screen.findByText('A file kept changing, so it was not synced yet. It will be tried again by itself.')).toBeInTheDocument();
+    expect(await screen.findByText(problemWords.keptChanging)).toBeInTheDocument();
   });
   it('an older, slower read never lands after a newer one', async () => {
     let release!: (v: unknown) => void;
@@ -196,7 +196,7 @@ describe('the mark and the list', () => {
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });
     render(<SyncProblemsDialogHost />);
-    await screen.findByText('Sync stopped for this project and cannot start by itself.');
+    await screen.findByText(problemWords.stopped);
     expect(screen.queryByRole('button', { name: 'Set up sync again' })).toBeNull();
   });
   it('a failed set-up says so in the app\'s error box and leaves the question open', async () => {
