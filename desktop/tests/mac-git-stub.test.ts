@@ -16,6 +16,11 @@ vi.mock('child_process', async (importOriginal) => {
   }, { [promisify.custom]: async (file: string) => answer(file) });
   return { ...real, default: { ...real, execFile }, execFile };
 });
+// The git panel runs git through the helper process: watched there too.
+vi.mock('../src/main/proc-runner/proc-runner', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/main/proc-runner/proc-runner')>()),
+  execFileViaRunner: async (file: string) => { spawned.push(file); return { stdout: 'git version 2', stderr: '' }; },
+}));
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 // The install test makes plugin folders: never in the real home.
 vi.mock('os', async (importOriginal) => {

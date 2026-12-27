@@ -357,9 +357,9 @@ function bringHeldChats(): Promise<void> {
   bringing = bringing.then(async () => {
     const root = roots?.personalRoot;
     await meshSettled(60_000); // a Mesh still loading its chats
-    if (!root || !activeMeshUi()) return;
-    const mesh = await (await import('../mesh/boot-hook')).runningMeshForImport();
-    if (mesh) await copyHeldChats(mesh.svc, path.join(root, 'Conversations'));
+    const ui = activeMeshUi();
+    // (through the screens' door, not the boot file: that one brings Electron into the super-host's runtime)
+    if (root && ui) await copyHeldChats({ chats: ui.backupChats, chatLines: ui.copyLines }, path.join(root, 'Conversations'));
   }).catch((cause) => { reportFailure({ what: "add other devices' chats to the backup", cause, where: 'sync-spaces.backup' }); });
   return bringing;
 }
