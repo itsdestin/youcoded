@@ -22,6 +22,7 @@
 // (never chat text). A file that merely disappeared (Claude Code deletes old chats) is NOT a rewrite: nothing is created, nothing is deleted.
 // SEAM (not built here): the new version should name the old one as its parent; that link belongs to the control log's version rules.
 import { helpersSitAmongChats } from '../../shared/mesh-chat-kind';
+import { isAutomationSlug } from '../slug-encoding';
 import { placedNonce } from './chat-fold';
 import { isHelperHeader } from './side-files/helper-header';
 import * as fsp from 'node:fs/promises';
@@ -277,7 +278,8 @@ export class ChatFeed {
       if (dirs === null) continue;                       // the folder does not exist (yet): nothing to read
       this.watch(root.dir, root, true);
       for (const d of dirs) {
-        if (!d.isDirectory()) continue;
+        // an automation run's saved session is never a chat; a folder left out here is never watched either
+        if (!d.isDirectory() || isAutomationSlug(d.name)) continue;
         const dir = path.join(root.dir, d.name);
         this.watch(dir, root, false);
         const files = await this.listDir(dir, true);
