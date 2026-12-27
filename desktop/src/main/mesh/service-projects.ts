@@ -668,8 +668,7 @@ export class MeshProjects {
       await this.showProjectName(projectId, space.root);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const run = runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain);
-    const p = files.register(space, { projectId, extra: { run, claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);

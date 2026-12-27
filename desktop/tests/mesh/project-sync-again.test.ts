@@ -378,3 +378,24 @@ describe('a change stored before a Stop', () => {
     expect(got).toEqual([]);
   }, 600_000);
 });
+
+describe('a project that stays shared while the run of syncing rises', () => {
+  it('a computer that was away through a Stop and the switch back on still takes what was stored for it', async () => {
+    const { A, B, ra, rb } = await pair();
+    W.devs.B.carrier.setOnline(false);
+    await A.svc.stopFolder(ra, true);
+    await W.elapse(5_000, 500);
+    await A.svc.syncAgain(ra);
+    await W.elapse(5_000, 500);
+    // B hears both at once: it never acts on the stop, and the project stays registered
+    const po = B.svc.projectOwner as unknown as { reconcileNow: () => Promise<void> }; const real = po.reconcileNow; po.reconcileNow = async () => undefined;
+    W.devs.B.carrier.setOnline(true); await W.elapse(30_000, 1_000); po.reconcileNow = real;
+    for (let i = 0; i < 20; i++) { await look(A); await look(B); await W.elapse(30_000, 5_000); }
+    W.devs.B.carrier.setOnline(false);
+    write(ra, 'later.txt', 'made while B was off\n');
+    for (let i = 0; i < 20; i++) { await A.svc.sharedProject(ra)?.pump(); await W.elapse(60_000, 5_000); }
+    await W.stop('A');   // only what is stored can reach B
+    W.devs.B.carrier.setOnline(true);
+    await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); return fs.existsSync(path.join(rb, 'later.txt')); }, 'the stored change arrives', 600_000, 30_000);
+  }, 900_000);
+});
