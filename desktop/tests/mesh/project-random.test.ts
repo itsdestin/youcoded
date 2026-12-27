@@ -436,9 +436,11 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   }
   for (const n of NAMES) if (resumed && s[n].removed) await pairAgain(n);
   for (const n of NAMES) {
-    const x = s[n]; if (x.removed) continue;
-    x.online = true; x.dev.carrier.setOnline(true);
+    const x = s[n];
+    // (a removed computer's folder too: what was typed there is still looked for at the end)
     if (x.away) { fs.renameSync(`${x.folder}.away`, x.folder!); x.away = false; }
+    if (x.removed) continue;
+    x.online = true; x.dev.carrier.setOnline(true);
     await restart(n);
   }
   // a copy that was cut off: it finishes by itself, or the person has nothing listed and starts again
