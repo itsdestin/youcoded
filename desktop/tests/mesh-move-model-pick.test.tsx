@@ -41,6 +41,15 @@ async function pickHaiku(): Promise<void> {
   fireEvent.click(screen.getByText('Haiku')); await settle();
 }
 
+describe('continuing a chat whose computer is off', () => {
+  it('says what continuing does at once, while the facts are still being fetched', async () => {
+    mesh.moveFacts.mockImplementation(() => new Promise(() => {}));
+    open({ version: 'ab12', hostDevice: 'bb', state: 'host-offline' }, HERE); await settle();
+    expect(screen.getByText(/shows up as a second version/)).toBeInTheDocument();
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
+});
+
 describe('moving a Claude Code chat whose model the other computer cannot run', () => {
   it('moves it on the model picked', async () => {
     open(undefined, DESK); await settle();

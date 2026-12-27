@@ -729,3 +729,41 @@ describe('the super-host on the list (phase 2)', () => {
     expect(gone.superHost).toBe(true);
   }, 60_000);
 });
+
+describe('the other device quits in the middle of pairing', () => {
+  const asked = async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await A.ui.addOpen();
+    expect((await B.ui.join((await A.ui.state()).hosting!.code)).ok).toBe(true);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'the question on the host');
+    return { A, B };
+  };
+  it('before the yes: the window says so at once, and a yes is not answered ok', async () => {
+    const { A, B } = await asked();
+    const h = (await A.ui.state()).hosting!;
+    await B.svc.stop();
+    await until(async () => (await A.ui.state()).hosting?.stage === 'ended', 'the host hears of it');
+    expect(await A.ui.addDecide(true, { id: h.id!, number: h.number! })).toEqual({ ok: false, failure: { reason: 'meeting-ended' } });
+  });
+  it('after the host said yes, while the other person still has to: the same', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await B.svc.createSet();
+    await A.ui.addOpen();
+    expect((await B.ui.join((await A.ui.state()).hosting!.code)).ok).toBe(true);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'the question on the host');
+    expect((await yes(A)).ok).toBe(true);
+    await B.svc.stop();
+    await until(async () => (await A.ui.state()).hosting?.stage === 'ended', 'the host hears of it');
+  });
+  it('the joining side: it says so, and a yes after that is not answered ok', async () => {
+    const { A, B } = await asked();
+    await yes(A).catch(() => undefined);
+    await until(async () => ['confirm', 'combine', 'done'].includes((await B.ui.state()).joining?.stage ?? ''), 'the new device is asked');
+    const number = (await B.ui.state()).joining!.number!;
+    await A.svc.stop();
+    await until(async () => (await B.ui.state()).joining?.stage === 'failed', 'the joiner hears of it');
+    expect(B.ui.joinDecide(true, number)).toEqual({ ok: false, failure: { reason: 'meeting-ended' } });
+  });
+});

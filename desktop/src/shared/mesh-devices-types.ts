@@ -114,8 +114,8 @@ export interface MeshHoldings { chats: number; projects: number | null }
 
 /** The device already in the set, while a new device is being added (this device shows the code). */
 export interface MeshHosting {
-  /** `waiting` = the code is showing; `asking` = a device typed it and its number is up (Add this device?); `waiting-agree` = two sets joining, the other person has the choice now; `added` / `declined` = over; `closed` = the code ran out. */
-  stage: 'waiting' | 'asking' | 'waiting-agree' | 'added' | 'declined' | 'closed';
+  /** `waiting` = the code is showing; `asking` = a device typed it and its number is up (Add this device?); `waiting-agree` = two sets joining, the other person has the choice now; `added` / `declined` = over; `closed` = the code ran out; `ended` = the other device went away before it finished. */
+  stage: 'waiting' | 'asking' | 'waiting-agree' | 'added' | 'declined' | 'closed' | 'ended';
   /** The code to show, 19 letters and digits in groups of four. */
   code: string;
   /** When the code stops working (ms since 1970). */
