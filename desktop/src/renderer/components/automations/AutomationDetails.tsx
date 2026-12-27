@@ -13,7 +13,7 @@
 // Settings save as you change them (guide "Popups"); a new automation is kept apart until Create.
 import React, { useEffect, useRef, useState } from 'react';
 import type { AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, ErrorState, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, ErrorState, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, TabCount, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
@@ -121,7 +121,7 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
           {!isNew && (
             // The Library's tab strip (round 2 B-details: "i still dont love … the settings/runs toggle").
             <SegmentedTabs variant="pill" value={tab} onChange={(t) => onTab(t as DetailsTab)}
-              tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs {runs && <span className="text-fg-muted text-2xs">{runs.length}</span>}</> }]} />
+              tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs {runs && <TabCount count={runs.length} active={tab === 'runs'} />}</> }]} />
           )}
           {tab === 'runs' && !isNew ? (runsFailed ? <ErrorState message="Couldn't load the runs." onRetry={reloadRuns} /> : <Runs runs={runs} onOpen={setOpened} />) : (
             <div className="grid gap-4 grid-cols-1 md:grid-cols-2 items-start">
@@ -218,7 +218,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
         <div className="min-w-0 flex-1 flex flex-col gap-1.5">
           {isNew
             ? <TextInput value={job.name} placeholder="Name" onChange={(e) => onChange({ name: e.target.value })} aria-label="Name" />
-            : <div className="flex items-center gap-2"><span className="text-base font-semibold text-fg leading-snug break-words">{job.name}</span>{!job.enabled && <Pill>Paused</Pill>}</div>}
+            : <div className="flex items-center gap-2"><span className="text-base font-semibold text-fg leading-snug break-words">{job.name}</span>{!job.enabled && !job.offHere && <Pill>Paused</Pill>}</div>}
           <div className="flex min-w-0"><ChipRow>
             {job.links.map((l) => <Chip key={l.id}>{l.name}</Chip>)}
             <Chip>{scheduleWords(job.start)}</Chip>
@@ -230,6 +230,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           <span><Toggle checked={job.enabled} onChange={(on) => onChange({ enabled: on })} aria-label={job.enabled ? 'Pause' : 'Turn on'} /></span>
         </Tooltip>}
       </div>
+      {job.offHere && <div className="text-xs text-fg-2">{job.offHere}</div>}
       {job.waiting && (
         <Callout tone="warning" actionsPlacement="below"
           actions={<>
@@ -241,6 +242,8 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           </>}>
           <div className="flex flex-col gap-2">
             <span>{job.waiting.action}</span>
+            {/* DRAFT words, not yet approved. */}
+            {job.waiting.on && <span className="text-2xs text-fg-muted">Waiting on {job.waiting.on}</span>}
             {job.waiting.detail && <div className={`${CARD_LEVEL_2} px-3 py-2 text-xs text-fg-2 whitespace-pre-wrap select-text`}>{job.waiting.detail}</div>}
             {/* DRAFT words, not yet approved. */}
             {job.waiting.cut && <span className="text-xs text-fg-2">Too long to show here. Allow it on {job.waiting.on}.</span>}

@@ -164,7 +164,7 @@ export class MeshRuns {
         const old = shared(f);
         // A changed time or a switch back on starts counting from now: nothing before this is owed.
         const fresh = !old || JSON.stringify(old.job.start) !== JSON.stringify(job.start) || (job.enabled && f.on === false);
-        const next: Shared = { job: { ...job, enabled: true }, zone: old?.zone ?? this.zone, since: fresh ? this.d.now() : old.since };
+        const next: Shared = { job: { ...job, offHere: undefined, enabled: true }, zone: old?.zone ?? this.zone, since: fresh ? this.d.now() : old.since };
         await this.d.mesh.write(id, { def: JSON.stringify(next), on: job.enabled });
       }
       await this.d.unsent.remove(id);
@@ -194,7 +194,7 @@ export class MeshRuns {
       // What was made here before the device joined the others.
       for (const job of await this.d.store.list()) {
         if (records.some((r) => r.id === job.id)) continue;
-        await this.d.mesh.write(job.id, { def: JSON.stringify({ job: { ...job, enabled: true }, zone: this.zone, since: this.d.now() } satisfies Shared), on: job.enabled });
+        await this.d.mesh.write(job.id, { def: JSON.stringify({ job: { ...job, offHere: undefined, enabled: true }, zone: this.zone, since: this.d.now() } satisfies Shared), on: job.enabled });
       }
     });
   }
@@ -220,8 +220,7 @@ export class MeshRuns {
   private async pause(why: string): Promise<void> {
     for (const job of await this.d.store.list()) {
       if (!job.enabled) continue;
-      await this.d.store.save({ ...job, enabled: false });
-      await this.d.noteMissed(job.id, this.d.now(), why);
+      await this.d.store.save({ ...job, enabled: false, offHere: why });
       await this.d.changed(job.id);
     }
   }

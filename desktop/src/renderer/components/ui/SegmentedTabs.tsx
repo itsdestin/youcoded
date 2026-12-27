@@ -126,13 +126,18 @@ export function SegmentedTabs({
   );
 }
 
+/** A number beside a tab's words. WHY not muted on the picked tab: grey on the accent fill cannot be read. */
+export function TabCount({ count, active }: { count: number | null; active: boolean }) {
+  return <span className={`text-2xs shrink-0 ${active ? 'opacity-80' : 'text-fg-muted'}`}>{count}</span>;
+}
+
 // Icon + label + count for the pill switcher; count styling mirrors ProjectView's.
 export function SegmentedTabLabel({ icon, text, count, active }: { icon: React.ReactNode; text: string; count: number | null; active: boolean }) {
   return (
     <>
       <span className="shrink-0 inline-flex" aria-hidden>{icon}</span>
       <span>{text}</span>
-      <span className={`text-2xs shrink-0 ${active ? 'opacity-80' : 'text-fg-muted'}`}>{count}</span>
+      <TabCount count={count} active={active} />
     </>
   );
 }

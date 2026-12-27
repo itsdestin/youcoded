@@ -233,6 +233,9 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   // After the effect above, so it wins over the jump to the newest message.
   useJumpToMatch({ anchor: matchAnchor, words: matchWords, active: active && phase.kind === 'ready', session, scrollRef, hasMore: hasMore && !olderError, loadingOlder, loadOlder });
 
+  // A host's own reader answers with whole sentences; the prefix would say it twice.
+  const errPrefix = readPage ? '' : COPY.errReadPrefix;
+
   return (
     <div className={`relative flex h-full min-h-0 w-full min-w-0 flex-col${backdrop ? ' preview-backdrop' : ''}`}>
       {/* NO .scroll-mask: a mask would stop the frosted bubbles blurring what is behind them. */}
@@ -243,7 +246,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
         {phase.kind === 'error' && (
           <div className="px-4">
             {phase.message
-              ? <ErrorState mode="recoverable" message={`${COPY.errReadPrefix}${phase.message}`} onRetry={() => void loadNewest()} />
+              ? <ErrorState mode="recoverable" message={`${errPrefix}${phase.message}`} onRetry={() => void loadNewest()} />
               : (
                 <ErrorState
                   mode="general"
@@ -261,7 +264,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
             {olderError && (
               <div className="px-4 py-2">
                 {olderError.message
-                  ? <ErrorState mode="recoverable" variant="inline" message={`${COPY.errReadPrefix}${olderError.message}`} onRetry={() => void loadOlder()} />
+                  ? <ErrorState mode="recoverable" variant="inline" message={`${errPrefix}${olderError.message}`} onRetry={() => void loadOlder()} />
                   : (
                     <ErrorState
                       mode="general"
