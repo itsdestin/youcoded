@@ -177,7 +177,7 @@ class BackendService : Service() {
             "YOUCODED_ANDROID_ID" to androidId(),
             // Where picked files are copied, so their cards can show the picture (attachment-read.ts).
             "YOUCODED_ATTACHMENTS_DIR" to attachmentRoot(this).path,
-        ))
+        ) + MeshTrial.environment(installer.userData))
         // WHY before the process starts (review A1): a secret-store problem must never leave a half-started backend; open() never throws.
         val opened = SecretKeyStore.open(applicationContext)
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up

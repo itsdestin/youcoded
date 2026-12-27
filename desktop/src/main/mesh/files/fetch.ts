@@ -60,6 +60,8 @@ export interface HolderPort {
   projectById(id: string): HeldProject | null;
   /** Every project this device shares (a kept copy is looked for in each). */
   allProjects(): HeldProject[];
+  /** Projects here that are not shared and would be when another device asks. */
+  unlisted?(): Promise<Array<{ id: string; name: string; folder: string }>>;
   /** When the person last used this folder here (ms), if known. */
   usedAt?(folder: string): number | undefined;
   /** The numbers on that folder's row here; undefined when not counted yet. */
@@ -166,7 +168,7 @@ export class FetchHolder {
   }
 
   private async listFor(sender: string, id: string): Promise<void> {
-    const projects = await Promise.all(this.#o.port.allProjects().map(async (h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder), ...(await this.#o.port.counts?.(h.folder)) })));
+    const projects = await Promise.all([...this.#o.port.allProjects(), ...(await this.#o.port.unlisted?.() ?? [])].map(async (h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder), ...(await this.#o.port.counts?.(h.folder)) })));
     this.send(sender, KIND_FETCH_LISTED, listedBody({ id, projects }));
   }
 

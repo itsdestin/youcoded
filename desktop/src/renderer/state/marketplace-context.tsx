@@ -1,3 +1,4 @@
+import { useSettingsArrived } from './settings-arrived';
 /**
  * MarketplaceContext: the data layer for the marketplace and library screens. Mounted at the
  * root, but fetches nothing until the first useMarketplace() consumer, so launch pays nothing.
@@ -542,6 +543,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     });
     return () => { try { unsub?.(); } catch {} };
   }, []);
+
+  useSettingsArrived(['starredThemes'], () => {
+    if (!demanded.current) return;
+    void window.claude.appearance?.getFavoriteThemes?.().then((favs: string[]) => setThemeFavoritesState(favs || [])).catch(() => { /* benign: best-effort refresh */ });
+  });
 
   // The theme watcher fired: refetch so user theme changes show.
   useEffect(() => {

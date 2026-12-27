@@ -29,7 +29,7 @@ export class PageChatsStore {
   private lastStamp = 0;
   private stamp(): number { this.lastStamp = Math.max(Date.now(), this.lastStamp + 1); return this.lastStamp; }
 
-  constructor(private readonly file: () => string) {}
+  constructor(readonly file: () => string) {}
 
   private async load(): Promise<Stored[]> {
     if (this.chats) return this.chats;

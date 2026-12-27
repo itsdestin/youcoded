@@ -30,6 +30,8 @@ export interface MeshPeers {
   self: string; devices: { id: string; name: string; phone: boolean }[]; superHost: string | null; online: string[]; cloudCaching: boolean;
   /** Which connection to the server this is; null when there is none. A new number after every drop. */
   link: number | null;
+  /** The server's time, when it has said. */
+  serverNow?: number;
 }
 export interface AutomationMesh {
   peers(): Promise<MeshPeers | null>;
@@ -37,6 +39,8 @@ export interface AutomationMesh {
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: Answerer): void;
+  /** True once after this device left its set, was removed, or had the Mesh switched off while in one. */
+  leftSet(): Promise<boolean>;
 }
 type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
 
@@ -69,19 +73,36 @@ export class AutomationsPort implements AutomationMesh {
 
   async peers(): Promise<MeshPeers | null> {
     const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
-    const others = members.length >= 2 && svc.isMember(self);
+    // ('erased': the server let the whole set go, so nothing is shared any more and each device keeps its own on)
+    const others = members.length >= 2 && svc.isMember(self) && svc.status().relay !== 'erased';
     const mark = inSetFile(svc.o.userData);
-    if (!others) { await fs.promises.rm(mark, { force: true }); return null; }
-    await fs.promises.writeFile(mark, '');
+    // (a device that left keeps the mark until `leftSet` has been asked)
+    if (!others) { if (!(await this.wasLeft())) await fs.promises.rm(mark, { force: true }); return null; }
+    await fs.promises.writeFile(mark, this.setName());
     // no records yet (still starting): nothing could be read or claimed
     if (!svc.chatOwner.records) return NOT_RUNNING;
     const link = this.linkNumber();
     const online = link === null ? [] : await svc.devicesOnline();
+    const serverNow = svc.deviceOwner.serverTime();
     return {
+      ...(serverNow === null ? {} : { serverNow }),
       self, superHost: svc.superHostId(), online, cloudCaching: await svc.cloudCaching(),
       devices: members.map((d) => ({ id: toHex(d.deviceId), name: d.name, phone: d.platform === 'android' || d.platform === 'ios' })),
       link: this.linkNumber() === link ? link : null,
     };
+  }
+
+  private setName(): string { const id = this.svc.deviceOwner.k.setId as Buffer | undefined; return id ? toHex(id) : ''; }
+  /** Was in a set with others and is not in that set now. Still in it, with the others gone, is not leaving. */
+  private async wasLeft(): Promise<boolean> {
+    if (this.svc.status().relay === 'erased') return false;
+    const was = await fs.promises.readFile(inSetFile(this.svc.o.userData), 'utf8').catch(() => null /* benign: never in a set with others */);
+    return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && was === this.setName());
+  }
+  async leftSet(): Promise<boolean> {
+    if (!(await this.wasLeft())) return false;
+    await fs.promises.rm(inSetFile(this.svc.o.userData), { force: true });
+    return true;
   }
 
   async records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }> {
@@ -166,5 +187,12 @@ export function appAutomationMesh(running: () => MeshService | null, app: Promis
     write: async (id, fields) => (await running()?.automations.write(id, fields)) ?? false,
     ask: async (device, body) => (await running()?.automations.ask(device, body)) ?? null,
     answerWith: (fn) => { appAnswer = fn; },
+    leftSet: async () => {
+      const at = await app; const svc = running();
+      if (svc) return svc.automations.leftSet();
+      if ((await meshSwitch(at)).on) return false;
+      // switched off while in a set: the others go on running them
+      return fs.promises.rm(inSetFile(at.userData)).then(() => true, () => false /* benign: never in a set with others */);
+    },
   };
 }

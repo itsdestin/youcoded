@@ -1,3 +1,4 @@
+import { useSettingsArrived } from '../../state/settings-arrived';
 // usePageAssistant — which chat a page's assistant shows, and starting, reopening and switching it (pages-finish
 // step 3).
 //
@@ -108,6 +109,8 @@ export function usePageAssistant(page: PageSummary | null) {
     if (pageRef.current === pageId) setChats(list);
     return list;
   }, [pageId]);
+
+  useSettingsArrived(['pageChats'], () => { void refreshChats(); });
 
   const startNew = useCallback(async () => {
     if (!pageId) return;

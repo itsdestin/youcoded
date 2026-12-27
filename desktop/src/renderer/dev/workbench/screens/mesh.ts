@@ -127,6 +127,9 @@ export const MESH: readonly ScreenEntry[] = [
   { name: 'settings#devices-row-phone', tags: ['settings', 'drawer', 'mesh'], ...params('list'), viewport: PHONE, mark: 'settings' },
   // the Mesh is switched on but could not start: the Devices row says so (general error, no invented cause)
   ...dlg('start-failed', params('start-failed')),
+  { name: 'settings/devices#update-others', tags: ['settings', 'dialog', 'mesh'], params: { mesh: 'list', updateOthers: '1' }, mark: 'settings/devices' },
+  { name: 'chat#update-others', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'list', updateOthers: '1' }, waitMs: 800 },
+  { name: 'chat#update-others-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'list', updateOthers: '1', phone: '1' }, waitMs: 800 },
   { name: 'settings/devices/about', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
   { name: 'settings/devices/about#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices/about', ...params('list') },
   ...dlg('nosafe', params('start-failed-nosafe')),

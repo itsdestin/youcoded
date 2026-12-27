@@ -2,8 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import { Button } from './ui';
 import { BackIcon, ForwardIcon } from './Icons';
 import { announce } from '../utils/announce';
-import { notFromRemote } from '../../shared/watch-limits';
-import { useIsWatchedChat } from '../state/watch-state';
+import { isWatchedChat } from '../state/watch-state';
+import { typeIntoTerminal } from '../state/type-into-terminal';
 
 interface TerminalToolbarProps {
   sessionId: string;
@@ -35,14 +35,15 @@ export function consumeCtrlLetter(sessionId: string, prev: string, next: string)
   if (next.slice(i + 1) !== prev.slice(i)) return false;
   const ch = next[i].toUpperCase();
   if (!/^[A-Z@[\\\]^_]$/.test(ch)) return false;
-  window.claude.session.sendInput(sessionId, String.fromCharCode(ch.charCodeAt(0) & 0x1f));
+  sendKey(sessionId, String.fromCharCode(ch.charCodeAt(0) & 0x1f));
   return true;
 }
 
 /** Over remote access the computer refuses input while the connection is down, so say so. */
 function sendKey(sessionId: string, input: string): void {
-  if (window.claude.session.canSend?.() === false) { announce('Not connected — that key wasn’t sent.'); return; }
-  window.claude.session.sendInput(sessionId, input);
+  // (a watched chat's key goes to the device running it, which says for itself when it cannot)
+  if (!isWatchedChat(sessionId) && window.claude.session.canSend?.() === false) { announce('Not connected — that key wasn’t sent.'); return; }
+  typeIntoTerminal(sessionId, input);
 }
 
 /** Touch-only special keys for terminal view, in the quick chips' slot and size; sends escape
@@ -50,40 +51,34 @@ function sendKey(sessionId: string, input: string): void {
  *  Left/Right move through Claude Code's side-by-side menus and typing line. */
 export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
   const ctrl = useCtrlHeld(sessionId);
-  // A chat another device runs has no terminal here: the keys stay visible but are switched off, so none of them types into nothing.
-  const watched = useIsWatchedChat(sessionId);
   const send = useCallback((input: string) => {
     setCtrlHeld(sessionId, false);
     sendKey(sessionId, input);
   }, [sessionId]);
 
   return (
-    <>
-    {watched && <p className="px-3 pt-1 text-2xs text-fg-dim">{notFromRemote('Sending terminal keys')}</p>}
     <div className="scroll-mask scroll-mask--chips flex px-3 py-1 overflow-x-auto scrollbar-none">
       <div className="flex flex-1 items-center gap-1">
-        <Key disabled={watched} label="Ctrl" pressed={ctrl} onClick={() => setCtrlHeld(sessionId, !ctrl)} />
-        <Key disabled={watched} label="Esc" onClick={() => send('\x1b')} />
-        <Key disabled={watched} label="Tab" onClick={() => send('\t')} />
+        <Key label="Ctrl" pressed={ctrl} onClick={() => setCtrlHeld(sessionId, !ctrl)} />
+        <Key label="Esc" onClick={() => send('\x1b')} />
+        <Key label="Tab" onClick={() => send('\t')} />
         {/* Enter confirms startup dialogs the chat cannot show. */}
-        <Key disabled={watched} label="Enter" onClick={() => send('\r')} />
+        <Key label="Enter" onClick={() => send('\r')} />
         {/* Space ticks boxes in multi-select menus (e.g. the startup server question). */}
-        <Key disabled={watched} label="Space" onClick={() => send(' ')} />
-        <Key disabled={watched} label="Left" icon={<BackIcon className="w-4 h-4" />} onClick={() => send('\x1b[D')} />
-        <Key disabled={watched} label="Right" icon={<ForwardIcon className="w-4 h-4" />} onClick={() => send('\x1b[C')} />
+        <Key label="Space" onClick={() => send(' ')} />
+        <Key label="Left" icon={<BackIcon className="w-4 h-4" />} onClick={() => send('\x1b[D')} />
+        <Key label="Right" icon={<ForwardIcon className="w-4 h-4" />} onClick={() => send('\x1b[C')} />
       </div>
     </div>
-    </>
   );
 }
 
-function Key({ label, icon, pressed, onClick, disabled }: { label: string; icon?: React.ReactNode; pressed?: boolean; onClick: () => void; disabled?: boolean }) {
+function Key({ label, icon, pressed, onClick }: { label: string; icon?: React.ReactNode; pressed?: boolean; onClick: () => void }) {
   return (
     <Button
       variant={pressed ? 'primary' : 'raised'}
       size="sm"
       onClick={onClick}
-      disabled={disabled}
       aria-pressed={pressed}
       aria-label={icon ? label : undefined}
       // The quick chip's size and corner; min-w-10 makes the row scroll rather than squeeze.
@@ -97,7 +92,6 @@ function Key({ label, icon, pressed, onClick, disabled }: { label: string; icon?
 /** Floating scroll arrows over the terminal. Lined up with the message box's send button,
  *  since each chrome style and theme insets the box differently. */
 export function TerminalScrollButtons({ sessionId }: TerminalToolbarProps) {
-  const watched = useIsWatchedChat(sessionId);
   const send = useCallback((input: string) => sendKey(sessionId, input), [sessionId]);
   const probe = useRef<HTMLDivElement>(null);
   const right = useMessageBoxRightFor(probe);
@@ -110,10 +104,10 @@ export function TerminalScrollButtons({ sessionId }: TerminalToolbarProps) {
       className="absolute z-10 pointer-events-auto flex flex-col gap-1.5 select-none"
       style={{ right: right ?? 8, bottom: 'calc(var(--terminal-bottom-inset, 0px) + 0.5rem)' }}
     >
-      <Button variant="raised" size="icon" disabled={watched} aria-label="Scroll up" onClick={() => send('\x1b[A')} className="w-10 h-10 text-fg-2 rounded-md">
+      <Button variant="raised" size="icon" aria-label="Scroll up" onClick={() => send('\x1b[A')} className="w-10 h-10 text-fg-2 rounded-md">
         <ForwardIcon className="w-5 h-5 -rotate-90" />
       </Button>
-      <Button variant="raised" size="icon" disabled={watched} aria-label="Scroll down" onClick={() => send('\x1b[B')} className="w-10 h-10 text-fg-2 rounded-md">
+      <Button variant="raised" size="icon" aria-label="Scroll down" onClick={() => send('\x1b[B')} className="w-10 h-10 text-fg-2 rounded-md">
         <ForwardIcon className="w-5 h-5 rotate-90" />
       </Button>
     </div>

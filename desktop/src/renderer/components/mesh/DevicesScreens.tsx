@@ -61,7 +61,7 @@ export function hostingScreen(p: {
 
 /** The list of devices with its switches. */
 export function listScreen(p: {
-  s: MeshState; now: number; busy: boolean; note: string | null; failure: MeshFailure | null; cog: DeviceCog | undefined; directBusy: boolean;
+  s: MeshState; now: number; busy: boolean; note: string | null; still?: string | null; failure: MeshFailure | null; cog: DeviceCog | undefined; directBusy: boolean;
   bridge: MeshBridge | undefined; run: (fn: () => Promise<MeshAck>) => Promise<unknown>;
   onReport: () => void; onToggleDirect: () => void; onRemove: (id: string) => void; onAdd: () => void; onJoin: () => void;
 }): Screen {
@@ -81,6 +81,7 @@ export function listScreen(p: {
       {/* the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
       {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
+      {p.still && <Callout compact tone="info">{p.still}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
       {s.listBroken && <FailureNotice failure={{ reason: 'error' }} onReport={p.onReport} />}
       <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} catchingUp={!!s.superHostCatchingUp} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />

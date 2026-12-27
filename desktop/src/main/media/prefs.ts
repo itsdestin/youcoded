@@ -46,7 +46,7 @@ function parse(raw: string | null): MediaPrefs {
 }
 
 export class MediaPrefsStore {
-  private readonly file: string;
+  readonly file: string;
   constructor(opts: { homeRoot?: string; file?: string } = {}) {
     // Same ~/.youcoded NativeHome uses.
     this.file = opts.file ?? path.join(opts.homeRoot ?? os.homedir(), '.youcoded', 'media-prefs.json');

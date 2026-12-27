@@ -1,3 +1,4 @@
+import { useSettingsArrived } from '../../state/settings-arrived';
 // The one page list and bridge subscription for every consumer (the header renders per
 // keystroke).
 import { useMemo, useSyncExternalStore } from 'react';
@@ -49,6 +50,7 @@ export function usePages(): Snapshot & { pinnedTotal: number } {
   // The host lists Office wherever installed, even to a remote browser that cannot run it; hide
   // it here for every consumer until this app confirms.
   const office = useOfficeHere();
+  useSettingsArrived(['pinnedPages'], () => { void refreshPages(); });
   return useMemo(() => {
     const pinnedTotal = snap.pages.filter((p) => p.pinned).length;
     if (office || !snap.pages.some((p) => p.id === OFFICE_PAGE_ID)) return { ...snap, pinnedTotal };

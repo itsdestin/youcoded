@@ -25,6 +25,7 @@ const Runs = lazy(() => import('./RunsOn'));
 const Failed = lazy(() => import('./DevicesStartFailed'));
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
 const Notices = lazy(() => import('./DeviceNotices'));
+const UpdateOthers = lazy(() => import('./UpdateOthersBar'));
 const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceChip })));
 const Strip = lazy(() => import('./WatchChat').then((m) => ({ default: m.WatchStrip })));
 const Ask = lazy(() => import('./ContinueAsk'));
@@ -76,6 +77,12 @@ export const MeshStaleGate = memo(function MeshStaleGate({ active }: { active: b
 export function MeshNoticeGate() {
   const on = useOn(true);
   return on ? <Suspense fallback={null}><Notices /></Suspense> : null;
+}
+
+/** Above the message box, in its own room (never over anything). Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshUpdateOthersGate() {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><UpdateOthers /></Suspense> : null;
 }
 
 /** The status bar's device chip place (Destin, watching deck W-1/W-2: right of the model chip). Draws nothing, and loads nothing, unless the Mesh is on. */
