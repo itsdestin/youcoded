@@ -2122,6 +2122,7 @@ export class MeshProject {
       if ((known && (await this.hist.isAnc(head, ph))) || (has && (await this.hist.isAnc(head, has)))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
         await this.dropTransfer(peer);
+        if (this.stopReported.delete(peer)) this.o.onAttention?.();   // it has them, however it got them: nothing is being refused any more
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(head, count, true)), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
