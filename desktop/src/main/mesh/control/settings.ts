@@ -64,6 +64,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
   // a chat's permission mode as the device running it last knew it (used to start a chat when the hand-over named none)
   permissionMode: { scope: 'chat', type: 'text', max: 16, oneOf: PERMISSION_MODES, keepUnreadable: true, merge: 'newest' },
+  // when the running device will send "continue" after a usage limit resets (milliseconds, '' when no wait is on)
+  limitWait: { scope: 'chat', type: 'text', max: 20, allowEmpty: true, merge: 'newest' },
 };
 
 /** The reserved key of a personal record (where a chat id would go). WHY `rec:` and not a chat-looking id: a chat id is `<runtime>:<id>`; this prefix never is one, so no chat can ever be mistaken for a record or the reverse. */
