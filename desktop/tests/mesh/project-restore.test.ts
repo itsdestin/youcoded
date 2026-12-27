@@ -71,6 +71,32 @@ describe('Restore', () => {
   });
 });
 
+describe('Restore on the computer that shared it first', () => {
+  // A sees the folder B keeps its copy in as a folder that exists (the two test computers share one disk; two real ones can have a folder at the same place too).
+  // A folder that is there but not synced is not this project having arrived.
+  it('copies it back although a plain folder exists where the other computer keeps its copy', async () => {
+    W = serviceWorld(['A', 'B'], { files: true });
+    const homeA = tmp('homeA-'); const folderA = path.join(homeA, 'YouCoded', 'Projects', 'projM'); fs.mkdirSync(folderA, { recursive: true });
+    fs.writeFileSync(path.join(folderA, 'm.md'), 'one\n');
+    const homeB = tmp('homeB-');
+    const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH, projectIsHere: async (p) => fs.existsSync(p), listProject: async () => null });
+    const B = await W.boot('B', { homeFolder: homeB, projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p), listProject: async () => null });
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+    (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
+    await A.svc.shareFolder(folderA);
+    const ids = JSON.parse(fs.readFileSync(path.join(W.dirs.A, 'mesh', 'files', 'project-ids.json'), 'utf8')) as { projects: Record<string, string> };
+    const id = Object.keys(ids.projects)[0];
+    await copyHere({ B, id });
+    await W.elapse(60_000, 5_000);
+    fs.renameSync(folderA, path.join(homeA, 'moved-out'));
+    await W.elapse(150_000, 10_000);
+    expect((await copyHere({ B: A, id })).destination).toBe(folderA);
+    expect(names(folderA)).toEqual(['m.md']);
+  });
+});
+
 describe('Locate folder', () => {
   it('a moved folder is taken up where it is, without a question, and replaces the old entry in the list', async () => {
     const s = await setup();
