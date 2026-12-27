@@ -14,7 +14,8 @@ describe('what starts a chat on the computer that runs it', () => {
   });
   it('the queue is asked for only by a send, and sends come only from a person\'s message', () => {
     expect(files("kind: ?'identity'")).toEqual(['src/renderer/state/submit-outgoing.ts']);
-    // the box's Send; "Send" on a kept line; "Send again"; a message written for a chat before it had opened
-    expect(files('sendToClaudeCode\\(')).toEqual(['src/renderer/components/InputBar.tsx', 'src/renderer/state/conversation-queue-actions.ts', 'src/renderer/state/submit-outgoing.ts', 'src/renderer/state/waiting-send.ts']);
+    // the box's Send; "Send" on a kept line; "Send again"; a message written for a chat before it had opened;
+    // and "Try again" on a Claude error notice, which the person presses
+    expect(files('sendToClaudeCode\\(')).toEqual(['src/renderer/components/ClaudeErrorNotice.tsx', 'src/renderer/components/InputBar.tsx', 'src/renderer/state/conversation-queue-actions.ts', 'src/renderer/state/submit-outgoing.ts', 'src/renderer/state/waiting-send.ts']);
   });
 });

@@ -93,7 +93,8 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     walk(root);
     // Every `local` one tears down this device's tab only and tells no other device anything.
     expect(hits.sort()).toEqual([
-      'App.tsx:local', 'App.tsx:local', 'App.tsx:local', // an abandoned handoff tab, a new chat whose tab was closed while it was made, dismissing a chat that ended by itself
+      'App.tsx:local', 'App.tsx:local', // an abandoned handoff tab; dismissing a chat that ended by itself
+      'App.tsx:travels',                            // a tab the person closed while its session was still being made
       'components/buddy/BuddyChat.tsx:travels',     // the buddy's X is the person's own close
       'components/mesh/MoveChat.tsx:local', 'components/mesh/MoveChat.tsx:local', 'components/mesh/MoveChat.tsx:local', // a move closing the old copy, and the offer's "Continue on this device"
       'components/mesh/StuckStrip.tsx:local',       // "Send back": only this device's tab, replaced by the watch of the device it went to
