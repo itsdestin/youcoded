@@ -18,3 +18,27 @@ describe('watched waiting messages', () => {
     expect(rc.waitingOf('claude-code:c1')).toEqual([]);
   });
 });
+
+describe('the cards of a computer that left the group', () => {
+  it('go from the open view, from a chat still asking and only from that computer\u2019s chats', async () => {
+    let on: { onPush(p: unknown): void } | null = null;
+    const live = (body: object) => ({ type: 'session:live', payload: { sessionId: 'host-session', ...body } });
+    const hook = (type: string, id: string) => ({ type: 'hook:event', payload: { type, sessionId: 'host-session', payload: { _requestId: id } } });
+    const reply = { ok: true, hostSessionId: 'host-session', before: [live({ kind: 'prompt-show', promptId: 'trust', title: 'Trust this folder?', buttons: [] })], after: [hook('PermissionRequest', 'r1'), hook('PermissionRequest', 'r2'), hook('PermissionResolved', 'r2')] };
+    const proxy = { state: 'live', version: 'v1', hostDevice: 'aa', close: () => undefined, ask: () => undefined, subscribe: (l: any) => { on = l; queueMicrotask(() => l.onOpen?.(reply)); return () => undefined; } };
+    const sent: any[] = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push([channel, args[0]]); }, isLocalSession: () => false, defaultWindowId: () => 1, chatOfVersion: () => 'claude-code:c1' });
+    expect((await rc.show(proxy as never, {})).ok).toBe(true);
+    on!.onPush(live({ kind: 'media-ask', ask: { id: 'm' } }));
+    sent.length = 0;
+    rc.dropCardsOf('bb');
+    expect(sent).toEqual([]);
+    rc.dropCardsOf('aa');
+    expect(sent.map(([channel, p]) => [channel, p.kind ?? p.type, p.promptId ?? p.payload?._requestId ?? p.ask])).toEqual([
+      ['session:live', 'prompt-dismiss', 'trust'], ['hook:event', 'PermissionExpired', 'r1'], ['session:live', 'media-ask', null]]);
+    expect(rc.hasAsk('r1')).toBe(false);
+    sent.length = 0;
+    rc.dropCardsOf('aa');
+    expect(sent).toEqual([]);
+  });
+});

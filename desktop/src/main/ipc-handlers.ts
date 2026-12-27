@@ -2045,7 +2045,7 @@ export function registerIpcHandlers(
       reopen: async (version, windowId, replaces) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId, replaces); return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), dropCardsOf: (device) => remote.dropCardsOf(device), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),
       // one chat, one name (2026-12-23): a name that arrives from the other devices reaches every open tab of the chat, the ones it runs here and the ones only watching it
       renameTabsOf: (chat, title, how) => {
         remote.renameWatchesOf(chat, title);
