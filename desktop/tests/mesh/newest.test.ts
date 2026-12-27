@@ -155,7 +155,7 @@ describe('newest-only values between real services', () => {
       expect((await (d.svc.chatOwner as unknown as { ctl: ControlLog }).ctl.entries(chat)).map((e) => e.body?.kind)).toEqual(['claim']);
     }
     // a value from a clock that is wrong still shows where it is the only one, and loses to any sensible one
-    const said = (title: string, at: number) => ({ name: 'summary', value: JSON.stringify({ title, projectId: null, projectName: null, lastLineAt: 1, lines: 1, replyEndLines: 1, model: null }), at });
+    const said = (title: string, at: number) => ({ name: 'summary', writer: 'w', value: JSON.stringify({ title, projectId: null, projectName: null, lastLineAt: 1, lines: 1, replyEndLines: 1, model: null }), at });
     const held = vi.spyOn(A.svc.chatOwner.newest!, 'all').mockReturnValue([said('Ahead', 9e15)]);
     expect((await ctl.row(chat)).title).toBe('Ahead');
     held.mockReturnValue([said('Ahead', 9e15), said('Sensible', 1)]);
