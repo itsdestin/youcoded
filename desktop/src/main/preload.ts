@@ -1270,7 +1270,7 @@ contextBridge.exposeInMainWorld('claude', {
     setEnabled: (id: string, enabled: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_SET_ENABLED, { id, enabled }),
     runNow: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUN_NOW, { id }),
     stop: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_STOP, { id }),
-    answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn }),
+    answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean, question?: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn, question }),
     remove: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_REMOVE, { id }),
     transcript: (id: string, runId: string, before?: number) => ipcRenderer.invoke(IPC.AUTOMATIONS_TRANSCRIPT, { id, runId, before }),
     pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => ipcRenderer.invoke(IPC.AUTOMATIONS_PAGE_START, { pageId, ...how }),

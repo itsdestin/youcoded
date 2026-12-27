@@ -1,3 +1,4 @@
+import { readUsed, writeUsed } from '../../src/main/automations/mesh-history';
 // What the automations engine asks of the Mesh (mesh/automations-port.ts), between two real services (in-memory relay, virtual clock).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceWorld } from './service-world';
@@ -165,8 +166,26 @@ describe('the question', () => {
     const send = link.sendLive.bind(link); let drop = 1;
     vi.spyOn(link, 'sendLive').mockImplementation((a) => (a.kind === 'auto.answer' && drop-- > 0 ? true : send(a)));
     expect(await during(port('A').ask(id('B'), 'q'), 'asked again')).toEqual({ ok: true });
-    expect(answers).toBe(2);
+    expect(answers).toBe(1); // asked twice, acted on once
     W.devs.B.carrier.setOnline(false);
     expect(await during(port('A').ask(id('B'), 'q'), 'nobody there')).toBeNull();
+  }, 180_000);
+  it('one request that is slow to finish is acted on once', async () => {
+    await two();
+    let calls = 0;
+    port('B').answerWith(async () => { calls++; await new Promise<void>((r) => W.clock.setTimeout(() => r(), 5_000)); return { ok: true }; });
+    const a = await during(port('A').ask(id('B'), '{"t":"control"}'), 'ask');
+    await W.elapse(20_000, 500);
+    expect(a).toEqual({ ok: true });
+    expect(calls).toBe(1);
+  }, 180_000);
+
+  it("keeps what an offline device has used when another writes without having heard it", async () => {
+    await two();
+    const used = (d: string, dollars: number): string => writeUsed({ [d]: { day: new Date(W.clock.now()).toISOString().slice(0, 10), runsToday: 1, dollars, tokens: 0 } });
+    expect(await during(port('A').write('u1', { used: used('a', 8) }), 'a')).toBe(true);
+    await during(port('A').write('u1', { used: used('b', 1) }), 'b');
+    await W.elapse(10_000, 500);
+    expect(Object.keys(readUsed((await get('B', 'u1'))!.used, W.clock.now())).sort()).toEqual(['a', 'b']);
   }, 180_000);
 });

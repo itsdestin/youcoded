@@ -118,7 +118,7 @@ export interface FilesChannelTypes {
   'automations:set-enabled': { request: { id: string; enabled: boolean }; response: AutomationSummary[] };
   'automations:run-now': { request: { id: string }; response: AutomationSummary[] };
   'automations:stop': { request: { id: string }; response: AutomationSummary[] };
-  'automations:answer': { request: { id: string; allow: boolean; note?: string; fromNowOn?: boolean }; response: AutomationSummary[] };
+  'automations:answer': { request: { id: string; allow: boolean; note?: string; fromNowOn?: boolean; question?: string }; response: AutomationSummary[] };
   'automations:remove': { request: { id: string }; response: AutomationSummary[] };
   'automations:transcript': { request: { id: string; runId: string; before?: number }; response: AutomationTranscript };
   'automations:page-start': { request: { pageId: string; job?: string; event?: string; data?: string }; response: { ok: boolean; message?: string } };

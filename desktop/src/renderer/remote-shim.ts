@@ -2174,7 +2174,7 @@ export function installShim(): void {
       setEnabled: (id: string, enabled: boolean) => invoke('automations:set-enabled', { id, enabled }),
       runNow: (id: string) => invoke('automations:run-now', { id }),
       stop: (id: string) => invoke('automations:stop', { id }),
-      answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => invoke('automations:answer', { id, allow, note, fromNowOn }),
+      answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean, question?: string) => invoke('automations:answer', { id, allow, note, fromNowOn, question }),
       remove: (id: string) => invoke('automations:remove', { id }),
       transcript: (id: string, runId: string, before?: number) => invoke('automations:transcript', { id, runId, before }),
       pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => invoke('automations:page-start', { pageId, ...how }),

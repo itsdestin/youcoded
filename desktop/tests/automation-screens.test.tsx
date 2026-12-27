@@ -112,7 +112,7 @@ describe('Automation details', () => {
   // WHY: only a question that falls under one of the permissions can be remembered; elsewhere the button did
   // exactly what Allow does.
   it('offers "Allow from now on" only where there is a permission to change', () => {
-    const waiting = { runId: 'r', action: 'Run a step again that may have already run', asked: 'Asked just now', until: 'It waits until you answer.' };
+    const waiting = { runId: 'r', question: 'q1', action: 'Run a step again that may have already run', asked: 'Asked just now', until: 'It waits until you answer.' };
     const view = render(details(job({ waiting })));
     expect(screen.queryByRole('button', { name: 'Allow from now on' })).toBeNull();
     view.rerender(details(job({ waiting: { ...waiting, toolId: 't1' } })));

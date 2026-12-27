@@ -5,11 +5,11 @@ import type { AutomationOutcome, AutomationRun, AutomationWaiting } from '../../
 import type { StoredRun } from './automation-store';
 import { wordWhen } from './schedule';
 
-export interface HistoryLine { id: string; at: number; by: string; outcome: AutomationOutcome; why?: string; ask?: AutomationWaiting }
+export interface HistoryLine { id: string; at: number; by: string; outcome: AutomationOutcome; why?: string; ask?: AutomationWaiting; k?: number; d?: number; s?: number }
 /** A run waiting for the person, as the device running it words it. */
 export interface Question { runId: string; ask: AutomationWaiting }
-const KEPT = 10;
-
+export const KEPT = 10;
+export const SHOWN_DETAIL = 600;
 export function readHistory(text: unknown): HistoryLine[] {
   try {
     const v = JSON.parse(String(text)) as HistoryLine[];
@@ -21,7 +21,9 @@ export function mergeHistory(shared: HistoryLine[], self: string, mine: StoredRu
   const own = mine.map((r): HistoryLine => ({
     // only a missed run's line is the app's own words; any other may quote a result
     id: r.id, at: r.startedAt, by: self, outcome: r.outcome, ...(r.outcome === 'missed' ? { why: r.summary.slice(0, 120) } : {}),
-    ...(question?.runId === r.id ? { ask: { ...question.ask, ...(question.ask.detail ? { detail: question.ask.detail.slice(0, 600) } : {}) } } : {}),
+    // what it cost and took, once it has ended
+    ...(r.tokens ? { k: r.tokens } : {}), ...(r.dollars !== undefined ? { d: r.dollars } : {}), ...(r.endedAt ? { s: Math.round((r.endedAt - r.startedAt) / 1000) } : {}),
+    ...(question?.runId === r.id ? { ask: (question.ask.detail?.length ?? 0) > SHOWN_DETAIL ? { ...question.ask, detail: `${question.ask.detail!.slice(0, SHOWN_DETAIL)}…`, cut: true } : question.ask } : {}),
   }));
   return [...shared.filter((l) => l.by !== self), ...own].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, KEPT);
 }
@@ -39,7 +41,7 @@ export function historyRows(set: Set, shared: HistoryLine[], local: { at: number
   const rows = local.map(({ at, run }) => ({ at, run: { ...run, ...where(set.self, run.outcome) } }));
   for (const l of shared) {
     if (l.by === set.self) continue;
-    rows.push({ at: l.at, run: { id: l.id, when: wordWhen(l.at, now), outcome: l.outcome, summary: l.why ?? '', tokens: 0, seconds: 0, ...where(l.by, l.outcome) } });
+    rows.push({ at: l.at, run: { id: l.id, when: wordWhen(l.at, now), outcome: l.outcome, summary: l.why ?? '', tokens: l.k ?? 0, seconds: l.s ?? 0, ...(l.d !== undefined ? { dollars: l.d } : {}), ...where(l.by, l.outcome) } });
   }
   return rows.sort((a, b) => b.at - a.at).map((r) => r.run);
 }
@@ -57,10 +59,11 @@ const month = (day: string): string => day.slice(0, 7);
 /** One spelling per content, so two devices do not rewrite each other's copy for ever. */
 export const writeUsed = (u: Used): string => JSON.stringify(Object.keys(u).sort().map((d) => [d, u[d].day, u[d].runsToday, u[d].dollars, u[d].tokens]));
 
-export function readUsed(text: unknown): Used {
+/** Only this month's: an older one no longer counts, and a later one was written by a wrong clock. */
+export function readUsed(text: unknown, now = Date.now()): Used {
   try {
     const v = JSON.parse(String(text)) as [string, string, number, number, number][];
-    return Object.fromEntries(v.filter((r) => typeof r[1] === 'string' && typeof r[2] === 'number' && typeof r[3] === 'number').map(([d, day, runsToday, dollars, tokens]) => [d, { day, runsToday, dollars, tokens }]));
+    return Object.fromEntries(v.filter((r) => typeof r[1] === 'string' && month(r[1]) === month(dayOf(now)) && typeof r[2] === 'number' && typeof r[3] === 'number').map(([d, day, runsToday, dollars, tokens]) => [d, { day, runsToday, dollars, tokens }]));
   } catch { return {}; /* benign: none yet, or unreadable */ }
 }
 
@@ -71,23 +74,22 @@ export function mergeUsed(a: Used, b: Used): Used {
   const out: Used = { ...a };
   for (const [d, u] of Object.entries(b)) {
     const have = out[d];
-    if (!have || month(u.day) > month(have.day)) { out[d] = u; continue; }
-    if (month(u.day) < month(have.day)) continue;
+    if (!have || month(u.day) !== month(have.day)) { out[d] = u; continue; }
     const day = u.day > have.day ? u.day : have.day;
     out[d] = { day, dollars: Math.max(u.dollars, have.dollars), tokens: Math.max(u.tokens, have.tokens), runsToday: Math.max(u.day === day ? u.runsToday : 0, have.day === day ? have.runsToday : 0) };
   }
   return out;
 }
 
-/** What the other devices have used this month, and run today. The run list counts too, when it says more. */
-export function othersUse(used: Used, lines: HistoryLine[], self: string, now: number): Counts {
+/** Every device together. For the others, the run list counts too when it says more. */
+export function totalUse(used: Used, lines: HistoryLine[], self: string, now: number): Counts {
   const today = dayOf(now);
   const out = { runsToday: 0, dollars: 0, tokens: 0 };
   for (const d of new Set([...Object.keys(used), ...lines.map((l) => l.by)])) {
-    if (d === self) continue;
     const u = used[d];
     if (u && month(u.day) === month(today)) { out.dollars += u.dollars; out.tokens += u.tokens; }
-    out.runsToday += Math.max(u?.day === today ? u.runsToday : 0, lines.filter((l) => l.by === d && l.outcome !== 'missed' && l.outcome !== 'skipped' && l.outcome !== 'limit' && dayOf(l.at) === today).length);
+    const listed = d === self ? 0 : lines.filter((l) => l.by === d && l.outcome !== 'missed' && l.outcome !== 'skipped' && l.outcome !== 'limit' && dayOf(l.at) === today).length;
+    out.runsToday += Math.max(u?.day === today ? u.runsToday : 0, listed);
   }
   return out;
 }
