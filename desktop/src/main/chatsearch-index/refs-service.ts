@@ -7,7 +7,6 @@ import { chatsearchDir, metaPath } from './index-store';
 import { asMetaFile, resolveShortIds } from './meta-reader';
 import { readTranscriptSlice, isNativeSpecialist, SESSION_UUID_RE, type SliceCacheEntry } from './transcript-reader';
 import { activeMeshUi } from '../mesh/active';
-import { readStoredPage } from '../mesh/preview-page';
 import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import type { ChatsearchMetaFile } from './index-format';
@@ -122,6 +121,7 @@ async function readFromMesh(req: ChatsearchReadRequest, hasFile: () => Promise<b
     if ('waiting' in source) return { ok: false, error: source.waiting === 'arriving' ? COPY.meshArriving : COPY.meshAway };
     // the same refusal a file gets: a specialist's transcript is not a conversation
     if (req.provider !== 'claude' && isNativeSpecialist((await ui.copyLines(source.version, 0, 1)).join(''))) return { ok: false, error: COPY.errNotAConversation };
+    const { readStoredPage } = await import('../mesh/preview-page');
     const page = await readStoredPage(ui.copyLines, {
       version: source.version, lines: source.lines, sessionId: previewSessionKey(req.id),
       before: req.before === undefined ? null : Math.max(0, Math.floor(Number(req.before)) || 0),

@@ -17,7 +17,7 @@ import { listProjectsIndex } from '../artifacts/projects-index';
 import { claudeEngine } from './claude-engine';
 import { initAutomationsService, type AutomationsService } from './automations-service';
 import { nativeEngine, type NativeEngineDeps } from './native-engine';
-import { automationMesh } from '../mesh/boot-hook';
+import { lateAutomationMesh } from './late-mesh';
 import { cannotRunHere } from './cannot-run';
 
 let noteProposal: (event: TranscriptEvent) => void = () => {};
@@ -38,7 +38,7 @@ export function startAutomations(deps: {
     dir: () => dir,
     engineFor: (job) => (job.runsOn?.runtime === 'claude' ? claude : native),
     broadcast: deps.broadcast,
-    mesh: automationMesh(),
+    mesh: lateAutomationMesh(),
     cannotRun: cannotRunHere,
   });
   const pageDir = async (pageId: string): Promise<string | null> => (await getPagesService()?.store.pageDir(pageId)) ?? null;
