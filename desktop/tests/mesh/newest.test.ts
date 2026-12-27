@@ -1,0 +1,118 @@
+// Values where only the newest counts (mesh/newest.ts): through lost, repeated and reordered messages every device ends with the newest value of every writer, and
+// nothing older comes back from a device that was away or from a restored copy of a device's folder.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { NewestValues } from '../../src/main/mesh/newest';
+import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
+import type { LinkFrame } from '../../src/main/mesh/link';
+import { serviceWorld } from './service-world';
+
+const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-newest-'));
+function rng(seed: number) { let s = seed * 2654435761 % 2147483647 || 1; return (n: number): number => { s = s * 48271 % 2147483647; return s % n; }; }
+
+interface Dev { id: DeviceIdentity; dir: string; v: NewestValues; skew: number; off: boolean }
+function world(n: number, r: (n: number) => number) {
+  const devs: Dev[] = []; let queue: Array<{ to: number; from: number; kind: string; body: unknown }> = [];
+  let now = 1_000_000; let loss = 0;
+  const removed = new Set<string>();
+  const signKeyFor = (d: Buffer): Buffer | null => devs.find((x) => x.id.deviceId.equals(d))?.id.signKey ?? null;
+  const post = (from: number, kind: string, body: unknown, to?: Buffer): void => { devs.forEach((d, i) => { if (i !== from && (!to || d.id.deviceId.equals(to))) queue.push({ to: i, from, kind, body }); }); };
+  async function make(i: number): Promise<void> {
+    const d = devs[i];
+    d.v = new NewestValues({ dir: d.dir, identity: d.id, group: 'g', signKeyFor, now: () => now + d.skew, onChange: () => undefined, setTimeout: () => ({ cancel: () => undefined }),
+      link: { sendLive: (a) => { post(i, a.kind, a.body, a.to); return true; }, sendDurable: async (a) => post(i, a.kind, a.body, a.to) } });
+    await d.v.start();
+  }
+  const deliver = async (): Promise<void> => {
+    while (queue.length) {
+      const m = queue.splice(r(queue.length), 1)[0]; const d = devs[m.to];
+      if (d.off || removed.has(devs[m.from].id.deviceId.toString('hex')) || r(100) < loss) continue;
+      if (r(10) === 0) queue.push(m);   // delivered twice
+      await d.v.onFrame({ group: 'g', header: { kind: m.kind, from: devs[m.from].id.deviceId }, body: m.body } as unknown as LinkFrame);
+    }
+  };
+  /** No loss any more: rounds of "this is what I hold" until nothing is sent but the lists. */
+  const settle = async (): Promise<void> => { loss = 0; for (let k = 0; k < 3; k++) { for (const d of devs) if (!d.off) d.v.announce(); await deliver(); } };
+  return {
+    devs, removed, deliver, settle, tick: (ms = 10) => { now += ms; }, lose: (p: number) => { loss = p; }, restart: make,
+    async add(): Promise<void> { devs.push({ id: generateIdentity(), dir: tmp(), v: undefined as never, skew: 0, off: false }); await make(devs.length - 1); },
+  };
+}
+const KEYS = ['automation:a', 'automation:b']; const NAMES = ['runs', 'used', 'result:0'];
+const view = (d: Dev): string => JSON.stringify(KEYS.flatMap((k) => d.v.all(k).map((x) => `${k} ${x.name} ${x.writer.slice(0, 6)} ${x.value}`)).sort());
+
+describe('newest-only values', () => {
+  it('random order, loss, repeats, devices off, restarts, a device added later and restored folders: everyone ends with each writer\'s latest', async () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = rng(seed); const w = world(3, r);
+      for (let i = 0; i < 3; i++) await w.add();
+      const latest = new Map<string, string>(); const backups: Array<{ i: number; dir: string }> = [];
+      w.lose(r(60));
+      for (let step = 0; step < 80; step++) {
+        const i = r(w.devs.length); const d = w.devs[i]; const k = r(20); w.tick();
+        if (k < 9) { const key = KEYS[r(2)]; const name = NAMES[r(3)]; const value = r(8) === 0 ? '' : `v${step}`; await d.v.put(key, name, value); latest.set(`${key} ${name} ${d.id.deviceId.toString('hex').slice(0, 6)}`, value); }
+        else if (k < 12) await w.deliver();
+        else if (k === 12) d.off = !d.off;
+        else if (k === 13) await w.restart(i);
+        else if (k === 14) { if (!d.off) d.v.announce(); }
+        else if (k === 15) { const dir = tmp(); fs.cpSync(d.dir, dir, { recursive: true }); backups.push({ i, dir }); }
+        // a restored copy of an earlier folder, with every write since already heard by someone (what only the lost folder held is lost with it)
+        else if (k === 16 && backups.length) { for (const x of w.devs) x.off = false; await w.settle(); const b = backups[r(backups.length)]; const x = w.devs[b.i]; fs.rmSync(x.dir, { recursive: true, force: true }); fs.cpSync(b.dir, x.dir, { recursive: true }); await w.restart(b.i); w.lose(r(60)); }
+        else if (k === 17 && w.devs.length < 5) await w.add();
+        else await w.deliver();
+      }
+      for (const d of w.devs) d.off = false;
+      await w.settle();
+      const want = JSON.stringify([...latest].filter(([, v]) => v !== '').map(([s, v]) => `${s} ${v}`).sort());
+      expect({ seed, held: w.devs.map(view) }).toEqual({ seed, held: w.devs.map(() => want) });
+      for (const d of w.devs) expect(fs.readdirSync(d.dir).length).toBeLessThanOrEqual(latest.size);
+    }
+  }, 120_000);
+
+  it('a writer whose clock was far ahead and is put right, or whose folder is put back and who writes at once, still has its latest value everywhere', async () => {
+    const w = world(2, rng(7)); await w.add(); await w.add();
+    const [A, B] = w.devs; const key = KEYS[0];
+    A.skew = 86_400_000_000; await A.v.put(key, 'runs', 'ahead'); await w.settle();
+    A.skew = 0; w.tick(); await A.v.put(key, 'runs', 'after'); await w.settle();
+    expect(B.v.all(key)[0].value).toBe('after');
+    // the folder is emptied; a value is written before anything is heard, then the higher time comes back
+    A.skew = 0; fs.rmSync(A.dir, { recursive: true, force: true }); await w.restart(0); w.tick(); await A.v.put(key, 'runs', 'fresh'); await w.settle();
+    expect([A.v.all(key)[0].value, B.v.all(key)[0].value]).toEqual(['fresh', 'fresh']);
+  });
+
+  it('a removed device can change nothing afterwards, what it wrote before stays, and a damaged file is fetched again', async () => {
+    const w = world(3, rng(3)); for (let i = 0; i < 3; i++) await w.add();
+    const [A, B, C] = w.devs; const key = KEYS[0];
+    await C.v.put(key, 'used', 'before'); await w.settle();
+    w.removed.add(C.id.deviceId.toString('hex')); w.tick(); await C.v.put(key, 'used', 'after'); await w.settle();
+    expect([A, B].map((d) => d.v.all(key)[0].value)).toEqual(['before', 'before']);
+    for (const f of fs.readdirSync(B.dir)) fs.writeFileSync(path.join(B.dir, f), 'torn');
+    await w.restart(1); expect(B.v.all(key)).toEqual([]);
+    await w.settle(); expect(B.v.all(key)[0].value).toBe('before');
+  });
+});
+
+describe('newest-only values between real services', () => {
+  let W: ReturnType<typeof serviceWorld>;
+  afterEach(async () => { await W?.stopAll(); });
+  it('a device that was off and a device added later get the latest, never an earlier one; many rewrites leave one file per value', async () => {
+    W = serviceWorld(['A', 'B', 'C']);
+    const A = await W.boot('A'); await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const key = 'rec:automation:x';
+    const told: string[] = []; W.devs.B.svc.chatOwner.onRecordChange((k) => told.push(k));
+    await W.during(A.svc.putNewest(key, 'runs', 'first'), 'the first value is stored');
+    await W.until(() => W.devs.B.svc.allNewest(key)[0]?.value === 'first', 'B has it', 30_000);
+    expect(told).toContain(key);
+    await W.stop('B');
+    for (let i = 0; i < 40; i++) await W.during(A.svc.putNewest(key, 'runs', `run ${i}`), `run ${i}`);
+    await W.boot('B');
+    await W.until(() => W.devs.B.svc.allNewest(key)[0]?.value === 'run 39', 'B catches up', 120_000, 500);
+    const C = await W.boot('C'); await W.pair('A', 'C');
+    await W.until(() => C.svc.allNewest(key)[0]?.value === 'run 39', 'the new device gets it', 120_000, 500);
+    for (const d of Object.values(W.devs)) expect(fs.readdirSync(path.join(d.svc.dir, 'newest'))).toHaveLength(1);
+  }, 180_000);
+});
