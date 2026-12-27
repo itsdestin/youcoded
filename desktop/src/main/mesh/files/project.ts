@@ -32,7 +32,7 @@ import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trus
 import { reportFailure } from '../../report-failure';
 import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, syncDir, writeFileDurable } from '../fs-durable';
-import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierProgramsRefused } from './git-run';
+import { CarrierGit, CarrierGitError, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
@@ -123,6 +123,8 @@ export interface ProjectOptions {
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
   windowsNames?: boolean;
+  /** The names a folder lists (default: the disk's). A test stands in a disk that answers to a name it does not list. */
+  listFolder?: (dir: string) => Promise<string[]>;
   /** Whether a Windows device of the person's has sync on for this project (only then is a name it cannot write worth saying). */
   windowsPeer?: () => boolean | Promise<boolean>;
   foldsNames?: boolean;
@@ -193,6 +195,8 @@ const MAX_RESTARTS = 3;
 const REJOIN_FLAG_MS = 10 * 60_000;
 /** How far back in the branch's log a repair looks (each try reads the whole history). */
 const LOG_PLACES_TRIED = 10;
+/** The most a received tip's file listing may print: several times what the most entries a project may hold take. */
+const MAX_LISTING_BYTES = 64 * 1024 * 1024;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
 const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 /** How long files still being written may keep inbound merges waiting (review of the third live run, S3): after this the merge goes ahead and those files stay out of the commit. */
@@ -799,7 +803,7 @@ export class MeshProject {
 
   /** THE one check, on the disk as it is now: is this path at or under a shortcut, or a folder that is its own repository? Nothing is ever written or removed there. */
   private async blocked(rel: string): Promise<boolean> {
-    if (await this.here.away(rel)) return true;
+    if (await this.here.away(rel) || await this.unlisted(rel)) return true;
     const parts = rel.split('/');
     for (let i = 1; i <= parts.length; i++) {
       const at = path.join(this.root, ...parts.slice(0, i));
@@ -807,6 +811,23 @@ export class MeshProject {
       if (st?.isSymbolicLink()) return true;
       if (!st?.isDirectory()) return false;
       if (await this.lstatOrNull(path.join(at, '.git'))) return true;
+    }
+    return false;
+  }
+
+  /** Windows only: something on the way answers to this name and its folder lists no such name (a short name of another file). Such a path is never written, moved or removed.
+   *  Asked only of parts with a "~", which every short name Windows makes has: listing a folder for every changed file would take minutes in a big one. */
+  private async unlisted(rel: string): Promise<boolean> {
+    if (!this.windowsNames) return false;
+    const list = this.o.listFolder ?? ((dir: string) => fs.promises.readdir(dir));
+    let dir = this.root;
+    for (const part of rel.split('/')) {
+      const at = path.join(dir, part);
+      if (!part.includes('~')) { dir = at; continue; }
+      if (!(await this.lstatOrNull(at))) return false;
+      const name = part.toLowerCase();
+      if (!(await list(dir)).some((n) => n.toLowerCase() === name)) return true;
+      dir = at;
     }
     return false;
   }
@@ -825,6 +846,7 @@ export class MeshProject {
    */
   private async put(rel: string, next: { oid: string; mode: string }, base: string, keepEdit: boolean, copies: string[], busy?: ReadonlySet<string>): Promise<'written' | 'kept' | Why> {
     try {
+      if (await this.unlisted(rel)) return 'unwritable';
       if (await this.blocked(rel)) return 'blocked';
       // a plain FILE where a folder is needed keeps its words under a copy name, as a merge does for a file against a folder
       const parts = rel.split('/');
@@ -1131,8 +1153,13 @@ export class MeshProject {
 
   // ---- what is hidden or kept out of the folder -----------------------------------------------------------------------------------
 
-  private async scanOf(commit: string): Promise<Scan> {
-    const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', commit])).out);
+  /** `received`: another device's tip, whose listing is cut off. WHY: a few objects can stand for millions of entries, far past the entry limit, and the listing is read whole before that limit is looked at. */
+  private async scanOf(commit: string, received = false): Promise<Scan> {
+    // (-t: folders are listed too, so ones that hold nothing count towards the cut)
+    const r = await this.sgit.run(['ls-tree', '-r', '-t', '-l', '-z', commit], received ? { maxStdout: MAX_LISTING_BYTES, ok: true } : {});
+    if (r.tooBig) return { issues: [{ code: 'too-many', path: '', detail: 'more entries than any project holds' }], dropped: [], unwritable: [], aside: [] };
+    if (r.code !== 0) throw new CarrierGitError(['ls-tree'], r.code, r.err);
+    const entries = parseLsTree(r.out).filter((e) => e.type !== 'tree');
     return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
@@ -1683,7 +1710,7 @@ export class MeshProject {
       if (this.state.diverged[sender] === tip) continue;
       // 3. the whole tree, before anything of it is merged or written
       let scan = this.scanCache.get(tip);
-      if (!scan) { scan = await this.scanOf(tip); this.scanCache.set(tip, scan); }
+      if (!scan) { scan = await this.scanOf(tip, true); this.scanCache.set(tip, scan); }
       if (scan.issues.length) {
         this.state.refused[tip] = `${scan.issues[0].code}: ${scan.issues[0].detail}`;
         await this.saveState();
