@@ -183,6 +183,16 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     for (const [f, size] of before) if (!fs.existsSync(path.join(root, f)) || fs.statSync(path.join(root, f)).size < size) breaks(`${what}-deleted-a-file`, `${n}: ${f}`);
   };
   const reconcile = (n: N): Promise<unknown> => answer(s[n].dev.svc.reconcileSyncedProjects());
+  // "Waiting" is true, and allowed, for one thing only: a big file this computer still lacks, which is whole on a computer that has stopped syncing and on no other
+  const onlyStoppedHaveIt = async (n: N): Promise<boolean> => {
+    const p = s[n].dev.svc.sharedProject(s[n].folder!) as unknown as { state: { held?: Record<string, { why: string }> }; headNotes(): Promise<Map<string, { note: { sha: string } }>> };
+    const held = Object.entries(p.state.held ?? {});
+    const notes = await p.headNotes();
+    return held.length > 0 && held.every(([rel, h]) => {
+      const holders = NAMES.filter((m) => { const at = s[m].folder; const f = at && path.join(s[m].away ? `${at}.away` : at, rel); return !!f && fs.existsSync(f) && crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex') === notes.get(rel)?.note.sha; });
+      return h.why === 'arriving' && holders.length > 0 && holders.every((m) => !!s[m].stopped);
+    });
+  };
   // "Waiting" may trail what another computer was last heard to keep by a few minutes, never longer
   const fewMinutes = async (who: readonly N[]): Promise<void> => { if (who.some((n) => s[n].dev.svc.waitingProjects().length)) { await world.elapse(10 * 60_000, 10_000); await settleSome(2); } };
   const settleSome = async (rounds: number): Promise<void> => {
@@ -267,7 +277,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     }
     // nothing else is restarted: the others must notice by what the old copy says
     for (let i = 0; i < 6 && !equal(); i++) await settleSome(4);
-    if (equal()) { await settleSome(2); await fewMinutes(others); for (const n of others) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); } }
+    if (equal()) { await settleSome(2); await fewMinutes(others); for (const n of others) { const w = s[n].dev.svc.waitingProjects(); if (w.length && !(await onlyStoppedHaveIt(n))) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); } }
     if (!equal()) breaks('old-profile-never-caught-up', `${back.join('+')} put back: ${others.map((n) => `${n} ${walk(s[n].folder!).join(' ')}`).join(' / ')}`);
   };
 
@@ -477,7 +487,17 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const rows = await Promise.all(synced.map(async (n) => ({ n, shot: snapshot(s[n].folder!), says: (await s[n].dev.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)) })));
   if (new Set(rows.map((r) => r.shot)).size > 1) {
     const shown = rows.map((r) => `${r.n}[${r.says.join(',') || 'says nothing'}] ${walk(s[r.n].folder!).join(' ')}`).join(' / ');
-    breaks(rows.some((r) => r.says.length) ? 'not-equal' : 'not-equal-and-silent', shown);
+    // WHY so much: this shows only under load, and a replay that passes says nothing about the run that failed
+    const state = async (at: string): Promise<string> => `${at}: ${(await Promise.all(synced.map(async (n) => {
+      const p = s[n].dev.svc.sharedProject(s[n].folder!)!; const st = await p.status(); const short = (k: string): string => k.slice(0, 7);
+      const q = p as unknown as { state: Record<string, unknown>; behind: string[]; lackingPeers: Set<string>; tookIn: Map<string, string>; out: Map<string, { stopped: boolean; lastMove: number; head: string }>; sgit: { run(a: string[]): Promise<{ out: string }> } };
+      const tree = st.head ? (await q.sgit.run(['ls-tree', '--name-only', st.head])).out.split('\n').filter((f) => f.startsWith('last-')).join(' ') : '';
+      return `${n}=${short(s[n].dev.svc.status().deviceId)} online=${s[n].online} head=${st.head && short(st.head)} inHead=[${tree}] peers=${JSON.stringify(Object.entries(st.peers).map(([k, v]) => [short(k), short(v)]))} took=${JSON.stringify([...q.tookIn].map(([k, v]) => [short(k), short(v)]))} behind=${JSON.stringify(q.behind.map(short))} sending=${JSON.stringify([...q.out].map(([k, t]) => [short(k), short(t.head), t.stopped]))} held=${JSON.stringify(q.state.held ?? {})} leftOut=${JSON.stringify(q.state.leftOut ?? [])} kept=${JSON.stringify(q.state.kept ?? null)} rejoin=${q.state.rejoin ?? false} diverged=${JSON.stringify(Object.keys(st.diverged).map(short))} files=${walk(s[n].folder!).join(' ')}`;
+    }))).join(' | ')}`;
+    const atEnd = await state('at the end');
+    for (let i = 0; i < 10; i++) { await world.elapse(60_000, 5_000); await settleSome(2); }
+    const later = new Set(synced.map((n) => snapshot(s[n].folder!))).size <= 1;
+    breaks(rows.some((r) => r.says.length) ? 'not-equal' : 'not-equal-and-silent', `${shown}\n  ${atEnd}\n  ten more minutes: ${later ? 'THEY AGREE (the test gave up too early)' : `still different. ${await state('then')}`}`);
   }
   // a line a person typed and did not delete is somewhere: in a synced folder once they agree, else still on the disk of whoever typed it
   const anywhere = new Set([...NAMES.map((n) => s[n].folder), ...strays].flatMap((f) => (f && fs.existsSync(f) ? walk(f).flatMap((g) => read(f, g)) : [])));
@@ -490,7 +510,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const versions = async (): Promise<string> => (await Promise.all(synced.map(async (n) => { const p = s[n].dev.svc.sharedProject(s[n].folder!)!; const st = await p.status(); const q = p as unknown as { tookIn: Map<string, string>; behind: string[] }; return `${n}=${s[n].dev.svc.status().deviceId.slice(0, 6)} head ${st.head?.slice(0, 7)} told ${JSON.stringify(Object.entries(st.peers).map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} took ${JSON.stringify([...q.tookIn].map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} waits ${JSON.stringify(q.behind.map((k) => k.slice(0, 6)))}`; }))).join(' | ');
   // the same files everywhere: nobody is shown as waiting, not even for a computer that no longer keeps the project
   if (new Set(rows.map((r) => r.shot)).size === 1) await fewMinutes(synced);
-  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)} ${await versions()}`); }
+  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length && !(await onlyStoppedHaveIt(n))) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)} ${await versions()}`); }
   for (const { chat, on } of chats) for (const n of synced) {
     const row = (await s[n].dev.svc.chats()).find((c) => c.chatId === chat);
     if (!row?.project) continue;
