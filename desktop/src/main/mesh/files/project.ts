@@ -126,6 +126,8 @@ export interface ProjectOptions {
   /** Files over this stay out of history as a note (files/large.ts). Absent: off, until the files themselves can be fetched. */
   largeFileBytes?: number;
   /** Told when large files are waiting for their bytes (files/large-fetch.ts fetches them). */
+  /** Which run of syncing this is: it rises each time a stopped project is synced again. Every stored change carries it. */
+  run?: number;
   /** False: big files are only listed until asked for (a phone). */
   fetchesLarge?: boolean;
   onArriving?: (projectId: string) => void;
@@ -234,6 +236,8 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
   'large-deletion': 15 * 60_000, 'file-kept-changing': 15 * 60_000, 'transfer-stopped': 30 * 60_000,
   'history-rebuilt': 30 * 60_000, 'update-never-arrived': 60 * 60_000,
 };
+/** How often the same version from the same starting point is sent to one device with nothing new from it. */
+const SAME_SENDS = 3;
 /** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
 const STOPPED_RETRY_MS = 5 * 60_000;
 
@@ -1499,6 +1503,7 @@ export class MeshProject {
       if (!HEX32.test(sender)) return;
       // WHY not for an answer that repeats the same head: a device that holds our update and cannot write it yet answers that way, and would be sent it for ever
       if (!b.ack || this.state.peerHeads[sender] !== b.tip) this.tookIn.delete(sender);
+      if (!b.ack) this.sentSame.delete(sender);
       this.state.peerHeads[sender] = b.tip;
       // WHY remembered apart: an all-zero tip from a tip frame means "this device holds the project and has nothing in it"; the same zeros are also a placeholder written when a device only ASKED us for something (onWant), which says nothing about its history
       if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
@@ -1530,6 +1535,7 @@ export class MeshProject {
     void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
       .catch((cause) => reportFailure({ what: 'note that another device holds this project', cause, where: 'mesh.files', scope: this.o.projectId }));
     this.tookIn.delete(sender);   // it does not hold what it said it took in
+    this.sentSame.delete(sender);
     // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
     const t = this.out.get(sender);
     if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
@@ -2025,13 +2031,22 @@ export class MeshProject {
   }
 
   private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
-    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking() }) };
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: this.o.run }) };
   }
 
   /** Big files this folder's history names that are on their way here. Not where they are only listed until asked for. */
   private lacking(): boolean { return this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving'); }
   /** Devices that last said so: they are not up to date, whatever their history says. */
   private readonly lackingPeers = new Set<string>();
+
+  /** A Stop: what this device stored for the others is taken back. */
+  async dropStored(): Promise<void> {
+    await this.o.link.dropKept?.(this.o.group, Number.MAX_SAFE_INTEGER);
+    await this.serial(async () => { await this.loadState(); this.state.kept = undefined; await this.saveState(); });
+  }
+
+  /** WHY: whatever is wrong, the same pieces must not go to the same device for ever. Counted per device for one version from one starting point; a hello, a request or its going off starts again. */
+  private readonly sentSame = new Map<string, { what: string; times: number }>();
 
   /** With no history: say hello (the all-zero head) only to peers that never reported to us, or that told us where they are and are waiting for an answer. Nothing is sent once both know. */
   private async helloUnheard(): Promise<void> {
@@ -2094,7 +2109,7 @@ export class MeshProject {
       }
       const known = ph && (await this.hist.has(ph));
       if (known && (this.state.lastHeld ??= {})[peer] !== ph) { this.state.lastHeld[peer] = ph; await this.saveState(); }
-      if (this.o.online && !this.o.online(peer)) this.tookIn.delete(peer);   // it may come back holding less
+      if (this.o.online && !this.o.online(peer)) { this.tookIn.delete(peer); this.sentSame.delete(peer); }   // it may come back holding less
       const has = this.forceFull.has(peer) ? null : await this.heldOr(this.tookIn.get(peer));
       if ((known && (await this.hist.isAnc(head, ph))) || (has && (await this.hist.isAnc(head, has)))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -2142,6 +2157,9 @@ export class MeshProject {
         } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
         await this.dropTransfer(peer);   // the slow retry: a fresh cut below
       }
+      const what = `${head}:${base ?? ''}`; const last = this.sentSame.get(peer);
+      if (last?.what === what && last.times >= SAME_SENDS) continue;
+      this.sentSame.set(peer, { what, times: last?.what === what ? last.times + 1 : 1 });
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -2163,7 +2181,7 @@ export class MeshProject {
       isAnc: (a, b) => this.hist.isAnc(a, b), has: (id) => this.hist.has(id),
       get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); },
       serial: (fn) => this.serial(fn), tip: async (head) => this.tipFrame(head, await this.hist.count(head), true),
-      now: () => this.now(), log: (m) => this.log(m),
+      now: () => this.now(), log: (m) => this.log(m), run: this.o.run,
     }));
   }
   /** The app is quitting: what a device that is off lacks is stored now, however soon after the last time. */

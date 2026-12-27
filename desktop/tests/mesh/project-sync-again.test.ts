@@ -346,3 +346,35 @@ describe('one of YouCoded\'s own projects (stopped by name)', () => {
     } finally { setDeviceSyncProjects(null); await stopSyncSpaces(); spy.mockRestore(); }
   }, 60_000);
 });
+
+// A change stored for a device that was off belongs to the run of syncing it was saved in: after a Stop it is never read, also not at a later reconnect or app start.
+describe('a change stored before a Stop', () => {
+  it.each([['is taken back by the Stop', false], ['could not be taken back, and is dropped unread', true]])('%s', async (_how, cannotTakeBack) => {
+    const { A, ra, rb, reboot } = await pair();
+    const atServer = (): number[] => (W.hub.groups.get(`project:${ID}`) ?? []).map((f) => f.seq);
+    await W.stop('B');
+    write(ra, 'app.py', 'only A has this\n'); await saved(A, ra);
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); return atServer().length >= 2; }, 'stored', 120_000, 1000);
+    const before = atServer(); const old = await A.svc.sharedProject(ra)!.head();
+    if (cannotTakeBack) vi.spyOn(A.carrier, 'dropKept').mockRejectedValue(new Error('offline'));
+    await A.svc.stopFolder(ra, true);
+    expect(atServer().filter((n) => before.includes(n))).toEqual(cannotTakeBack ? before : []);
+    let B = await reboot('B');
+    await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);
+    // what reaches the project itself: a stored change from before the Stop must not
+    const got: string[] = [];
+    for (const m of ['onTip', 'onChunk'] as const) {
+      const real = MeshProject.prototype[m] as (...a: unknown[]) => unknown;
+      vi.spyOn(MeshProject.prototype, m).mockImplementation(function (this: MeshProject, ...a: unknown[]) { const b = a[1] as { tip?: string; newTip?: string }; if ((b.tip ?? b.newTip) === old) got.push(m); return real.apply(this, a) as never; });
+    }
+    await A.svc.syncAgain(ra);
+    await shared(A, B, ra, rb);
+    const rounds = async (): Promise<void> => { for (let i = 0; i < 10; i++) { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); await W.elapse(1000, 500); } };
+    await rounds();
+    B.carrier.setOnline(false); await W.elapse(2000, 500); B.carrier.setOnline(true);
+    await rounds();
+    await W.stop('B'); B = await reboot('B'); await W.until(async () => { await look(B); return B.svc.projectShared(rb); }, 'B shares after restart', 60_000);
+    await rounds();
+    expect(got).toEqual([]);
+  }, 600_000);
+});
