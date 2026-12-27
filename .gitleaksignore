@@ -7,3 +7,8 @@ efaa9558d2f11b4c08fa0b51b458316ee069ed53:desktop/tests/engine-manager.test.ts:ge
 413b7b90af1f05a4e4af97da78422e9adcb6f2d5:desktop/tests/fixtures/startup-dialogs/cc-2.1.325-mcp-one-100x35.json:generic-api-key:4
 # Not a secret: the same model settings name ('qwen35moe.expert_count' and its neighbours) in the rebuilt engine test; same exception Destin OK'd 2026-11-10 for the old file
 582ade4ebded783a41105bdedd3bb0ae8839f5c6:desktop/tests/engine-lifecycle.test.ts:generic-api-key:207
+# Not secrets: PUBLIC signature-checking keys in a known-answer test file shared by the app and the Worker (mesh roster vectors).
+ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:3
+ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:5
+ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:14
+ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:31
