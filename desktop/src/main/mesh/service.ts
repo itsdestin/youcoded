@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { isNewestKind } from './newest';
 import path from 'path';
 import { toHex } from './crypto/bytes';
 import { type HoldingCounts } from './crypto/pairing';
@@ -363,6 +364,7 @@ export class MeshService {
     }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
     if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { this.requireMember(f); await this.projectOwner.onFrameFetch(f); this.chatOwner.side?.onFrame(f); return; }
+    if (isNewestKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.newest?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
     if (CONTROL_KINDS.has(f.header.kind)) { this.requireMember(f); await this.chatOwner.ctl?.onFrame(f); await this.chatOwner.records?.onFrame(f); return; }
     await this.deviceOwner.onFrame(f);
@@ -564,6 +566,8 @@ export class MeshService {
   flagsOf(...a: Parameters<MeshChats['flagsOf']>) { return this.chatOwner.flagsOf(...a); }
   setSetting(...a: Parameters<MeshChats['setSetting']>) { return this.chatOwner.setSetting(...a); }
   recordSettings(...a: Parameters<MeshChats['recordSettings']>) { return this.chatOwner.recordSettings(...a); }
+  putNewest(...a: Parameters<MeshChats['putNewest']>) { return this.chatOwner.putNewest(...a); }
+  allNewest(...a: Parameters<MeshChats['allNewest']>) { return this.chatOwner.allNewest(...a); }
   chatSettings(...a: Parameters<MeshChats['chatSettings']>) { return this.chatOwner.chatSettings(...a); }
   onLogStart(...a: Parameters<MeshChats['onLogStart']>) { return this.chatOwner.onLogStart(...a); }
   onRecordChange(...a: Parameters<MeshChats['onRecordChange']>) { return this.chatOwner.onRecordChange(...a); }

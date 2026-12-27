@@ -1037,6 +1037,9 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   heads: { durable: false, heal: 'repeated on the 30 s timer' },
   need: { durable: false, heal: 'repeated on the 30 s timer' },
   'rep.lines': { durable: true, heal: 'replicator heads, want, served by any holder' },
+  'new.put': { durable: true, heal: 'new.sum lists what is held; whoever has newer or more sends it again' },
+  'new.sum': { durable: false, heal: 'live, repeated by its sender' },
+  'new.have': { durable: false, heal: 'live, one per differing part; the next new.sum asks again' },
   'ctl.entries': { durable: true, heal: 'ctl.sum then ctl.have then the missing entries' },
   // WHY live now (third live run): project content never goes into the relay's storage; the sender resumes from the receiver's own answers (files.bundle-have) and from its hello
   // (also stored, for a device that is off: files/keep.ts)
