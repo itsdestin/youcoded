@@ -182,6 +182,8 @@ export class GitTransport implements SyncTransport {
   private readonly secretsAmong: (rels: string[]) => string[] | Promise<string[]>;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
+  /** Mesh project files only: files inside an ignored folder that are part of this history all the same (the project's comments). Each names the file it is about: one the ignore rules leave out stays here too. */
+  private readonly alsoStage?: () => Promise<Array<{ path: string; about: string }>>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
   private readonly oversizeLeavesSync: boolean;
   /** Mesh project files only: about the most new file bytes one commit holds (see commitInSteps). Unset on the GitHub path: one commit, as before. */
@@ -207,7 +209,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; travelsApart?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; travelsApart?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[]; alsoStage?: () => Promise<Array<{ path: string; about: string }>> }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -215,6 +217,7 @@ export class GitTransport implements SyncTransport {
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
+    this.alsoStage = opts.alsoStage;
     this.keepEntries = opts.keepEntries;
     this.travelsApart = opts.travelsApart;
     this.seen = opts.seen;
@@ -938,6 +941,18 @@ export class GitTransport implements SyncTransport {
       await this.unstageLeftOut(space, repos);
       this.lastLeftOut.push(...unreadable.map((p) => ({ path: p, why: 'unreadable' as const })));
     } else if (add.code !== 0) return add;
+    const also = this.alsoStage ? await this.alsoStage() : [];
+    for (let i = 0; i < also.length; i += 100) {
+      const group = also.slice(i, i + 100);
+      // WHY without literal pathspecs: check-ignore refuses them; "./" keeps a name that starts with ":" from being read as one. Exit 1, nothing listed: none ignored.
+      const asked = await this.git(space, ['-c', 'core.quotePath=false', 'check-ignore', '--', ...group.map((f) => `./${f.about}`)], { GIT_LITERAL_PATHSPECS: '0' });
+      const ignored = new Set(asked.stdout.split('\n'));
+      const add = group.filter((f) => !ignored.has(`./${f.about}`)).map((f) => f.path);
+      if (!add.length) continue;
+      const forced = await this.git(space, ['add', '-f', '--', ...add]);
+      // (one that vanished meanwhile is picked up as a deletion by the next save)
+      if (forced.code !== 0) this.log(`[sync] ${space.id}: some comment files could not be saved; tried again at the next save`);
+    }
     // Only with something to remove: `git rm` with no paths fails, which would stop the sync.
     if (space.kind === 'personal' && PERSONAL_KEPT_HERE.length > 0) {
       // Ignoring does not untrack. Out of the index (never off disk), so the next commit drops

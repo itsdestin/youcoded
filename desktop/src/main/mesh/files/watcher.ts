@@ -11,6 +11,7 @@
 // Safety net: a slow round every few minutes ALWAYS runs, also when the watch works (a watch can miss changes: a network share, a full watch table, a folder replaced under it).
 // Silent non-sync must be impossible: a failing condition (sending fails, a file is too big to send, the folder is gone, the watch broke) is reported ONCE when it starts and again only after it recovered.
 import chokidar from 'chokidar';
+import { COMMENTS_DIR } from './inbound';
 import fs from 'fs';
 import path from 'path';
 import { isOutOfWatchScope } from '../../sync-spaces/engine';
@@ -281,6 +282,10 @@ function chokidarSource(o: ProjectWatcherOptions): (root: string, h: WatchHandle
     const budget = o.budget ?? 50_000; const seen = new Set<string>(); let scanning = true; let over = false;
     const watcher = chokidar.watch(root, {
       ignored: (p: string, stats?: fs.Stats) => {
+        // of this app's own folder only the comments are watched: they travel (inbound.ts), the rest is this round's own writing
+        const rel = path.relative(root, p).split(path.sep).join('/');
+        if (rel === '.youcoded') return false;
+        if (rel.startsWith('.youcoded/')) return !(rel === '.youcoded/comments' || rel.startsWith(COMMENTS_DIR));
         if (isOutOfWatchScope(root, o.ignoredDirs ?? new Set(), p, stats, SKIPPED_BY_NAME)) return true;
         if (scanning && stats && !seen.has(p)) { if (seen.size >= budget) { over = true; return true; } seen.add(p); }
         return false;
