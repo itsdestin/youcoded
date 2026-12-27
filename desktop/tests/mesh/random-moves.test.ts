@@ -16,7 +16,7 @@ import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type 
 // Fixed step lists: each must keep every promise (the first three fail when their old fix is switched off).
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe' | 'restart', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
   ['a start cut off by a restart does not end the tab the new run of the app opened', seq(3, [move(0, 1, 'slow-start'), step('say'), step('say', 1), step('say', 2), step('restart'), step('continue', 1), step('say', 1), step('continue', 0)])],
