@@ -22,12 +22,13 @@ import { linuxInstallKind, primeLinuxInstallKind } from './linux-install-kind';
 import { UpdateSettings } from './update-settings';
 import { UPDATE_SIGNING_PUBLIC_KEY_PEM } from './update-signing-key';
 import { NativeHome } from './native-home';
+import { isTestCopy } from './test-copy';
 import { createUpdateLog } from './update-log';
 
 /** Is this a real installed copy that may update itself? Electron's own answer, plus ONE other case: the windowless super-host (superhost-main.ts sets the flag), which runs the
  *  app's extracted AppImage as plain Node under a stand-in `app` that says "not packaged". WHY a flag read here and not the stand-in's isPackaged: flipping that would change
  *  secret storage, asset paths and more for the whole headless backend; this is only the question "may this copy replace itself", asked only in this file. */
-const updatesPackaged = (): boolean => app.isPackaged || process.env.YOUCODED_SUPERHOST_UPDATES === '1';
+const updatesPackaged = (): boolean => (app.isPackaged && !isTestCopy()) || process.env.YOUCODED_SUPERHOST_UPDATES === '1';
 
 function createUpdateService() {
   // --- Release check ---
@@ -126,6 +127,8 @@ function createUpdateService() {
   function getUpdateStatus() {
     // Only Apple updates an iPhone app; GitHub releases hold nothing for it.
     if (hostOs() === 'ios') return currentOnlyStatus();
+    // A test copy is never offered the real app's installer, which would install over the real app.
+    if (isTestCopy()) return currentOnlyStatus();
     // Return cached value, kick off background refresh if stale
     const now = Date.now();
     if (now - lastReleaseCheck > RELEASE_CHECK_INTERVAL && now - lastPollAttempt > RELEASE_RETRY_INTERVAL) {

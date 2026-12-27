@@ -3,6 +3,9 @@
 // An explicit value wins. headless-main.ts does the same.
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '16';
 
+// A test build moves its home and data folders before anything reads them (test-copy.ts).
+require('./test-copy').applyTestCopy();
+
 // Node's on-disk compile cache cuts launch time; it must be enabled before the requires below.
 // YOUCODED_COMPILE_CACHE=0 turns it off.
 if (process.env.YOUCODED_COMPILE_CACHE !== '0') {

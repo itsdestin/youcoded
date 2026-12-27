@@ -1,4 +1,5 @@
 import { claudeBox } from './claude-box';
+import { isTestCopy, REFUSED_INSTALL } from './test-copy';
 import { execFile, execSync, spawn, ExecFileOptions, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
@@ -665,6 +666,7 @@ function isMuslLinux(): boolean {
 }
 
 export async function installNode(): Promise<{ success: boolean; error?: string }> {
+  if (isTestCopy()) return { success: false, error: REFUSED_INSTALL };
   try {
     log('INFO', 'prereq', 'Installing Node.js...');
 
@@ -821,6 +823,7 @@ let gitInstall: Promise<{ success: boolean; error?: string }> | null = null;
 
 // One at a time: setup and an Install press share a running install instead of opening a second window.
 export function installGit(): Promise<{ success: boolean; error?: string }> {
+  if (isTestCopy()) return Promise.resolve({ success: false, error: REFUSED_INSTALL });
   gitInstall ??= installGitNow().finally(() => { gitInstall = null; });
   return gitInstall;
 }
@@ -878,6 +881,7 @@ async function installGitNow(): Promise<{ success: boolean; error?: string }> {
 
 /** macOS + Linux only (Windows uses winget): the app's own copy, so no sudo and no Homebrew. */
 export async function installRcloneUserLocal(): Promise<{ success: boolean; error?: string; details?: string }> {
+  if (isTestCopy()) return { success: false, error: REFUSED_INSTALL };
   const failed = "Couldn't install the Google Drive tool.";
   const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : process.arch;
   const stem = `rclone-v${RCLONE_VERSION}-${process.platform === 'darwin' ? 'osx' : 'linux'}-${arch}`;
@@ -918,6 +922,7 @@ export async function installRcloneUserLocal(): Promise<{ success: boolean; erro
 /** macOS + Linux only; call through github-auth.installGh(), which owns the Windows branch. No
  *  Homebrew: a stock Mac has none. macOS assets are .zip, Linux .tar.gz. */
 export async function installGhUserLocal(): Promise<{ success: boolean; error?: string }> {
+  if (isTestCopy()) return { success: false, error: REFUSED_INSTALL };
   try {
     log('INFO', 'prereq', 'Installing GitHub CLI...');
 
@@ -1048,6 +1053,7 @@ let claudeInstallInFlight: Promise<{ success: boolean; error?: string }> | null 
 
 /** A second request while one runs gets its answer: two installers collide on the same download file. */
 export function installClaude(): Promise<{ success: boolean; error?: string }> {
+  if (isTestCopy()) return Promise.resolve({ success: false, error: REFUSED_INSTALL });
   claudeInstallInFlight ??= runClaudeInstall().finally(() => { claudeInstallInFlight = null; });
   return claudeInstallInFlight;
 }

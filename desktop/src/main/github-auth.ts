@@ -9,6 +9,7 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { resolveCommand, detectWinget } from './prerequisite-installer';
+import { isTestCopy, REFUSED_INSTALL } from './test-copy';
 
 const execFileAsync = promisify(execFile);
 
@@ -293,6 +294,7 @@ export async function installGh(
     return installGhUserLocal();
   },
 ): Promise<InstallGhResult> {
+  if (isTestCopy()) return { ok: false, error: REFUSED_INSTALL };
   if (platform === 'win32') {
     const winget = await detectWingetFn();
     if (!winget.installed) {

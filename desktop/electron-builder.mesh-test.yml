@@ -1,0 +1,26 @@
+# A copy for trying Mesh on a computer that already runs YouCoded: its own name, identity and data folder,
+# unpacked and run from a zip so nothing is installed. Unsigned. Checked by scripts/check-test-copy.mjs.
+# src/main/test-copy.ts does the rest at start-up.
+extends: ./electron-builder.yml
+appId: com.youcoded.meshtest
+productName: YouCoded Mesh test
+extraMetadata:
+  name: youcoded-mesh-test
+  youcodedTestCopy: true
+publish: null
+win:
+  target:
+    - target: zip
+      arch: x64
+  artifactName: "YouCoded-Mesh-test-${version}-${arch}.${ext}"
+mac:
+  target:
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  artifactName: "YouCoded-Mesh-test-${version}-${arch}.${ext}"
+linux:
+  target:
+    - zip
+  artifactName: "YouCoded-Mesh-test-${version}-${arch}.${ext}"

@@ -8,6 +8,7 @@ import { fileNightState, quietRestartAnswer, startQuietUpdate, type Plan } from 
 import { onSuperHostRole, superHostRoleOn } from './mesh/super-host-role';
 import { createRestartToUpdate, type RestartDeps } from './update-restart';
 import { log } from './logger';
+import { isTestCopy } from './test-copy';
 
 let bg: SuperHostBackground | null = null;
 
@@ -40,7 +41,7 @@ export function startSuperHostApp(o: { restartDeps: RestartDeps; openWindow: () 
   const loginItem = process.platform === 'linux'
     // WHY the AppImage path when there is one: its mounted copy changes on every run
     ? linuxLoginItem({ configDir: process.env.XDG_CONFIG_HOME || path.join(process.env.HOME ?? '', '.config'), execLine: desktopExecQuote(process.env.APPIMAGE || process.execPath) })
-    : { set: async (on: boolean) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, args: [BACKGROUND_FLAG] }); } };
+    : { set: async (on: boolean) => { if (app.isPackaged && !isTestCopy()) app.setLoginItemSettings({ openAtLogin: on, args: [BACKGROUND_FLAG] }); } };
   bg = new SuperHostBackground({
     platform: process.platform, userData,
     makeTray: (menu) => {

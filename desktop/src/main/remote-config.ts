@@ -7,6 +7,7 @@ import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { REMOTE_SERVER_DEFAULT_PORT } from '../shared/ports';
 import { remoteConfigPath } from './remote-paths';
+import { isTestCopy, REFUSED_INSTALL } from './test-copy';
 import { atomicWriteSync } from './atomic-write';
 import { readStoreFile } from './store-file';
 
@@ -284,6 +285,7 @@ export class RemoteConfig {
   /** Install Tailscale silently: Windows by winget, a Mac by Homebrew. Elsewhere the screen sends people to the download page. */
   static async installTailscale(): Promise<{ success: boolean; error?: string; details?: string }> {
     const unable = { success: false, error: "YouCoded can't install Tailscale on this computer." };
+    if (isTestCopy()) return { success: false, error: REFUSED_INSTALL };
 
     try {
       if (process.platform === 'win32') {
@@ -317,6 +319,8 @@ export class RemoteConfig {
 
   /** Start Tailscale authentication by running `tailscale up`. Returns the auth URL if found. */
   static async startTailscaleAuth(): Promise<{ url: string | null; error?: string; details?: string }> {
+    // Signing in changes the whole computer's Tailscale, which the real app uses too.
+    if (isTestCopy()) return { url: null, error: REFUSED_INSTALL };
     const tsPath = RemoteConfig.resolveTailscalePath();
     let result = await runSignIn(tsPath, ['up'], 10_000);
     // Linux lets only root (or a named operator) run `up`. pkexec shows the system's own password box for this

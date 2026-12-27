@@ -22,6 +22,13 @@ on:
         type: boolean
         required: false
         default: false
+      mesh_test:
+        description: >-
+          Build the side-by-side Mesh test copy instead of installers: its own name and data, unpacked
+          from a zip, unsigned. It leaves an installed YouCoded alone.
+        type: boolean
+        required: false
+        default: false
 
 # Read-only unless a job asks for more.
 permissions:
@@ -67,10 +74,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Master betas sign like a release, proving the setup early; other branches build unsigned, and the
     # signing environments refuse them.
-    environment: ${{ (matrix.name == 'windows' && github.ref == 'refs/heads/master') && 'windows-signing' || (matrix.name == 'macos' && github.ref == 'refs/heads/master') && 'macos-signing' || '' }}
+    environment: ${{ (!inputs.mesh_test && matrix.name == 'windows' && github.ref == 'refs/heads/master') && 'windows-signing' || (!inputs.mesh_test && matrix.name == 'macos' && github.ref == 'refs/heads/master') && 'macos-signing' || '' }}
     env:
-      SIGN_WINDOWS: ${{ matrix.name == 'windows' && github.ref == 'refs/heads/master' }}
-      SIGN_MACOS: ${{ matrix.name == 'macos' && github.ref == 'refs/heads/master' }}
+      SIGN_WINDOWS: ${{ !inputs.mesh_test && matrix.name == 'windows' && github.ref == 'refs/heads/master' }}
+      SIGN_MACOS: ${{ !inputs.mesh_test && matrix.name == 'macos' && github.ref == 'refs/heads/master' }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     permissions:
       contents: read
@@ -204,8 +211,17 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
 
+      - name: Build the Mesh test copy
+        if: inputs.mesh_test
+        env:
+          YOUCODED_BUILD_CHANNEL: BETA
+        shell: bash
+        run: |
+          npm run build -- --config electron-builder.mesh-test.yml --publish never
+          node scripts/check-test-copy.mjs release
+
       - name: Build
-        if: env.SIGN_MACOS != 'true'
+        if: env.SIGN_MACOS != 'true' && !inputs.mesh_test
         # Shows "(BETA)" in Settings → About.
         env:
           YOUCODED_BUILD_CHANNEL: BETA
@@ -258,7 +274,16 @@ jobs:
             node scripts/smoke-test.js
           fi
 
+      - name: Upload the Mesh test copy
+        if: inputs.mesh_test
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: youcoded-mesh-test-${{ matrix.name }}
+          path: desktop/release/*.zip
+          retention-days: 7
+
       - name: Upload artifact
+        if: ${{ !inputs.mesh_test }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: youcoded-desktop-${{ matrix.name }}
@@ -269,7 +294,7 @@ jobs:
   # UPDATE_SIGNING_KEY shows on a beta, not at release. Master only.
   sign:
     needs: [build, version]
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && !inputs.mesh_test
     runs-on: ubuntu-latest
 
     steps:

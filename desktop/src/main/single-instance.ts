@@ -4,6 +4,7 @@ import { app, dialog } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { bringForward } from './live-window';
+import { isTestCopy, TEST_COPY_TITLE } from './test-copy';
 
 let builtUserData: string | null = null;
 
@@ -16,7 +17,7 @@ export function claimInstance(): boolean {
   const profile = process.env.YOUCODED_PROFILE;
   if (profile) {
     app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${profile}`));
-    app.setName(profile === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${profile})`);
+    app.setName(isTestCopy() ? TEST_COPY_TITLE : profile === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${profile})`);
   }
   // The installer launch check runs a throwaway copy that must start whatever else is open.
   if (process.env.YOUCODED_SMOKE_TEST === '1') return true;

@@ -71,6 +71,7 @@ import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate, type RestartDeps } from './update-restart';
 import { moveHost } from './mesh/move-bridge';
 import { startMeshIfWanted } from './mesh-late';
+import { askForRelayFile, isTestCopy, TEST_COPY_APP_ID } from './test-copy';
 import { meshMoveInProgress } from './mesh/super-host-role';
 import { holdOnAllWindowsClosed, runsWithoutWindow, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
 import { bindUpdateRestart } from './ipc/update';
@@ -262,7 +263,7 @@ app.on('second-instance', () => handleSecondLaunch({
 // Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears
 // the shortcut's icon, so theme icons reach it through windows-taskbar-icon.ts. Before any window.
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.youcoded.desktop');
+  app.setAppUserModelId(isTestCopy() ? TEST_COPY_APP_ID : 'com.youcoded.desktop');
 }
 
 // Must be called before app.whenReady() — Electron requirement
@@ -688,7 +689,8 @@ void app.whenReady().then(async () => {
   perfMark('main:chore:prelude:done');
 
   await runLaunchChores({
-    side: 'Main', packaged: app.isPackaged, installHooks: !process.env.YOUCODED_PROFILE, sessionManager, hookRelay,
+    // A test copy installs its hooks too: they live in its private home.
+    side: 'Main', packaged: app.isPackaged, installHooks: !process.env.YOUCODED_PROFILE || isTestCopy(), sessionManager, hookRelay,
     afterHookRelay: () => {
       // The Browser: pushes to windows + the Claude Code relay, in the background (browser-main.ts).
       startBrowserSupport(sessionManager);
@@ -795,7 +797,7 @@ void app.whenReady().then(async () => {
 
   // Mesh, SWITCHED OFF by default: one guarded call (see mesh/boot-hook.ts).
   // WHY Electron's own safeStorage, not getSecretStorage(): the mesh key sealer is synchronous and the Linux helper storage is async; only reached when the mesh switch is on.
-  void import('electron').then((e) => startMeshIfWanted({ userData: app.getPath('userData'), safeStorage: e.safeStorage, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' })));
+  void import('electron').then(async (e) => { await askForRelayFile(e.dialog); return startMeshIfWanted({ userData: app.getPath('userData'), safeStorage: e.safeStorage, packaged: app.isPackaged }); }).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' })));
   perfMark('main:post-window:done');
 }).catch((err) => {
   log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });

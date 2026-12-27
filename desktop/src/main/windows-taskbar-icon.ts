@@ -5,8 +5,9 @@ import { app, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { isTestCopy, TEST_COPY_APP_ID } from './test-copy';
 
-const AUMID = 'com.youcoded.desktop';
+const AUMID = isTestCopy() ? TEST_COPY_APP_ID : 'com.youcoded.desktop';
 const ICON_DIR_NAME = 'taskbar-icons';
 
 /** Named by content hash: Windows caches shortcut icons by path, so a reused name shows the old picture. */
