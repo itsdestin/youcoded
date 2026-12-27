@@ -15,7 +15,7 @@ import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG,
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
-import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
+import { defaultProjectFolder, findChatFile, isChatLogKey, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
 import { GROUP_NEW_CHAT, NewChats, type NewChatRecord } from './new-chat';
 import { startNewHere } from './move-follow';
@@ -275,7 +275,7 @@ export class MeshChats {
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
-      scope: { name: '', owns: (k) => !isRecordKey(k) },
+      scope: { name: '', owns: isChatLogKey },
       onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.

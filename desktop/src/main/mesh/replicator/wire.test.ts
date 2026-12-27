@@ -25,7 +25,7 @@ describe('replicator wire: round trips', () => {
     const n = { version: v, at: 4, why: 'not-a-prefix' as const, hashAtYourCount: h32(6) };
     expect(parseNakBody(via(nakBodyOf(n)))).toEqual(n);
     expect(parseSumBody(via(sumBody({ count: 3, digest: h32(8), ask: true })))).toEqual({ count: 3, digest: h32(8), ask: true });
-    const intro = { version: v, chatId: 'chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
+    const intro = { version: v, chatId: 'native:chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
     expect(parseIntroBody(via(introBodyOf(intro)))).toEqual(intro);
     expect(parseIntrosBody(via(introsBodyOf([intro, intro])))).toEqual([intro, intro]);
     expect(parseIntrosBody(via(introBodyOf(intro)))).toEqual([intro]);
@@ -34,7 +34,7 @@ describe('replicator wire: round trips', () => {
   it('a chat state or chat kind a newer build added leaves out that line only', () => {
     const head = (state: string) => ({ version: v, lines: 9, hash: h32(), conversationHash: h32(3), stamp: 2, state: state as 'ok' });
     expect(parseHeadsBody(via(headsBodyOf({ page: 0, of: 1, ask: false, heads: [head('ok'), head('frozen'), head('damaged')] }))).heads.map((h) => h.state)).toEqual(['ok', 'damaged']);
-    const intro = { version: v, chatId: 'chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
+    const intro = { version: v, chatId: 'native:chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
     expect(parseIntrosBody(via(introsBodyOf([{ ...intro, runtime: 'later' as 'native' }, intro])))).toEqual([intro]);
   });
   it('every signed statement covers a different label, so one signature can never stand in for another kind', () => {
@@ -42,8 +42,8 @@ describe('replicator wire: round trips', () => {
     expect(msgs[0].equals(msgs[1])).toBe(false);
     expect(headMessage(v, 5, h32()).equals(headMessage(v, 6, h32()))).toBe(false);
     expect(ackMessage(Buffer.alloc(16, 1), v, 5, h32()).equals(ackMessage(Buffer.alloc(16, 2), v, 5, h32()))).toBe(false); // the holder is covered
-    const base = { version: v, chatId: 'c', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9) };
-    expect(introMessage(base).equals(introMessage({ ...base, chatId: 'd' }))).toBe(false);
+    const base = { version: v, chatId: 'native:c', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9) };
+    expect(introMessage(base).equals(introMessage({ ...base, chatId: 'native:d' }))).toBe(false);
     expect(introMessage(base).equals(introMessage({ ...base, writer: Buffer.alloc(16, 8) }))).toBe(false);
   });
 });
@@ -89,7 +89,7 @@ describe('replicator wire: the other parsers refuse hostile shapes', () => {
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, stamp: 2 ** 33 }] })));
   });
   it('intro: fork fields are all or none, and runtime and sizes are fixed', () => {
-    const root = { v, chat: 'c', rt: 'native', parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16), sig };
+    const root = { v, chat: 'native:c', rt: 'native', parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16), sig };
     expect(() => parseIntroBody(via(root))).not.toThrow();
     refuses(() => parseIntroBody(via({ ...root, parent: v })));
     refuses(() => parseIntroBody(via({ ...root, rt: 'other' })));
@@ -132,7 +132,7 @@ describe('review 2 wire additions', () => {
     const v = Buffer.alloc(32, 7); const h = Buffer.alloc(32, 3); const sig = Buffer.alloc(64, 5);
     const w = { version: v, haveLines: 4, haveHash: h, through: null, intro: false, cover: { lines: 12, hash: h, sig } };
     expect(parseWantBody(via(wantBodyOf(w)))).toEqual(w);
-    const base = { version: v, chatId: 'c', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9) };
+    const base = { version: v, chatId: 'native:c', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9) };
     expect(introMessage({ ...base, nonce: Buffer.alloc(16, 1) }).equals(introMessage({ ...base, nonce: Buffer.alloc(16, 2) }))).toBe(false);
   });
 });
