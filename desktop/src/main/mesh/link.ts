@@ -456,7 +456,7 @@ export class Link {
         for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
         this.#turn = (this.#turn + taken) % TURNS.length;
-        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past the set's allowance; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
+        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past the set's daily allowance; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
         // frame goes first on every later pass, so a copy's frame sealed and then refused room would hold up a line just typed.
         const metered = this.#o.carrier.metered?.() !== false;
         if (metered && !this.budget.tryHold(head.lane === 'live')) {

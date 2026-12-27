@@ -95,13 +95,13 @@ export const RATE_WINDOW_MS = 10_000;
 /** Beats (one per 10 s), live words (4 a second) and fetch bursts all fit far below this. */
 export const RATE_MAX_MESSAGES = 300;
 
-// ---- What one set may write (holds and holding-switch changes), all its connections together. Over a limit the answer is over-limit "rate":
-//      the sender keeps the frame and offers it again, so a set is slowed, never cut off. ----
-/** Speed: this many per RATE_WINDOW_MS, above five devices each at the app's fastest (55). */
-export const SET_HOLDS_PER_WINDOW = 300;
+// ---- What one set may cost: stored messages and holding-switch changes (one unit each) and rows read, all its connections together. Over it, holds and fetches
+// are answered over-limit "rate"; acknowledgements are still taken.
 /** Amount: this many may be spent at once (a first copy of thousands of chats is tens of thousands), and it refills at SET_HOLDS_PER_DAY. */
 export const SET_HOLD_BURST = 200_000;
 export const SET_HOLDS_PER_DAY = 100_000;
+/** Rows the database may read for one set before they cost one unit. */
+export const SET_ROWS_READ_PER_UNIT = 10_000;
 
 // ---- Close codes. 4005 follows shared/fill-protocol.ts (old app refused, "update your app"). ----
 /** A signed-in socket with no ping and no message for this long is not "on". The app pings every 20 s, so this is three missed pings and slack.
