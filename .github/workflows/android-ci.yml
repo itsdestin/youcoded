@@ -103,7 +103,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: app/build/runtime-cache
-          key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
+          key: android-runtime-${{ hashFiles('app/runtime/pins.env', 'app/runtime/alpine-lock.json') }}
       # A fixed scope-to-task mapping, not free input.
       - name: Build scoped APK
         shell: bash
@@ -186,7 +186,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: app/build/runtime-cache
-          key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
+          key: android-runtime-${{ hashFiles('app/runtime/pins.env', 'app/runtime/alpine-lock.json') }}
 
       - name: Run unit tests
         run: ./gradlew test --no-build-cache
