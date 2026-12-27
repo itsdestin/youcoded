@@ -233,9 +233,9 @@ export function bridgeMethods(wire: BridgeWire) {
       readLastModel: (transcriptPath: string): Promise<string | null> => call('model:read-last', { transcriptPath }),
     },
     appearance: {
-      get: (): Promise<{ theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown> } | null> => call('appearance:get'),
+      get: (): Promise<{ theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown>; themeSync?: boolean } | null> => call('appearance:get'),
       // Any appearance prefs (lookOverrides holds the person's look choices, themes/look-overrides.ts).
-      set: (prefs: { theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown> }): Promise<boolean> => call('appearance:set', prefs),
+      set: (prefs: { theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown>; themeSync?: boolean }): Promise<boolean> => call('appearance:set', prefs),
       favoriteTheme: (slug: string, favorited: boolean): Promise<string[]> => call('appearance:favorite-theme', { slug, favorited }),
     },
     defaults: {
