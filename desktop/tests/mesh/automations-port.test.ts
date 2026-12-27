@@ -200,6 +200,35 @@ describe('the question', () => {
     expect(calls).toBe(1);
   }, 180_000);
 
+  const held = (n: string, job: string): string[] => W.devs[n].svc.allNewest(`rec:automation:${job}`).map((v) => v.writer);
+
+  it('a deleted automation keeps no newest-only values: each device empties its own, and the deletion stays', async () => {
+    await two();
+    await during(port('A').write('d1', { def: '{"a":1}' }), 'made');
+    await during(port('A').write('d1', { claimed: '5', claimedBy: id('A') }), 'a claims');
+    await during(port('B').write('d1', { runs: JSON.stringify([{ id: 'r', at: 1, by: id('B'), outcome: 'ok' }]) }), 'b ran');
+    await W.until(() => held('A', 'd1').length === 2 && held('B', 'd1').length === 2, 'both hold both', 60_000);
+    await during(port('A').write('d1', { deleted: true }), 'deleted');
+    await W.until(async () => (await get('B', 'd1'))?.deleted === true, 'B hears', 60_000);
+    await port('A').forget('d1'); await port('B').forget('d1');
+    await W.until(() => held('A', 'd1').length === 0 && held('B', 'd1').length === 0, 'emptied on both', 60_000);
+    expect((await get('A', 'd1'))?.deleted).toBe(true);
+  }, 180_000);
+
+  it('values from a set that was left are gone at the next start', async () => {
+    await two();
+    await during(port('A').write('s1', { def: '{"a":1}' }), 'made');
+    await during(port('A').write('s1', { claimed: '5', claimedBy: id('A') }), 'a claims');
+    await W.until(() => held('B', 's1').length === 1, 'B holds it', 60_000);
+    void W.devs.A.svc.removeDevice(id('B'));
+    await W.until(() => W.devs.B.svc.deviceOwner.removedHere(), 'B knows', 200_000, 500);
+    expect(held('B', 's1').length).toBe(1); // removed is not left: nothing is thrown away yet
+    await during(W.devs.B.svc.deviceOwner.forgetRemovedSet(), 'B leaves');
+    await during(W.devs.B.svc.createSet(), 'a new set');
+    await W.until(() => !!W.devs.B.svc.chatOwner.records, 'started', 60_000);
+    expect(held('B', 's1')).toEqual([]);
+  }, 240_000);
+
   it("keeps what an offline device has used when another writes without having heard it", async () => {
     await two();
     await during(port('A').write('u1', { def: '{"a":1}' }), 'made');

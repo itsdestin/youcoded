@@ -36,7 +36,8 @@ export interface MeshPeers {
 }
 export interface AutomationMesh {
   peers(): Promise<MeshPeers | null>;
-  records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  records(quick?: boolean): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  forget(id: string): Promise<void>;
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: Answerer): void;
@@ -110,9 +111,15 @@ export class AutomationsPort implements AutomationMesh {
     return 'left';
   }
 
-  async records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }> {
+  async forget(id: string): Promise<void> {
+    const key = AUTOMATION_PREFIX + id; const self = this.svc.status().deviceId;
+    // (not waited for: each is saved here at once and travels later; an empty value is not listed, so this runs once)
+    for (const v of this.svc.allNewest(key)) if (v.writer === self) void this.svc.putNewest(key, v.name, '').catch(() => undefined /* benign: the next look tries again */);
+  }
+
+  async records(quick?: boolean): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }> {
     const log = this.svc.chatOwner.records; const link = this.svc.link;
-    const caughtUp = !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
+    const caughtUp = !quick && !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
     const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map((r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: { ...r.settings, ...this.newest(r.key) } }));
     return { caughtUp, self: this.svc.status().deviceId, list };
   }
@@ -239,7 +246,8 @@ export function appAutomationMesh(running: () => MeshService | null, app: Promis
   };
   return {
     peers: async () => { const svc = running(); return svc ? svc.automations.peers() : without(); },
-    records: async () => (await running()?.automations.records()) ?? { caughtUp: false, list: [] },
+    records: async (quick) => (await running()?.automations.records(quick)) ?? { caughtUp: false, list: [] },
+    forget: async (id) => { await running()?.automations.forget(id); },
     write: async (id, fields) => (await running()?.automations.write(id, fields)) ?? false,
     ask: async (device, body) => (await running()?.automations.ask(device, body)) ?? null,
     answerWith: (fn) => { appAnswer = fn; },

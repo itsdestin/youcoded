@@ -20,10 +20,11 @@ export function lateAutomationMesh(): AutomationMesh {
   const port = (): Promise<AutomationMesh | null> => (loaded ??= needed.then(async (yes) => (yes ? (await import('./mesh/boot-hook')).automationMesh() : null)));
   return {
     peers: async () => (await port())?.peers() ?? null,
-    records: async () => (await port())?.records() ?? { caughtUp: false, list: [] },
+    records: async (quick) => (await port())?.records(quick) ?? { caughtUp: false, list: [] },
     write: async (id, fields) => (await port())?.write(id, fields) ?? false,
     ask: async (device, body) => (await port())?.ask(device, body) ?? null,
     answerWith: (fn) => { void port().then((m) => m?.answerWith(fn)); },
     leftSet: async () => (await port())?.leftSet() ?? false,
+    forget: async (id) => { await (await port())?.forget(id); },
   };
 }

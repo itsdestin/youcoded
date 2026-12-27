@@ -108,7 +108,7 @@ export class PlainRunFailure extends Error {}
 
 export interface RunnerOpts {
   /** What every device has run and spent, given what this one has: the limits count all of them. */
-  total?: (jobId: string, own: { runsToday: number; dollars: number; tokens: number }) => Promise<{ runsToday: number; dollars: number; tokens: number }>;
+  total?: (jobId: string, own: { runsToday: number; dollars: number; tokens: number }, quick?: boolean) => Promise<{ runsToday: number; dollars: number; tokens: number }>;
   store: AutomationStore;
   /** The engine for an automation, chosen by its model. */
   engineFor: (job: StoredAutomation) => RunEngine;
@@ -141,9 +141,10 @@ export class AutomationRunner {
   /** Is a run of this automation going right now? */
   isRunning(jobId: string): boolean { return this.liveFor(jobId).length > 0; }
 
-  private async counts(jobId: string, now: number): Promise<{ runsToday: number; dollars: number; tokens: number }> {
+  /** `quick`: from what this device holds now. Only a start waits to hear the server: a step or a screen must not. */
+  private async counts(jobId: string, now: number, quick?: boolean): Promise<{ runsToday: number; dollars: number; tokens: number }> {
     const own = await this.opts.store.counts(jobId, now);
-    return this.opts.total ? this.opts.total(jobId, own) : own;
+    return this.opts.total ? this.opts.total(jobId, own, quick) : own;
   }
 
   // ---- starting ----------------------------------------------------------------------------------------------
@@ -359,7 +360,7 @@ export class AutomationRunner {
     run.record = { ...run.record, tokens: run.record.tokens + t, ...(d > 0 || run.record.dollars !== undefined ? { dollars: (run.record.dollars ?? 0) + d } : {}) };
     const job = this.snapshot.get(run.jobId);
     if (job && !job.subscription && job.limit != null) {
-      const month = await this.counts(run.jobId, this.now());
+      const month = await this.counts(run.jobId, this.now(), true);
       // The step that crossed the limit finished; nothing after it starts (questions#Q-limit-hit).
       if (month.dollars >= job.limit) {
         this.stopRun(run, 'limit', `Stopped at its monthly limit: ${dollars(month.dollars)} of ${dollars(job.limit)} used.`);
@@ -417,7 +418,7 @@ export class AutomationRunner {
     const now = this.now();
     const out: AutomationSummary[] = [];
     for (const job of await store.list()) {
-      const [counts, runs] = await Promise.all([this.counts(job.id, now), store.runs(job.id)]);
+      const [counts, runs] = await Promise.all([this.counts(job.id, now, true), store.runs(job.id)]);
       const waitingRun = this.liveFor(job.id).find((r) => r.waiting.length > 0);
       const w = waitingRun?.waiting[0];
       out.push({

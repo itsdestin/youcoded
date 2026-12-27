@@ -6,6 +6,18 @@
 // deck (Q-uses: "basically any of these"), each set up the way his answers say it would be.
 import type { AutomationRun, AutomationSummary, AutomationsBridge } from '../../../shared/automation-types';
 
+const severalDevices = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('autoRuns') === 'mesh';
+const TURNED_OFF = 'Turned off here because your other devices still run it.';
+
+/** The list as a second device sees it: one question waiting on the other one, one automation turned off here. */
+function acrossDevices(jobs: AutomationSummary[]): AutomationSummary[] {
+  return jobs.map((j) => {
+    if (j.id === 'job-email' && j.waiting) return { ...j, waiting: { ...j.waiting, on: 'Laptop' } };
+    if (j.id === 'job-money') return { ...j, enabled: false, next: undefined, lastRun: { id: 'r-off', when: 'Today at 9:00', outcome: 'missed', summary: TURNED_OFF, tokens: 0, seconds: 0 } };
+    return j;
+  });
+}
+
 function seedJobs(): AutomationSummary[] {
   return [
     {
@@ -118,9 +130,11 @@ function seedRuns(job: AutomationSummary): AutomationRun[] {
     { id: `${job.id}-5`, when: 'Monday at 7:00', outcome: 'failed', summary: 'Couldn’t reach the model. It will try again at the next run.', tokens: 0, seconds: 30 },
     { id: `${job.id}-6`, when: 'Sunday at 7:00', outcome: 'done', summary: 'Nothing unusual.', tokens: 7_700, seconds: 18, dollars: job.subscription ? undefined : 0.01 },
   ];
-  // `?autoRuns=mesh`: the rows only several devices produce (main/automations/mesh-runs.ts words them).
-  const mesh: AutomationRun[] = typeof location !== 'undefined' && new URLSearchParams(location.search).get('autoRuns') === 'mesh' ? [
-    { id: `${job.id}-m1`, when: 'Today at 9:00', outcome: 'missed', summary: 'Turned off here because your other devices still run it.', tokens: 0, seconds: 0 },
+  // `?autoRuns=mesh`: what only several devices produce (main/automations/mesh-runs.ts words it).
+  const mesh: AutomationRun[] = severalDevices() ? [
+    // a result from another device; its "Open conversation" answers that the device can't be reached
+    { id: `${job.id}-far`, when: 'Today at 9:05', outcome: 'news', summary: 'Flagged a $214 charge at Best Buy, about four times your usual there.', where: { ranOn: 'Laptop' }, tokens: 9_100, seconds: 22 },
+    { id: `${job.id}-m1`, when: 'Today at 9:00', outcome: 'missed', summary: TURNED_OFF, tokens: 0, seconds: 0 },
     { id: `${job.id}-m2`, when: 'Today at 8:30', outcome: 'missed', summary: 'Not run: the clocks on Desktop and Laptop disagree', tokens: 0, seconds: 0 },
     { id: `${job.id}-m3`, when: 'Today at 8:15', outcome: 'missed', summary: 'Not run: this device’s clock is wrong', tokens: 0, seconds: 0 },
   ] : [];
@@ -128,13 +142,13 @@ function seedRuns(job: AutomationSummary): AutomationRun[] {
 }
 
 export function createAutomationsMock(scenario: string): AutomationsBridge {
-  let jobs = scenario === 'empty' ? [] : seedJobs();
+  let jobs = scenario === 'empty' ? [] : severalDevices() ? acrossDevices(seedJobs()) : seedJobs();
   const copy = () => jobs.map((j) => ({ ...j }));
   return {
     list: async () => copy(),
     runs: async (id) => { const j = jobs.find((x) => x.id === id); return j ? seedRuns(j) : []; },
     // The workbench keeps no run conversations.
-    transcript: async () => ({ ok: false as const, error: 'This run’s conversation wasn’t kept.' }),
+    transcript: async (_id, run) => ({ ok: false as const, error: run.endsWith('-far') ? 'Couldn’t reach Laptop.' : 'This run’s conversation wasn’t kept.' }),
     save: async (job) => { jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [job, ...jobs]; return copy(); },
     setEnabled: async (id, enabled) => { jobs = jobs.map((j) => (j.id === id ? { ...j, enabled } : j)); return copy(); },
     runNow: async (id) => {

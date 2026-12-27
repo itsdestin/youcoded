@@ -83,7 +83,7 @@ export class AutomationsService {
       claudeSessionDropped: (jobId, sessionId) => removeClaudeSession(projects(), this.workDirFor(jobId), sessionId),
       claudeJobDropped: (jobId) => removeClaudeJobSessions(projects(), this.workDirFor(jobId)),
     });
-    this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now, total: async (id, own) => this.mesh?.total(id, own) ?? own });
+    this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now, total: async (id, own, quick) => this.mesh?.total(id, own, quick) ?? own });
     if (deps.mesh) this.mesh = new MeshRuns({
       mesh: deps.mesh, store: this.store, now: this.now, runs: (id) => this.store.runs(id),
       counts: (id) => this.store.counts(id, this.now()),

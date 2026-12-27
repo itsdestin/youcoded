@@ -40,6 +40,8 @@ export interface NewestOptions {
   now: () => number;
   setTimeout: (fn: () => void, ms: number) => { cancel(): void };
   onChange: (key: string) => void;
+  /** A kept value that means nothing any more (a set that was left): deleted at the start. */
+  stale?: (key: string, writer: Buffer) => boolean;
 }
 interface Held { key: string; name: string; writer: string; value: string; n: number; entry: SignedEntry }
 
@@ -66,7 +68,9 @@ export class NewestValues {
       for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(async (f) => {
         try {
           const h = this.read(parseEntry(await fs.promises.readFile(path.join(this.o.dir, f))));
-          if (slotOf(h.key, h.name, h.writer) === f) this.hold(f, h);
+          if (slotOf(h.key, h.name, h.writer) !== f) return;
+          if (this.o.stale?.(h.key, h.entry.device)) await fs.promises.rm(path.join(this.o.dir, f), { force: true });
+          else this.hold(f, h);
         } catch { /* benign: a damaged or half-written file is as if not held, and another device sends it again */ }
       }));
     });
