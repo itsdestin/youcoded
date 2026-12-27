@@ -1838,7 +1838,11 @@ export class MeshProject {
       if (/^0+$/.test(tip)) continue;
       if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
     }
-    this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); this.clearAttention('history-rebuilt');
+    // WHY also waited for: a device this one has agreed with before and not heard from since it rebuilt. Two that rebuilt together and joined each other would otherwise call that device's history a
+    // stranger for good. Nothing is shown for the wait: what can be joined has been.
+    const unheard = (await this.agreed.peers()).some((p) => this.o.peers().includes(p) && !this.state.peerHeads[p]);
+    if (!unheard) { this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); }
+    this.clearAttention('history-rebuilt');
   }
   /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
