@@ -33,8 +33,8 @@ function world(n: number, r: (n: number) => number) {
       if (r(10) === 0) queue.push(m);   // delivered twice
       const before = ['automation:a', 'automation:b'].flatMap((k) => d.v.all(k).map((x) => ({ k, x })));
       await d.v.onFrame({ group: 'g', header: { kind: m.kind, from: devs[m.from].id.deviceId }, body: m.body } as unknown as LinkFrame);
-      // a message never takes anything back: no value goes to an earlier time
-      for (const { k, x } of before) expect(d.v.all(k).find((y) => y.name === x.name && y.writer === x.writer)?.at ?? Infinity).toBeGreaterThanOrEqual(x.at);
+      // a message never takes anything back (seen in its time, except one from a clock that was wrong)
+      for (const { k, x } of before) if (x.at <= now + 86_400_000) expect(d.v.all(k).find((y) => y.name === x.name && y.writer === x.writer)?.at ?? Infinity).toBeGreaterThanOrEqual(x.at);
     }
   };
   /** No loss any more: rounds of "this is what I hold" until nothing is sent but the lists. */
@@ -84,6 +84,19 @@ describe('newest-only values', () => {
     // the folder is emptied; a value is written before anything is heard, then the higher time comes back
     A.skew = 0; fs.rmSync(A.dir, { recursive: true, force: true }); await w.restart(0); w.tick(); await A.v.put(key, 'runs', 'fresh'); await w.settle();
     expect([A.v.all(key)[0].value, B.v.all(key)[0].value]).toEqual(['fresh', 'fresh']);
+  });
+
+  it('a clock a year ahead and then put right leaves no trace: the writer\'s times are sensible again everywhere, also on a device that was off meanwhile', async () => {
+    const w = world(3, rng(11)); for (let i = 0; i < 3; i++) await w.add();
+    const [A, B, C] = w.devs; const key = KEYS[0]; const year = 365 * 86_400_000;
+    A.skew = year; await A.v.put(key, 'runs', 'ahead'); await w.settle();
+    expect([B, C].map((d) => d.v.all(key)[0].value)).toEqual(['ahead', 'ahead']);
+    C.off = true; A.skew = 0; w.tick(); await A.v.put(key, 'runs', 'new'); await w.settle();
+    C.off = false; await w.settle();
+    for (const d of [A, B, C]) { const x = d.v.all(key)[0]; expect(x.value).toBe('new'); expect(x.at).toBeLessThan(year); }
+    // while a clock IS wrong, what it writes still travels
+    A.skew = year; w.tick(); await A.v.put(key, 'runs', 'ahead again'); await w.settle();
+    expect([B, C].map((d) => d.v.all(key)[0].value)).toEqual(['ahead again', 'ahead again']);
   });
 
   it('a removed device can change nothing afterwards, what it wrote before stays, and a damaged file is fetched again', async () => {

@@ -1,7 +1,8 @@
 // Values where only the newest counts (an automation's run list, totals and results). WHY not in the records log: that log keeps every entry for good, so a value
 // rewritten at every run grows it without end and a newly paired device gets all of it. Here there is one signed value per (key, name, writing device) and a newer
 // one replaces the old on disk. ONLY the writer writes its own value, so there is nothing to merge and an older copy (a restored backup, a device that was off) loses
-// by its time. The set's membership and removals are never kept here.
+// by its number. Two numbers, on purpose: `n` only rises and orders ONE writer's copies, whatever its clock did; the entry's time is the writer's clock as it is, so a
+// clock that was wrong stops counting once put right. The set's membership and removals are never kept here.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +41,7 @@ export interface NewestOptions {
   setTimeout: (fn: () => void, ms: number) => { cancel(): void };
   onChange: (key: string) => void;
 }
-interface Held { key: string; name: string; writer: string; value: string; entry: SignedEntry }
+interface Held { key: string; name: string; writer: string; value: string; n: number; entry: SignedEntry }
 
 const slotOf = (key: string, name: string, writer: string): string => createHash('sha256').update(`${key}\0${name}\0${writer}`).digest('hex').slice(0, 32);
 
@@ -82,7 +83,7 @@ export class NewestValues {
   private read(entry: SignedEntry): Held {
     if (entry.kind !== ENTRY) throw new RangeError('kind');
     const b = asMap(entry.body, ENTRY);
-    return { key: asText(entry.chat, 'key', MAX_KEY), name: asText(b.name, 'name', MAX_NAME), writer: entry.device.toString('hex'), value: asText(b.value, 'value', MAX_VALUE), entry };
+    return { key: asText(entry.chat, 'key', MAX_KEY), name: asText(b.name, 'name', MAX_NAME), writer: entry.device.toString('hex'), value: asText(b.value, 'value', MAX_VALUE), n: asUint(b.n, 'n'), entry };
   }
 
   private ofKey(key: string): Held[] { return [...(this.#byKey.get(key) ?? [])].map((s) => this.#held.get(s)!); }
@@ -114,11 +115,12 @@ export class NewestValues {
 
   private async write(key: string, name: string, value: string, above: number): Promise<SignedEntry> {
     const slot = slotOf(key, name, this.o.identity.deviceId.toString('hex'));
-    // later than every value of this name seen from any device, so a reader that takes the latest takes this one
     const now = this.o.now();
-    const seen = this.ofKey(key).reduce((m, h) => (h.name === name && h.entry.at <= now + AHEAD_MS ? Math.max(m, h.entry.at) : m), 0);
-    const at = Math.max(now, (this.#held.get(slot)?.entry.at ?? 0) + 1, seen + 1, above + 1);
-    const entry = signEntry(this.o.identity, { kind: ENTRY, chat: key, body: { name, value }, at });
+    // a number above every copy of this value known of (it starts at the time, so a writer whose folder was emptied is above what it wrote before)
+    const n = Math.max(now, (this.#held.get(slot)?.n ?? 0) + 1, above + 1);
+    // the time is later than every sensible time of this name seen from any device, so a reader that takes the latest takes this one
+    const at = this.ofKey(key).reduce((m, h) => (h.name === name && h.entry.at <= now + AHEAD_MS ? Math.max(m, h.entry.at + 1) : m), now);
+    const entry = signEntry(this.o.identity, { kind: ENTRY, chat: key, body: { name, value, n }, at });
     await this.keep(slot, this.read(entry));
     this.#mine.add(slot);
     return entry;
@@ -149,11 +151,11 @@ export class NewestValues {
   /** What is held, in 256 parts by the first byte of the slot, each as one short digest: equal parts cost nothing more. */
   private parts(): Array<Array<[string, number]>> {
     const out: Array<Array<[string, number]>> = Array.from({ length: 256 }, () => []);
-    for (const [slot, h] of this.#held) out[parseInt(slot.slice(0, 2), 16)].push([slot, h.entry.at]);
+    for (const [slot, h] of this.#held) out[parseInt(slot.slice(0, 2), 16)].push([slot, h.n]);
     return out;
   }
   private static digest(part: Array<[string, number]>): Buffer {
-    return part.length ? createHash('sha256').update(part.map(([s, at]) => `${s}:${at}`).sort().join()).digest().subarray(0, 8) : Buffer.alloc(8);
+    return part.length ? createHash('sha256').update(part.map(([s, n]) => `${s}:${n}`).sort().join()).digest().subarray(0, 8) : Buffer.alloc(8);
   }
 
   /** "This is what I hold", in short. Whoever differs says which values it holds there, and each side sends what the other lacks or has older. */
@@ -190,12 +192,12 @@ export class NewestValues {
       return;
     }
     const parts = asArray(body.p, 'p', 256).map((v) => asUint(v, 'part'));
-    const theirs = new Map(asArray(body.have, 'have', MAX_PER_WRITER).map((v) => { const [s, at] = asArray(v, 'slot', 2); return [asText(s, 'slot', 32), asUint(at, 'at')] as const; }));
+    const theirs = new Map(asArray(body.have, 'have', MAX_PER_WRITER).map((v) => { const [s, at] = asArray(v, 'slot', 2); return [asText(s, 'slot', 32), asUint(at, 'n')] as const; }));
     await this.serial(async () => {
       const mine = this.parts();
-      const lacking = parts.flatMap((i) => mine[i] ?? []).filter(([slot, at]) => (theirs.get(slot) ?? -1) < at).map(([slot]) => this.#held.get(slot)!.entry);
+      const lacking = parts.flatMap((i) => mine[i] ?? []).filter(([slot, n]) => (theirs.get(slot) ?? -1) < n).map(([slot]) => this.#held.get(slot)!.entry);
       if (lacking.length) void this.send(lacking, f.header.from).catch(() => undefined /* benign: their next list asks again */);
-      if (body.ask === true && [...theirs].some(([slot, at]) => (this.#held.get(slot)?.entry.at ?? -1) < at)) this.sendHave(parts, mine, false, f.header.from);
+      if (body.ask === true && [...theirs].some(([slot, n]) => (this.#held.get(slot)?.n ?? -1) < n)) this.sendHave(parts, mine, false, f.header.from);
     });
   }
 
@@ -207,9 +209,9 @@ export class NewestValues {
       h = this.read(entry);
     } catch { return; /* benign: not a value this build can hold; the others in the frame still count */ }
     const slot = slotOf(h.key, h.name, h.writer); const mine = this.#held.get(slot);
-    if (mine && mine.entry.at >= h.entry.at) return;
-    // WHY: this device is the only writer of its own values. A higher time than one written this run is from before a clock was put right or a backup restored.
-    if (mine && this.#mine.has(slot)) { if (mine.value !== h.value) void this.send([await this.write(mine.key, mine.name, mine.value, h.entry.at)]).catch(() => undefined /* benign: the next comparison carries it */); return; }
+    if (mine && mine.n >= h.n) return;
+    // WHY: this device is the only writer of its own values. A higher number than one written this run is from before a clock was put right or a backup restored.
+    if (mine && this.#mine.has(slot) && mine.value !== h.value) { void this.send([await this.write(mine.key, mine.name, mine.value, h.n)]).catch(() => undefined /* benign: the next comparison carries it */); return; }
     if (!mine && (this.#perWriter.get(h.writer) ?? 0) >= MAX_PER_WRITER) return;
     await this.keep(slot, h);
   }
