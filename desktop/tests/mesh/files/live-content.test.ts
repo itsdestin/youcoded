@@ -267,6 +267,13 @@ describe('an announced update that never arrives', () => {
     }
     expect(wants).toBeGreaterThan(0); expect(wants).toBeLessThanOrEqual(5);
     expect(reported.filter((x) => x.includes('update-never-arrived'))).toHaveLength(1);
+    const said = async (): Promise<string[]> => (await w.devs.get('B')!.project.status()).attention.map((a) => a.reason);
+    expect(await said()).toContain('update-never-arrived');
+    // the sender turns out to be off: that is no problem of this project, only newer files that are elsewhere
+    w.offline.add('A');
+    for (let i = 0; i < 3; i++) { w.queue = w.queue.filter((m) => m.kind !== 'files.bundle-chunk'); await w.step(); }
+    expect(await said()).not.toContain('update-never-arrived');
+    expect(await said()).toContain('newer-files-elsewhere');
   }, 900_000);
 
   it('an update the receiver could not take in is never answered "done": a refusal leads to a new try that arrives (never acked and lost)', async () => {

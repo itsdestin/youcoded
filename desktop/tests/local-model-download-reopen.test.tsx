@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
+import { LocalAppConnect } from '../src/renderer/components/first-run/LocalAppConnect';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -132,6 +133,18 @@ describe('search and listing dead ends', () => {
     // a repo whose file names cannot be read says so instead of opening blank
     fireEvent.click(screen.getByText('o/Empty-GGUF'));
     await waitFor(() => expect(screen.getByText("YouCoded can't download any file on this page.")).toBeTruthy());
+  });
+});
+
+describe('typed settings are not lost', () => {
+  it('Enter in the local app address box connects', async () => {
+    const connectLocalApp = vi.fn().mockResolvedValue({ ok: true });
+    (globalThis as any).window.claude = { firstRun: { connectLocalApp }, models: { detectEndpoints: vi.fn().mockResolvedValue([]) } };
+    render(<LocalAppConnect onBack={() => {}} />);
+    const box = screen.getByLabelText(/address/i);
+    fireEvent.change(box, { target: { value: 'http://localhost:8080/v1' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:8080/v1', 'http://localhost:8080/v1');
   });
 });
 

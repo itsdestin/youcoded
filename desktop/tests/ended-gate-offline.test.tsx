@@ -4,10 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 vi.mock('../src/renderer/components/Icons', () => ({ ThemeMascot: () => null, AppIcon: () => null }));
-import { EndedGate } from '../src/renderer/components/MovedGate';
+import MovedGate, { EndedGate } from '../src/renderer/components/MovedGate';
 
 const online = (value: boolean) => { (window as any).claude = { network: { check: vi.fn(async () => ({ online: value })) } }; };
 afterEach(() => { cleanup(); delete (window as any).claude; });
+
+describe('the taken-over cover', () => {
+  it('says the chat stopped here and what can be done with it', () => {
+    render(<MovedGate device="Phone" onExit={() => {}} onResume={() => {}} />);
+    expect(screen.getByTestId('gate-detail').textContent).not.toBe('');
+  });
+});
 
 describe('the ended-chat cover', () => {
   it('names the missing connection for a chat that could not start', async () => {

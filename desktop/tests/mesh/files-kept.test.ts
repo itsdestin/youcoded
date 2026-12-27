@@ -57,6 +57,7 @@ describe('a change reaches a device that was asleep', () => {
     t.wake('A');
     await storedBy(t, 'A', () => t.stored() === 0, 'nothing is left at the server');
     expect(await t.P.B.newerElsewhere()).toEqual([]);
+    await vi.waitFor(() => expect(t.D.A.svc.quitPort().filesLeft!()).toBe(false), { timeout: 120_000, interval: 200 });
   }, 400_000);
 
   it('the desktop was closed, not asleep: it gets the change at its next start', async () => {
@@ -142,6 +143,7 @@ describe('a change reaches a device that was asleep', () => {
     const each = 9 * 1024 * 1024;
     for (let i = 0; i < Math.ceil(KEEP_MAX_BYTES / each) + 1; i++) t.write('A', `big${i}.bin`, randomBytes(each));
     await storedBy(t, 'A', () => t.stored() === 1, 'the note alone');
+    expect(t.D.A.svc.quitPort().filesLeft!(), 'quitting now would leave the files behind').toBe(true);
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return (await t.P.B.newerElsewhere()).length === 1; }, 'the desktop knows something newer exists', 120_000);
     expect(t.read('B', 'big0.bin')).toBeNull();
@@ -161,6 +163,7 @@ describe('a change reaches a device that was asleep', () => {
     t.write('A', 'a.txt', 'small edit beside it\n');
     for (let i = 0; i < 4; i++) await t.round('A');
     expect(t.stored()).toBe(0);
+    await vi.waitFor(() => expect(t.D.A.svc.quitPort().filesLeft!()).toBe(true), { timeout: 60_000, interval: 200 });
     // another stored message of the same device still gets through
     const before = W.hub.stored.length;
     await t.D.A.svc.link!.sendDurable({ group: 'roster', kind: 'note', body: 'still sending' });

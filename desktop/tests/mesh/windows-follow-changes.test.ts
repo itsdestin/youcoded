@@ -14,7 +14,7 @@ describe('windows follow mesh changes', () => {
   it('the Resume list, the device chip and the Settings row all ask again when poked', () => {
     // (the open list asks again when poked, and remembers a poke that came while hidden)
     expect(read('renderer/components/ResumeBrowser.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{\s*if \(document\.hidden\) \{ pending = true; return; \}\s*refreshMeshFacts\(\);/);
-    expect(read('renderer/components/mesh/WatchChat.tsx')).toMatch(/onNoticesChanged\?\.\(ask\)/);
+    expect(read('renderer/components/mesh/watched-fact.ts')).toMatch(/onNoticesChanged\?\.\(ask\)/);
     expect(read('renderer/components/mesh/DevicesFlow.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{ void refresh\(\); \}\)/);
   });
   it('a device told it was removed pokes its own windows too, so its Devices row stops saying it is paired', () => {

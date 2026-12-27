@@ -15,6 +15,7 @@ import { FetchClient } from '../../src/main/mesh/files/fetch';
 import { KIND_FETCH_CHUNK, KIND_FETCH_GET, parseChunkBody, parseGetBody } from '../../src/main/mesh/files/fetch-wire';
 import { KIND_CHUNK } from '../../src/main/mesh/files/wire';
 import { serviceWorld } from './service-world';
+import { LargeTransfers } from '../../src/main/mesh/files/large-fetch';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -97,6 +98,12 @@ describe('only the same-wifi link', () => {
     expect(events.find((e) => e.type === 'failed')).toBeUndefined();
     await live(async () => ((await B.svc.largeFiles(dest)) ?? []).some((r) => r.path === 'v.mp4'), 'the file is listed');
     await namesNobody(B, dest);
+    // a file known to be missing keeps the project's chip from reading "Synced"; one that merely waits to be asked for does not
+    expect(B.svc.waitingProjects()).toEqual([]);
+    const missing = vi.spyOn(LargeTransfers.prototype, 'rows').mockReturnValue([{ path: 'v.mp4', size: 9, state: 'cant-now', done: 0, hasOld: false }]);
+    // (nothing is said while the devices are still finding out who is on)
+    await live(async () => B.svc.waitingProjects().some((w) => w.folder === path.resolve(dest)), 'the project is shown waiting');
+    missing.mockRestore();
     expect(fs.existsSync(path.join(dest, 'v.mp4')), 'not fetched before it is asked for').toBe(false);
     expect(piece).not.toHaveBeenCalled();
     let returnedAt = -1;

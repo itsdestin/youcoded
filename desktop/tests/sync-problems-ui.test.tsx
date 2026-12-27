@@ -60,6 +60,13 @@ describe('the mark and the list', () => {
     poke();
     expect(await screen.findAllByText('Sync problem')).toHaveLength(1);
   });
+  it('newer files on a device that is off are no "Sync problem": no mark', async () => {
+    const { mesh } = install([{ ...proj('a', 'notes', 'newer-files-elsewhere'), chatIds: ['claude-code:c1'] }]);
+    render(<SyncProblemMark projectPath="/home/x/notes" chatId="claude-code:c1" />);
+    await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalled());
+    await refreshSyncProblems();
+    expect(screen.queryByText('Sync problem')).toBeNull();
+  });
   it('a refused or failing read shows nothing and invents no cause', async () => {
     install([], { syncProblems: vi.fn(async () => ({ ok: false, failure: { reason: 'error' } })) });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
