@@ -34,15 +34,15 @@ describe('session channels: what is in the table and who may call it', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
     // 23 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint terminal-looked menu-lock browse
-    //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
+    //      page open unwatch prompt-report set-flag set-tag set-note get-meta + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: export-document (Session details' "Save as document").
     // +1: terminal-programs (the new-chat form's Terminal).
     // +1: limit-resume ("Continue when it resets" on a chat stopped by a plan limit).
     // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
     // +1: note-send-refused (one log line when a press of Send goes nowhere).
-    // +2 (Mesh): session:replaced and session:watch-state.
-    expect(names.length).toBe(36); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +2 (Mesh): session:replaced and session:watch-state. -2: the Welcome back pair is gone.
+    expect(names.length).toBe(34); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 

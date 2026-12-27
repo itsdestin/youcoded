@@ -111,9 +111,9 @@ artifacts.removeRecord#2 | invoke artifacts:remove-record {"projectRoot":{"sessi
 artifacts.rename#0 | invoke artifacts:rename {"projectRoot":"<undefined>","artifactId":"<undefined>","newName":"<undefined>"} | = | = | =
 artifacts.rename#1 | invoke artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} | = | = | =
 artifacts.rename#2 | invoke artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} | = | = | =
-artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>"} | = | = | =
-artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} | = | = | =
-artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} | = | = | =
+artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>","at":"<undefined>"} | = | = | =
+artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2","at":"s3"} | = | = | =
+artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3,"at":true} | = | = | =
 artifacts.restoreVersion#0 | invoke artifacts:restore-version {"projectRoot":"<undefined>","artifactId":"<undefined>","versionId":"<undefined>","confirmed":"<undefined>"} | = | = | =
 artifacts.restoreVersion#1 | invoke artifacts:restore-version {"projectRoot":"s0","artifactId":"s1","versionId":"s2","confirmed":"s3"} | = | = | =
 artifacts.restoreVersion#2 | invoke artifacts:restore-version {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"versionId":3,"confirmed":true} | = | = | =
@@ -602,6 +602,156 @@ media.saveRecording#2 | invoke recording:save {"sessionId":{"sessionId":"s","id"
 media.stopVideo#0 | invoke media:stop-video {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
 media.stopVideo#1 | invoke media:stop-video {"sessionId":"s0","mediaId":"s1"} | = | = | =
 media.stopVideo#2 | invoke media:stop-video {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+mesh.ackNotices#0 | invoke mesh:notices-ack {"keys":"<undefined>"} | = | = | =
+mesh.ackNotices#1 | invoke mesh:notices-ack {"keys":"s0"} | = | = | =
+mesh.ackNotices#2 | invoke mesh:notices-ack {"keys":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.addClose | invoke mesh:add-close  | = | = | =
+mesh.addDecide#0 | invoke mesh:add-decide {"approve":"<undefined>","id":"<undefined>","number":"<undefined>"} | = | = | =
+mesh.addDecide#1 | invoke mesh:add-decide {"approve":"s0","id":"<undefined>","number":"<undefined>"} | = | = | =
+mesh.addDecide#2 | invoke mesh:add-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":"<undefined>","number":"<undefined>"} | = | = | =
+mesh.addOpen | invoke mesh:add-open  | = | = | =
+mesh.backupNow | invoke mesh:backup-now {} | = | = | =
+mesh.batteryAskShown | invoke mesh:battery-ask-shown {} | = | = | =
+mesh.batteryExemptionRequest | invoke mesh:battery-exemption-request {} | = | = | =
+mesh.batteryExemptionStatus | invoke mesh:battery-exemption-status {} | = | = | =
+mesh.cancelFetchProject#0 | invoke mesh:fetch-project-cancel  | = | = | =
+mesh.cancelFetchProject#1 | invoke mesh:fetch-project-cancel "s0" | = | = | =
+mesh.cancelFetchProject#2 | invoke mesh:fetch-project-cancel {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.cancelMove#0 | invoke mesh:cancel-move  | = | = | =
+mesh.cancelMove#1 | invoke mesh:cancel-move "s0" | = | = | =
+mesh.cancelMove#2 | invoke mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.cancelOpenChat#0 | invoke mesh:cancel-open-chat {"chatId":"<undefined>"} | = | = | =
+mesh.cancelOpenChat#1 | invoke mesh:cancel-open-chat {"chatId":"s0"} | = | = | =
+mesh.cancelOpenChat#2 | invoke mesh:cancel-open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.chats#0 | invoke mesh:chats  | = | = | =
+mesh.chats#1 | invoke mesh:chats {"chatId":"s0"} | = | = | =
+mesh.chats#2 | invoke mesh:chats {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.continueHere#0 | invoke mesh:continue-here  | = | = | =
+mesh.continueHere#1 | invoke mesh:continue-here "s0" | = | = | =
+mesh.continueHere#2 | invoke mesh:continue-here {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.deleteSecondVersion#0 | invoke mesh:delete-second-version {"chatId":"<undefined>","version":"<undefined>"} | = | = | =
+mesh.deleteSecondVersion#1 | invoke mesh:delete-second-version {"chatId":"s0","version":"s1"} | = | = | =
+mesh.deleteSecondVersion#2 | invoke mesh:delete-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} | = | = | =
+mesh.directAskShown | invoke mesh:direct-ask-shown {} | = | = | =
+mesh.directGet | invoke mesh:direct-get {} | = | = | =
+mesh.directSet#0 | invoke mesh:direct-set {"enabled":"<undefined>"} | = | = | =
+mesh.directSet#1 | invoke mesh:direct-set {"enabled":"s0"} | = | = | =
+mesh.directSet#2 | invoke mesh:direct-set {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.fetchProject#0 | invoke mesh:fetch-project  | = | = | =
+mesh.fetchProject#1 | invoke mesh:fetch-project "s0" | = | = | =
+mesh.fetchProject#2 | invoke mesh:fetch-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.fetchProjectActive | invoke mesh:fetch-project-active {} | = | = | =
+mesh.fetchProjectFacts#0 | invoke mesh:fetch-project-facts  | = | = | =
+mesh.fetchProjectFacts#1 | invoke mesh:fetch-project-facts "s0" | = | = | =
+mesh.fetchProjectFacts#2 | invoke mesh:fetch-project-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.getProjectFile#0 | invoke mesh:project-file-get  | = | = | =
+mesh.getProjectFile#1 | invoke mesh:project-file-get "s0" | = | = | =
+mesh.getProjectFile#2 | invoke mesh:project-file-get {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.join#0 | invoke mesh:join {"code":"<undefined>"} | = | = | =
+mesh.join#1 | invoke mesh:join {"code":"s0"} | = | = | =
+mesh.join#2 | invoke mesh:join {"code":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.joinCancel | invoke mesh:join-cancel  | = | = | =
+mesh.joinDecide#0 | invoke mesh:join-decide {"approve":"<undefined>","number":"<undefined>"} | = | = | =
+mesh.joinDecide#1 | invoke mesh:join-decide {"approve":"s0","number":"s1"} | = | = | =
+mesh.joinDecide#2 | invoke mesh:join-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"number":{"raw":true}} | = | = | =
+mesh.makeSuperHost | invoke mesh:make-super-host  | = | = | =
+mesh.moveChat#0 | invoke mesh:move-chat  | = | = | =
+mesh.moveChat#1 | invoke mesh:move-chat "s0" | = | = | =
+mesh.moveChat#2 | invoke mesh:move-chat {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.moveFacts#0 | invoke mesh:move-facts  | = | = | =
+mesh.moveFacts#1 | invoke mesh:move-facts "s0" | = | = | =
+mesh.moveFacts#2 | invoke mesh:move-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.newChatOffer#0 | invoke mesh:new-chat-offer {"device":"<undefined>"} | = | = | =
+mesh.newChatOffer#1 | invoke mesh:new-chat-offer {"device":"s0"} | = | = | =
+mesh.newChatOffer#2 | invoke mesh:new-chat-offer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.noteSwitched | invoke mesh:note-switched {} | = | = | =
+mesh.notices | invoke mesh:notices  | = | = | =
+mesh.onFetchProjectEvent |  | fn | fn | fn
+mesh.onNoticesChanged |  | fn | fn | fn
+mesh.onStateChanged |  | fn | fn | fn
+mesh.onSyncProblemsChanged |  | fn | fn | fn
+mesh.openChat#0 | invoke mesh:open-chat {"chatId":"<undefined>"} | = | = | =
+mesh.openChat#1 | invoke mesh:open-chat {"chatId":"s0"} | = | = | =
+mesh.openChat#2 | invoke mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.otherProjects | invoke mesh:other-projects {} | = | = | =
+mesh.projectFiles#0 | invoke mesh:project-files  | = | = | =
+mesh.projectFiles#1 | invoke mesh:project-files "s0" | = | = | =
+mesh.projectFiles#2 | invoke mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.remove#0 | invoke mesh:remove {"devices":"<undefined>"} | = | = | =
+mesh.remove#1 | invoke mesh:remove {"devices":"s0"} | = | = | =
+mesh.remove#2 | invoke mesh:remove {"devices":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.removePreview#0 | invoke mesh:remove-preview {"device":"<undefined>"} | = | = | =
+mesh.removePreview#1 | invoke mesh:remove-preview {"device":"s0"} | = | = | =
+mesh.removePreview#2 | invoke mesh:remove-preview {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.removeSuperHost | invoke mesh:remove-super-host  | = | = | =
+mesh.renameDevice#0 | invoke mesh:rename-device {"name":"<undefined>"} | = | = | =
+mesh.renameDevice#1 | invoke mesh:rename-device {"name":"s0"} | = | = | =
+mesh.renameDevice#2 | invoke mesh:rename-device {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.resetupProject#0 | invoke mesh:resetup-project  | = | = | =
+mesh.resetupProject#1 | invoke mesh:resetup-project "s0" | = | = | =
+mesh.resetupProject#2 | invoke mesh:resetup-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.restoreFromBackup#0 | invoke mesh:restore-from-backup  | = | = | =
+mesh.restoreFromBackup#1 | invoke mesh:restore-from-backup "s0" | = | = | =
+mesh.restoreFromBackup#2 | invoke mesh:restore-from-backup {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.restoreFromGithub | invoke mesh:restore-from-github {} | = | = | =
+mesh.resumeSecondVersion#0 | invoke mesh:resume-second-version {"chatId":"<undefined>","version":"<undefined>"} | = | = | =
+mesh.resumeSecondVersion#1 | invoke mesh:resume-second-version {"chatId":"s0","version":"s1"} | = | = | =
+mesh.resumeSecondVersion#2 | invoke mesh:resume-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} | = | = | =
+mesh.setBatteryAskShown#0 | invoke mesh:battery-ask-shown-set {"shown":"<undefined>"} | = | = | =
+mesh.setBatteryAskShown#1 | invoke mesh:battery-ask-shown-set {"shown":"s0"} | = | = | =
+mesh.setBatteryAskShown#2 | invoke mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setCloudCaching#0 | invoke mesh:set-cloud-caching {"on":"<undefined>"} | = | = | =
+mesh.setCloudCaching#1 | invoke mesh:set-cloud-caching {"on":"s0"} | = | = | =
+mesh.setCloudCaching#2 | invoke mesh:set-cloud-caching {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setDirectAskShown#0 | invoke mesh:direct-ask-shown-set {"shown":"<undefined>"} | = | = | =
+mesh.setDirectAskShown#1 | invoke mesh:direct-ask-shown-set {"shown":"s0"} | = | = | =
+mesh.setDirectAskShown#2 | invoke mesh:direct-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setKeepOldChats#0 | invoke mesh:set-keep-old-chats {"on":"<undefined>"} | = | = | =
+mesh.setKeepOldChats#1 | invoke mesh:set-keep-old-chats {"on":"s0"} | = | = | =
+mesh.setKeepOldChats#2 | invoke mesh:set-keep-old-chats {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.staleAnswer#0 | invoke mesh:stale-answer {"device":"<undefined>","remove":"<undefined>"} | = | = | =
+mesh.staleAnswer#1 | invoke mesh:stale-answer {"device":"s0","remove":"s1"} | = | = | =
+mesh.staleAnswer#2 | invoke mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} | = | = | =
+mesh.startChatOn#0 | invoke mesh:new-chat-start  | = | = | =
+mesh.startChatOn#1 | invoke mesh:new-chat-start "s0" | = | = | =
+mesh.startChatOn#2 | invoke mesh:new-chat-start {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.state | invoke mesh:state  | = | = | =
+mesh.stopProjectFile#0 | invoke mesh:project-file-stop  | = | = | =
+mesh.stopProjectFile#1 | invoke mesh:project-file-stop "s0" | = | = | =
+mesh.stopProjectFile#2 | invoke mesh:project-file-stop {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.syncProblems | invoke mesh:sync-problems {} | = | = | =
+mesh.trashList | invoke mesh:trash-list {} | = | = | =
+mesh.trashRestore#0 | invoke mesh:trash-restore {"ids":"<undefined>"} | = | = | =
+mesh.trashRestore#1 | invoke mesh:trash-restore {"ids":"s0"} | = | = | =
+mesh.trashRestore#2 | invoke mesh:trash-restore {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.trashRestoreAll | invoke mesh:trash-restore-all {} | = | = | =
+mesh.unsent#0 | invoke mesh:unsent  | = | = | =
+mesh.unsent#1 | invoke mesh:unsent "s0" | = | = | =
+mesh.unsent#2 | invoke mesh:unsent {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.uploadAttachment#0 | invoke mesh:upload-attachment  | = | = | =
+mesh.uploadAttachment#1 | invoke mesh:upload-attachment "s0" | = | = | =
+mesh.uploadAttachment#2 | invoke mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.visitRecord#0 | invoke mesh:visit-record {"chatId":"<undefined>"} | = | = | =
+mesh.visitRecord#1 | invoke mesh:visit-record {"chatId":"s0"} | = | = | =
+mesh.visitRecord#2 | invoke mesh:visit-record {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitSendBack#0 | invoke mesh:visit-send-back {"chatId":"<undefined>"} | = | = | =
+mesh.visitSendBack#1 | invoke mesh:visit-send-back {"chatId":"s0"} | = | = | =
+mesh.visitSendBack#2 | invoke mesh:visit-send-back {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitStarted#0 | invoke mesh:visit-started {"chatId":"<undefined>"} | = | = | =
+mesh.visitStarted#1 | invoke mesh:visit-started {"chatId":"s0"} | = | = | =
+mesh.visitStarted#2 | invoke mesh:visit-started {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitTryAgain#0 | invoke mesh:visit-try-again {"chatId":"<undefined>"} | = | = | =
+mesh.visitTryAgain#1 | invoke mesh:visit-try-again {"chatId":"s0"} | = | = | =
+mesh.visitTryAgain#2 | invoke mesh:visit-try-again {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.watchCall#0 | invoke mesh:watch-call {"sessionId":"<undefined>","name":"<undefined>","payload":"<undefined>"} | = | = | =
+mesh.watchCall#1 | invoke mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} | = | = | =
+mesh.watchCall#2 | invoke mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} | = | = | =
+mesh.watchTerminal#0 | invoke mesh:watch-terminal  | = | = | =
+mesh.watchTerminal#1 | invoke mesh:watch-terminal "s0" | = | = | =
+mesh.watchTerminal#2 | invoke mesh:watch-terminal {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.watchedFiles#0 | invoke mesh:watched-files  | = | = | =
+mesh.watchedFiles#1 | invoke mesh:watched-files "s0" | = | = | =
+mesh.watchedFiles#2 | invoke mesh:watched-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 model.getPreference | invoke model:get-preference  | = | = | =
 model.readLastModel#0 | invoke model:read-last {"transcriptPath":"<undefined>"} | = | = | =
 model.readLastModel#1 | invoke model:read-last {"transcriptPath":"s0"} | = | = | =
@@ -670,7 +820,9 @@ models.speedTest#2 | invoke models:speed-test {"modelId":{"sessionId":"s","id":"
 models.undoLastChange#0 | invoke models:undo-last-change {"modelId":"<undefined>"} | = | = | =
 models.undoLastChange#1 | invoke models:undo-last-change {"modelId":"s0"} | = | = | =
 models.undoLastChange#2 | invoke models:undo-last-change {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-modes.get | invoke modes:get  | = | = | =
+modes.get#0 | invoke modes:get  | = | = | =
+modes.get#1 | invoke modes:get "s0" | = | = | =
+modes.get#2 | invoke modes:get {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 modes.set#0 | invoke modes:set  | = | = | =
 modes.set#1 | invoke modes:set "s0" | = | = | =
 modes.set#2 | invoke modes:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
@@ -820,6 +972,7 @@ on.sessionMetaChanged |  | fn | fn | fn
 on.sessionMoved |  | fn | fn | fn
 on.sessionPermissionMode |  | fn | fn | fn
 on.sessionRenamed |  | fn | fn | fn
+on.sessionReplaced |  | fn | fn | fn
 on.sessionSummary |  | fn | fn | fn
 on.shellEvent |  | fn | fn | fn
 on.specialistEvent |  | fn | fn | fn
@@ -1062,15 +1215,12 @@ session.control#2 | invoke session:claude-control {"sessionId":{"sessionId":"s",
 session.create#0 | invoke session:create  | = | = | =
 session.create#1 | invoke session:create "s0" | = | = | =
 session.create#2 | invoke session:create {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
-session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>"} | = | = | =
-session.destroy#1 | invoke session:destroy {"sessionId":"s0"} | = | = | =
-session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>","userClose":false,"only":"<undefined>"} | = | = | =
+session.destroy#1 | invoke session:destroy {"sessionId":"s0","userClose":false,"only":"<undefined>"} | = | = | =
+session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"userClose":false,"only":"<undefined>"} | = | = | =
 session.exportDocument#0 | invoke session:export-document  | = | = | =
 session.exportDocument#1 | invoke session:export-document "s0" | = | = | =
 session.exportDocument#2 | invoke session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
-session.forgetReopen#0 | invoke session:forget-reopen {"ids":"<undefined>"} | = | = | =
-session.forgetReopen#1 | invoke session:forget-reopen {"ids":"s0"} | = | = | =
-session.forgetReopen#2 | invoke session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 session.getMeta#0 | invoke session:get-meta {"sessionId":"<undefined>"} | = | = | =
 session.getMeta#1 | invoke session:get-meta {"sessionId":"s0"} | = | = | =
 session.getMeta#2 | invoke session:get-meta {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1105,17 +1255,23 @@ session.menuLock#2 | invoke session:menu-lock {"sessionId":{"sessionId":"s","id"
 session.noteSelected#0 | send session:selected {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.noteSelected#1 | send session:selected {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.noteSelected#2 | send session:selected {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
+session.noteSendRefused#0 | send session:note-send-refused {"sessionId":"<undefined>","reason":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.noteSendRefused#1 | send session:note-send-refused {"sessionId":"s0","reason":"s1"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.noteSendRefused#2 | send session:note-send-refused {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"reason":{"raw":true}} | "<undefined>" | "<undefined>" | "<undefined>"
 session.onRefill |  | fn | fn | fn
+session.onWatchState |  | fn | fn | fn
 session.open#0 | invoke session:open  | = | = | =
 session.open#1 | invoke session:open "s0" | = | = | =
 session.open#2 | invoke session:open {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 session.peerTitles | invoke session:peer-titles  | = | = | =
 session.play#01 |  | "<undefined>" | "<undefined>" | "<undefined>"
 session.play#2 |  | throw TypeError | throw TypeError | throw TypeError
+session.promptAnswer#0 | invoke prompt:answer {"sessionId":"<undefined>","request":"<undefined>"} | = | = | =
+session.promptAnswer#1 | invoke prompt:answer {"sessionId":"s0","request":"s1"} | = | = | =
+session.promptAnswer#2 | invoke prompt:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} | = | = | =
 session.queue.action#0 | invoke session:queue-action {"sessionId":"<undefined>","action":"<undefined>"} | = | = | =
 session.queue.action#1 | invoke session:queue-action {"sessionId":"s0","action":"s1"} | = | = | =
 session.queue.action#2 | invoke session:queue-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} | = | = | =
-session.reopenList | invoke session:reopen-list  | = | = | =
 session.requestRepaint#0 | send session:terminal-repaint {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.requestRepaint#1 | send session:terminal-repaint {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.requestRepaint#2 | send session:terminal-repaint {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -1125,6 +1281,9 @@ session.resize#2 | send session:resize {"sessionId":{"sessionId":"s","id":"i","t
 session.respondToPermission#0 | invoke permission:respond {"requestId":"<undefined>","decision":"<undefined>"} | = | = | =
 session.respondToPermission#1 | invoke permission:respond {"requestId":"s0","decision":"s1"} | = | = | =
 session.respondToPermission#2 | invoke permission:respond {"requestId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"decision":{"raw":true}} | = | = | =
+session.resumeMode#0 | invoke session:resume-mode  | = | = | =
+session.resumeMode#1 | invoke session:resume-mode "s0" | = | = | =
+session.resumeMode#2 | invoke session:resume-mode {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 session.sendInput#0 | send session:input {"sessionId":"<undefined>","text":"<undefined>","notice":"<undefined>","sendId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.sendInput#1 | send session:input {"sessionId":"s0","text":"s1","notice":"s2","sendId":"s3"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.sendInput#2 | send session:input {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"text":{"raw":true},"notice":3,"sendId":true} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -1149,6 +1308,9 @@ session.stopWorkflow#2 | invoke session:workflow-stop {"sessionId":{"sessionId":
 session.switch#0 | invoke session:switch {"sessionId":"<undefined>"} | = | = | =
 session.switch#1 | invoke session:switch {"sessionId":"s0"} | = | = | =
 session.switch#2 | invoke session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.terminalLooked#0 | send session:terminal-looked {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.terminalLooked#1 | send session:terminal-looked {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
+session.terminalLooked#2 | send session:terminal-looked {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
 session.terminalPrograms | invoke session:terminal-programs  | = | = | =
 session.unwatch#0 | invoke session:unwatch {"sessionId":"<undefined>"} | = | = | =
 session.unwatch#1 | invoke session:unwatch {"sessionId":"s0"} | = | = | =
@@ -1180,15 +1342,15 @@ shell.openChangelog | invoke shell:open-changelog  | = | = | =
 shell.openExternal#0 | invoke shell:open-external {"url":"<undefined>"} | = | = | =
 shell.openExternal#1 | invoke shell:open-external {"url":"s0"} | = | = | =
 shell.openExternal#2 | invoke shell:open-external {"url":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-shell.openPath#0 | invoke shell:open-path {"filePath":"<undefined>"} | = | = | =
-shell.openPath#1 | invoke shell:open-path {"filePath":"s0"} | = | = | =
-shell.openPath#2 | invoke shell:open-path {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+shell.openPath#0 | invoke shell:open-path {"filePath":"<undefined>","originSessionId":"<undefined>"} | = | = | =
+shell.openPath#1 | invoke shell:open-path {"filePath":"s0","originSessionId":"s1"} | = | = | =
+shell.openPath#2 | invoke shell:open-path {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"originSessionId":{"raw":true}} | = | = | =
 shell.pictureAction#0 | invoke shell:picture-action {"action":"<undefined>","src":"<undefined>"} | = | = | =
 shell.pictureAction#1 | invoke shell:picture-action {"action":"s0","src":"s1"} | = | = | =
 shell.pictureAction#2 | invoke shell:picture-action {"action":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"src":{"raw":true}} | = | = | =
-shell.showItemInFolder#0 | invoke shell:show-item-in-folder {"filePath":"<undefined>"} | = | = | =
-shell.showItemInFolder#1 | invoke shell:show-item-in-folder {"filePath":"s0"} | = | = | =
-shell.showItemInFolder#2 | invoke shell:show-item-in-folder {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+shell.showItemInFolder#0 | invoke shell:show-item-in-folder {"filePath":"<undefined>","originSessionId":"<undefined>"} | = | = | =
+shell.showItemInFolder#1 | invoke shell:show-item-in-folder {"filePath":"s0","originSessionId":"s1"} | = | = | =
+shell.showItemInFolder#2 | invoke shell:show-item-in-folder {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"originSessionId":{"raw":true}} | = | = | =
 skills.createOwn#0 | invoke skills:create-own {"id":"<undefined>","name":"<undefined>"} | = | = | =
 skills.createOwn#1 | invoke skills:create-own {"id":"s0","name":"s1"} | = | = | =
 skills.createOwn#2 | invoke skills:create-own {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} | = | = | =
@@ -1358,7 +1520,9 @@ syncSpaces.renameProject#2 | invoke syncspaces:rename-project {"name":{"sessionI
 syncSpaces.setProjectDescription#0 | invoke syncspaces:set-project-description {"name":"<undefined>","description":"<undefined>"} | = | = | =
 syncSpaces.setProjectDescription#1 | invoke syncspaces:set-project-description {"name":"s0","description":"s1"} | = | = | =
 syncSpaces.setProjectDescription#2 | invoke syncspaces:set-project-description {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
-syncSpaces.status | invoke syncspaces:status  | = | = | =
+syncSpaces.status#0 | invoke syncspaces:status  | = | = | =
+syncSpaces.status#1 | invoke syncspaces:status "s0" | = | = | =
+syncSpaces.status#2 | invoke syncspaces:status {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 syncSpaces.stopProject#0 | invoke syncspaces:stop-project {"name":"<undefined>"} | = | = | =
 syncSpaces.stopProject#1 | invoke syncspaces:stop-project {"name":"s0"} | = | = | =
 syncSpaces.stopProject#2 | invoke syncspaces:stop-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
