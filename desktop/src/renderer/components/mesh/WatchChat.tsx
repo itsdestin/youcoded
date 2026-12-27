@@ -167,7 +167,7 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
-  return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} /> : null;
+  return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /> : null;
 }
 
 /** The chat's own computer could not start it: said here too, with that computer asked again by "Try again". */
@@ -191,7 +191,7 @@ function DidNotStart({ host, chatId, detail, onContinueHere }: { host: string; c
   );
 }
 
-function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchState }) {
+function WatchStripBody({ sessionId, watch, behindBy }: { sessionId: string; watch: WatchState; behindBy?: number }) {
   const notSent = useNotSent(sessionId);
   const reach = useReach();
   const rows = useDevices(watch?.state);
@@ -232,7 +232,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   // photo-only: the offer, opened by its name
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
-  const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
+  const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} behindBy={behindBy} onClose={() => setMoving(false)} />}</>;
   // no button at all where this device cannot run the chat: the strip then only says what happened
   const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
@@ -248,7 +248,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   }
   // the other device cannot show this chat (unreadable, too large, not running it): the typed message did not go, and continuing here is the way out
   if (notSent === 'gone' || notSent === 'not-hosted') return wrap(<StatusStrip tone="warn" action={button}>{T.notConfirmed(host)}</StatusStrip>);
-  if (s === 'host-offline' && reach !== 'starting') return wrap(<StatusStrip tone="warn" action={button}>{reach === 'known' ? T.offline(host) : reach === 'offline' ? T.offlineHere : 'Waiting'}</StatusStrip>);
+  if (s === 'host-offline' && reach !== 'starting') return wrap(<StatusStrip tone="warn" action={button}>{reach === 'known' ? (behindBy ? `${T.behindOffline(host, behindBy)}.` : T.offline(host)) : reach === 'offline' ? T.offlineHere : 'Waiting'}</StatusStrip>);
   if (s === 'update-needed') return wrap(<StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip>);
   // WHY no bar for 'gone': closing a chat closes it on every device, and one whose program merely stopped starts again when opened or typed into. 'not-hosted' = main is still looking for where it runs.
   if ((s === 'not-hosted' && !gaveUp) || (s === 'connecting' && connectingShown)) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);

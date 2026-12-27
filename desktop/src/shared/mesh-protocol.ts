@@ -36,6 +36,8 @@ export const NEARLY_FULL_FRACTION = 0.9;
 /** A reply to fetch-after carries at most this many frame bytes (less when the request's `max` asks for less; the first frame always goes) before it says `more`. */
 export const FETCH_PAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_GROUPS = 5000;
+/** All project-file groups of one set together (class "files": released first when chats need room, never releasing a chat for itself). */
+export const FILES_CAP_BYTES = 256 * 1024 * 1024;
 export const MAX_DEVICES = 16; // THE set-size number (the app's roster calls it MAX_SET_DEVICES in crypto/limits.ts; a drift test holds them equal): change it here only
 
 // ---- Retention classes and per-writer quotas (review 2, N5/N6) ----
@@ -198,7 +200,9 @@ export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired:
 // `id` is an optional caller-chosen correlation string (max 64 chars) echoed in the reply.
 export type MeshClientMessage =
   | { op: "auth"; v: number; dev: string; sig: string; signKey?: string; id?: string }
-  | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; id?: string }       // + payload = sealed frame
+  | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; files?: boolean; id?: string }       // + payload = sealed frame
+  // The sender takes back its OWN frames of a files group below `before` (a newer change has replaced them).
+  | { op: "drop"; g: string; before: number; id?: string }
   | { op: "fetch-after"; g: string; seq: number; max?: number; id?: string }
   | { op: "received"; g: string; through: number; id?: string }
   | { op: "presence"; id?: string }
@@ -222,7 +226,7 @@ export type MeshServerMessage =
   | { op: "version-refused"; min: number; max: number }
   | { op: "stored"; id?: string; g: string; seq: number; fill: MeshFill }
   | { op: "duplicate"; id?: string; g: string; n: number }
-  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer"; fill?: MeshFill }
+  | { op: "over-limit"; id?: string; why: "frame" | "group" | "set" | "groups" | "rate" | "writer" | "files"; fill?: MeshFill }
   | { op: "refused"; id?: string; reason: string }
   | { op: "frame"; id?: string; g: string; seq: number; w?: string | null }                               // + payload; w = the writer, stamped by the relay from its authenticated connection
   | { op: "frames-end"; id?: string; g: string; more: boolean; last?: number; empty?: boolean; had?: number }   // had: how far the relay has heard this device received
