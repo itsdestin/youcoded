@@ -36,7 +36,7 @@ describe('a carried mode is carried exactly (assistant chats)', () => {
 
 describe('applying it to the start', () => {
   const deps = (o: Partial<CarriedStartDeps> & { stored?: Array<[string, string | null]> } = {}): CarriedStartDeps => ({
-    setNativeMode: async (id, m) => { o.stored?.push([id, m]); }, log: () => undefined, ...o,
+    setNativeMode: async (id, m) => { o.stored?.push([id, m]); }, log: () => undefined, skipAllowed: async () => true, ...o,
   });
   const claude: { provider: string; resumeSessionId: string; cwd: string; skipPermissions: boolean; startMode?: string } = { provider: 'claude', resumeSessionId: 'c1', cwd: '/p', skipPermissions: false };
   it('names the carried mode to Claude Code, and the badge shows it from the first moment', async () => {

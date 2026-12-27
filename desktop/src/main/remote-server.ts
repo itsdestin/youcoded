@@ -1,4 +1,5 @@
 import { canRunClaudeCode } from './claude-box';
+import { remoteChats, PHONE_VIEW } from './mesh-remote-chats';
 import http from 'http';
 import { dropSubscriber } from './artifacts/project-watcher';
 import { dropGitSubscriber } from './git/git-watcher';
@@ -46,6 +47,7 @@ import { log } from './logger';
 import { CLOSE_REPLACED, CLOSE_DEVICE_EXPIRED, DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
 import { AuthThrottle, VerificationQueue } from './remote-auth-throttle';
 import { failedMessageAnswer } from './remote-failed-answer';
+import { VisitorSizes } from './lent-size';
 
 const AUTH_TIMEOUT_MS = 5000;
 // What an unsigned-in socket may buffer; the handshake is under 1 KB.
@@ -98,6 +100,8 @@ interface AuthenticatedClient {
   missedPings?: number;
   /** Bytes this connection had delivered at the last check. */
   bytesRead?: number;
+  /** A ping went unanswered for a whole interval. */
+  quiet?: boolean;
   /** When the client last said anything — reported on the drop, so a silent death is visible. */
   lastHeardAt?: number;
   // Project watcher subscriber id; negative so it never collides with a webContents id.
@@ -254,6 +258,8 @@ export class RemoteServer {
       local?: LocalModeOptions;
     },
   ) {
+    this.visitors = new VisitorSizes(sessionManager, () => this.hasOwnWindow?.() ?? false);
+    sessionManager.on?.('own-resize', (id: string) => this.visitors.ownResize(id));
     this.local = opts?.local ?? null;
     this.audience = opts?.audience ?? null;
     this.devices = new RemoteDeviceStore();
@@ -568,6 +574,7 @@ export class RemoteServer {
       this.leaveAudience(client);
       client.browserScreen?.gone();
     }
+    this.visitors.stop();
     this.clients.clear();
     this.wallServer?.stop(); this.wallServer = null;
     for (const id of [...this.officePhones.keys()]) this.endOffice(id);
@@ -698,6 +705,7 @@ export class RemoteServer {
     client.browserScreen?.gone();
     this.devices.touch(client.deviceId); // time connected counts as use
     this.leaveAudience(client);
+    this.visitors.left(client.id, 'gone');
     this.handoffRoute?.cancelOwner(`remote:${client.id}`);
     getWallRegistry().closeOwner(clientOwnerKey(client.id)); // WHY: a phone's walled documents die with its connection
     getPagesService()?.closeOwner(clientOwnerKey(client.id)); // else its page sockets count against its reconnect for 60 s
@@ -728,12 +736,27 @@ export class RemoteServer {
   /** A chat that had already ended was closed on one screen: the others drop it too. */
   announceClosed(sessionId: string): void { this.onSessionExit(sessionId, 0); }
 
+  /** Set by ipc-handlers.ts: the chat id of a session that is ending BECAUSE its chat moved away ('' = not named). */
+  handOverOf?: (sessionId: string) => string | undefined;
+  /** Set by ipc-handlers.ts: is there a window on this computer? Unset = no, so a visitor's size stays. */
+  hasOwnWindow?: () => boolean;
+  private readonly visitors: VisitorSizes;
+
+  /** A watched chat's news for every phone, held for one that is still being filled with it (like publish). */
+  sendToPhoneViews(messages: Array<{ type: string; payload: unknown }>, args: unknown[], fills: { hold(key: string, sessionId: string, deliver: () => void): boolean }): void {
+    const first = args[0] as { sessionId?: unknown } | string | undefined;
+    const sessionId = typeof first === 'string' ? first : typeof first?.sessionId === 'string' ? first.sessionId : '';
+    for (const m of messages) this.broadcast(m, undefined, sessionId ? (audienceId, deliver) => fills.hold(`s${audienceId}`, sessionId, deliver) : undefined);
+  }
+
   private onSessionExit = (sessionId: string, exitCode: number = 0) => {
     this.lastTopics.delete(sessionId);
+    this.visitors.forget(sessionId);
     const resume = this.crashResume.get(sessionId);
     this.crashResume.delete(sessionId);
     // exitCode drives the 'session-died' banner.
-    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}) } });
+    const movedChat = this.handOverOf?.(sessionId); // defined = the chat moved away: the phone keeps its tab until the new view is named
+    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}), ...(movedChat !== undefined ? { handingOver: true, movedChat } : {}) } });
   };
 
   // --- HTTP static file serving ---
@@ -1013,6 +1036,8 @@ export class RemoteServer {
           continue;
         }
         client.missedPings = missed;
+        // A ping unanswered for a whole interval: it vanished 20-40 s ago. Its terminal sizes go back now, and return if it does.
+        if (missed === 2) { client.quiet = true; this.visitors.left(client.id, 'quiet', 0); }
         try { client.ws.ping(); } catch { /* closing anyway */ }
       }
     }, PING_INTERVAL_MS);
@@ -1042,6 +1067,11 @@ export class RemoteServer {
     this.getNativeRuntime()?.fills.forget(`s${client.audienceId}`);
   }
 
+  private heard(client: AuthenticatedClient): void {
+    client.missedPings = 0; client.lastHeardAt = Date.now();
+    if (client.quiet) { client.quiet = false; this.visitors.answered(client.id); }
+  }
+
   private addClient(ws: WebSocket, deviceId: string, ip: string, opts: { sendsReady?: boolean; owner?: boolean; refillPush?: boolean; pieces?: boolean; binary?: boolean; page?: string } = {}): void {
     // A new sign-in replaces that device's older (usually dead) connection. Never for 'local'.
     if (!opts.owner) {
@@ -1069,8 +1099,8 @@ export class RemoteServer {
     this.logDevice(client, `connected (${opts.sendsReady ? 'page announces readiness' : 'older page'})`);
     // Global state waits for `client:ready`; each session is filled by `session:open`.
     const drop = () => { this.removeClient(client); };
-    ws.on('pong', () => { client.missedPings = 0; client.lastHeardAt = Date.now(); });
-    ws.on('message', (raw) => { client.missedPings = 0; client.lastHeardAt = Date.now(); this.handleMessage(client, raw as Buffer | string).catch((err) => this.respondToFailure(client, raw as Buffer | string, err)); });
+    ws.on('pong', () => { this.heard(client); });
+    ws.on('message', (raw) => { this.heard(client); this.handleMessage(client, raw as Buffer | string).catch((err) => this.respondToFailure(client, raw as Buffer | string, err)); });
     ws.on('close', (code: number, reason: Buffer) => {
       const why = reason && reason.length ? ` (${reason.toString()})` : '';
       // Silence tells "phone went away" from "connection broke".
@@ -1089,7 +1119,7 @@ export class RemoteServer {
   /** Session list, topic names and last status, sent on `client:ready` (the shim drops earlier pushes). */
   private sendHello(client: AuthenticatedClient): void {
     const send = (msg: { type: string; payload: unknown }) => { if (client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify(msg)); };
-    for (const session of this.sessionManager.listSessions()) send({ type: 'session:created', payload: session });
+    for (const session of [...this.sessionManager.listSessions(), ...(remoteChats()?.infosFor(PHONE_VIEW) ?? [])]) send({ type: 'session:created', payload: session });
     for (const [desktopId, name] of this.lastTopics) send({ type: 'session:renamed', payload: { sessionId: desktopId, name } });
     if (this.lastStatusData) send({ type: 'status:data', payload: this.lastStatusData });
   }
@@ -1122,9 +1152,7 @@ export class RemoteServer {
         // What only this phone's socket holds.
         remote: {
           sessionRoots: () => this.sessionRoots(), sessionCwd: (sessionId) => { const s = this.sessionManager.getSession(sessionId); return s && s.status !== 'destroyed' && typeof s.cwd === 'string' && s.cwd.length > 0 ? s.cwd : undefined; },
-          // MESH-STANDIN(P13): this connection's part in a lent terminal size (main/lent-size.ts VisitorSizes).
-      terminal: { resize: () => {}, opened: () => {}, closed: () => {} },
-      watchSubscriberId: () => this.watchSubscriberId(client),
+          watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
           get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
           mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots(), owner: client.owner === true }, { deviceId: client.deviceId, socketId: client.id }),
@@ -1139,6 +1167,12 @@ export class RemoteServer {
           },
           sendToWindows: (channel, payload) => this.broadcastToWindows(channel, payload),
           pageSocketPush: (event) => sendToClient(client, event),
+          // Terminal sizes a visitor sets are lent: they go back once it stops looking (lent-size.ts).
+          terminal: {
+            resize: (sessionId, cols, rows) => this.visitors.resized(client.id, client.deviceId, sessionId, cols, rows),
+            opened: (sessionId) => this.visitors.opened(client.id, client.deviceId, sessionId),
+            closed: (sessionId) => this.visitors.left(client.id, 'gone', undefined, sessionId),
+          },
           acceptsBinary: () => client.binary === true,
           office: client.owner ? undefined : () => ({ sender: this.officeSender(client), doors: this.phoneDoors(), device: client.deviceId, peer: client.ip }),
           browserScreen: client.owner ? undefined : () => this.browserScreen(client),

@@ -46,7 +46,7 @@ async function setup() {
 // What device B's own start does with what the chat brought (ipc-handlers.ts startSession)
 const startOn = async (carried: Awaited<ReturnType<import('../../src/main/mesh/service').MeshService['carriedModeFor']>>) =>
   applyCarriedMode({ provider: 'claude', resumeSessionId: SESSION, cwd: '/p', skipPermissions: false } as { provider: string; resumeSessionId: string; cwd: string; skipPermissions: boolean; startMode?: string }, carried, {
-    setNativeMode: async () => undefined, log: () => undefined });
+    setNativeMode: async () => undefined, log: () => undefined, skipAllowed: async () => true });
 
 describe('the permission mode moves with the chat', () => {
   it('A moves the chat to B: B starts it in the mode the chat had at that moment, and only once', async () => {
