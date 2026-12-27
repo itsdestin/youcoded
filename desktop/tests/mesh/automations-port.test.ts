@@ -1,6 +1,9 @@
 // What the automations engine asks of the Mesh (mesh/automations-port.ts), between two real services (in-memory relay, virtual clock).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceWorld } from './service-world';
+import fs from 'node:fs';
+import path from 'node:path';
+import { appAutomationMesh } from '../../src/main/mesh/automations-port';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
@@ -51,6 +54,25 @@ describe('who is on', () => {
   }, 180_000);
 });
 
+describe('switched on but not running (starting, or it failed to start)', () => {
+  const down = (n: string) => appAutomationMesh(() => null, () => ({ userData: W.devs[n].dir, packaged: false }));
+  const switchOn = (n: string, enabled: boolean): void => fs.writeFileSync(path.join(W.devs[n].dir, 'mesh-switch.json'), JSON.stringify({ enabled }));
+
+  it('a device that is in a set says so, with nobody on and no connection, so nothing is claimed', async () => {
+    await two(); switchOn('A', true);
+    await during(port('A').peers(), 'peers');
+    expect(await down('A').peers()).toEqual({ self: '', devices: [], superHost: null, online: [], cloudCaching: true, link: null });
+    switchOn('A', false);
+    expect(await down('A').peers()).toBeNull();
+  }, 180_000);
+
+  it('a device that is in no set with others is left to run its own', async () => {
+    W = serviceWorld(['A']); const A = await W.boot('A'); await A.svc.createSet(); switchOn('A', true);
+    await port('A').peers();
+    expect(await down('A').peers()).toBeNull();
+  }, 180_000);
+});
+
 describe('the claim in the synced record', () => {
   it('is stored by the relay before write answers, and reaches the other device even if the writer then sleeps', async () => {
     await two();
@@ -70,6 +92,21 @@ describe('the claim in the synced record', () => {
     await during(port('B').write('job_1', { claimed: '4000' }), 'an older one, written later');
     await W.elapse(30_000, 5_000);
     expect([(await get('A', 'job_1'))!.claimed, (await get('B', 'job_1'))!.claimed]).toEqual(['5000', '5000']);
+  }, 180_000);
+
+  it('a claim from a clock far ahead is passed over, so later claims still count', async () => {
+    await two();
+    const now = (): number => W.clock.now();
+    const year = String(now() + 365 * 24 * 3600_000); const good = String(now());
+    await during(port('A').write('job_1', { claimed: good, claimedBy: id('A') }), 'claim');
+    await W.until(async () => (await get('B', 'job_1'))?.claimed === good, 'B has it', 60_000);
+    await during(port('B').write('job_1', { claimed: year, claimedBy: id('B') }), 'far ahead');
+    await W.elapse(30_000, 5_000);
+    expect([(await get('A', 'job_1'))!.claimed, (await get('B', 'job_1'))!.claimed]).toEqual([good, good]);
+    const next = String(now());
+    expect(await during(port('A').write('job_1', { claimed: next, claimedBy: id('A') }), 'a later one')).toBe(true);
+    await W.until(async () => (await get('B', 'job_1'))?.claimed === next, 'B reads the later claim', 60_000);
+    expect((await get('A', 'job_1'))!.claimed).toBe(next);
   }, 180_000);
 
   it('a device cut off from the relay is told its claim was not stored, and it is on its own disk', async () => {
