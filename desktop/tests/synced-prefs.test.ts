@@ -3,7 +3,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerPrefRows, resetPrefRowsForTests, notePrefsChanged, noteStoreReset, keptIn, type PrefRow } from '../src/main/synced-prefs/bus';
+import { registerPrefRows, resetPrefRowsForTests, notePrefsChanged, noteStoreReset, keptIn, onPrefsChanged, type PrefRow } from '../src/main/synced-prefs/bus';
+import { PagesStore } from '../src/main/pages/pages-store';
+import { OFFICE_PAGE_ID } from '../src/shared/pages-types';
 import { startPrefsSync, type PrefsMesh, type PrefsSync } from '../src/main/synced-prefs/engine';
 import { skillRows, appearanceRows, defaultModelRow } from '../src/main/synced-prefs/rows';
 import type { UserSkillConfig } from '../src/shared/types';
@@ -225,5 +227,25 @@ describe('what must never spread or go round for ever', () => {
     a.appearance.theme = 'new-one';
     for (let i = 0; i < 4; i++) { await turn(a, 'a'); await turn(b, 'b', lacking); }
     expect([a.appearance.theme, b.appearance.theme]).toEqual(['new-one', 'light']);
+  });
+});
+
+describe('a change the person makes is noticed, so it travels without waiting for another', () => {
+  it('pinning and unpinning a page', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-'));
+    const store = new PagesStore({ personalRoot: () => dir, listProjects: async () => [], deviceId: () => 'd', localFallbackDir: () => dir, officeListed: async () => true });
+    let noticed = 0;
+    resetPrefRowsForTests();
+    onPrefsChanged(() => { noticed++; });
+    await store.setPinned(OFFICE_PAGE_ID, true);
+    expect(await store.pinnedIds()).toContain(OFFICE_PAGE_ID);
+    expect(noticed).toBe(1);
+    await store.setPinned(OFFICE_PAGE_ID, false);
+    expect(noticed).toBe(2);
+  });
+
+  // every store behind a row: a new one that forgets this sits unsent until some other setting changes
+  it.each(['ipc/appearance.ts', 'skill-config-store.ts', 'prefs-service.ts', 'naming-settings.ts', 'voice/voice-vocabulary.ts', 'media/prefs.ts', 'pages/pages-store.ts', 'pages/page-chats-store.ts'])('%s says when it saved', (file) => {
+    expect(fs.readFileSync(path.join(__dirname, '../src/main', file), 'utf8')).toMatch(/\bnotePrefsChanged\(\);/);
   });
 });
