@@ -13,7 +13,7 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { FrameSender } from '../../src/main/mesh/crypto/frames';
 import { MemoryHub } from './carrier-memory';
-import { HoldRefused, Link } from '../../src/main/mesh/link';
+import { HoldRefused, Link, RateRefused } from '../../src/main/mesh/link';
 import { CHUNK_BYTES } from '../../src/main/mesh/files/wire';
 import { FETCH_CHUNK_MAX } from '../../src/main/mesh/files/fetch-wire';
 import { tmp, rosterIn } from './helpers';
@@ -56,6 +56,20 @@ async function done<T>(p: Promise<T>): Promise<T> {
 const chunk = (n: number) => ({ b: randomBytes(n) });   // (random: the sizes here are sizes on the wire, and frames are packed before sealing)
 
 describe('a group the relay will not keep frames for', () => {
+  it('a rate-limited frame waits on its own: another group goes out, and it is never given up on', async () => {
+    const r = await rig();
+    const real = r.carriers.A.hold.bind(r.carriers.A);
+    let limited = true;
+    r.carriers.A.hold = async (group, ...rest) => { if (limited && group === CHAT) throw new RateRefused(); return real(group, ...rest); };
+    let sent = false;
+    const chat = r.links.A.sendDurable({ group: CHAT, kind: 'test.chat', body: { text: 'hello' }, line: true }).then(() => { sent = true; });
+    await expect(done(r.links.A.sendDurable({ group: GROUP, kind: 'test.data', body: chunk(1000), to: r.bHex }))).resolves.toBeTruthy();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent).toBe(false);
+    limited = false;
+    await done(chat);
+  });
+
   it('the sender acknowledges its own frames addressed to another device, so the relay frees them (the wedge cannot last)', async () => {
     const r = await rig();
     // fill the group to its share with frames addressed to B

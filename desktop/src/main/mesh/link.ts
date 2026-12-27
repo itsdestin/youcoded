@@ -199,6 +199,9 @@ const outKey = (o: Outgoing): string => `${o.to ? o.to.toString('hex') : '*'}|${
 class NoSecretYet extends Error {}
 /** The relay's per-set holding switch is OFF: the relay did not store the frame. NOT an error: the frame stays in the outbox and is offered again later (and at once when the relay says holding is back on). */
 export class RelayOff extends Error { constructor() { super('relay-off'); this.name = 'RelayOff'; } }
+/** The server takes nothing new right now (an allowance or the day's limit is used up). As with RelayOff the frame stays, only its own queue waits, and
+ *  devices that can reach each other directly still do: what one key is refused must not hold back another's, above all a device removal. */
+export class RateRefused extends RelayOff { constructor() { super(); this.message = 'rate'; this.name = 'RateRefused'; } }
 /** The relay will NEVER take this frame (it is over the relay's size limit): retrying the same bytes cannot help. */
 export class FrameRefused extends Error { constructor(why: string) { super(`hold refused: ${why}`); this.name = 'FrameRefused'; } }
 /** The relay REFUSED to keep this frame for a reason a retry may cure later (the group or the writer is over its storage share, the set is full) or never will (a bad header).
@@ -496,7 +499,7 @@ export class Link {
           // (for every other chat and device) waited too. The sender hears the refusal as a rejection.
           if (e instanceof FrameRefused) { done(); this.#blocked.delete(outKey(head)); this.log('send-refused-too-big', { kind: head.kind, bytes: head.sealed?.wire.length ?? 0 }); head.reject(e); continue; }
           // WHY given up at once and without a report: a stored project change is optional (the files still go when both are on), and no other message may wait behind it
-          if (head.files && (e instanceof HoldRefused || e instanceof RelayOff)) {
+          if (head.files && (e instanceof HoldRefused || (e instanceof RelayOff && !(e instanceof RateRefused)))) {
             const k = outKey(head); const gone = this.#outbox.filter((o) => o.files && outKey(o) === k); this.#outbox = this.#outbox.filter((o) => !gone.includes(o));
             for (const o of gone) o.reject(e);
             continue;
@@ -533,7 +536,7 @@ export class Link {
             head.holdN = undefined;
             const k = outKey(head); const prev = this.#blocked.get(k); const tries = (prev?.tries ?? 0) + 1;
             this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries, quotaTries: prev?.quotaTries });
-            this.log('relay-off');
+            this.log(e.message);
             continue;
           }
           this.#retryTries++;

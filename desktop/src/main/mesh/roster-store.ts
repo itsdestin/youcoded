@@ -120,6 +120,13 @@ export class RosterStore {
   removalIdsOf(deviceHex: string): string[] {
     return this.#v?.removalsOf(deviceHex) ?? [];
   }
+  /** When a removed device was removed (the earliest removal in force, by the remover's clock); undefined otherwise. */
+  removedAt(deviceId: Buffer): number | undefined {
+    const ids = this.removalIdsOf(toHex(deviceId));
+    if (!ids.length) return undefined;
+    const want = new Set(ids);
+    return this.#entries.reduce<number | undefined>((m, e) => (want.has(toHex(e.id)) && (m === undefined || e.at < m) ? e.at : m), undefined);
+  }
   /** Devices named by some held `add` that are NOT members now: removed, or admitted by an entry that turned out void. WHY (review N3/N7): the
    *  shared secret is made for exactly this set, so a device whose admission is voided is shut out of the next secret just like a removed one. */
   excludedIds(): Set<string> {

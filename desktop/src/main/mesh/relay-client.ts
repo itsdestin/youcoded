@@ -18,7 +18,7 @@
 //    full ids or the pairing code (pinned by relay-client.test.ts and the folder-wide no-secret-logging test).
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
-import { answerRelayChallenge, relayCreateHeader } from './crypto/relay-auth';
+import { answerRelayChallenge, relayCreateHeader, relayMemberHeader } from './crypto/relay-auth';
 import { isTrialRelay } from './relay-url';
 import type { DeviceIdentity } from './crypto/identity';
 import {
@@ -183,7 +183,11 @@ export class RelayClient extends EventEmitter {
     const v = this.#o.protocolVersion ?? MESH_PROTOCOL_VERSION;
     const ws = new WebSocket(`${this.#o.url.replace(/\/$/, '')}/mesh/relay/${this.#room}?v=${v}`, {
       maxPayload: MAX_MESSAGE_BYTES,
-      headers: this.#o.createSet ? { 'Mesh-Create': relayCreateHeader(this.#o.identity, this.#host, this.#room) } : {},
+      headers: {
+        ...(this.#o.createSet ? { 'Mesh-Create': relayCreateHeader(this.#o.identity, this.#host, this.#room) } : {}),
+        // (the server's time where known: a proof far off its clock is ignored; so is one for a set that does not exist yet)
+        'Mesh-Member': relayMemberHeader(this.#o.identity, this.#host, this.#room, Date.now() + (this.serverAheadMs ?? 0)),
+      },
     });
     this.#ws = ws;
     this.#lastRx = Date.now();
