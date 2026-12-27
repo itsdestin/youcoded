@@ -329,6 +329,8 @@ interface TranscriptDataMap {
   'session-error': SessionErrorData;
   'context-clear': ContextClearData;
   'model-switch': ModelSwitchData;
+  /** The chat moved between computers here (history only). */
+  'chat-moved': { words: string };
   'skill-invoked': SkillInvokedData;
   'subagent-usage': SubagentUsageData;
   'background-task': BackgroundTaskData;

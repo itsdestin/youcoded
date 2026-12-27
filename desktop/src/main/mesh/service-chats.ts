@@ -1431,7 +1431,7 @@ export class MeshChats {
         const fresh = row.empty ? this.#fresh.get(c) : undefined;
         return { cwd: await this.mesh.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
       },
-      stillMine: async (c) => { if (this.mesh.removedHere()) return true; try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.mesh.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      stillMine: async (c) => { if (this.mesh.removedHere() || this.mesh.stopped) return true; /* a Mesh that was stopped or turned off has no say over a session */ try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.mesh.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       endedMoved: (c, e) => this.mesh.bg('show a chat that moved while it was starting', this.runsElsewhere(c).then((to) => { this.sessionClosed(c); if (to) this.#handOver?.showWhere(c, to, e.windowId, e.sessionId); })),
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;

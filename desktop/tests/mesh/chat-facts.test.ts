@@ -44,6 +44,10 @@ describe('a chat that is not on this device yet', () => {
     const [f] = chatFacts([chat('c1', HOME, { lines: 40, behindBy: 60, bytes: 12_400_000, state: 'pulling', heldBy: [HOME] })], on(HOME));
     expect(f).toMatchObject({ contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 31_000_000 });
   });
+  it('says how many lines this device knows it lacks, and nothing when it lacks none', () => {
+    expect(chatFacts([chat('c1', PHONE, { behindBy: 120 })], on())[0].behindBy).toBe(120);
+    expect(chatFacts([chat('c1', PHONE)], on())[0]).not.toHaveProperty('behindBy');
+  });
   it('is arriving with nothing here yet when its device is on (no total can be told)', () => {
     const [f] = chatFacts([chat('c1', HOME, { lines: 0, state: 'not-copied-yet', bytes: 0, heldBy: [HOME] })], on(HOME));
     expect(f).toMatchObject({ contents: 'arriving', bytesHere: 0, bytesTotal: null });

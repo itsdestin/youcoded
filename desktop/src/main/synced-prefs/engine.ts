@@ -58,6 +58,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   now?: () => number;
   quietMs?: number;
   maxWaitMs?: number;
+  /** Told at a start with theme sync on, and at each switch after. Resolves false when it could not be done: told again at the next pass. */
+  onThemeSwitch?: (on: boolean) => Promise<boolean>;
 }): PrefsSync {
   const now = o.now ?? Date.now;
   const quiet = o.quietMs ?? QUIET_MS;
@@ -67,6 +69,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   let queue: Promise<unknown> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let firstWaiting = 0;
+  /** What onThemeSwitch last accepted in this run; off is where a run starts. */
+  let themeTold = false;
 
   const load = (): State => {
     if (state) return state;
@@ -99,7 +103,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
       const raw = canonical(v);
       if (raw.length <= MAX_VALUE) out.set(keyOf(row.name, item), raw);
     }
-    for (const [k, v] of Object.entries(load().seen)) if (k.startsWith(prefix) && !out.has(k) && v !== '') out.set(k, '');
+    for (const [k, v] of Object.entries(load().seen)) if (!row.noRemoval && k.startsWith(prefix) && !out.has(k) && v !== '') out.set(k, '');
     return out;
   }
 
@@ -149,6 +153,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
         s.seen[key] = raw; delete s.pending[key];
         continue;
       }
+      // this device went without it by itself: it falls back here, and hears of the next change
+      if (row.noRemoval && raw === '' && known === theirs) continue;
       if (theirs === raw) { s.seen[key] = raw; delete s.pending[key]; continue; }
       const theirsAt = (await mesh.settingTimesOf(key)).pref ?? 0;
       const changedHere = pending !== undefined ? pending > theirsAt : known !== undefined && known === theirs;
@@ -193,6 +199,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     }
     load().ran = true;
     await save();
+    const on = await themeOn();
+    if (o.onThemeSwitch && on !== themeTold && await o.onThemeSwitch(on)) themeTold = on;
   }
 
   const run = (): Promise<void> => enqueue('keep your settings the same on your other devices (they stay as they are here; tried again at the next change)', reconcileAll);

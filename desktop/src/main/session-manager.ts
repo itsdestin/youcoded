@@ -102,6 +102,8 @@ export interface CreateSessionOpts {
   talkOnly?: { transcriptCwd: string | null };
   /** Text added to the assistant's instructions for this one start (talk-only and "files are back" notes; mesh/talk-only-words.ts). Never written into the chat. */
   contextNote?: string;
+  /** Claude Code only: added to the conversation once, where this resume happens (hook-scripts/relay.js). */
+  startNote?: string;
   /** Folders Claude Code may read without asking, for this one start (a chat's attached files). Set by the app's start path only. */
   readDirs?: string[];
 }
@@ -256,6 +258,15 @@ export type HandoffStopResult = { status: 'stopped' } | { status: 'unknown' };
 const EXIT_SETTLE_MS = 500;
 
 const SAFE_CHAT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** The note goes to the start hook in a private file the hook removes. A note that cannot be written is not given. */
+function writeStartNote(note: string): string {
+  try {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-start-')), 'note');
+    fs.writeFileSync(file, note, { mode: 0o600 });
+    return file;
+  } catch (cause) { log('WARN', 'SessionManager', 'could not hand a chat its start note', { error: String(cause) }); return ''; }
+}
 
 export class SessionManager extends EventEmitter {
   #quitting = false;
@@ -679,6 +690,7 @@ export class SessionManager extends EventEmitter {
           // Shells get neither hook identity nor a mod-control secret.
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           scope: ownScopePrefix(),
+          ...(opts.startNote && !isShell ? { startNoteFile: writeStartNote(opts.startNote) } : {}),
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
         // From here a live terminal can start even before 'spawned' returns.

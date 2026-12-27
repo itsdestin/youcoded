@@ -7,6 +7,8 @@ import type { TranscriptWatcher } from './transcript-watcher';
 import type { NativeRuntime } from './create-runtime';
 import { SAFE_ID_RE } from './session-browser';
 import { readTranscriptPage } from './transcript-page';
+import { withMoveMarks } from './move-marks-page';
+import type { MoveMark } from './mesh/move-mark';
 import { findTranscriptSlug } from './ipc/session';
 import { shouldReconcileNativePage, TranscriptPageSources, type ResolvedPageSource } from './transcript-page-source';
 
@@ -15,9 +17,11 @@ export interface TranscriptPagerDeps {
   agy: NativeRuntime['agy'];
   transcriptWatcher: TranscriptWatcher;
   sessionManager: SessionManager;
+  /** Where this session's chat moved between computers (main/mesh/move-mark.ts). */
+  moveMarks?: (sessionId: string) => Promise<MoveMark[]>;
 }
 
-export function createTranscriptPager({ nativeHost, agy, transcriptWatcher, sessionManager }: TranscriptPagerDeps) {
+export function createTranscriptPager({ nativeHost, agy, transcriptWatcher, sessionManager, moveMarks }: TranscriptPagerDeps) {
   const pageSources = new TranscriptPageSources(); // where each session's file is, also after its process ended
   // Where a resumed Claude Code file ended before the resume spawned.
   const resumePageBoundaries = new Map<string, { jsonlPath: string; offset: number }>();
@@ -92,7 +96,13 @@ export function createTranscriptPager({ nativeHost, agy, transcriptWatcher, sess
   };
 
   return {
-    page,
+    page: async (req: TranscriptPageRequest): Promise<TranscriptPageResult> => {
+      const got = await page(req);
+      if (!moveMarks || !got.events.length) return got;
+      // a mark that cannot be made never costs the history
+      const marks = await moveMarks(req.sessionId).catch(() => []); // benign: the page is shown without it
+      return marks.length ? { ...got, events: withMoveMarks(got.events, marks, req.sessionId) } : got;
+    },
     /** The watcher's own path for a session, so scroll-back works after the process exits. */
     remember: (sessionId: string, source: ResolvedPageSource): void => { pageSources.remember(sessionId, source); },
     /** A resume knows its file before any screen has said where the history is (a chat started by a move from another device). */

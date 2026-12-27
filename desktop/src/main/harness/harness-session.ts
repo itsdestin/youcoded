@@ -1377,7 +1377,12 @@ export class HarnessSession extends EventEmitter {
     return this.beginTurn(null, () => '');
   }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
   /** Composer text stays byte-identical so the optimistic bubble dedups. */
+  private nextNote?: string;
+  noteForNextMessage(note: string): void { this.nextNote = note; }
+
   async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[], sendId?: string): Promise<void> {
+    // (the app's own words beside this one message: kept in the history, never shown as the person's)
+    if (this.nextNote) { this.modelHistory.append(markAppGenerated({ role: 'user', content: this.nextNote }), null); this.capture.mutated(); this.nextNote = undefined; }
     // The model reads the prepared copy; `attachments` keeps the path the screen shows.
     return this.beginTurn(text, () => this.emitEvent('user-message', userMessageData(text, attachments, modelAttachments, sendId)),
       modelAttachments ?? attachments);

@@ -188,6 +188,7 @@ export type TranscriptEventType =
   | 'context-clear'
   // Both runtimes: the "Model switched to …" divider.
   | 'model-switch'
+  | 'chat-moved'
   // Native only: /skill-name. Persisted because the instructions are part of model history (`data.body`); the UI
   // shows only id/name/args as a card, and `skillPath` opens the file.
   | 'skill-invoked'

@@ -99,6 +99,10 @@ describe('delete this version, built-in chat', () => {
     fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(W.dirs.B, 'mesh', 'replaced', `${ID}.0123456789abcdef.jsonl`));
     await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
     expect(fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8')).toContain(MARK);
+    // (the search keeps what the assistant answered too, in a file of its own)
+    const replies = () => refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', replies: true, conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
+    await replies();
+    expect(fs.readFileSync(turnsPath(search('B'), 'native', true), 'utf8')).toContain(`re ${MARK}`);
     await B.svc.keepAttachments(CHAT, [theirs]);
     await B.svc.chatFeedPoke();
     await W.until(async () => (await row('A'))?.versions.length === 2, 'two versions', 120_000, 500);
@@ -131,6 +135,9 @@ describe('delete this version, built-in chat', () => {
     await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
     expect(fs.existsSync(turnsPath(search('B'), 'native')) ? fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8') : '').not.toContain(MARK);
     expect(fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8')).toContain('shared question');
+    await replies();
+    expect(fs.readFileSync(turnsPath(search('B'), 'native', true), 'utf8')).not.toContain(MARK);
+    expect(fs.readFileSync(turnsPath(search('B'), 'native', true), 'utf8')).toContain('re shared question');
     for (const d of ['A', 'B']) {
       expect(named(W.dirs[d], 'gone-0001.jsonl'), d).toBe(false);
       expect((await row(d))!.versions.length, d).toBe(1);

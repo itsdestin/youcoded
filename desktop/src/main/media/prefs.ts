@@ -1,4 +1,5 @@
 // ~/.youcoded/media-prefs.json — the last maker per kind and the chosen voice (design §3).
+import { notePrefsChanged } from '../synced-prefs/bus';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -69,6 +70,7 @@ export class MediaPrefsStore {
       return JSON.stringify(out);
     });
     if (!ok) throw new Error('Could not save media preferences (file busy).');
+    notePrefsChanged();
     return out;
   }
 }

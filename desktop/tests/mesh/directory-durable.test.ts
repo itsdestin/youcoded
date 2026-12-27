@@ -23,7 +23,7 @@ function gatedFs(): { fs: Fs; open: () => void; fail: () => void; reached: () =>
 const setup = async () => {
   const A = generateIdentity(); const B = generateIdentity();
   const writer = new LegacyDirectory(realFs, (await tmpRoot('dir-dur-')).dir, crypto(A, B), { setId: Buffer.alloc(32) });
-  const intro: IntroBody = await writer.announce({ version: Buffer.from('cc020001', 'hex'), chatId: 'c', runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, writer: A.deviceId });
+  const intro: IntroBody = await writer.announce({ version: Buffer.from('cc020001', 'hex'), chatId: 'claude-code:c', runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, writer: A.deviceId });
   const root = (await tmpRoot('dir-dur-')).dir; const g = gatedFs();
   const receiver = new LegacyDirectory(g.fs, root, crypto(B, A), { setId: Buffer.alloc(32) });
   return { intro, root, g, receiver, B, A };
@@ -43,9 +43,9 @@ describe('the version directory and durability', () => {
     expect(afterCrash.describe(intro.version)).toBeNull();
     g.open();
     expect(await first).toBe('new'); expect(await second).toBe('known');
-    expect(receiver.describe(intro.version)?.chatId).toBe('c');
+    expect(receiver.describe(intro.version)?.chatId).toBe('claude-code:c');
     const afterRestart = new LegacyDirectory(realFs, root, crypto(B, A), { setId: Buffer.alloc(32) }); await afterRestart.load();
-    expect(afterRestart.describe(intro.version)?.chatId).toBe('c'); // and once known, it survives
+    expect(afterRestart.describe(intro.version)?.chatId).toBe('claude-code:c'); // and once known, it survives
   });
 
   it('an announcement whose write fails is refused for every waiting copy and forgotten, so the same folder can take it again later', async () => {

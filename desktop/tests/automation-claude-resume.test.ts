@@ -28,7 +28,7 @@ const ID2 = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 const job = (over: Partial<StoredAutomation> = {}): StoredAutomation => ({
   id: 'one', name: 'One', instruction: 'do it', links: [], start: { kind: 'button', label: 'Run' }, model: 'Haiku', subscription: true,
   runsOn: { runtime: 'claude', modelId: 'haiku' }, tools: [], whenAsk: 'wait', waitHours: 1, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
-  unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: { needs: false, news: false, fails: false }, enabled: true, ...over,
+  unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, ...over,
 });
 
 /** Stand-in for `claude` that can be started more than once. Each start gets a script: what to print, then how to end. */
