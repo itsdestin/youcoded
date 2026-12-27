@@ -69,7 +69,7 @@ export interface MeshRunsDeps {
 /** `run` and `action` name the question that was on the screen: a yes never lands on a later one. */
 export type Control = { what: 'stop' } | { what: 'answer'; run: string; action: string; allow: boolean; note?: string; fromNowOn?: boolean };
 /** Runs of it on other devices that are on. */
-export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { on: { id: string; name: string }; ask: AutomationWaiting } }
+export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { on: { id: string; name: string }; ask: AutomationWaiting }; /** Another device's run, when it is newer than any here. */ last?: AutomationRun }
 
 /** A device whose clock is further off than this is not agreed with. */
 const CLOCK_SLACK_MS = 5 * 60_000;
@@ -252,7 +252,10 @@ export class MeshRuns {
     const out: Elsewhere = { going: [] };
     const set = await this.d.mesh.peers();
     if (!set?.devices.length) return out;
-    for (const l of readHistory((await this.fields(id)).runs)) {
+    const lines = readHistory((await this.fields(id)).runs);
+    const newest = lines.find((l) => l.by !== set.self);
+    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now())[0];
+    for (const l of lines) {
       if (l.by === set.self || !set.online.includes(l.by) || (l.outcome !== 'running' && l.outcome !== 'waiting' && !l.ask)) continue;
       const device = { id: l.by, name: set.devices.find((d) => d.id === l.by)?.name ?? 'another device' };
       if (!out.going.some((g) => g.id === l.by)) out.going.push(device);

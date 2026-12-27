@@ -47,30 +47,32 @@ async function set(skewB = 0) {
   await during(b.e.sync());
   return { a, b };
 }
+// just past the next full hour, so nothing else comes due before the test ends
+const nextHour = () => W.elapse(HOUR - (W.clock.now() % HOUR) + 60_000, 60_000);
 const both = async (a: ReturnType<typeof engine>, b: ReturnType<typeof engine>) => { await during(Promise.all([a.e.tick(), b.e.tick()])); await W.elapse(20_000, 1_000); await during(Promise.all([a.e.tick(), b.e.tick()])); };
 
 describe('one run, one device', () => {
   it('runs each due time once', async () => {
-    const { a, b } = await set(); await W.elapse(HOUR, 60_000); await both(a, b);
+    const { a, b } = await set(); await nextHour(); await both(a, b);
     expect(runs).toHaveLength(1);
-    await W.elapse(HOUR, 60_000); await both(a, b);
+    await nextHour(); await both(a, b);
     expect(runs).toHaveLength(2);
   }, 300_000);
   it('two groups apart: the device cut off from the server does not run', async () => {
-    const { a, b } = await set(); W.devs.B.carrier.setOnline(false); await W.elapse(HOUR, 60_000); await both(a, b);
+    const { a, b } = await set(); W.devs.B.carrier.setOnline(false); await nextHour(); await both(a, b);
     expect(runs).toEqual(['A j1']);
     W.devs.B.carrier.setOnline(true); await W.elapse(20_000, 1_000); await both(a, b);
     expect(runs).toEqual(['A j1']);
   }, 300_000);
   it('a device that sleeps after claiming keeps the run', async () => {
-    const { a, b } = await set(); await W.elapse(HOUR, 60_000);
+    const { a, b } = await set(); await nextHour();
     const first = pickDevice((await during(W.devs.A.svc.automations.peers()))!, '') === W.devs.A.svc.status().deviceId ? 'A' : 'B';
     await both(a, b); expect(runs).toEqual([`${first} j1`]);
     await W.stop(first); const other = first === 'A' ? b : a; await during(other.e.tick()); await W.elapse(60_000, 5_000); await during(other.e.tick());
     expect(runs).toHaveLength(1);
   }, 300_000);
   it('a clock two hours ahead does not make a second run', async () => {
-    const { a, b } = await set(2 * HOUR); await W.elapse(HOUR, 60_000); await both(a, b);
+    const { a, b } = await set(2 * HOUR); await nextHour(); await both(a, b);
     expect(runs.length).toBeLessThanOrEqual(1);
   }, 300_000);
 });
@@ -137,11 +139,13 @@ describe('one automation seen from two devices', () => {
     // (a monthly limit of 1 is reached by the first cost, which stops that run)
     answers.length = 0;
     await during(a.save({ ...job, limit: 3 }));
+    await W.elapse(60_000, 5_000);
     await during(a.runner.start('j2', 'manual'));
     await W.until(async () => (await W.devs.B.svc.automations.records()).list.some((r) => String(r.fields.runs).includes('Send it')), 'B hears the question', 60_000);
     await during(b.tick());
     const there = await seen();
     expect([there?.waiting?.action, there?.going, there?.usage.dollars, there?.runsToday]).toEqual(['Send it', true, 2, 2]);
+    expect([there?.lastRun?.outcome, there?.lastRun?.where]).toEqual(['waiting', { ranOn: expect.any(String) }]);
     await during(b.answer('j2', true));
     await W.elapse(1_000, 500);
     expect(answers).toEqual([true]);
@@ -162,7 +166,7 @@ describe('the Mesh switched on again', () => {
     b.jobs.set('j1', { ...b.jobs.get('j1'), enabled: false });
     await during(b.e.sync());
     expect([a.jobs.get('j1')?.enabled, b.jobs.get('j1')?.enabled]).toEqual([true, true]);
-    await W.elapse(HOUR, 60_000); await both(a, b);
+    await nextHour(); await both(a, b);
     expect(runs).toHaveLength(1);
   }, 600_000);
 });

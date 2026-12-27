@@ -126,8 +126,10 @@ export class AutomationsService {
     if (!this.mesh) return jobs;
     return Promise.all(jobs.map(async (job) => {
       const far = await this.mesh!.elsewhere(job.id);
-      if (!far.going.length) return job;
-      return { ...job, going: true, ...(!job.waiting && far.waiting ? { waiting: far.waiting.ask } : {}) };
+      return {
+        ...job, ...(far.last ? { lastRun: far.last } : {}), ...(far.going.length ? { going: true } : {}),
+        ...(!job.waiting && far.waiting ? { waiting: far.waiting.ask } : {}),
+      };
     }));
   }
   async runs(id: string): Promise<AutomationRun[]> {
