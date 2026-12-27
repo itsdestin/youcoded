@@ -24,7 +24,7 @@ import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
 import type { MoveMark } from './move-mark';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshRenameNamesResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshRenameNamesResult, MeshLocateResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -827,6 +827,11 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     if (!project) return { ok: false, failure: { reason: 'cannot-start' } };
     try { await svc.resetupProject(project); return { ok: true }; } catch (cause) { reportFailure({ what: 'set up sync again for a project', cause, where: 'mesh.resetupProject' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  async locateProject(req: { project?: unknown; folder?: unknown; confirmed?: unknown }): Promise<MeshLocateResult> {
+    const id = String(req.project ?? '').replace(/^project:/, '');
+    if (!id || typeof req.folder !== 'string' || !req.folder) return { ok: false, reason: 'failed' };
+    try { return await this.#svc.locateProject(id, req.folder, req.confirmed === true); } catch (cause) { reportFailure({ what: 'take up a synced project in another folder', cause, where: 'mesh.locateProject' }); return { ok: false, reason: 'failed' }; }
   }
   async renameForWindows(req: { project?: unknown; changes?: unknown }): Promise<MeshRenameNamesResult> {
     const changes = Array.isArray(req.changes) ? (req.changes as Array<{ path?: unknown; to?: unknown }>).filter((c): c is { path: string; to: string } => typeof c?.path === 'string' && typeof c.to === 'string') : [];

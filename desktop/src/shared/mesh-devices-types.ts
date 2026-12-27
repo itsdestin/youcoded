@@ -432,6 +432,8 @@ type MeshBackupNowResult = { ok: true } | { ok: false; failure: { reason: 'off' 
 export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
 export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
 export type MeshRenameNamesResult = { ok: true; renamed: number; left: string[] } | { ok: false; failure: { reason: 'off' | 'error' } };
+/** "Locate folder" for a synced project whose folder is gone. `unrelated` = the folder is not known to be this project: ask before joining it. */
+export type MeshLocateResult = { ok: true; folder: string } | { ok: false; reason: 'other-project' | 'unrelated' | 'empty' | 'failed' | 'off' };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** a folder is already where the copy would go: ask "Is this the same project?" */ existing?: boolean;
@@ -523,6 +525,7 @@ export interface MeshChannelTypes {
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:rename-for-windows': { request: { project: string; changes: Array<{ path: string; to: string }> }; response: MeshRenameNamesResult };
+  'mesh:locate-project': { request: { project: string; folder: string; confirmed?: boolean }; response: MeshLocateResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
   'mesh:project-files': { request: { folder: string }; response: MeshProjectFilesResult };
@@ -613,6 +616,8 @@ export interface MeshBridge {
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
   /** Give files Windows cannot save the names shown; `left` are the ones not renamed. */
   renameForWindows?(req: { project: string; changes: Array<{ path: string; to: string }> }): Promise<MeshRenameNamesResult>;
+  /** `project` is the row's `project:<id>`. */
+  locateProject?(req: { project: string; folder: string; confirmed?: boolean }): Promise<MeshLocateResult>;
   /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
   restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
   /** One-time restore of chats from the chosen backup (GitHub, Google Drive or iCloud: equals, one feature) into this device's Mesh. `not-available` when that provider's restore does not exist (yet) or cannot work on this device. */

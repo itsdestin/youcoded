@@ -103,6 +103,7 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_BACKUP_NOW, kind: 'handle', remoteAllowed: false, handler: async () => (await import('../sync-spaces/service')).backupNow() }),
   defineChannel({ name: IPC.MESH_RESETUP_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.resetupProject(typeof req?.project === 'string' ? req.project : ''), { ok: false as const, failure: { reason: 'off' } }) }),
   defineChannel({ name: IPC.MESH_RENAME_FOR_WINDOWS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.renameForWindows(req ?? {}), { ok: false as const, failure: { reason: 'off' as const } }) }),
+  defineChannel({ name: IPC.MESH_LOCATE_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.locateProject(req ?? {}), { ok: false as const, reason: 'off' as const }) }),
   defineChannel({ name: IPC.MESH_OTHER_PROJECTS, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.otherProjects(), []) }),
   // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
