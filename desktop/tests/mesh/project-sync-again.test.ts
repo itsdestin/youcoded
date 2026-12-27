@@ -398,4 +398,22 @@ describe('a project that stays shared while the run of syncing rises', () => {
     W.devs.B.carrier.setOnline(true);
     await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); return fs.existsSync(path.join(rb, 'later.txt')); }, 'the stored change arrives', 600_000, 30_000);
   }, 900_000);
+
+  it('a switch-on that arrives while the stop is being carried out is still taken up', async () => {
+    const { A, B, ra, rb } = await pair();
+    let go!: () => void; const gate = new Promise<void>((r) => { go = r; }); let held = false;
+    const drop = MeshProject.prototype.dropStored;
+    vi.spyOn(MeshProject.prototype, 'dropStored').mockImplementation(async function (this: MeshProject) {
+      if ((this as unknown as { root: string }).root.startsWith(fs.realpathSync(rb))) { held = true; await gate; }
+      return drop.call(this);
+    });
+    await A.svc.stopFolder(ra, true);
+    await W.until(() => stopped(B), 'B hears the stop', 60_000);
+    const looking = look(B);
+    await W.until(() => held, 'B is carrying the stop out', 60_000);
+    await A.svc.syncAgain(ra);
+    await W.until(async () => !(await stopped(B)), 'B hears the switch-on', 60_000);
+    go(); await looking;
+    await shared(A, B, ra, rb);
+  }, 600_000);
 });
