@@ -1,0 +1,136 @@
+// What the automations engine needs from the Mesh so that one device runs each due time: who is on, the synced record of each automation (it
+// carries the claim), a claim the server is known to hold, and one question to another device. The rules of who runs live in the engine
+// (automations/mesh-runs.ts); nothing here decides anything.
+import { randomBytes } from 'node:crypto';
+import { asMap, asText, type CborValue } from './crypto/cbor';
+import { toHex } from './crypto/bytes';
+import { encodeEntry } from './crypto/roster';
+import { AUTOMATION_PREFIX } from './control/settings';
+import type { LinkFrame } from './link';
+import type { MeshService } from './service';
+
+export const GROUP_AUTOMATION = 'mesh.automation';
+const KIND_ASK = 'auto.ask';
+const KIND_ANSWER = 'auto.answer';
+export const isAutomationKind = (kind: string): boolean => kind === KIND_ASK || kind === KIND_ANSWER;
+/** An answer may be lost: the same question is sent this many times, this far apart. The engine answers a repeat the same way. */
+const TRIES = 3;
+const TRY_MS = 3_000;
+const STORED_MS = 10_000;
+
+export interface MeshAnswer { ok: boolean; reason?: string }
+export interface MeshPeers {
+  self: string; devices: { id: string; name: string; phone: boolean }[]; superHost: string | null; online: string[]; cloudCaching: boolean;
+  /** Which connection to the server this is; null when there is none. A new number after every drop. */
+  link: number | null;
+}
+export interface AutomationMesh {
+  peers(): Promise<MeshPeers | null>;
+  records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
+  ask(device: string, body: string): Promise<MeshAnswer | null>;
+  answerWith(fn: Answerer): void;
+}
+type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
+
+/** The app's own engine, which registers once and may do so before the Mesh has started. */
+let appAnswer: Answerer | null = null;
+let connections = 0;
+const connectionOf = new WeakMap<object, number>();
+
+export class AutomationsPort implements AutomationMesh {
+  #answer: Answerer | null = null;
+  readonly #waiting = new Map<string, (a: MeshAnswer) => void>();
+  constructor(private readonly svc: MeshService) {}
+
+  answerWith(fn: Answerer): void { this.#answer = fn; }
+
+  private carrier() { return this.svc.deviceOwner.pathCarrier ?? this.svc.deviceOwner.base; }
+  private linkNumber(): number | null {
+    const c = this.carrier(); if (!c) return null;
+    if (!connectionOf.has(c)) { connectionOf.set(c, ++connections); c.onConnected(() => connectionOf.set(c, ++connections)); }
+    return c.connected ? connectionOf.get(c)! : null;
+  }
+  private within<T>(p: Promise<T>, ms: number, late: T): Promise<T> {
+    return new Promise((resolve) => {
+      const t = this.svc.clock.setTimeout(() => resolve(late), ms);
+      p.then((v) => { t.cancel(); resolve(v); }, () => { t.cancel(); resolve(late); /* benign: refused or failed reads as not done */ });
+    });
+  }
+
+  async peers(): Promise<MeshPeers | null> {
+    const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
+    if (members.length < 2 || !svc.isMember(self)) return null;
+    const link = this.linkNumber();
+    const online = link === null ? [] : await svc.devicesOnline();
+    return {
+      self, superHost: svc.superHostId(), online, cloudCaching: await svc.cloudCaching(),
+      devices: members.map((d) => ({ id: toHex(d.deviceId), name: d.name, phone: d.platform === 'android' || d.platform === 'ios' })),
+      link: this.linkNumber() === link ? link : null,
+    };
+  }
+
+  async records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }> {
+    const log = this.svc.chatOwner.records; const link = this.svc.link;
+    const caughtUp = !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
+    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map((r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: r.settings }));
+    return { caughtUp, list };
+  }
+
+  async write(id: string, fields: Record<string, string | boolean>): Promise<boolean> {
+    const key = AUTOMATION_PREFIX + id; const log = this.svc.chatOwner.records; const link = this.svc.link;
+    if (!log || !link) return false;
+    try { for (const [field, value] of Object.entries(fields)) await this.svc.setSetting(key, field, value); }
+    catch { return false; /* benign: a field or value the record cannot hold is not saved, and the caller is told */ }
+    // with the server keeping nothing there is no receipt to wait for; the entries still go to the devices that are on
+    if (!(await this.svc.cloudCaching())) return false;
+    // The entries behind these fields, sent once more and waited for: the outbox says when the server has them. One message, so a claim arrives whole.
+    const newest = new Map<string, Buffer>();
+    for (const e of await log.entries(key)) {
+      const b = e.body;
+      if (b?.kind === 'setting' && b.known && b.field in fields) newest.set(b.field, Buffer.from(encodeEntry(e.entry)));
+    }
+    if (!newest.size) return false;
+    return this.within(link.sendDurable({ group: log.group, kind: 'ctl.entries', body: { entries: [...newest.values()] } }).then(() => true), STORED_MS, false);
+  }
+
+  async ask(device: string, body: string): Promise<MeshAnswer | null> {
+    if (!this.svc.isMember(device)) return null;
+    const id = randomBytes(12).toString('hex');
+    for (let i = 0; i < TRIES; i++) {
+      const answer = new Promise<MeshAnswer | null>((resolve) => {
+        const t = this.svc.clock.setTimeout(() => { this.#waiting.delete(`${device}|${id}`); resolve(null); }, TRY_MS);
+        this.#waiting.set(`${device}|${id}`, (a) => { t.cancel(); this.#waiting.delete(`${device}|${id}`); resolve(a); });
+      });
+      this.svc.link?.sendLive({ group: GROUP_AUTOMATION, kind: KIND_ASK, body: { id, body }, to: Buffer.from(device, 'hex') });
+      const a = await answer;
+      if (a) return a;
+    }
+    return null;
+  }
+
+  async onFrame(f: LinkFrame): Promise<void> {
+    const m = asMap(f.body as CborValue, f.header.kind); const id = asText(m.id, 'id', 64);
+    if (f.header.kind === KIND_ANSWER) {
+      this.#waiting.get(`${toHex(f.header.from)}|${id}`)?.({ ok: m.ok === true, ...(m.reason === undefined ? {} : { reason: asText(m.reason, 'reason', 1000) }) });
+      return;
+    }
+    const fn = this.#answer ?? appAnswer; if (!fn) return;
+    const body = asText(m.body, 'body', 4000);
+    // WHY not awaited: answering reads and writes the records, whose entries arrive on the very queue this frame came from
+    void fn(toHex(f.header.from), body).then((a) => {
+      this.svc.link?.sendLive({ group: GROUP_AUTOMATION, kind: KIND_ANSWER, body: { id, ok: a.ok, ...(a.reason ? { reason: a.reason.slice(0, 1000) } : {}) }, to: Buffer.from(f.header.from) });
+    }, (cause) => this.svc.o.log('automation-answer-failed', { reason: cause instanceof Error ? cause.name : 'error' }));
+  }
+}
+
+/** The engine's view on a real device: `running` is the Mesh when it is on. */
+export function appAutomationMesh(running: () => MeshService | null): AutomationMesh {
+  return {
+    peers: async () => (await running()?.automations.peers()) ?? null,
+    records: async () => (await running()?.automations.records()) ?? { caughtUp: false, list: [] },
+    write: async (id, fields) => (await running()?.automations.write(id, fields)) ?? false,
+    ask: async (device, body) => (await running()?.automations.ask(device, body)) ?? null,
+    answerWith: (fn) => { appAnswer = fn; },
+  };
+}
