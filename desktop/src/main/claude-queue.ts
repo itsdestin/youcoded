@@ -363,7 +363,8 @@ export class ClaudeQueue {
       if (!r.items.some(i => ids.includes(i.queueItemId))) continue;
       this.moving.delete(r.queueId);
       await this.transition(r.queueId, next => {
-        const back = next.items.filter(i => i.held && ids.includes(i.queueItemId));
+        // WHY not a stopped one: Stop may have come while the move was being decided, and its words are already back in the box
+        const back = next.items.filter(i => i.held && !i.stopped && ids.includes(i.queueItemId));
         for (const i of back) delete i.held;
         return back.length ? true : null;
       });
