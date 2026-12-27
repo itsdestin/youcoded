@@ -20,7 +20,7 @@ const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
     { id: 't2', kind: 'folder', label: 'See the files in a folder', source: 'Your computer', exact: '~/Downloads', mode: 'allow' },
   ],
   whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
-  devices: [], notify: { needs: true, news: true, fails: true }, limit: 5, enabled: true, usage: { dollars: 0, tokens: 0 }, ...over,
+  notify: { needs: true, news: true, fails: true }, limit: 5, enabled: true, usage: { dollars: 0, tokens: 0 }, ...over,
 });
 
 const run = (id: string): AutomationRun => ({ id, when: 'Today at 7:00', outcome: 'done', summary: 'ok', tokens: 10, seconds: 1 });
@@ -117,12 +117,6 @@ describe('Automation details', () => {
     expect(screen.queryByRole('button', { name: 'Allow from now on' })).toBeNull();
     view.rerender(details(job({ waiting: { ...waiting, toolId: 't1' } })));
     expect(screen.getByRole('button', { name: 'Allow from now on' })).toBeInTheDocument();
-  });
-
-  it('names this computer once', () => {
-    render(details(job({ devices: [{ id: 'here', name: 'This computer', here: true, runs: true }] })));
-    expect(screen.getByText('This computer')).toBeInTheDocument();
-    expect(screen.queryByText(/this one/)).toBeNull();
   });
 
   it('links to my own pages and projects', async () => {

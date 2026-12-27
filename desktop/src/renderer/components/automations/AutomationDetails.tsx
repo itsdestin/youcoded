@@ -12,7 +12,7 @@
 //   - No explanations of how it works on the screens (A-runs): that is the (i) on the page title.
 // Settings save as you change them (guide "Popups"); a new automation is kept apart until Create.
 import React, { useEffect, useRef, useState } from 'react';
-import type { AutomationDevice, AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
+import type { AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, ErrorState, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
@@ -25,7 +25,7 @@ import { useClaudeInstall } from '../../hooks/useClaudeInstall';
 import { CLAUDE_CODE_OUTDATED } from '../../../shared/automation-types';
 import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
-import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
+import { OUTCOME, dollarWords, scheduleWords, tokenWords, whereWords } from './automation-words';
 import { PermissionsField, type AddStep } from './AutomationPermissions';
 import { AdvancedSettings } from './AutomationAdvanced';
 import { RunConversation } from './RunConversation';
@@ -45,7 +45,6 @@ export function blankAutomation(start: ProposalContext['model'] = DEFAULT_AUTOMA
     model: start.name, runsOn: start.runsOn, subscription: start.subscription, tools: [],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' },
-    devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
     notify: { needs: true, news: true, fails: true }, limit: 5, enabled: true,
     usage: { dollars: 0, tokens: 0 },
   };
@@ -166,7 +165,6 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
                 </Group>
                 {/* A new job on a plan has nothing used yet and no limit, so the card would say nothing. */}
                 {!(isNew && draft.subscription) && <Group label={draft.subscription ? 'Usage' : 'Spending'}><SpendField job={draft} onLimit={(limit) => change({ limit })} /></Group>}
-                <Group label="Runs on"><DevicesField devices={draft.devices} onChange={(devices) => change({ devices })} /></Group>
                 {/* Last in the column, as the settings least often changed; how they look: AutomationAdvanced.tsx. */}
                 <Group label="Advanced settings"><AdvancedSettings job={draft} onChange={change} openFirst={openFirst} /></Group>
                 {atEnd && <ScrollHere />}
@@ -367,20 +365,6 @@ function LinksField({ links, onChange }: { links: AutomationLink[]; onChange: (l
   </>);
 }
 
-/** Plan deck Q-devices: every synced device lists the job, each with its own switch; two on at
- *  once is allowed, with the warning that it may run twice. */
-function DevicesField({ devices, onChange }: { devices: AutomationDevice[]; onChange: (d: AutomationDevice[]) => void }) {
-  const on = devices.filter((d) => d.runs).length;
-  return (<>
-    {devices.map((d) => (
-      <SettingRow key={d.id} variant="item" title={d.here && d.name !== 'This computer' ? `${d.name} (this one)` : d.name}
-        control={<Toggle checked={d.runs} onChange={(v) => onChange(devices.map((x) => (x.id === d.id ? { ...x, runs: v } : x)))} aria-label={`Runs on ${d.name}`} />} />
-    ))}
-    {on > 1 && <Callout tone="warning" compact>On for {on} devices, so it may run on each of them.</Callout>}
-    {on === 0 && <Callout tone="warning" compact>Off on every device, so it won&rsquo;t run.</Callout>}
-  </>);
-}
-
 /** Photo-only (`#lower`): mounted after the last settings, it brings them into view once the
  *  popup has drawn (the settings sit below the fold). */
 function ScrollHere() {
@@ -443,6 +427,7 @@ function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: Auto
             <div className="min-w-0 flex-1 text-xs text-fg-2">{r.summary}</div>
             {r.tokens > 0 && <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onOpen(r)}>Open conversation</Button>}
           </div>
+          {r.where && <div className="text-2xs text-fg-muted">{whereWords(r.where)}</div>}
           {/* The newest run only (they are listed newest first): an older one's trouble may be long fixed. */}
           {i === 0 && r.summary === CLAUDE_CODE_OUTDATED && <UpdateClaudeCode />}
           {r.skipped?.map((s) => <Callout key={s} tone="warning" compact>{s}</Callout>)}

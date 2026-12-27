@@ -21,7 +21,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 const job = (id: string, over: Partial<StoredAutomation> = {}): StoredAutomation => ({
   id, name: id, instruction: 'do it', links: [], start: { kind: 'button', label: 'Run' }, model: 'm', subscription: true,
   tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
-  unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: { needs: false, news: false, fails: false },
+  unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false },
   enabled: true, ...over,
 });
 const run = (id: string, startedAt: number, over: Partial<StoredRun> = {}): StoredRun =>

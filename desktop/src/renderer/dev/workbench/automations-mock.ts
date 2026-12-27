@@ -6,12 +6,6 @@
 // deck (Q-uses: "basically any of these"), each set up the way his answers say it would be.
 import type { AutomationRun, AutomationSummary, AutomationsBridge } from '../../../shared/automation-types';
 
-// Plan deck Q-devices: every synced device lists the job; this one runs it, the phone doesn't.
-const DEVICES = [
-  { id: 'dev-laptop', name: 'This laptop', here: true, runs: true },
-  { id: 'dev-phone', name: 'Pixel 9', here: false, runs: false },
-];
-
 function seedJobs(): AutomationSummary[] {
   return [
     {
@@ -26,7 +20,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-send', label: 'Send an email', source: 'Gmail', mode: 'ask' },
       ],
       whenAsk: 'wait', waitHours: 12, noAnswer: 'skip', late: 'run',
-      notify: { needs: true, news: false, fails: true }, limit: 5, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: false, fails: true }, limit: 5, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 1.84, tokens: 612_000 },
       lastRun: { id: 'r-e1', when: 'Today at 9:12', outcome: 'waiting', summary: 'Labelled it "Plans" and drafted a reply to Sam Lee.', dollars: 0.02, tokens: 6_400, seconds: 14 },
       waiting: {
@@ -46,7 +40,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-pnote', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
       ],
       whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'run',
-      notify: { needs: true, news: true, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: true, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 0, tokens: 182_000 }, next: 'Tomorrow at 7:00',
       lastRun: { id: 'r-m1', when: 'Today at 7:00', outcome: 'news', summary: 'Flagged a $214 charge at Best Buy, about four times your usual there.', tokens: 9_100, seconds: 22 },
     },
@@ -63,7 +57,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-rwrite', label: 'Change this page’s information', source: 'Recipe notes', mode: 'allow' },
       ],
       whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'skip',
-      notify: { needs: true, news: false, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: false, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 0, tokens: 41_000 },
       lastRun: { id: 'r-s1', when: 'Sunday at 18:40', outcome: 'done', summary: 'Made a list of 23 items in 6 aisles.', tokens: 7_800, seconds: 11 },
     },
@@ -78,7 +72,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-wwrite', label: 'Change this page’s information', source: 'Weekly briefing', mode: 'allow' },
       ],
       whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run',
-      notify: { needs: true, news: true, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: true, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 0, tokens: 96_000 }, next: 'Friday at 17:00',
       lastRun: { id: 'r-w1', when: 'Friday at 17:00', outcome: 'done', summary: 'Wrote this week’s briefing: 9 things done, 4 still open.', tokens: 31_000, seconds: 48 },
     },
@@ -91,7 +85,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-visit', kind: 'site', label: 'Visit a website', source: 'Internet', mode: 'allow', exact: 'bestbuy.com' },
       ],
       whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'skip',
-      notify: { needs: true, news: true, fails: false }, limit: 5, enabled: false, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: true, fails: false }, limit: 5, enabled: false, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 0.31, tokens: 204_000 },
       lastRun: { id: 'r-p1', when: 'Yesterday at 15:00', outcome: 'done', summary: 'Still $249. Nothing to tell you.', dollars: 0.004, tokens: 3_200, seconds: 6 },
     },
@@ -106,7 +100,7 @@ function seedJobs(): AutomationSummary[] {
         { id: 't-cmd', kind: 'command', label: 'Measure how big Downloads is', source: 'Your computer', mode: 'allow', exact: 'du -sh ~/Downloads' },
       ],
       whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'fallback', lateFallback: 'Only sort files older than a day, and tell me it ran late.',
-      notify: { needs: true, news: false, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: DEVICES,
+      notify: { needs: true, news: false, fails: true }, enabled: true, overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
       usage: { dollars: 0, tokens: 118_000 }, next: 'Tonight at 2:00',
       lastRun: { id: 'r-t1', when: 'Today at 8:31', outcome: 'skipped', summary: 'Ran late (the computer was asleep at 2:00). Sorted 41 files.', skipped: ['Moving 3 files it was not sure about'], tokens: 14_000, seconds: 37 },
     },
@@ -116,10 +110,11 @@ function seedJobs(): AutomationSummary[] {
 function seedRuns(job: AutomationSummary): AutomationRun[] {
   const last = job.lastRun ? [job.lastRun] : [];
   const older: AutomationRun[] = [
-    { id: `${job.id}-2`, when: 'Yesterday at 7:00', outcome: 'done', summary: 'Nothing unusual.', tokens: 8_200, seconds: 19, dollars: job.subscription ? undefined : 0.01 },
+    { id: `${job.id}-1`, when: 'Today at 7:00', outcome: 'running', summary: '', where: { waitingFor: 'Laptop' }, tokens: 0, seconds: 0 },
+    { id: `${job.id}-2`, when: 'Yesterday at 7:00', outcome: 'done', summary: 'Nothing unusual.', where: { ranOn: 'Laptop' }, tokens: 8_200, seconds: 19, dollars: job.subscription ? undefined : 0.01 },
     // UX review 1 U14: a run that happened late is one Done row saying so, never a "Missed" one beside it.
-    { id: `${job.id}-4`, when: 'Tuesday at 9:40', outcome: 'done', summary: 'Ran late: the computer was off at 7:00. Nothing unusual.', tokens: 8_900, seconds: 20, dollars: job.subscription ? undefined : 0.01 },
-    { id: `${job.id}-3`, when: 'Monday at 22:00', outcome: 'missed', summary: 'Skipped: the computer was asleep, and this job skips late runs.', tokens: 0, seconds: 0 },
+    { id: `${job.id}-4`, when: 'Tuesday at 9:40', outcome: 'done', summary: 'Ran late: the computer was off at 7:00. Nothing unusual.', where: { ranOn: 'Desktop' }, tokens: 8_900, seconds: 20, dollars: job.subscription ? undefined : 0.01 },
+    { id: `${job.id}-3`, when: 'Monday at 22:00', outcome: 'missed', summary: 'Skipped: the computer was asleep, and this job skips late runs.', where: 'unreached', tokens: 0, seconds: 0 },
     { id: `${job.id}-5`, when: 'Monday at 7:00', outcome: 'failed', summary: 'Couldn’t reach the model. It will try again at the next run.', tokens: 0, seconds: 30 },
     { id: `${job.id}-6`, when: 'Sunday at 7:00', outcome: 'done', summary: 'Nothing unusual.', tokens: 7_700, seconds: 18, dollars: job.subscription ? undefined : 0.01 },
   ];
