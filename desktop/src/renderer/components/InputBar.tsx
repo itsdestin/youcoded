@@ -117,6 +117,8 @@ export interface InputBarHandle {
   releaseDraft: (sessionId: string, moved: boolean) => void;
   /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
   returnToDraft: (sessionId: string, text: string, files: string[]) => void;
+  /** The same for a chat whose tab is about to go, for when it is opened again. */
+  keepAfterEnd: (sessionId: string, text: string, files: string[]) => void;
   /** Add what another app shared, after anything already typed there. No focus: a phone would raise its keyboard. */
   addShared: (sessionId: string, text: string, files: string[]) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
@@ -491,6 +493,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // on screen it would wait, and swallow that chat's next draft.
       if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
+    },
+    keepAfterEnd: (id, words, files) => {
+      const key = draftKeyOf(id);
+      const next = joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id));
+      if (key !== draftKey) { putDraft(id, next); return; }
+      // WHY not into the live box: it still shows this chat, and on moving on it saves what is on screen, which would
+      // not yet hold these words. So they go to the saved copy, and the box is told to leave that copy alone.
+      writeComposerDraft(`composer:${key}`, next);
+      draftsRef.current.delete(key);
+      movedDraftFromRef.current = sessionId;
     },
     releaseDraft: (id, moved) => {
       // WHY: a chat that comes back is filled again from what it brings, not from what was left here.
