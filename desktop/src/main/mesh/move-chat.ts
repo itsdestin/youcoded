@@ -6,6 +6,7 @@
 //   owner  --yours->  B       "it is yours": B starts it and answers whether it runs
 //
 // Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. Clocks decide one thing only (a close against a press that had not heard of it: session-opens.ts `outlived`), and no timer lets a message through.
+import { splitChatId } from './transcript-place';
 import { WOULD_NOT_END } from './move-bridge';
 import { asMap, asText, asUint, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
@@ -76,7 +77,6 @@ const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
 const finParse = (s: string | undefined): FinalCopy | undefined => { if (!s || !FIN.test(s)) return undefined; const [v, l, h] = s.split('.'); return { v, lines: Number(l), hash: h }; };
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const NUM = /^([A-Za-z0-9]{8,64}|-)$/;
-const CHAT = /^[A-Za-z0-9._:-]{1,200}$/;
 const DEV = /^([0-9a-f]{32}|-)$/;
 const PROV = /^([A-Za-z0-9._:/-]{1,80}|-)$/;
 const MODEL = /^([A-Za-z0-9._:/[\]-]{1,80}|-)$/;
@@ -86,6 +86,7 @@ const DETAIL_MAX = 600;
 /** A `model-missing` refusal carries the refusing device's WHOLE model list as its detail: one message, with room for thousands of models under the 1 MiB frame limit. */
 const OFFER_MAX = 900_000;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
+const chatId = (v: unknown): string => { const s = asText(v, 'chat', 200); if (!splitChatId(s)) throw new MeshCryptoError('malformed', 'chat'); return s; };
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
 function copyStep(v: unknown): string { return asText(v, 'copy', 8); }
@@ -102,7 +103,7 @@ function parseAsk(body: unknown): AskBody {
   return guard(() => {
     const m = asMap(body, 'move.ask'); 
     const role = asText(m.role, 'role', 16);   // a role from a newer build is answered 'update-needed' (serve), not dropped
-    return { ...(m.size === undefined ? {} : { size: text(m.size, 'size', SIZE, 32) }), id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.act === undefined ? {} : { act: asUint(m.act, 'act') }) };
+    return { ...(m.size === undefined ? {} : { size: text(m.size, 'size', SIZE, 32) }), id: text(m.id, 'id', ID, 64), chat: chatId(m.chat), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.press === undefined ? {} : { press: text(m.press, 'press', PRESS, 64) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }), ...(m.act === undefined ? {} : { act: asUint(m.act, 'act') }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {

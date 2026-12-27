@@ -263,13 +263,14 @@ describe('S1 adapter (new behaviour)', () => {
     expect(got).toEqual([2]);
   });
 
-  it('API-error lines end a reply by default (prototype behaviour) and can be switched off', () => {
+  it('a reply that ended in an error is not finished (and the other reading can still be asked for)', () => {
     const seq = [cc.user(), cc.apiError('e1'), cc.user('retry')];
-    const run = (apiErrorsEndReplies: boolean) => {
+    const run = (apiErrorsEndReplies?: boolean) => {
       let rs = initialReplyState(); const got: number[] = [];
-      seq.forEach((b, i) => { const o = replyEndStep('claude-code', rs, analyseLine('claude-code', b), i, { apiErrorsEndReplies }); rs = o.rs; got.push(...o.confirmed); });
+      seq.forEach((b, i) => { const o = replyEndStep('claude-code', rs, analyseLine('claude-code', b), i, apiErrorsEndReplies === undefined ? {} : { apiErrorsEndReplies }); rs = o.rs; got.push(...o.confirmed); });
       return got;
     };
+    expect(run()).toEqual([]);
     expect(run(true)).toEqual([1]);
     expect(run(false)).toEqual([]);
   });

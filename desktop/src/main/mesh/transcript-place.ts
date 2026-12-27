@@ -12,6 +12,7 @@ import * as nodePath from 'node:path';
 import * as fsp from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import * as fsNode from 'node:fs';
+import { isRecordKey } from './control/settings';
 import { mkdirDurable, type Fs } from './store/fsio';
 import type { RuntimeKind } from './store/chain';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -27,6 +28,9 @@ export function splitChatId(chat: string): { runtime: RuntimeKind; id: string } 
   if (!isMeshChatKind(runtime) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || id.includes('..')) return null;
   return { runtime, id };
 }
+
+/** What the chat log takes from another device (the records log has the other keys). */
+export const isChatLogKey = (key: string): boolean => !isRecordKey(key) && splitChatId(key) !== null;
 
 /** The chat's transcript file on THIS device, if the app has one: `<root>/<project folder>/<id>.jsonl` (the same shape the chat feed scans). First match wins. */
 export async function findChatFile(fs: Fs, roots: ChatRootLike[], chat: string): Promise<string | null> {
@@ -44,7 +48,8 @@ export async function findChatFile(fs: Fs, roots: ChatRootLike[], chat: string):
 /** The folder name the app's runtime uses for a project folder (Claude Code's rule, or YouCoded's own for native chats). Null when the chat's project is not known. */
 export function defaultProjectFolder(runtime: RuntimeKind, cwd: string | null): string | null {
   if (!cwd) return null;
-  return byKind(runtime, { 'claude-code': ccProjectSlug, native: nativeStoreSlug, antigravity: nativeStoreSlug })(cwd);
+  const folder = byKind(runtime, { 'claude-code': ccProjectSlug, native: nativeStoreSlug, antigravity: nativeStoreSlug })(cwd);
+  return folder === '.' || folder === '..' ? null : folder;   // the recorded folder can come from another device
 }
 
 /** Remove the leftovers of an earlier, interrupted placement of this file (only `<file>.tmp-<pid>-<n>` beside it). */

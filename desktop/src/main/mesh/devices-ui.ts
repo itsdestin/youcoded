@@ -365,6 +365,7 @@ export class MeshDevicesUi {
     const facts = chatFacts(rows, { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
+      if (svc.chatNotSent(f.chatId)) f.notSentYet = true;
       const unreadable = await svc.unreadableLeftoversOf(f.chatId); if (unreadable.length > 0) f.unreadable = unreadable;
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
       if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.missing ? { missing: failed.missing } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
@@ -1039,6 +1040,7 @@ export class MeshDevicesUi {
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
+  isFirstDeviceOfSet(): boolean { return this.#svc.isFirstDeviceOfSet(); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }
   flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#svc.flagsOf(chat); }
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }

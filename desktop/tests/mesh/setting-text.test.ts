@@ -25,3 +25,9 @@ describe('what is dangerous is still dropped', () => {
     expect(readSettingValue('note', '')).toBe('');
   });
 });
+describe('the wait for a usage limit to reset', () => {
+  it('travels with the chat, and can be cleared', () => {
+    expect(readSettingValue('limitWait', '1766750400000')).toBe('1766750400000');
+    expect(readSettingValue('limitWait', '')).toBe('');
+  });
+});
