@@ -40,6 +40,7 @@ export interface KeepPort {
   /** Run inside the project's queue. */
   serial: (fn: () => Promise<void>) => Promise<void>;
   tip: (head: string) => Promise<{ kind: string; body: CborValue }>;
+  run?: number;
   now: () => number;
   log: (m: string) => void;
 }
@@ -125,7 +126,7 @@ export class Keeping {
       const all = await fs.promises.readFile(file);
       const id = randomBytes(16); const sha = createHash('sha256').update(all).digest();
       const pieces: CborValue[] = [];
-      for (let at = 0; at < all.length; at += CHUNK_BYTES) pieces.push(chunkBody({ project: p.projectId, bundle: id, at, total: all.length, sha, newTip: head, baseTip: base, bytes: all.subarray(at, at + CHUNK_BYTES) }));
+      for (let at = 0; at < all.length; at += CHUNK_BYTES) pieces.push({ ...(chunkBody({ project: p.projectId, bundle: id, at, total: all.length, sha, newTip: head, baseTip: base, bytes: all.subarray(at, at + CHUNK_BYTES) }) as Record<string, CborValue>), ...(p.run ? { run: p.run } : {}) });
       return { base, bytes: all.length, pieces };
     } finally { await fs.promises.rm(file, { force: true }); }
   }

@@ -20,10 +20,13 @@ function clock(at: string | undefined): { h: number; m: number } {
 
 const clocks = new Map<string, Intl.DateTimeFormat>(); // making one is slow
 
+/** WHY asked: the Node inside the iPhone app has no `Intl` at all, so it can only read its own clock. */
+export const canReadOtherZones = (): boolean => typeof Intl !== 'undefined';
+
 // The clock a schedule is read on, carried as a Date whose UTC fields are the wall time. `zone` absent = this computer's own.
 // WHY a zone at all: devices in different places must work out the very same instant for one due time.
 function toWall(t: number, zone?: string): Date {
-  if (!zone) { const d = new Date(t); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())); }
+  if (!zone || !canReadOtherZones()) { const d = new Date(t); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())); }
   const p: Record<string, number> = {};
   let f = clocks.get(zone);
   if (!f) clocks.set(zone, (f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })));
@@ -31,7 +34,7 @@ function toWall(t: number, zone?: string): Date {
   return new Date(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
 }
 function fromWall(w: Date, zone?: string): number {
-  if (!zone) return new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes()).getTime();
+  if (!zone || !canReadOtherZones()) return new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes()).getTime();
   const off = (t: number): number => toWall(t, zone).getTime() - Math.floor(t / 1000) * 1000;
   return w.getTime() - off(w.getTime() - off(w.getTime()));
 }

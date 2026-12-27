@@ -65,7 +65,7 @@ export class MeshFilesTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online, mayKeep: this.o.mayKeep,
-      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, replaced: this.o.replaced, counterDir: this.o.counterDir,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), fetchesLarge: this.o.autoLarge !== false, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, replaced: this.o.replaced, counterDir: this.o.counterDir,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
@@ -89,6 +89,13 @@ export class MeshFilesTransport {
   async handleFrame(f: { seq?: number; header: { kind: string; from: Buffer }; body: unknown }): Promise<void> {
     // WHY thrown, so the link holds it and tries again: a STORED frame can be read before its project is registered after a start, and taking it here would have the server drop the only copy
     if (f.seq && !this.byProjectId.has((f.body as { project?: string }).project ?? '')) throw new Error('the project of a stored change is not registered yet');
+    // WHY: what the server still holds from before a Stop must never be read after it
+    if (f.seq) {
+      const theirs = (f.body as { run?: number }).run ?? 0; const mine = this.byProjectId.get((f.body as { project?: string }).project ?? '')?.o.run ?? 0;
+      if (theirs < mine) return;
+      // (kept, not dropped: this device has not heard of the new run yet, and will take the project up again when it does)
+      if (theirs > mine) throw new Error('a stored change from a newer run of syncing than this device knows');
+    }
     const sender = f.header.from.toString('hex');
     // WHY a round after a piece or an answer is skipped unless a bundle was completed: a 100 MB update is about 430 pieces, and a whole round (snapshot, merge, send) after each one only queued work behind the transfer
     let round = true;

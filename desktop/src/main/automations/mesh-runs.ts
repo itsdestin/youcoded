@@ -13,7 +13,7 @@ import { reportFailure } from '../report-failure';
 import { checkJob } from './check-job';
 import { historyRows, mergeHistory, mergeUsed, ownResults, ownUse, packResult, readHistory, readResults, readUsed, totalUse, writeUsed, type Counts, type Question, type Used } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
-import { dueSince, nextDue, wordWhen } from './schedule';
+import { dueSince, nextDue, wordWhen, canReadOtherZones } from './schedule';
 
 export interface MeshAnswer { ok: boolean; reason?: string; data?: string; parts?: number }
 
@@ -105,7 +105,7 @@ function shared(f: Fields): Shared | null {
     const v = JSON.parse(String(f.def)) as Shared;
     const job = checkJob(v?.job);
     if (!job || !Number.isFinite(v.since) || typeof v.zone !== 'string') return null;
-    new Intl.DateTimeFormat('en', { timeZone: v.zone }); // throws for a zone that cannot be worked with
+    if (canReadOtherZones()) new Intl.DateTimeFormat('en', { timeZone: v.zone }); // throws for a zone that cannot be worked with
     delete job.offHere; // this device's own note, never another's
     return { job, zone: v.zone, since: v.since };
   } catch { return null; /* benign: not an automation this build can read */ }
@@ -148,7 +148,8 @@ export class MeshRuns {
   private readonly zone: string;
 
   constructor(private readonly d: MeshRunsDeps) {
-    this.zone = d.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // (without `Intl` the iPhone app names its zone in TZ, ios/YouCoded/BackendRunner.swift)
+    this.zone = d.zone ?? (canReadOtherZones() ? Intl.DateTimeFormat().resolvedOptions().timeZone : process.env.TZ ?? '');
     d.mesh.answerWith((from, body) => this.answer(from, body));
   }
 
@@ -351,6 +352,8 @@ export class MeshRuns {
     const f = await this.fields(job.id);
     const s = shared(f);
     if (!s || job.start.kind !== 'schedule') return;
+    // a time worked out on the wrong clock could run it a second time: left to a device that can work it out
+    if (!canReadOtherZones() && s.zone !== this.zone) return;
     // A "count from" further ahead than now was written by a wrong clock; left standing it would stop the automation everywhere.
     const since = s.since > this.d.now() + 24 * 3600_000 ? 0 : s.since;
     const due = dueSince(job.start, Math.max(since, Number(f.claimed ?? 0), this.d.now() - LOOK_BACK_MS), this.d.now(), s.zone);
