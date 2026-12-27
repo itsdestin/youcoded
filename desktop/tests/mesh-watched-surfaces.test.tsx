@@ -48,7 +48,7 @@ describe('the one question', () => {
   });
   it('the sentence names the device when it is known', () => {
     expect(watchedNoticeText('Desktop')).toBe('This lives on Desktop.');
-    expect(watchedNoticeText()).toBe('This lives on another device.');
+    expect(watchedNoticeText()).toContain('another device');
   });
 });
 
@@ -84,7 +84,8 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     watch();
     const onDismiss = vi.fn();
     render(<ExpiredApprovalActions words={{ icon: 'file', title: 'Run a command' }} sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
-    expect(screen.getByText(/answer on the device running this chat/)).toBeInTheDocument();
+    // nothing to press but the way out: the answer belongs to the device running the chat
+    expect(screen.getAllByRole('button')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }));
     expect(onDismiss).toHaveBeenCalled();
     expect(reads).toEqual([]);

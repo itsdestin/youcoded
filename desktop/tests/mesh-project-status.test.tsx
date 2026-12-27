@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // One project, one status: its sync label says it (red only when the person must act or a file is not getting across), and a project whose folder is gone here is one row.
+import { problemWords } from '../src/renderer/components/mesh/mesh-words';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ProjectHero } from '../src/renderer/components/project-view/ProjectHero';
@@ -34,7 +35,7 @@ describe('a project’s one status', () => {
     await hero();
     expect(document.querySelector('[data-sync-problem-mark]')).toBeNull();
     fireEvent.click(screen.getByLabelText('Sync status: Sync problem'));
-    expect(screen.getByRole('alert').textContent).toContain('Sync stopped for this project');
+    expect(screen.getByRole('alert').textContent).toContain(problemWords.stopped);
     fireEvent.click(screen.getByText('Set up sync again'));
     expect(screen.getByText('Set up sync again?')).toBeTruthy();
   });
@@ -42,14 +43,14 @@ describe('a project’s one status', () => {
     problems('trash-failed');
     await hero();
     fireEvent.click(screen.getByLabelText('Sync status: Synced'));
-    expect(screen.getByText(/could not be moved to the trash/)).toBeTruthy();
+    expect(screen.getByText(problemWords.trashFailed)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
   it('a file name Windows cannot save says what to rename, with no Report bug', async () => {
     (window as any).claude.mesh = { syncProblems: async () => ({ ok: true, canResetup: true, projects: [{ project: 'notes', name: 'notes', folder, items: [{ reason: 'windows-name', path: 'What? notes.md', to: 'What notes.md', at: 1 }], chatIds: [] }] }) };
     await hero();
     fireEvent.click(screen.getByLabelText('Sync status: Sync problem'));
-    expect(screen.getByRole('alert').textContent).toBe('Windows can’t save “What? notes.md”. Rename it to “What notes.md” to sync it there.');
+    expect(screen.getByRole('alert').textContent).toBe(problemWords.windowsName('What? notes.md', 'What notes.md'));
     expect(screen.queryByText('Report bug')).toBeNull();
   });
   it('a missing folder another device still has is not red', async () => {

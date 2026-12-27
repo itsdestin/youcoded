@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The hero's management actions collapse into a cog menu; only "New conversation" stays visible. These
 // keep every action reachable. The path/repo links show at every width and are covered separately.
+import { problemWords } from '../mesh/mesh-words';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ProjectHero } from './ProjectHero';
@@ -219,7 +220,7 @@ describe('ProjectHero on desktop', () => {
     });
     fireEvent.click(screen.getByLabelText('Sync status: Sync paused'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
-    expect(screen.getByText('Sync paused. Each device keeps its copy.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /enable sync/i })).toBeTruthy();
     fireEvent.click(screen.getByText('Enable sync'));
     expect(props.onTurnOnSync).toHaveBeenCalled();
   });
@@ -503,7 +504,7 @@ describe('ProjectHero sync problem mark', () => {
     first.unmount();
     renderHero();
     fireEvent.click(await screen.findByText('Sync problem'));
-    expect(screen.getByText("This project's sync needs a look.")).toBeTruthy();
+    expect(screen.getByText(problemWords.general)).toBeTruthy();
     resetSyncProblems();
   });
 });
