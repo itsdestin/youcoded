@@ -55,6 +55,24 @@ describe('reopening at launch', () => {
     expect((await store.atLaunch()).map((e) => e.conversationId)).toEqual(['nofolder']);
   });
 
+  it('of three chats whose middle one’s model is gone, starts the other two without waiting and names the middle one with its place', async () => {
+    const first = await run();
+    first.store.track('t1', 'c1', 'native', false, undefined, '/work/a');
+    first.store.track('t2', 'c2', 'native', false, undefined, '/work/a');
+    first.store.track('t3', 'c3', 'native', false, undefined, '/work/a');
+    await first.store.flush();
+    const store = await relaunch(first.file);
+    const started: string[] = [];
+    let fail!: (e: Error) => void;
+    const done = reopenOpenChats(store, deps(async (o) => {
+      if (o.resumeSessionId === 'c2') return new Promise((_r, reject) => { fail = reject; });
+      started.push(o.resumeSessionId);
+    }, { past: async () => [{ sessionId: 'c2', name: 'Middle', projectPath: '/work/a', projectSlug: '-work-a' }] }));
+    await vi.waitFor(() => expect(started).toEqual(['c1', 'c3']));
+    fail(new Error('model gone'));
+    expect(await done).toEqual([{ id: 'c2', skipPermissions: false, provider: 'native', name: 'Middle', cwd: '/work/a', projectSlug: '-work-a', place: 1, error: 'model gone' }]);
+  });
+
   it('finds the folder and the name of a chat saved without a folder', async () => {
     const first = await run();
     first.store.track('t1', 'c1', 'claude');

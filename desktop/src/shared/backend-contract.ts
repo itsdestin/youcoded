@@ -40,7 +40,7 @@ import type { OfficeChannelTypes } from './office-channel-types';
 import type { ChatImportBridge, ChatImportChannelTypes } from './chat-import-types';
 import type { MeshBridge, MeshChannelTypes } from './mesh-devices-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
-import type {
+import type { ReopenEntry,
   NativeSendResult, SessionContext, SessionContextText,
   SessionMetaResult, HandoffAttemptResult, HandoffCreateParams,
   SpecialistsEvent, ShellEvent,
@@ -183,6 +183,8 @@ export const IPC = {
   SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
   SESSION_LIMIT_RESUME: 'session:limit-resume', // { sessionId, action: 'arm'|'cancel'|'continue' } -> { ok }
   SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
+  SESSION_REOPEN_LIST: 'session:reopen-list',     // () → ReopenEntry[]
+  SESSION_FORGET_REOPEN: 'session:forget-reopen', // (ids: string[]) → { ok: true }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // The per-install "open at last shutdown" list. Desktop-only: Android always answers []/{ok:true}.
   TAGS_LIST: 'tags:list',
@@ -1176,6 +1178,8 @@ interface SessionBridge {
   promptAnswer(sessionId: string, request: import('./prompt-answer-types').PromptAnswerRequest): Promise<import('./prompt-answer-types').PromptAnswerResult>;
   setTag(sessionId: string, tagId: string, value: boolean): Promise<unknown>;
   setNote(sessionId: string, note: string): Promise<unknown>;
+  reopenList(): Promise<ReopenEntry[]>;
+  forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
   terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
   exportDocument(request: ChatExportRequest): Promise<ChatExportResult>;

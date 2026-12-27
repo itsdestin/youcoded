@@ -1222,6 +1222,9 @@ session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i
 session.exportDocument#0 | invoke session:export-document  | = | = | =
 session.exportDocument#1 | invoke session:export-document "s0" | = | = | =
 session.exportDocument#2 | invoke session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+session.forgetReopen#0 | invoke session:forget-reopen {"ids":"<undefined>"} | = | = | =
+session.forgetReopen#1 | invoke session:forget-reopen {"ids":"s0"} | = | = | =
+session.forgetReopen#2 | invoke session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 session.getMeta#0 | invoke session:get-meta {"sessionId":"<undefined>"} | = | = | =
 session.getMeta#1 | invoke session:get-meta {"sessionId":"s0"} | = | = | =
 session.getMeta#2 | invoke session:get-meta {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1273,6 +1276,7 @@ session.promptAnswer#2 | invoke prompt:answer {"sessionId":{"sessionId":"s","id"
 session.queue.action#0 | invoke session:queue-action {"sessionId":"<undefined>","action":"<undefined>"} | = | = | =
 session.queue.action#1 | invoke session:queue-action {"sessionId":"s0","action":"s1"} | = | = | =
 session.queue.action#2 | invoke session:queue-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} | = | = | =
+session.reopenList | invoke session:reopen-list  | = | = | =
 session.requestRepaint#0 | send session:terminal-repaint {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.requestRepaint#1 | send session:terminal-repaint {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
 session.requestRepaint#2 | send session:terminal-repaint {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"

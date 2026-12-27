@@ -57,7 +57,7 @@ import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPub
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation } from './mesh/active';
-import { reopenOpenChats } from './reopen-open-chats';
+import { noteReopening, reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
 import { prepareTalkOnlySettings } from './talk-only-settings';
@@ -2034,12 +2034,12 @@ export function registerIpcHandlers(
   }
   // Last: every door a start goes through is bound by now.
   // Not before the app has started the Mesh: only then can a start ask whether the chat runs on another device.
-  if (welcomeBackStore) void meshBootNoted().then(() => reopenOpenChats(welcomeBackStore, {
+  if (welcomeBackStore) noteReopening(meshBootNoted().then(() => reopenOpenChats(welcomeBackStore, {
     start: (opts) => createSession(null, opts),
     past: async () => listPastSessions(undefined, await nativeHost?.listAsync(), undefined, await runtime?.agy.listSaved()),
     showElsewhere: async (chat) => activeMeshUi()?.openChat(chat, undefined, undefined, undefined, true),
   }))
-    .catch((cause) => log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }));
+    .catch((cause) => { log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }); return []; }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).
     remoteServer?.broadcast({ type: channel, payload });

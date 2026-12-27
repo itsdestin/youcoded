@@ -1169,6 +1169,9 @@ session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEn
 session.exportDocument#0 | session:export-document "<undefined>" wait 120000 | = | = | reject unsupported
 session.exportDocument#1 | session:export-document "s0" wait 120000 | = | = | reject unsupported
 session.exportDocument#2 | session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
+session.forgetReopen#0 | session:forget-reopen {} wait 30000 | = | = | reject unsupported
+session.forgetReopen#1 | session:forget-reopen {"ids":"s0"} wait 30000 | = | = | reject unsupported
+session.forgetReopen#2 | session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 session.getMeta#0 | session:get-meta {} wait 30000 | = | = | reject unsupported
 session.getMeta#1 | session:get-meta {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.getMeta#2 | session:get-meta {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1217,6 +1220,7 @@ session.promptAnswer#2 | prompt:answer {"sessionId":{"sessionId":"s","id":"i","t
 session.queue.action#0 |  | throw TypeError | throw TypeError | throw TypeError
 session.queue.action#1 | session:queue-action {"sessionId":"s0","action":"s1"} wait 60000 | = | = | reject unsupported
 session.queue.action#2 | session:queue-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 60000 | = | = | reject unsupported
+session.reopenList | session:reopen-list "<undefined>" wait 30000 | = | = | reject unsupported
 session.requestRepaint |  | "<undefined>" | "<undefined>" | "<undefined>"
 session.resize#0 | session:resize {} | true | true | true
 session.resize#1 | session:resize {"sessionId":"s0","cols":"s1","rows":"s2"} | true | true | true

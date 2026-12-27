@@ -53,6 +53,8 @@ import { sendClaudeCommand } from './state/claude-control';
 import { getWatchState, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { syncTabs, moveDraft } from './state/chat-draft';
+import { sayableReason } from './utils/sayable-reason';
+import { forgetUnopened, useUnopenedChats } from './hooks/use-unopened-chats';
 import { keepModelPick } from './components/mesh/model-ask';
 import { useTabReplaced } from './components/mesh/use-tab-replaced';
 import { useResumeHere } from './components/mesh/use-resume-here';
@@ -263,8 +265,6 @@ const LibraryScreen = deferredScreen(() => import('./components/library/LibraryS
 /** Screens rendered only while open: fetched ahead once screens may load, so the first open is not a download. */
 const OPENED_ON_DEMAND = [GamePanel, MarketplaceScreen, LibraryScreen];
 
-// The Mesh's start check throws a code, not words for a person: the plain sentence alone says it.
-const sayableReason = (err: unknown): unknown => ((err as { message?: string } | null)?.message?.includes('mesh-start-check-failed') ? null : err);
 const startFailedText = (why: string) => (why ? `Couldn't start the session: ${why}` : "Couldn't start the session.");
 
 /** A chat that has not opened by now gets "Starting your session…". */
@@ -1714,8 +1714,11 @@ function AppInner() {
   const dismissEnded = useCallback((id: string, userClose = true) => {
     // benign: the chat is already gone there; this only drops it from Welcome back.
     void Promise.resolve(window.claude.session.destroy(id, { userClose })).catch(() => {});
+    if (userClose) forgetUnopened(registry.get().ended.get(id));
     removeSessionLocally(id);
-  }, [removeSessionLocally]);
+  }, [removeSessionLocally, registry]);
+  const selectIfNothing = useCallback((id: string) => setSessionId((current) => current ?? id), []);
+  useUnopenedChats({ ready: isFirstRun === false && sessionListLoaded && !remoteCatchingUp, sessions, registry, select: selectIfNothing, remove: removeSessionLocally });
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   // An ended chat is not "gone while away": it stays until closed.
   useEffect(() => { goneRef.current = (sid) => { if (!registry.get().ended.has(sid)) removeSessionLocally(sid); }; }, [removeSessionLocally, registry]);
@@ -2156,8 +2159,11 @@ function AppInner() {
       talked: info.talked,
       provider: was?.provider,
       said: info.said,
+      failed: info.failed,
       onClose: () => dismissEnded(id),
       onAgain: () => {
+        // A chat that never started keeps its tab until one does (use-unopened-chats).
+        if (info.failed && info.resume) { void handleResumeSession(info.resume.claudeSessionId, info.resume.projectSlug, info.resume.projectPath, undefined, undefined, undefined, was?.provider); return; }
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
         if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id, false); else removeSessionLocally(id);
         const r = info.resume;

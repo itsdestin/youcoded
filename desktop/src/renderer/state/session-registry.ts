@@ -15,7 +15,7 @@ interface MovedInfo { device?: string; claudeSessionId?: string; projectSlug?: s
 export interface EndedInfo {
   talked: boolean; /** Messages are on screen: the way back sits under them instead of covering them. */ readable: boolean;
   /** The terminal's last lines when it ended: the program's own reason. */
-  said?: string; resume?: { claudeSessionId: string; projectSlug: string; projectPath: string } }
+  said?: string; /** It never started at this launch: the failed resume's sentence, shown instead of "ended". */ failed?: string; resume?: { claudeSessionId: string; projectSlug: string; projectPath: string } }
 
 /** A raw model id as a status-bar alias. 'unknown', never a guess: the chip says so instead of naming a model. */
 export function matchModelAlias(model?: string | null): ModelAlias | 'unknown' {
