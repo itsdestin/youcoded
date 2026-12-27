@@ -28,7 +28,7 @@ import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
-import { setActiveMeshUi } from '../src/main/mesh/active';
+import { MESH_LOAD_LIMIT_MS, noteMeshStarting, setActiveMeshUi } from '../src/main/mesh/active';
 import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
 import { moveHost } from '../src/main/mesh/move-bridge';
 import { SessionRecords } from '../src/main/session-record';
@@ -328,5 +328,35 @@ describe('the Resume list when the Mesh has nothing to add', () => {
     expect(await withMeshChats(Promise.resolve(rows))).toBe(rows);
     mesh({ chatFacts: async () => { throw new Error('the mesh is busy'); } });
     expect(await withMeshChats(Promise.resolve(rows))).toBe(rows);
+  });
+});
+
+describe('a start while the Mesh is still loading', () => {
+  const ID = '3b0d5a11-9d0e-4f6c-8a43-5a2f0c9d1e77';
+  async function startWhileLoading(run: (a: ReturnType<typeof app>) => Promise<any>) {
+    let loaded!: () => void;
+    noteMeshStarting(new Promise<void>((r) => { loaded = r; }));
+    const a = app();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const out = run(a).then(() => 'started', (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(MESH_LOAD_LIMIT_MS);
+      vi.useRealTimers();
+      return { out: await out, a };
+    } finally { vi.useRealTimers(); loaded(); }
+  }
+
+  it('a chat whose file is not on this computer says it cannot start, and no program runs without its history', async () => {
+    const { out, a } = await startWhileLoading((x) => x.create({ cwd: dir, resumeSessionId: ID }));
+    expect(out).toBe('mesh-start-check-failed');
+    expect(a.manager.createSession).not.toHaveBeenCalled();
+  });
+
+  it('a chat whose file is here starts as usual', async () => {
+    transcriptOfMode('-somewhere', ID, 'default');
+    const { out, a } = await startWhileLoading((x) => x.create({ cwd: dir, resumeSessionId: ID }));
+    expect(out).toBe('started');
+    expect(a.manager.createSession).toHaveBeenCalled();
+    fs.rmSync(path.join(os.homedir(), '.claude', 'projects', '-somewhere'), { recursive: true, force: true });
   });
 });
