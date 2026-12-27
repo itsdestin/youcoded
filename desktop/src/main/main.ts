@@ -68,7 +68,10 @@ import { liftGpuCrashLimit, gateKeepingGpuLimit } from './quit-gpu-limit';
 import { installSignalQuit } from './signal-quit';
 import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
-import { createRestartNow, createRestartToUpdate } from './update-restart';
+import { createRestartNow, createRestartToUpdate, type RestartDeps } from './update-restart';
+import { moveHost } from './mesh/move-bridge';
+import { meshMoveInProgress } from './mesh/super-host-role';
+import { holdOnAllWindowsClosed, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
 import { bindUpdateRestart } from './ipc/update';
 import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
@@ -402,9 +405,13 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
         });
         return { close: result.response === 0, reopen: true };
       }
+      // WHY only the last window: closing one of several leaves the app running, and it goes on syncing
+      const unsynced = windowRegistry.getMainWindowIds().every((id) => id === wid) && !holdOnAllWindowsClosed() && await (await import('./mesh/boot-hook')).sentBeforeQuit(true);
+      // a menu quit during that moment asks nothing, as if the question had been open
+      if (shuttingDown) return { close: true, reopen: true };
       return closeRequests.request(wid, count, (push) => {
         sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]);
-      });
+      }, { unsynced });
     },
     // Only sessions owned at confirmation AND still owned: one dragged away meanwhile is never ended.
     apply: (answer, ids) => applyCloseAnswer(answer, ids, endSessions),
@@ -421,8 +428,8 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   return win;
 }
 
-function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
-  mainWindow = createAppWindow({ maximize: true });
+function createWindow(firstRunManager?: FirstRunManager, hidden = false): OutboxBroadcast {
+  mainWindow = createAppWindow({ maximize: true, hidden });
   // Here, not in createAppWindow: that also builds tear-off and buddy windows, and the last mark wins.
   // Both calls after the mark are housekeeping: update downloads wait 60 s, and the old voice cleanup follows the window.
   mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); scheduleKokoroCleanup(); });
@@ -446,7 +453,6 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
-  // MESH-STANDIN(P4): start the Mesh here (mesh/boot-hook.ts startMeshIfEnabled, switchover first) and stop it at quit; the super-host's headless-boot.ts too.
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     conversationLeases.wiring, nativeRuntime, welcomeBackStore);
   cleanupIpcHandlers = ipcWiring.cleanup;
@@ -573,12 +579,15 @@ function bindWindowPlumbing() {
     allSessionIds, ask: askToRestart('restart'), shuttingDown: () => !!shuttingDown,
     restart: (untrack) => requestRestart(() => app.quit(), untrack),
   }) });
-  bindUpdateRestart(createRestartToUpdate({
+  const restartDeps: RestartDeps = {
     service: () => getUpdateService(),
     allSessionIds, ask: askToRestart('update'),
     shuttingDown: () => !!shuttingDown,
     quitForUpdate: (untrack, installsAtExit) => requestInstallRestart(() => app.quit(), untrack, installsAtExit),
-  }));
+  };
+  bindUpdateRestart(createRestartToUpdate(restartDeps));
+  // WHY here: the super-host's tray, quiet update and login entry need the same restart deps and the window maker; every one of them stays idle unless this computer holds the role
+  startSuperHostApp({ restartDeps, openWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } else mainWindow = createAppWindow({ maximize: true }); }, replyRunning: () => moveHost()?.anyReplyRunning?.() ?? false, moveInProgress: meshMoveInProgress });
   bindDetach({ windowRegistry, sessionManager, pendingAcquire, fills: nativeRuntime?.fills, createAppWindow, windowFromWcId });
 }
 
@@ -741,7 +750,8 @@ void app.whenReady().then(async () => {
   void welcomeBackStore.startup();
 
   perfMark('main:create-window:start');
-  const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined);
+  // WHY awaited here: a hidden start must be decided before the window exists. A first run is never hidden.
+  const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined, !isFirstRun && (await superHostStartsHidden()));
   perfMark('main:create-window:done');
   windowReady = true;
   bindWindowPlumbing();
@@ -766,6 +776,8 @@ void app.whenReady().then(async () => {
   bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
 
   useFetchForNetworkCheck((url, init) => net.fetch(url, init)); // WHY: the online check goes through the system proxy (network-check.ts)
+  // WHY before the background services: the saved switch-over phase says whether old sync may start (never both); same inputs as the Mesh start below. A failure to load it must never stop the app: old sync then starts as before.
+  await import('./mesh/switchover/boot').then((m) => m.decideSwitchover({ userData: app.getPath('userData'), packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'read the switch-over phase (old sync starts as before)', cause, where: 'main' })));
   startBackgroundServices({
     side: 'Main',
     userData: app.getPath('userData'),
@@ -779,6 +791,9 @@ void app.whenReady().then(async () => {
     outboxBroadcast,
   });
 
+  // Mesh, SWITCHED OFF by default: one guarded call (see mesh/boot-hook.ts).
+  // WHY Electron's own safeStorage, not getSecretStorage(): the mesh key sealer is synchronous and the Linux helper storage is async; only reached when the mesh switch is on.
+  void Promise.all([import('./mesh/boot-hook'), import('electron')]).then(([m, e]) => m.startMeshIfEnabled({ userData: app.getPath('userData'), safeStorage: e.safeStorage, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' })));
   perfMark('main:post-window:done');
 }).catch((err) => {
   log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
@@ -847,6 +862,7 @@ async function runShutdown(): Promise<void> {
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());
+  const meshStopped = shutdownStep('Mesh', () => import('./mesh/boot-hook').then((m) => m.stopMeshForQuit(3_000)));   // bounded: a quit must not land mid-save
   // Also flushes the sync state file's pending write, so "sync off, then quit" is not lost.
   const syncStopped = stopSyncSpaces().catch(() => {});
   // Stop the Conversation Store: unsubscribes the sync-spaces listener, clears the reconciler and debounce timers. Sync.
@@ -861,7 +877,7 @@ async function runShutdown(): Promise<void> {
   try { setSyncService(null); } catch {}
   // Wait for every cleanup even if one failed, up to 6 s (Office drains for five).
   await Promise.race([
-    Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
+    Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped, meshStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
   // Office's own caps (saves 5 s, recovery 1 s, then waiting comments 3 s) add up past that race, which would cut
@@ -871,6 +887,7 @@ async function runShutdown(): Promise<void> {
 
 // One teardown path: route through before-quit.
 app.on('window-all-closed', () => {
+  if (holdOnAllWindowsClosed()) return; // the super-host keeps running with its tray icon (super-host-app.ts); every other computer quits as before
   app.quit();
 });
 
