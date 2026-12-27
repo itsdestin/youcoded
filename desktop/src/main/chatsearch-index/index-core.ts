@@ -120,7 +120,9 @@ function extractNative(
   chunk: string,
   conversationId: string,
   startTurn: number,
-  isStartOfFile: boolean
+  isStartOfFile: boolean,
+  /** Messages a later line of the file withdraws (Antigravity, lane-file.ts). */
+  ignored?: ReadonlySet<string>
 ): ExtractResult {
   const { lines, consumedBytes } = completeLines(chunk);
   const turns: IndexTurn[] = [];
@@ -135,6 +137,7 @@ function extractNative(
     if (!parsed || typeof parsed !== 'object') continue;
     const ev = parsed as Record<string, unknown>;
     if (ev.type !== type) continue;
+    if (typeof ev.uuid === 'string' && ignored?.has(ev.uuid)) continue;
     const data = ev.data as Record<string, unknown> | undefined;
     const text = typeof data?.text === 'string' ? data.text : '';
     if (!isIndexableText(text)) continue;
@@ -149,12 +152,12 @@ function extractNative(
   return { turns, consumedBytes };
 }
 
-export const extractNativeUserTurns = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
-  extractNative('user-message', chunk, id, startTurn, isStartOfFile);
+export const extractNativeUserTurns = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean, ignored?: ReadonlySet<string>): ExtractResult =>
+  extractNative('user-message', chunk, id, startTurn, isStartOfFile, ignored);
 
 /** The assistant's words only: reasoning and tool calls are other event types. */
-export const extractNativeReplies = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
-  extractNative('assistant-text', chunk, id, startTurn, isStartOfFile);
+export const extractNativeReplies = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean, ignored?: ReadonlySet<string>): ExtractResult =>
+  extractNative('assistant-text', chunk, id, startTurn, isStartOfFile, ignored);
 
 /** The `text` blocks of Claude Code's replies: not thinking, tool calls, helpers' own chats or its error lines. */
 export function extractCcReplies(chunk: string, conversationId: string, startTurn: number): ExtractResult {
