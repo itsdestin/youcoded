@@ -1022,7 +1022,7 @@ export class MeshProject {
     if (JSON.stringify([this.state.leftOut ?? [], this.state.held ?? {}]) === JSON.stringify([leftOut, held])) return;
     const was = this.lacking();
     this.state.leftOut = leftOut; this.state.held = held; await this.saveState();
-    if (was === this.lacking()) return;
+    if (was === this.lacking() || this.ackStopped) return;
     // WHY said at once: the other devices show "Waiting" from this word until the one that says it is all here
     for (const p of this.o.peers()) this.owe.add(p);
     this.o.onAttention?.();
