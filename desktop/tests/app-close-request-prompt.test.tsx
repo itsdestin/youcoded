@@ -73,7 +73,7 @@ describe('App — the in-app quit warning', () => {
   it('answering forwards the requestId alongside the choice', async () => {
     await act(async () => { fireCloseRequest({ requestId: 'r1', sessions: 2 }); });
     await act(async () => { screen.getByRole('button', { name: 'Close window' }).click(); });
-    expect(answers).toEqual([{ requestId: 'r1', close: true, reopen: false }]);
+    expect(answers).toEqual([{ requestId: 'r1', close: true }]);
     expect(screen.queryByText(/\b2 active sessions\b/)).not.toBeInTheDocument();
   });
 

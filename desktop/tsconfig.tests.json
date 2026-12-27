@@ -44,12 +44,5 @@
     "dist",
     // MESH JOIN, temporary: tests that wait for a later package, matched to tests/mesh-join-pending.json by
     // tests/mesh-join-standins.test.ts. This list only ever shrinks, and goes when the join is done.
-    "tests/agy-host.test.ts",
-    "tests/agy-store.test.ts",
-    "tests/mesh/side-helpers-shown.test.ts",
-    "tests/native-session-host-talk-only.test.ts",
-    "tests/resume-mode.test.ts",
-    "tests/session-browser-talk-only-scratch.test.ts",
-    "tests/session-manager-talk-only.test.ts"
   ]
 }
