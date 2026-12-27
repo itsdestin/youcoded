@@ -78,7 +78,7 @@ export interface Carrier {
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
   hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'>;
-  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number }>;
+  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number; /** the relay's allowance is used up: nothing was read, ask again later */ busy?: boolean }>;
   /** "I have handled everything in `group` through `seq`." Best effort. */
   received(group: string, seq: number): Promise<void>;
   /** Live doorbell to the other devices: "there is something new in `group`". Never stored. */
@@ -456,7 +456,7 @@ export class Link {
         for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
         this.#turn = (this.#turn + taken) % TURNS.length;
-        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
+        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past the set's daily allowance; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
         // frame goes first on every later pass, so a copy's frame sealed and then refused room would hold up a line just typed.
         const metered = this.#o.carrier.metered?.() !== false;
         if (metered && !this.budget.tryHold(head.lane === 'live')) {
@@ -666,7 +666,7 @@ export class Link {
       const res = await this.#o.carrier.fetchAfter(group, cursor, max);
       const bytes = res.frames.reduce((n, f) => n + f.bytes.length, 0);
       if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
-      this.#pagesSmall = !res.more && bytes <= SMALL_REPLY_BYTES;
+      this.#pagesSmall = !res.busy && !res.more && bytes <= SMALL_REPLY_BYTES;
       return { cursor, res };
     } catch (e) { ticket.done(); this.#pagesSmall = false; for (const heard of this.#noAnswer.splice(0)) heard(); throw e; }
     finally { this.#pagesOut--; for (const next of this.#pageWaiting.splice(0)) next(); }
@@ -680,6 +680,8 @@ export class Link {
       { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const { cursor, res } = await this.fetchPage(group);
+      if (res.busy) { this.askAgain(group); if (failed) this.retryLater(group); return; }
+      if (this.#refused.delete(group)) this.#refusals = 0;
       if (res.gap) {
         // The relay released frames this device had not collected (it was away more than the relay's keep time).
         // WHY the jump is bounded and only soft (finding 7): `through` is the relay's word; 9e15 once froze a device for good.
@@ -729,6 +731,29 @@ export class Link {
     s.tries++;
     this.#stuck.set(group, s);
     return s;
+  }
+  /** Groups the relay would not read for us. One timer asks again, with the same waits as a failed save but apart from it: nothing here is stuck.
+   *  WHY one group first: the allowance is the whole set's, so while one is refused the others would be too. */
+  readonly #refused = new Set<string>();
+  #refusals = 0;
+  #refusedArmed = false;
+  private askAgain(group: string): void {
+    this.#refused.add(group);
+    if (this.#refusedArmed) return;
+    this.#refusedArmed = true;
+    this.later(() => {
+      this.#refusedArmed = false;
+      void (async () => {
+        for (const g of [...this.#refused]) {
+          if (this.#stopped) return;
+          await this.sync(g);
+          if (this.#refused.has(g)) break;
+        }
+        // whatever stopped it (refused again, or a read that failed), ask again while anything waits; without a connection the reconnect reads everything
+        const left = this.#refused.values().next();
+        if (!left.done && !this.#stopped && this.#o.carrier.connected) this.askAgain(left.value);
+      })();
+    }, Math.min(60_000, 2000 * 2 ** this.#refusals++));
   }
   private retryLater(group: string): void {
     if (this.#stuck.get(group)?.armed) return;

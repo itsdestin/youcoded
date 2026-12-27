@@ -48,6 +48,8 @@ export class FakeRelay {
   /** Test knob: the host name the relay claims in its challenge (to prove the client refuses a mismatch). */
   /** The relay's per-set holding switch. */
   holdingOn = true;
+  /** The set's allowance is used up: reads are answered "rate". */
+  busy = false;
   audOverride: string | null = null;
   /** Answers pings and never finishes a sign-in. */
   noSignIn = false;
@@ -214,6 +216,7 @@ export class FakeRelay {
         return this.send(c, { op: 'stored', ...id, g: h.g, seq, fill: 'ok' });
       }
       case 'fetch-after': {
+        if (this.busy) return this.send(c, { op: 'over-limit', ...id, why: 'rate' });
         const list = (room.groups.get(h.g) ?? []).filter((f) => f.seq > h.seq);
         // WHY paged like the Worker: one unpaged answer past the client's limit closes the connection, and the client then asks again for ever
         let sent = 0; let last = h.seq; let more = false;
