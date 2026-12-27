@@ -59,7 +59,7 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
 export function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
   const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
   // WHY under the whole button group (owner, project-copy-3 B): above or below the greyed button the hint sat on the main button's words or on Cancel; against the group it hangs below Cancel and covers no label
-  return hint && disabled ? <Tooltip text={hint} placement="bottom" anchorToParent>{btn}</Tooltip> : btn;
+  return hint && disabled ? <Tooltip text={hint} placement="bottom" anchorToParent tapOpens>{btn}</Tooltip> : btn;
 }
 
 /** The storage block: what the copy needs against what is free (the engine's numbers), with the app's own bar. */
@@ -83,7 +83,7 @@ export function CopyConfirmCard({ facts, busy, waiting, canCancel = false, error
     <OneJobCard actions={(<>
       {(() => {
         const go = <Button variant="primary" onClick={onGo} disabled={busy || sizing || !!offHint || (!facts.enough && !facts.approx)}>{CW.go}</Button>;
-        return offHint ? <Tooltip text={offHint} placement="bottom" anchorToParent>{go}</Tooltip> : go;
+        return offHint ? <Tooltip text={offHint} placement="bottom" anchorToParent tapOpens>{go}</Tooltip> : go;
       })()}
       <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting && !canCancel}>{CW.cancel}</Button>
     </>)}>

@@ -12,6 +12,15 @@ import type { TranscriptEvent } from '../src/shared/types';
 import { clearDividerId } from '../src/shared/divider-ids';
 import { malformedEv } from './helpers/transcript-events';
 
+// 'chat-moved' is newer than the recording: it draws one plain note line on every screen.
+const RECORDED = MATRIX.filter((c) => c.event.type !== 'chat-moved');
+describe('a chat that moved', () => {
+  it('leaves its own note line, live and from history', () => {
+    const c = MATRIX.find((m) => m.event.type === 'chat-moved')!;
+    for (const live of [true, false]) expect(eventToAction(c.event, { live })).toEqual([expect.objectContaining({ type: 'AGY_NOTE', markerId: `chat-moved-${c.event.uuid}` })]);
+  });
+});
+
 // JSON round trip: the golden file cannot hold `undefined`, and a reducer treats
 // a missing field and an undefined one the same.
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v ?? null));
@@ -53,7 +62,7 @@ function expectedSummary(event: TranscriptEvent, fallback: number | null = null)
 }
 
 describe('eventToAction reproduces the old main-window switch', () => {
-  for (const c of MATRIX) {
+  for (const c of RECORDED) {
     it(c.name, () => {
       const actions = eventToAction(c.event, {
         live: true,
@@ -71,7 +80,7 @@ describe('eventToAction reproduces the old main-window switch', () => {
 });
 
 describe('eventToAction with live:false reproduces pageEventToActions', () => {
-  for (const c of MATRIX) {
+  for (const c of RECORDED) {
     it(c.name, () => {
       const old = (golden as any)[c.name].page;
       const expected = c.event.type === 'compact-summary' ? expectedSummary(c.event) : old ? [withToolResultTime(c.event, old)] : [];
@@ -90,7 +99,7 @@ describe('eventToAction with live:false reproduces pageEventToActions', () => {
 describe('eventToAction with buddy options reproduces the old buddy switch', () => {
   // The three types the old buddy never translated live: now closed (sync-fix6), pinned in the next block.
   const BUDDY_WAS_SKIPPING = new Set(['user-interrupt', 'skill-invoked', 'context-clear']);
-  for (const c of MATRIX) {
+  for (const c of RECORDED) {
     if (BUDDY_WAS_SKIPPING.has(c.event.type)) continue;
     it(c.name, () => {
       const actions = eventToAction(c.event, {
@@ -182,7 +191,7 @@ describe('eventToAction on events with a missing text or data bag', () => {
     });
 
     it(`${path}: no event type throws when its data bag is missing`, () => {
-      for (const c of MATRIX) {
+      for (const c of RECORDED) {
         expect(() => run(malformedEv(c.event.type, undefined, { uuid: c.event.uuid })), `${c.event.type}`).not.toThrow();
         expect(() => run(malformedEv(c.event.type, {}, { uuid: c.event.uuid })), `${c.event.type} {}`).not.toThrow();
       }

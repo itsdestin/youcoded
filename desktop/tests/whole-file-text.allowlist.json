@@ -5,6 +5,13 @@
     "Why: turning a whole file into text (or back) runs on the engine's or the page's one thread. The big cost is on the PAGE: atob/btoa with a letter-by-letter loop froze it for ~11 s at 120 MB. In the engine Buffer's own conversion is fast (measured ~5 ms per 50 MB, 2026-12-21), but it still makes the text a third bigger and hands the page that slow decode. Send bytes instead: Electron IPC carries a Uint8Array as is (artifacts:read-binary {raw:true}); a worker can decode off the page's thread."
   ],
   "files": {
+    "main/ipc/mesh.ts": { "count": 1, "reason": "One pasted picture, refused above its size cap before it is decoded." },
+    "main/mesh/crypto/no-secret-logging.test.ts": { "count": 2, "reason": "A test beside the code: looks for tiny keys written out in log text." },
+    "main/mesh/files/fetcher.ts": { "count": 2, "reason": "A bitmap of which pieces are here: a few bytes, never file contents." },
+    "main/mesh/keystore.ts": { "count": 2, "reason": "The system safe stores text only; the bytes are small keys." },
+    "main/mesh/service-devices.ts": { "count": 2, "reason": "One signed device-list entry, a few hundred bytes of public data." },
+    "main/mesh/watch/proxy.ts": { "count": 1, "reason": "One upload piece of at most 192 KB at a time." },
+    "main/mesh/watch/router.ts": { "count": 1, "reason": "One upload piece of at most 192 KB at a time." },
     "main/agy/attachments.ts": { "count": 1, "reason": "Antigravity's ACP image block needs base64; one picture per block, total capped by MAX_IMAGE_BYTES_PER_TURN before anything is read" },
     "main/artifacts/read-service.ts": { "count": 1, "reason": "readArtifactBytes: base64 only for a phone's JSON bridge; computer windows ask for raw bytes" },
     "main/assistant-browser/claude-code-browser-mcp.ts": { "count": 1, "reason": "browser screenshot for the model (bounded, one picture; measured under 1 ms, 2026-12-21)" },
