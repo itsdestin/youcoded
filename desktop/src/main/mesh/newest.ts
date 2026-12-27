@@ -30,7 +30,7 @@ const AHEAD_MS = 86_400_000;
 const STORED_MS = 10_000;
 
 export interface NewestValue { name: string; writer: string; value: string; at: number }
-export interface NewestLink {
+interface NewestLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<unknown>;
 }
