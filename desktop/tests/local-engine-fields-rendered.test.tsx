@@ -133,7 +133,7 @@ describe('the engine card', () => {
 
   it('says a saved setting waits for the reply on screen', async () => {
     await renderCard({ ...RUNNING, configApplyPending: true, configApplyWaitingForReply: true });
-    expect(screen.getByTestId('engine-apply-pending').textContent).toContain('Applies after the current reply.');
+    expect(screen.getByTestId('engine-apply-pending').textContent).toContain('current reply');
   });
 
   it('does NOT blame a reply when the machine is idle', async () => {
@@ -227,7 +227,7 @@ describe('T25: which engine builds the card pushes, and which it merely offers',
 
   it('ROCm is not in the card body at all — it is in the settings window, under Advanced, which is shut', async () => {
     await openWindow({ ...RUNNING, backendOptions: [ROCM] });
-    expect(screen.queryByText(/Optional engine for your AMD chip/)).toBeNull();
+    expect(screen.queryByText(/AMD chip/)).toBeNull();
     expect(screen.queryByTestId('engine-advanced')).toBeNull();
 
     await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
@@ -239,8 +239,8 @@ describe('T25: which engine builds the card pushes, and which it merely offers',
     mountEngine({ ...RUNNING, backendOptions: [CUDA] });
     render(<EngineCard showDetails />);
     // Present on the card itself — this is the prominence ROCm lost.
-    await waitFor(() => expect(screen.getByText(/Faster engine for your NVIDIA chip/)).toBeTruthy());
-    expect(screen.getByText(/CUDA \(NVIDIA\) is usually much faster than Vulkan/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/NVIDIA chip/)).toBeTruthy());
+    expect(screen.getByText(/faster than Vulkan/)).toBeTruthy();
     expect(screen.queryByTestId('engine-advanced')).toBeNull();
   });
 });

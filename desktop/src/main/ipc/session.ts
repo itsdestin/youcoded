@@ -798,26 +798,9 @@ const sessionEntries: MainChannelDef[] = [
     handler: () => detectTerminalPrograms(),
   }),
 
-  // ── Welcome back ─────────────────────────────────
-  defineChannel({
-    name: IPC.SESSION_REOPEN_LIST, kind: 'handle',
-    handler: async () => {
-      const store = ops().welcomeBackStore;
-      if (!store) return [];
-      await store.ready;
-      return store.offerEntries();
-    },
-  }),
-  defineChannel({
-    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle',
-    handler: async ({ ids }) => {
-      const store = ops().welcomeBackStore;
-      if (!store) return { ok: true };
-      await store.ready;
-      store.forget(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
-      return { ok: true };
-    },
-  }),
+  // MESH-STANDIN(P12): these two go with the Welcome back screen in the window; main reopens the chats itself.
+  defineChannel({ name: IPC.SESSION_REOPEN_LIST, kind: 'handle', handler: async () => [] }),
+  defineChannel({ name: IPC.SESSION_FORGET_REOPEN, kind: 'handle', handler: async () => ({ ok: true }) }),
 ];
 
 /** Entries whose handler never reads the bound ops, so they have nothing to wait for. */
