@@ -1812,6 +1812,13 @@ export class MeshProject {
   private async candidates(head: string | null): Promise<string[]> {
     this.joinCopies = [];
     await this.checkStore();
+    // WHY: a history put back to earlier can still hold what another device says it has. That is then never asked for (we hold it), and the other device may wrongly believe we have it
+    // (a "got it" sent before, arriving after our hello over the other route), so nothing would ever bring it in. Taken in from here like anything that arrives.
+    for (const [peer, tip] of Object.entries(this.state.peerHeads)) {
+      if (tip === head || /^0+$/.test(tip) || this.state.refused[tip] || this.state.diverged[peer] === tip) continue;
+      // WHY only one strictly ahead of ours: an older statement can name a history that is no longer related (before a rebuild), which would raise "same project?"
+      if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(head, tip))) await this.sgit.run(['update-ref', `refs/mesh/${peer}/${tip}`, tip]);
+    }
     const refs = (await this.sgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
     const cands: string[] = [];
     for (const line of refs) {
@@ -2261,7 +2268,8 @@ export class MeshProject {
   private async noteBehind(head: string | null): Promise<void> {
     const now: string[] = [];
     for (const p of this.o.peers()) {
-      const tip = this.tookIn.get(p) ?? this.state.peerHeads[p];
+      // WHY its own statement of OUR version comes first: a late "got it" for an earlier one can be noted after it (messages have two routes), and would read "Waiting" for good with every file the same
+      const said = this.state.peerHeads[p]; const tip = said === head ? said : this.tookIn.get(p) ?? said;
       const lacks = this.lackingPeers.has(p);
       if (!head || !tip || /^0+$/.test(tip) || (tip === head && !lacks) || this.state.diverged?.[p] || this.state.refused[tip]) continue;
       if (!lacks && this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
