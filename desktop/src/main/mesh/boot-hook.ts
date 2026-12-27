@@ -285,6 +285,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in
       trashItem: async (p: string) => { const { shell } = await import('electron'); await shell.trashItem(p); },
+      // every device keeps what another device's change replaces, with the file's other earlier versions
+      replacedFile: async (p: string) => (await import('../artifacts/file-versions')).keepReplacedByDevice(p),
       // WHY: the older GitHub-based sync keeps its own hidden history in the same folder name; a folder it manages is never shared here too
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // WHY: the folder list above counts only while two-way sync is really running (see oldTwoWaySyncActive)
