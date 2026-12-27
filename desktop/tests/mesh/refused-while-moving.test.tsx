@@ -134,10 +134,11 @@ for (const kind of ['claude', 'native'] as const) {
       await type(WORDS);
       await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
       await type('a new draft');
+      // settle: the refusal has had its chance to write over the new draft
       await wait(600);
       shareDraft('run-1', 'new'); x.swap('new');
       const all = `${box().value}\n${document.body.textContent}`;
-      expect(all).toContain('a new draft');
+      await vi.waitFor(() => expect(all).toContain('a new draft'));
       expect(box().value).toContain('second line');
       expect(await x.goes()).toEqual([]);
     });

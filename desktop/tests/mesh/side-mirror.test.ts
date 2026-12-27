@@ -39,6 +39,7 @@ describe('side files of a chat that does not run here', () => {
     const forgot = A.s.forget(CC_CHAT, new Set(['att/x']), async () => { inside = true; await gate; });
     const later = A.s.placeHere(CC_CHAT).then(() => { other = true; });
     await expect.poll(() => inside).toBe(true);
+    // settle: the later call stays behind the one still running
     await new Promise((r) => setTimeout(r, 50));
     expect(other).toBe(false);
     release(); await forgot; await later;

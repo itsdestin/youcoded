@@ -1,6 +1,6 @@
 // Chat copies wait like file pieces: what one device sends another stays within what that device is acknowledging, so a question behind it is not held up.
 import { randomBytes } from 'crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { line, repWorld, wireId } from './replicator-world';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -21,9 +21,11 @@ describe('a first copy of a long chat', () => {
     let open = (): void => undefined; const gate = new Promise<void>((r) => { open = r; });
     w.devs.B.carrier.fetchAfter = async (g, s) => { await gate; return fetch(g, s); };
     w.devs.B.carrier.setOnline(true);
+    const sent = (): number => w.hub.stored.slice(before).reduce((n, f) => n + f.length, 0);
+    // settle: nothing more than the first batch is sent while none of it is acknowledged
     for (let i = 0; i < 20; i++) { await w.clock.advance(500); await sleep(20); }
-    const waiting = w.hub.stored.slice(before).reduce((n, f) => n + f.length, 0);
-    expect(waiting).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(sent()).toBeGreaterThan(0), { timeout: 10_000 });
+    const waiting = sent();
     expect(waiting).toBeLessThan(200 * 1024);   // (unpaced: four batches of 640 KiB)
     open();
     await w.elapse(120_000, 1_000, true);

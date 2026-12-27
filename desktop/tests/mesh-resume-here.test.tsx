@@ -47,11 +47,9 @@ describe('youcoded:resume-here', () => {
     const judged = new Promise((r) => { answer = r; });
     (window as any).claude.mesh = { ...(window as any).claude.mesh, state: async () => null, continueHere: vi.fn(() => judged) };
     let done!: Promise<boolean>;
-    await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { done = resumeHere(two, tab); });
     const inStrip = () => [...document.querySelectorAll('[data-session-id]')].map((e) => e.getAttribute('data-session-id'));
-    const made = tabs().find((t) => t !== tab)!;
-    expect(made).toBeTruthy();
-    expect(inStrip()).not.toContain(tab);
+    await waitFor(() => { expect(tabs().find((t) => t !== tab)).toBeTruthy(); expect(inStrip()).not.toContain(tab); });
     await act(async () => { answer({ ok: false, failure: { reason: 'cannot-start', here: true } }); await done; });
     await waitFor(() => expect(inStrip()).toContain(tab));
   });

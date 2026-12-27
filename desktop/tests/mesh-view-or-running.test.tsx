@@ -2,7 +2,7 @@
 // A built-in chat keeps one tab id on every device, so "the view of it from another device" and "the chat running here"
 // have the same id. Ending one must never end the other. Real pieces: the strips the person presses, the real request
 // the bridge sends, the computer's session:destroy handler and its watched-chat list.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { bindSessionOps } from '../src/main/ipc/session';
 import { findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -95,8 +95,9 @@ describe('"Send back" on a chat that could not start here', () => {
     };
     render(<StuckStrip sessionId={SID} stuck={{ kind: 'signed-out', from: { id: 'laptop', name: 'Laptop' }, chatId: CHAT }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Send back to Laptop' }));
+    // settle: nothing closes the view again
     await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
-    expect(viewShown(), 'the view was closed with the old copy').toBe(true);
+    await vi.waitFor(() => expect(viewShown(), 'the view was closed with the old copy').toBe(true));
     expect(tabEnded()).toBe(false);
   });
 });
