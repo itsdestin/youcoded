@@ -109,14 +109,11 @@ function readyQueueIdentity(sessionId: string, onStarting: () => void): Promise<
   if (waiting) return waiting;
   const wait = (async () => {
     let began = Date.now();
-    let held = false;
     let waited = 0;
     for (;;) {
       const reply = await window.claude.session.queue.action(sessionId, { kind: 'identity' });
       const starting = 'starting' in reply && !!reply.starting;
-      if (starting) { held = true; began = Date.now(); for (const tell of listeners) tell(); }
-      // it ended while it was held (the person chose "No, exit"): never fall back to typing into what is left
-      if (held && reply.status === 'unavailable') return { status: 'rejected' as const, message: 'The chat ended before it started.' };
+      if (starting) { began = Date.now(); for (const tell of listeners) tell(); }
       // a watched chat's own start has its own limit, so the answer is the other device's, not a guess of ours
       if (!('retryable' in reply && reply.retryable) || (!starting && Date.now() >= began + QUEUE_READY_WAIT_MS) || (starting && isWatchedChat(sessionId) && (waited += QUEUE_READY_RETRY_MS) >= QUEUE_STARTING_WAIT_MS)) return reply;
       await new Promise(resolve => setTimeout(resolve, QUEUE_READY_RETRY_MS));

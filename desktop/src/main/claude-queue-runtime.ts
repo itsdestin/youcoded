@@ -306,7 +306,8 @@ export class ClaudeQueueRuntime {
    if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation,this.justSent(id,s.queue.snapshot(b.queueId)));await revoke;}).catch(()=>{});
    return {status:'done'};
   }
-  if (!b) return {status:'unavailable'};
+  // WHY two answers: "unavailable" lets the sender type into the terminal (no helper link), which is wrong once the session is gone.
+  if (!b) return this.options.manager.getSession && !this.options.manager.getSession(id) ? { status: 'rejected', message: 'The chat has ended.' } : {status:'unavailable'};
   if (this.closed || !this.options.bridge.isReady(id)) { this.note(id, 'Claude Code helper not answering'); return { status: 'unknown', message: 'The queue connection is no longer ready. Check the conversation before sending again.', retryable: !this.closed }; }
   try {
    // WHY: a message (or Send now) sent while a /clear is pending must be delivered AFTER it, into the new conversation, never ahead of it.

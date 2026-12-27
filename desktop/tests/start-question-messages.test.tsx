@@ -47,9 +47,19 @@ describe('a message sent while the chat is on a start question', () => {
     const state = { reply: starting as any };
     const s = send(state, 'b');
     await vi.advanceTimersByTimeAsync(2000);
-    state.reply = { status: 'unavailable' };
+    state.reply = { status: 'rejected', message: 'The chat has ended.' };
     await vi.advanceTimersByTimeAsync(2000);
     expect([s.sendInput.mock.calls.length, s.control.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('is typed once when the started chat has no queue of its own', async () => {
+    const state = { reply: starting as any };
+    const s = send(state, 'd');
+    await vi.advanceTimersByTimeAsync(2000);
+    state.reply = { status: 'unavailable' };
+    (window as any).claude.session.control = undefined;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.sendInput.mock.calls.length).toBe(1);
   });
 
   it('can be thrown away while it waits', async () => {
@@ -67,6 +77,8 @@ describe('a message sent while the chat is on a start question', () => {
     const runtime = (awaitingStart: boolean) => new ClaudeQueueRuntime({ userDataRoot: () => '/nowhere', bridge: { setQueueInitializer: vi.fn(), on: vi.fn() } as any, manager: { getSession: () => ({ awaitingStart }) } as any, inputSafe: () => false, working: () => false, publish: vi.fn(), noteSend: vi.fn() });
     expect(await runtime(true).action('s', { kind: 'identity' })).toMatchObject({ starting: true });
     expect(await runtime(false).action('s', { kind: 'identity' })).toEqual({ status: 'unavailable' });
+    const gone = new ClaudeQueueRuntime({ userDataRoot: () => '/nowhere', bridge: { setQueueInitializer: vi.fn(), on: vi.fn() } as any, manager: { getSession: () => undefined } as any, inputSafe: () => false, working: () => false, publish: vi.fn(), noteSend: vi.fn() });
+    expect(await gone.action('s', { kind: 'identity' })).toMatchObject({ status: 'rejected' });
   });
 });
 
