@@ -32,7 +32,7 @@ async function fileSaysOn(userData: string): Promise<boolean> {
 export async function meshSwitch(input: MeshSwitchInput): Promise<MeshSwitch> {
   const env = input.env ?? process.env;
   // WHY OFFICIAL_BUILD joins `packaged` (review finding 9): the headless boot (the phone's path) is never "packaged", so environment variables could
-  // turn the mesh and test mode on there. The release workflows stamp OFFICIAL_BUILD = true into every shipped build (desktop and Android),
+  // turn the mesh and test mode on there. The release workflows stamp OFFICIAL_BUILD = true into every shipped build (desktop, Android and iPhone),
   // so a release behaves as packaged on EVERY boot path; only an unstamped dev or test build can read the test variables.
   const packaged = input.packaged === true || OFFICIAL_BUILD;
   if (!input.userData) return OFF;

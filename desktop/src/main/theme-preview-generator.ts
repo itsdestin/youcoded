@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { imageToPng } from './png-encode';
 // Theme CSS goes through the same filter the app uses.
-import { sanitizeCSS } from '../renderer/themes/theme-validator';
+import { cleanTheme, sanitizeCSS } from '../renderer/themes/theme-validator';
 
 const PREVIEW_WIDTH = 800;
 const PREVIEW_HEIGHT = 500;
@@ -112,7 +112,9 @@ async function waitForPreviewReady(
 }
 
 /** Self-contained mock UI using the theme's tokens. */
-async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string): Promise<string> {
+async function buildPreviewHTML(raw: Record<string, any>, themeDir: string): Promise<string> {
+  const manifest = structuredClone(raw);
+  cleanTheme(manifest);
   const tokens = manifest.tokens || {};
   const dark = manifest.dark ?? true;
   const name = manifest.name || 'Theme';

@@ -10,6 +10,7 @@ import { meshMoveHold, movingWords } from './watched';
 import { findChannel } from './channel-table';
 import { byKind, meshKindOf } from '../../shared/mesh-chat-kind';
 import { isPrintableKey, terminalKeyBytes } from '../../shared/terminal-keys';
+import { terminalInputHold } from '../terminal-input-hold';
 
 export type { HostModels } from '../host-models';
 
@@ -38,8 +39,11 @@ export const peerActionChannels = [
       const info = ops.sessionManager.getSession(sessionId);
       // only Claude Code's screen is read for questions; without that reading no key is safe to press
       if (!bytes || !info || !isClaudeCode(info.provider) || !ops.screens) return keyRefused('not-a-claude-chat', 'This chat\'s terminal can only be used on the device running it.');
-      // WHY the wait, and every check after it: a question already printed but not yet read must count
-      await ops.screens.flush(sessionId);
+      // WHY the wait, and every check after it: a question already printed but not yet read must count. A screen that keeps changing gets no key.
+      for (let i = 0; i < 3; i++) { await ops.screens.flush(sessionId); if (!ops.screens.unread(sessionId)) break; }
+      if (ops.screens.unread(sessionId)) return keyRefused('busy', 'The device running this chat could not take that.');
+      // WHY refused and not queued: a key kept back would be typed later, onto a screen nobody checked it against
+      if (terminalInputHold.holds(sessionId)) return keyRefused('busy', 'The device running this chat could not take that.');
       const moving = meshMoveHold(sessionId);
       if (moving) return keyRefused('moving', movingWords(moving));
       const target = ops.screens.keyTarget(sessionId);

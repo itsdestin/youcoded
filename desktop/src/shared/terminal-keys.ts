@@ -8,7 +8,9 @@ const NAMED = {
 
 /** One code point that is not a control character (for menus that want a letter or a number). */
 const isPrintable = (k: string) => [...k].length === 1 && !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(k);
-const CTRL = /^ctrl-([a-z])$/;
+// WHY no v: Ctrl+V makes Claude Code attach whatever is on the clipboard of the computer it runs on, which the presser cannot see.
+const CTRL = /^ctrl-([a-uw-z])$/;
+const CTRL_V = 22;
 
 /** What a key writes to the terminal, or null when it is not on the list. */
 export function terminalKeyBytes(key: unknown): string | null {
@@ -28,6 +30,6 @@ export function terminalKeyOf(data: string): string | null {
   const named = Object.entries(NAMED).find(([, bytes]) => bytes === plain);
   if (named) return named[0];
   const code = plain.length === 1 ? plain.charCodeAt(0) : 0;
-  if (code >= 1 && code <= 26) return `ctrl-${String.fromCharCode(code + 96)}`;
+  if (code >= 1 && code <= 26 && code !== CTRL_V) return `ctrl-${String.fromCharCode(code + 96)}`;
   return isPrintable(plain) ? plain : null;
 }

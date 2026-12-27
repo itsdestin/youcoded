@@ -13,7 +13,7 @@ import { screenTextOf, visibleScreenTextOf, type ScreenBuffer } from '../shared/
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tracker';
 import { PromptCardReader } from '../shared/prompt-card-reader';
 import { readBoxDraft, readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
-import { parseInkSelect, HELD_MESSAGE_TITLE } from '../shared/ink-select-parser';
+import { parseInkSelect, HELD_MESSAGE_TITLE, TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 
 /** The checks read at most 40 rows, so 60 is plenty (1,000 cost 4x the memory). */
 const SCREEN_SCROLLBACK_ROWS = 60;
@@ -99,13 +99,22 @@ export type QueueInputBlock = 'no-terminal' | 'updating' | 'question' | 'screen'
 /** What a key pressed now would reach (another device's key presses are judged by it). */
 export type KeyTarget = 'no-screen' | 'question' | 'menu' | 'box' | 'other';
 
-/** A menu that approves something, told by its shape: the screen can draw it before the hook that reports the question arrives. */
-function isApprovalMenu(screen: string): boolean {
+/** A menu that approves something, told by its shape: the screen can draw it before the hook that reports the question
+ *  arrives, and some (a new MCP server, a message from another chat) never say yes or no. Measured: tests/approval-screens.test.ts. */
+export function isApprovalMenu(screen: string): boolean {
+  // Claude Code's own words under a dialog whose Escape refuses something; also covers the checklist, which parses as no menu.
+  if (screen.split('\n').filter((l) => l.trim()).slice(-3).some((l) => /esc to reject/i.test(l))) return true;
   const menu = parseInkSelect(screen);
-  if (!menu) return false;
-  if (menu.title === HELD_MESSAGE_TITLE) return true;
-  return menu.options.some((o) => /^yes\b/i.test(o)) && menu.options.some((o) => /^no\b/i.test(o));
+  // a question drawn behind a half-typed message, and a dialog still being drawn, parse as no menu
+  if (screen.includes('Send or clear your message to answer')) return true;
+  if (!menu) return screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => { const row = /^\s*(?:❯\s*(?:\d+\.\s*)?|\d+\.\s+)(.*)$/.exec(l); return !!row && CONSENT_OPTION.test(row[1].trim()); });
+  if (menu.title === HELD_MESSAGE_TITLE || CONSENT_TITLES.has(menu.title)) return true;
+  return menu.options.some((o) => CONSENT_OPTION.test(o));
 }
+
+/** WHY "no" needs a comma or the end: the rewind menu lists "No code changes". */
+const CONSENT_OPTION = /^(yes\b|no(,|$)|i accept\b|use this\b|allow\b|trust\b|accept\b|approve\b|deny\b|deliver\b|reject\b|continue without\b|don['’]t (allow|trust|use)\b)/i;
+const CONSENT_TITLES: ReadonlySet<string> = new Set([TRUST_PROMPT_TITLE, 'Security notes', 'Allow External Imports?', 'New MCP Server Found', 'Skip Permissions Warning', 'Enable auto mode?']);
 
 export class SessionScreens {
   private readonly per = new Map<string, PerSession>();
@@ -198,6 +207,8 @@ export class SessionScreens {
     const term = this.per.get(sessionId)?.term;
     return term ? new Promise((resolve) => term.write('', resolve)) : Promise.resolve();
   }
+  /** Output handed to the screen that it has not read yet. */
+  unread(sessionId: string): boolean { return (this.per.get(sessionId)?.pending ?? 0) > 0; }
   keyTarget(sessionId: string): KeyTarget {
     const s = this.per.get(sessionId); const need = this.deps.records.screenNeed(sessionId);
     if (!s?.term || !need) return 'no-screen';

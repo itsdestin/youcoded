@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { sanitizeCSS } from '../../themes/theme-validator';
 
 /**
  * SECURITY BOUNDARY: theme SVG is third-party and inline SVG runs in our renderer with
@@ -14,6 +15,14 @@ const BLOCKED_TAGS = new Set([
 
 /** The only external-looking href kept. */
 const DATA_IMAGE_RASTER = /^data:image\/(?:png|jpe?g|gif|webp|avif);/i;
+
+/** In a picture's attribute only a part of the same picture, `url(#…)`, may be named. The stylesheet cleaner reads it
+ *  first (it decodes escapes); what it leaves alone is then held to that. */
+function reachesOutside(value: string): boolean {
+  if (sanitizeCSS(value) !== value) return true;
+  const plain = value.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_m, hex: string, ch: string) => (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : ch));
+  return /url\s*\(\s*(?!['"]?\s*(?:#|data:image\/(?:png|jpe?g|gif|webp|avif)))/i.test(plain) || /image-set\s*\(|cross-fade\s*\(|\bsrc\s*\(|\bimage\s*\(|@import/i.test(plain);
+}
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -72,8 +81,8 @@ export function sanitizeRigSvg(svgText: string): string | null {
         if (!(value.startsWith('#') || DATA_IMAGE_RASTER.test(value))) {
           el.removeAttribute(attr.name);
         }
-      } else if (name === 'style' && /url\s*\(\s*['"]?\s*(?!#|data:image\/(?:png|jpe?g|gif|webp|avif))/i.test(value)) {
-        // fill:url(https://…) can exfiltrate.
+      } else if (!name.startsWith('xmlns') && reachesOutside(value)) {
+        // fill="url(https://…)" and style="fill:u\72l(…)" load it
         el.removeAttribute(attr.name);
       }
     }

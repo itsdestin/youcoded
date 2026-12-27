@@ -21,7 +21,8 @@ export function packResult(run: StoredRun): string {
   return JSON.stringify({ r: run.id, t, ...(run.skipped?.length ? { sk: run.skipped.slice(0, 5).map((x) => x.slice(0, 100)) } : {}) } satisfies Result);
 }
 
-const result = (v: unknown): v is Result => !!v && typeof (v as Result).r === 'string' && typeof (v as Result).t === 'string';
+const result = (v: unknown): v is Result => !!v && typeof (v as Result).r === 'string' && typeof (v as Result).t === 'string'
+  && ((v as Result).sk === undefined || (Array.isArray((v as Result).sk) && (v as Result).sk!.every((x) => typeof x === 'string')));
 const parsed = (text: unknown): unknown => { try { return JSON.parse(String(text)); } catch { return null; /* benign: empty or unreadable */ } };
 /** This device's result fields, by slot. */
 export const ownResults = (f: Record<string, string | boolean>): (Result | null)[] => Array.from({ length: KEPT }, (_, i) => { const v = parsed(f[`result${i}`]); return result(v) ? v : null; });
@@ -31,10 +32,16 @@ export function readResults(f: Record<string, string | boolean>): Result[] {
   return (Array.isArray(all) ? all : ownResults(f)).filter(result);
 }
 
+const is = (v: unknown, type: 'string' | 'number'): boolean => v === undefined || typeof v === type;
+const OUTCOMES: Record<AutomationOutcome, true> = { done: true, news: true, waiting: true, skipped: true, stopped: true, limit: true, missed: true, failed: true, running: true };
+const asked = (a: AutomationWaiting): boolean => !!a && [a.runId, a.question, a.action, a.asked, a.until].every((x) => typeof x === 'string') && is(a.detail, 'string') && is(a.toolId, 'string');
+/** Another device wrote it: a line with a part of the wrong kind is left out. */
+const line = (l: HistoryLine): boolean => !!l && typeof l.id === 'string' && Number.isFinite(l.at) && typeof l.by === 'string' && Object.hasOwn(OUTCOMES, l.outcome)
+  && is(l.why, 'string') && is(l.k, 'number') && is(l.d, 'number') && is(l.s, 'number') && (l.ask === undefined || asked(l.ask));
 export function readHistory(text: unknown): HistoryLine[] {
   try {
     const v = JSON.parse(String(text)) as HistoryLine[];
-    return Array.isArray(v) ? v.filter((l) => l && typeof l.id === 'string' && typeof l.at === 'number' && typeof l.by === 'string') : [];
+    return Array.isArray(v) ? v.filter(line) : [];
   } catch { return []; /* benign: none yet, or unreadable */ }
 }
 

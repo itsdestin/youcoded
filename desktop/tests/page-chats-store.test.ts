@@ -18,6 +18,14 @@ beforeEach(() => {
 afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 describe('page chats', () => {
+  it('a network folder that is not saved here is not offered for reopening, and the record is kept', async () => {
+    const store = new PageChatsStore(file);
+    await store.applySaved({ n1: { pageId: 'p', provider: 'claude', cwd: '\\\\host\\share', startedAt: 1 }, l1: { pageId: 'p', provider: 'claude', cwd: '/home/x', startedAt: 2 } });
+    expect((await store.list('p')).map((c) => c.conversationId)).toEqual(['l1']);
+    expect(Object.keys(await store.saved()).sort()).toEqual(['l1', 'n1']);
+    await store.whenSaved();
+  });
+
   it('records a new chat, learns its conversation, and lists the one used last first', async () => {
     const store = new PageChatsStore(file);
     await store.started('personal:money', 's1', 'claude', '/home/x/YouCoded/Personal');

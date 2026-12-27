@@ -59,7 +59,7 @@ export function buildShapeCSS(shape: ThemeShape | undefined): Record<string, str
 
 /** Returns inline style properties for the #theme-bg div. Null if no background defined. */
 export function buildBackgroundStyle(bg: ThemeBackground | undefined): Record<string, string> | null {
-  if (!bg) return null;
+  if (!bg?.value) return null;
   if (bg.type === 'solid') return { background: bg.value, opacity: String(bg.opacity ?? 1) };
   if (bg.type === 'gradient') return { background: bg.value, opacity: String(bg.opacity ?? 1) };
   if (bg.type === 'image') return {
