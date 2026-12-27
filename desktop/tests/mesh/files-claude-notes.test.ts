@@ -160,6 +160,16 @@ describe("Claude's notes about a project", () => {
     await expect(t.D.B.svc.shareFolder(t.S.B.root)).rejects.toThrow();
   }, 600_000);
 
+  it('Remove on such a folder never touches the app\'s own folder it names', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const folder = tmp('marked-'); const mark = path.join(folder, '.youcoded', 'mesh-files'); fs.mkdirSync(mark, { recursive: true });
+    fs.writeFileSync(path.join(mark, 'owner'), 'mesh-files\nproject: personal-files\n');
+    const A = await W.boot('A', { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [folder] }) });
+    await A.svc.createSet();
+    await A.svc.reconcileSyncedProjects();
+    expect(fs.existsSync(path.join(W.dirs.A, 'mesh', 'files', 'stopped', 'personal-files'))).toBe(false);
+  }, 600_000);
+
   it('a notes folder that two different folders share does not travel', async () => {
     const t = await world();
     t.write('A', 'MEMORY.md', '- of the other folder\n');
