@@ -33,14 +33,15 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
   const shown = useRef(0);
   const open = useRef<Promise<MeshState | null> | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const refresh = useCallback(() => {
+  const retry = useRef(true); // one more try if the first read fails; after that the push
+  const refresh = useCallback((): Promise<MeshState | null> => {
     // A call made while another is open gets that one's answer, plus one more afterwards so a change made just now is not missed.
     const b = bridge();
     if (!b) return Promise.resolve(null);
     const go = (): Promise<MeshState | null> => {
       const mine = ++started.current;
       // WHY a failed read is "off": a host that cannot answer has nothing to show, and inventing a state would be worse than hiding the row.
-      const p = b.state().catch(() => ({ on: false }) as MeshState).then((s) => {
+      const p = b.state().catch(() => { if (retry.current) { retry.current = false; setTimeout(() => { if (alive.current) void refresh(); }, 5_000); } return { on: false } as MeshState; }).then((s) => {
         if (alive.current && mine > shown.current) { shown.current = mine; setState(s); }
         return s;
       });

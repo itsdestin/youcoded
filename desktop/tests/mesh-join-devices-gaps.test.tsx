@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // What the Devices page shows when this device lost its key, has no password safe, or is not paired yet.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { DeviceListBody } from '../src/renderer/components/mesh/DevicesViews';
