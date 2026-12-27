@@ -77,6 +77,23 @@ describe('a stop pressed while the presser is offline', () => {
 });
 
 describe('a stopped project synced again', () => {
+  // A known limit: the new sharing does not know the other computer holds the project until that one says so, and nothing is stored for a computer not known to hold it
+  it('a change made before the other computer has been on again waits until both are on together', async () => {
+    const { A, ra, rb, reboot } = await pair();
+    await W.stop('B');
+    await A.svc.stopFolder(ra, true);
+    expect(await A.svc.syncAgain(ra)).toBe(true);
+    write(ra, 'late.txt', 'only A wrote this\n'); await saved(A, ra);
+    const settle = async (d: Dev, root: string) => { for (let i = 0; i < 12; i++) { await look(d); await d.svc.sharedProject(root)?.pump(); await W.elapse(10_000, 1_000); } };
+    await settle(A, ra);
+    A.svc.appQuitting(); await W.stop('A');
+    const B = await reboot('B');
+    await settle(B, rb);
+    expect([B.svc.projectShared(rb), fs.existsSync(path.join(rb, 'late.txt'))]).toEqual([true, false]);
+    const A2 = await reboot('A');
+    await W.until(async () => { await look(A2); await look(B); await A2.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return fs.existsSync(path.join(rb, 'late.txt')); }, 'arrives with both on', 120_000, 500);
+  }, 600_000);
+
   it('one press shares it on both; what each changed meanwhile is left alone and asked about', async () => {
     const { A, B, ra, rb } = await pair();
     // updates on their way in and out are not kept with the set-aside history: nothing would ever remove them there
