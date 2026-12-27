@@ -324,3 +324,17 @@ describe('the project card after files arrive on disk', () => {
     await waitFor(() => expect(hero()).toContain('2 files'));
   });
 });
+
+describe('a project folder that comes back', () => {
+  it('has its files counted again', async () => {
+    let gone = true; let told: (e: unknown) => void = () => {};
+    listAllFiles.mockImplementation(() => Promise.resolve({ ok: true, files: gone ? [] : FILES }));
+    (window as any).claude.artifacts.listProjectsIndex = () => Promise.resolve({ ok: true, projects: [{ ...project, ...(gone ? { missing: true } : {}) }] });
+    (window as any).claude.syncSpaces.onEvent = (cb: (e: unknown) => void) => { told = cb; return () => {}; };
+    const view = render(<Harness />);
+    await waitFor(() => expect(listAllFiles).toHaveBeenCalled());
+    gone = false;
+    act(() => told({ type: 'projects-changed' }));
+    await waitFor(() => expect(view.container.textContent).toContain("1 files0 conversations"), { timeout: 4000 });
+  });
+});
