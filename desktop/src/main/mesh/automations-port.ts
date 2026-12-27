@@ -73,7 +73,8 @@ export class AutomationsPort implements AutomationMesh {
 
   async peers(): Promise<MeshPeers | null> {
     const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
-    const others = members.length >= 2 && svc.isMember(self);
+    // ('erased': the server let the whole set go, so nothing is shared any more and each device keeps its own on)
+    const others = members.length >= 2 && svc.isMember(self) && svc.status().relay !== 'erased';
     const mark = inSetFile(svc.o.userData);
     // (a device that left keeps the mark until `leftSet` has been asked)
     if (!others) { if (!(await this.wasLeft())) await fs.promises.rm(mark, { force: true }); return null; }
@@ -94,6 +95,7 @@ export class AutomationsPort implements AutomationMesh {
   private setName(): string { const id = this.svc.deviceOwner.k.setId as Buffer | undefined; return id ? toHex(id) : ''; }
   /** Was in a set with others and is not in that set now. Still in it, with the others gone, is not leaving. */
   private async wasLeft(): Promise<boolean> {
+    if (this.svc.status().relay === 'erased') return false;
     const was = await fs.promises.readFile(inSetFile(this.svc.o.userData), 'utf8').catch(() => null /* benign: never in a set with others */);
     return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && was === this.setName());
   }
