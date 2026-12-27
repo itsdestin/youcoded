@@ -50,6 +50,32 @@ async function stopBoth(A: Dev, B: Dev, ra: string, rb: string): Promise<void> {
 }
 const shared = (A: Dev, B: Dev, ra: string, rb: string) => W.until(async () => { await look(A); await look(B); return A.svc.projectShared(ra) && B.svc.projectShared(rb); }, 'both share it again', 120_000, 1000);
 
+// "Stopped" is a promise: a Stop pressed on a device that was off the network at the time holds once it is back.
+describe('a stop pressed while the presser is offline', () => {
+  /** B takes the project off itself and presses "Enable sync" on it again: its own press, knowing of no Stop. */
+  const enableOnB = async (B: Dev, rb: string): Promise<void> => {
+    await B.svc.stopFolder(rb, false);
+    await W.elapse(2_000, 500);   // (two histories set aside in one millisecond would share a name, which no person can do)
+    await B.svc.shareFolder(rb, { chosen: true });
+    expect(B.svc.projectShared(rb)).toBe(true);
+  };
+  it.each([
+    ['the other device does nothing', 'none'],
+    ['the other device had pressed Enable sync before it', 'before'],
+    ['the other device presses Enable sync after it, without knowing of it', 'after'],
+  ])('%s: it is stopped on both', async (_how, when) => {
+    const { A, B, ra, rb } = await pair();
+    A.carrier.setOnline(false);
+    if (when === 'before') await enableOnB(B, rb);
+    await A.svc.stopFolder(ra, true);
+    if (when === 'after') await enableOnB(B, rb);
+    A.carrier.setOnline(true);
+    await W.until(async () => { await look(A); await look(B); return (await stopped(B)) && !B.svc.projectShared(rb); }, 'B stops too', 120_000, 1000);
+    for (let i = 0; i < 5; i++) { await look(A); await look(B); await W.elapse(5_000, 1_000); }
+    expect([A.svc.projectShared(ra), B.svc.projectShared(rb), await stopped(A), await stopped(B)]).toEqual([false, false, true, true]);
+  }, 600_000);
+});
+
 describe('a stopped project synced again', () => {
   it('one press shares it on both; what each changed meanwhile is left alone and asked about', async () => {
     const { A, B, ra, rb } = await pair();
