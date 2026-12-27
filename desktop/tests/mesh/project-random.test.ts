@@ -183,6 +183,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     for (const [f, size] of before) if (!fs.existsSync(path.join(root, f)) || fs.statSync(path.join(root, f)).size < size) breaks(`${what}-deleted-a-file`, `${n}: ${f}`);
   };
   const reconcile = (n: N): Promise<unknown> => answer(s[n].dev.svc.reconcileSyncedProjects());
+  // "Waiting" may trail what another computer was last heard to keep by a few minutes, never longer
+  const fewMinutes = async (who: readonly N[]): Promise<void> => { if (who.some((n) => s[n].dev.svc.waitingProjects().length)) { await world.elapse(10 * 60_000, 10_000); await settleSome(2); } };
   const settleSome = async (rounds: number): Promise<void> => {
     for (let i = 0; i < rounds; i++) {
       for (const n of NAMES) if (has(n) && s[n].online) await s[n].dev.svc.sharedProject(s[n].folder!)?.pump().catch((e) => trace?.(`    pump ${n}: ${String(e).slice(0, 80)}`));
@@ -265,7 +267,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     }
     // nothing else is restarted: the others must notice by what the old copy says
     for (let i = 0; i < 6 && !equal(); i++) await settleSome(4);
-    if (equal()) { await settleSome(2); for (const n of others) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); } }
+    if (equal()) { await settleSome(2); await fewMinutes(others); for (const n of others) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); } }
     if (!equal()) breaks('old-profile-never-caught-up', `${back.join('+')} put back: ${others.map((n) => `${n} ${walk(s[n].folder!).join(' ')}`).join(' / ')}`);
   };
 
@@ -487,6 +489,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   // (what each computer holds and was last told, printed with a failure that only shows under load)
   const versions = async (): Promise<string> => (await Promise.all(synced.map(async (n) => { const p = s[n].dev.svc.sharedProject(s[n].folder!)!; const st = await p.status(); const q = p as unknown as { tookIn: Map<string, string>; behind: string[] }; return `${n}=${s[n].dev.svc.status().deviceId.slice(0, 6)} head ${st.head?.slice(0, 7)} told ${JSON.stringify(Object.entries(st.peers).map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} took ${JSON.stringify([...q.tookIn].map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} waits ${JSON.stringify(q.behind.map((k) => k.slice(0, 6)))}`; }))).join(' | ');
   // the same files everywhere: nobody is shown as waiting, not even for a computer that no longer keeps the project
+  if (new Set(rows.map((r) => r.shot)).size === 1) await fewMinutes(synced);
   if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)} ${await versions()}`); }
   for (const { chat, on } of chats) for (const n of synced) {
     const row = (await s[n].dev.svc.chats()).find((c) => c.chatId === chat);

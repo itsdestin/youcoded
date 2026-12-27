@@ -423,7 +423,7 @@ export class MeshProjects {
         const s = await this.mesh.settingsOf(projectKey(name));
         return liveStops(s).length > 0 || s.removed === true;
       },
-    });
+    }, () => this.mesh.now());
     if (home) this.#superProjects = new SuperHostProjects({
       holdsRole: () => this.mesh.holdsRole(),
       catchingUp: () => this.#catchingUp() === true,
@@ -882,7 +882,7 @@ export class MeshProjects {
     return [...this.#sharedProjects.values()].flatMap((h) => {
       const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
-      return joining.length || !missing(h.id) ? joining : [{ folder: h.folder, device: holder }];
+      return joining.length || !(missing(h.id) || h.project.anyLocked) ? joining : [{ folder: h.folder, device: holder }];
     });
   }
   async retryProject(folder: string): Promise<void> {
