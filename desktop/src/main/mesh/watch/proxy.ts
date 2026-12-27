@@ -227,7 +227,7 @@ export class SessionProxy {
     }, ms);
   }
   // (a link that cannot send is tried again a little later, never at once)
-  // WHY `wake` dropped: a person's press must not start a program long afterwards; the ask that carried it is still in line if the link is only slow
+  // WHY `wake` dropped after a long wait: a person's press must not start a program long afterwards
   #askOrWait(): void { this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.#repeat(); }, this.#o.snapTimeoutMs ?? 5000); }
   #repeat(): void {
     if (this.#c.clock.now() - this.#waitingSince >= SLOW_LINK_MS) this.wake = false;
