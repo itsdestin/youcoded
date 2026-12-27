@@ -3,7 +3,6 @@
 //   * Q-1 "backup": ONE "Restore from backup" row, whichever backup is configured (GitHub today; Drive and iCloud appear here the moment the engine wires their restore).
 // WHY its own file: SyncPanel.tsx is at its line budget, and none of this belongs to the old two-way sync it draws.
 // Reused, nothing new: Pill (the friends panel's Online pill), ErrorState (the red notice with Try again), CARD_LEVEL_1 rows, SectionLabel, ConnectGithubModal (the app's existing GitHub sign-in again).
-import { followMeshState } from './mesh-state';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, Pill, SectionLabel } from '../ui';
 import type { PillTone } from '../ui/Pill';
@@ -134,7 +133,15 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
     // WHY a failed read keeps what is shown: the status is a fact the engine last told us; a missed poll proves nothing
     return m.state().then((s) => { if (alive.current) { setState(s); setNow(Date.now()); } }, (cause) => console.warn('[backup-status] could not read the backup state', cause));
   }, []);
-  useEffect(() => followMeshState((s) => { if (s) { setState(s); setNow(Date.now()); } }, (cause) => console.warn('[backup-status] could not read the backup state', cause)), []);
+  useEffect(() => {
+    void read();
+    const off = bridge()?.onStateChanged?.((s) => { if (alive.current) { setState(s); setNow(Date.now()); } });
+    // Only the clock behind "how long ago": nothing is asked, and nothing ticks while the window is hidden.
+    const t = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 20_000);
+    const onShow = (): void => { if (!document.hidden) setNow(Date.now()); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { off?.(); clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
+  }, [read]);
   const restore = useCallback((p: Provider) => {
     const m = bridge(); if (!m) return;
     setBusy(true); setResult(null);

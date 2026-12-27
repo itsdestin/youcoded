@@ -50,4 +50,15 @@ describe('a chat that ended by itself', () => {
     await press(app, 'Try again');
     expect(destroys).toEqual([['busy-1', { userClose: false }]]);
   });
+
+  // The start check answers with a code, which is not words for a person.
+  it('a resume refused by the start check never shows its code', async () => {
+    const app = await mount(true);
+    const create = vi.fn(async () => { throw new Error('mesh-start-check-failed'); });
+    const session = (window as any).claude.session;
+    (window as any).claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : t[k]) });
+    await press(app, 'Resume');
+    expect(create).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('mesh-start-check-failed');
+  });
 });

@@ -429,6 +429,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
     case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
+    // DRAFT wording: Destin has not approved it.
+    case 'server-full': return { message: `Our server is full, so this chat can’t be brought here until ${deviceName ?? 'the device that has it'} is on.` };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };
