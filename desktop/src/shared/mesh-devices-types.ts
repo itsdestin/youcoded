@@ -254,6 +254,10 @@ export interface MeshChatFact {
   title: string | null;
   /** True when the title is a person's rename: it then replaces a name saved on this device (the newest human rename wins everywhere). */
   titleIsRename?: boolean;
+  /** A reply or notice nobody has read on any device. */
+  unread?: { kind: 'reply' | 'note' | 'failure'; label?: string; at: number };
+  /** The device running the chat is showing red. */
+  waits?: 'needs-you' | 'error';
   cwd: string | null;
   /** The person's note on the chat. Absent: none. */
   note?: string;
