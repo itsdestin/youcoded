@@ -789,7 +789,12 @@ export class MeshProjects {
     const knows = who === 'known';
     // WHY an empty name: with no answer about who is on, or with that device on the same wifi, nothing may call it off. The screens then say only "Waiting".
     const named = (d: string): string => (!knows || this.mesh.direct?.peerIds().includes(d) ? '' : this.mesh.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device');
-    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) })));
+    // WHY no name for a device that is on: the sentence under the name says it is off
+    return [...this.#sharedProjects.values()].flatMap((h) => {
+      const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
+      if (off) return [{ folder: h.folder, device: named(off) }];
+      return h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
+    });
   }
   async retryProject(folder: string): Promise<void> {
     // (a folder that is gone is the round's to say)
