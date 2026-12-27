@@ -5,7 +5,7 @@
 import os from 'os';
 import { IPC } from '../../shared/backend-contract';
 import { listPickerFolders, addFolder, removeListedFolder, renameFolder, setFolderDescription } from '../folders-service';
-import { syncSpacesFolderRemoved } from '../sync-spaces/service';
+import { syncSpacesFolderRemoved, syncSpacesFolderRenamed } from '../sync-spaces/service';
 import { isMeshRoot } from '../mesh/files/mesh-roots';
 import { loadFolderUsage } from '../folder-usage';
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -30,7 +30,11 @@ export const foldersChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.FOLDERS_RENAME, kind: 'handle',
-    handler: (payload) => renameFolder(payload.folderPath, payload.nickname),
+    handler: (payload) => {
+      const renamed = renameFolder(payload.folderPath, payload.nickname);
+      if (renamed) void syncSpacesFolderRenamed(payload.folderPath, payload.nickname);
+      return renamed;
+    },
     remoteOnError: () => false,
   }),
   defineChannel({

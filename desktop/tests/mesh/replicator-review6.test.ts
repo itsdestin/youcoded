@@ -115,7 +115,7 @@ describe('catching up on many small versions', () => {
     const local = (await world.localOf('A', V)) as Buffer; const hp = (await world.devs.A.store.hashAt(local, 0, 2)) as string; const out: Buffer[] = [];
     for (let i = 0; i < n; i++) {
       const token = `${world.ids.A.deviceId.toString('hex')}:f${i}`; const F = deriveForkId(V, 2, hp, token);
-      await world.devs.A.rep.createVersion({ version: F, chatId: 'synthetic:chat-1', runtime: 'claude-code', parent: V, forkLine: 2, forkHash: Buffer.from(hp, 'hex'), token });
+      await world.devs.A.rep.createVersion({ version: F, chatId: 'claude-code:synthetic-chat-1', runtime: 'claude-code', parent: V, forkLine: 2, forkHash: Buffer.from(hp, 'hex'), token });
       await world.append('A', F, lineSet(2, `v${i}`, 2)); out.push(F);
       if (i % 40 === 39) await world.settle(20_000, 4, 2);
     }
@@ -160,7 +160,7 @@ describe('the serve queue keeps its bounds', () => {
     w = await repWorld(['A', 'X', 'Y'], { discoveryMs: 600_000, serveQueueLimits: limits }); const world = w;
     for (const h of ['X', 'Y']) world.devs[h].rep.stop();                                    // pure frame sources
     const vs: Buffer[] = [];
-    for (let i = 0; i < 8; i++) { const V = wireId(`q${i}`); await world.create('A', V, { chatId: `synthetic:q-${i}` }); await world.append('A', V, lineSet(1100, `q${i}-`)); vs.push(V); }   // more than four frames each: a session waits for acknowledgements
+    for (let i = 0; i < 8; i++) { const V = wireId(`q${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-q-${i}` }); await world.append('A', V, lineSet(1100, `q${i}-`)); vs.push(V); }   // more than four frames each: a session waits for acknowledgements
     await world.elapse(5_000, 5_000, true);
     const zeros: string[] = []; for (const V of vs) zeros.push((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string);   // (the chain starts from a seed that depends on the chat)
     const ask = (from: string, i: number): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: vs[i], haveLines: 0, haveHash: Buffer.from(zeros[i], 'hex'), through: null, intro: false, cover: null }) }); };
@@ -288,7 +288,7 @@ describe('a device reached directly on the home network', () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
     for (const n of ['A', 'B']) world.devs[n].link.directTo = () => true;
     await down(world, 'B');
-    for (let i = 0; i < 60; i++) { const V = wireId(`d${i}`); await world.create('A', V, { chatId: `synthetic:d-${i}` }); await world.append('A', V, lineSet(3, `d${i}-`)); }
+    for (let i = 0; i < 60; i++) { const V = wireId(`d${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-d-${i}` }); await world.append('A', V, lineSet(3, `d${i}-`)); }
     await world.restart('B'); world.devs.B.link.directTo = () => true;
     await world.elapse(60_000, 5_000, true);
     for (const c of [world.devs.A.rep.counters(), world.devs.B.rep.counters()]) {
@@ -302,7 +302,7 @@ describe('a whole library taken in at once', () => {
   it('announces its chats inside this device\'s share of the relay\'s limit', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
     let most = 0;
-    for (let i = 0; i < 180; i++) { await world.create('A', wireId(`lib-${i}`), { chatId: `synthetic:lib-${i}` }); most = Math.max(most, world.devs.A.link.budget.used().messages); }
+    for (let i = 0; i < 180; i++) { await world.create('A', wireId(`lib-${i}`), { chatId: `claude-code:synthetic-lib-${i}` }); most = Math.max(most, world.devs.A.link.budget.used().messages); }
     expect(most).toBeLessThanOrEqual(world.devs.A.link.budget.maxMessages + 10);
   }, 300_000);
 });

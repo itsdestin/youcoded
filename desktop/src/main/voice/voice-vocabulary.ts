@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { notePrefsChanged } from '../synced-prefs/bus';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 
@@ -73,5 +74,6 @@ export class VoiceVocabularyStore {
       return next;
     }, (target) => this.readCurrent(target));
     if (!ok) throw new Error('The vocabulary file is busy. Try saving again.');
+    notePrefsChanged();
   }
 }

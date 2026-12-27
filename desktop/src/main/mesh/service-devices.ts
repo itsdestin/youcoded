@@ -835,6 +835,8 @@ export class MeshDevices {
   }
 
   // ---------------------------------------------------------------- operations
+  /** Did this device make the set it is in (rather than join it)? False when that cannot be told. */
+  isFirstDeviceOfSet(): boolean { const first = this.mesh.roster.entries[0]; return this.inSet() && !!first && first.device.equals(this.id.deviceId); }
   /** First device: make the set (genesis entry, generation-1 secret). The relay creates the room when this device first connects. */
   async createSet(): Promise<void> {
     if (this.inSet()) throw new Error('already in a set');

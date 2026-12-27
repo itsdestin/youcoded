@@ -32,6 +32,7 @@ import { deriveRootId } from '../replicator/directory';
 import { fileView, relateCopies, scanChain, seedHash } from './chainscan';
 import type { Outcome } from './driver';
 import { feedNonce } from '../chat-feed';
+import { isAutomationSlug } from '../../slug-encoding';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the store, narrowly
 /** The four things the import needs from the replicator and store (a thin adapter over them; the service owner provides it, tests provide it from the test controls). */
@@ -80,7 +81,7 @@ async function listJsonl(root: string, runtime: RuntimeKind, problems: string[])
   try { dirs = await fsp.readdir(root, { withFileTypes: true }); }
   catch (e) { const c = (e as NodeJS.ErrnoException).code; if (c !== 'ENOENT' && c !== 'ENOTDIR') problems.push(`could not list a chat folder (${c ?? 'error'})`); return out; }
   for (const d of dirs.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (!d.isDirectory()) continue;
+    if (!d.isDirectory() || isAutomationSlug(d.name)) continue;
     let files: fs.Dirent[];
     try { files = await fsp.readdir(path.join(root, d.name), { withFileTypes: true }); }
     catch (e) { problems.push(`could not list a project folder (${(e as NodeJS.ErrnoException).code ?? 'error'})`); continue; }

@@ -65,3 +65,25 @@ describe('hostile frame bodies', () => {
     expect(parseBody(K.no, { version: 'v', reason: 'because' })).toMatchObject({ reason: 'too-old' });
   });
 });
+
+describe('every answer a card can give passes as it was given', () => {
+  const id = 'native-0123456789abcdef0123456789';
+  const through = (decision: unknown) => checkPeerCall('permission:respond', { requestId: id, decision });
+  const passes = (decision: unknown) => expect(through(decision)).toEqual({ ok: true, payload: { requestId: id, decision } });
+  it('a No with the person\'s words, long ones included (the running device shortens them itself)', () => {
+    passes({ decision: { behavior: 'deny', note: 'use the other folder\nplease' } });
+    passes({ decision: { behavior: 'deny', note: 'x'.repeat(3000) } });
+    passes({ decision: { behavior: 'deny', updatedInput: { feedback: 'split step 2' } } });
+  });
+  it('allowing outside-folder edits for this session', () => passes({ decision: { behavior: 'allow' }, allowExternalEditsForSession: true }));
+  it('words stay bounded, and only go with a No', () => {
+    for (const decision of [
+      { behavior: 'allow', note: 'n' }, { behavior: 'deny', note: 3 }, { behavior: 'deny', note: 'a\u001b[Z' }, { behavior: 'deny', note: 'x'.repeat(262145) },
+      { behavior: 'deny', updatedInput: { feedback: 'f', command: 'other' } }, { behavior: 'allow', updatedInput: { feedback: 'f' } }, { behavior: 'deny', message: 'm' },
+    ]) expect(through({ decision }).ok).toBe(false);
+  });
+  it('a question answered with ticked options and typed words apart (Antigravity)', () => {
+    const request = { kind: 'question', requestId: 'agy-0123456789abcdef0123456789abcdef-7', reply: { kind: 'answers', answers: { 'Which?': 'A, B, mine' }, orderedAnswers: [{ answer: 'A, B, mine', picked: ['A', 'B'], typed: 'mine' }] } };
+    expect(checkPeerCall('prompt:answer', { request })).toEqual({ ok: true, payload: { request } });
+  });
+});

@@ -93,7 +93,7 @@ export class ChatStore {
     this.maxAppendBytes = o.maxAppendBytes ?? 512 * MIB;
     this.scrubOnOpen = o.scrubOnOpenBytes ?? 4 * MIB;
     this.replyOpts = o.replyEnd ?? {};
-    this.stamp = ((CLASSIFIER_VERSION << 1) | ((this.replyOpts.apiErrorsEndReplies ?? true) ? 1 : 0)) >>> 0;
+    this.stamp = ((CLASSIFIER_VERSION << 1) | ((this.replyOpts.apiErrorsEndReplies ?? false) ? 1 : 0)) >>> 0;
     this.tools = new BodyTools(this.fs, this.replyOpts);
     this.asides = new Asides(this.fs, root, { forget: (k) => { this.versions.delete(k); } });
     this.control = new ControlStore(this.fs, nodePath.join(root, 'control'), { maxParked: o.maxParkedControl });

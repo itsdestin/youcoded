@@ -23,7 +23,7 @@ import { tmp, rosterIn } from './helpers';
 import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
 import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
-export const CHAT = 'synthetic:chat-1';
+export const CHAT = 'claude-code:synthetic-chat-1';
 export const wireId = (n: number | string): Buffer => createHash('sha256').update(`replicator-test-version-${n}`).digest();
 export const line = (text: string, n = 0): Buffer => Buffer.from(`${JSON.stringify({ type: n % 2 ? 'assistant' : 'user', message: { content: text } })}\n`);
 export const lineSet = (count: number, tag = 'm', from = 0): Buffer[] => Array.from({ length: count }, (_, i) => line(`${tag} ${from + i} ${'x'.repeat(30)}`, from + i));

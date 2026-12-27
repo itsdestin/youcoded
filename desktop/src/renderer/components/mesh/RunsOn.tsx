@@ -119,7 +119,13 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
     const projectName = cwd === NO_FOLDER_CWD ? null : cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
     setTheirs(fitTo(next.offer, projectName, local.current.choice));
   }, []);
-  const pick = (id: string) => { setDevice(id); setFailed(null); asking.current = id; if (id !== HERE) void load(id); };
+  const pick = (id: string) => { chosen.current = true; setDevice(id); setFailed(null); asking.current = id; if (id !== HERE) void load(id); };
+  // On a phone the super-host is offered first and picked while it is on, unless the person has picked.
+  const chosen = useRef(false);
+  const phone = deviceNoun() === 'phone';
+  const home = phone ? others.find((d) => d.superHost) : undefined;
+  const homeOn = home?.online ? home.id : undefined;
+  useEffect(() => { if (homeOn && !chosen.current) pick(homeOn); }, [homeOn]); // eslint-disable-line react-hooks/exhaustive-deps
   // the picked device was removed, or the Mesh switched off: the form goes back to this device
   useEffect(() => { if (away && !picked && !busy) { setDevice(HERE); setFailed(null); } }, [away, picked, busy]);
 
@@ -174,9 +180,11 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   useEffect(() => () => setAway(null), [setAway]);
 
   const icon = (phone: boolean) => <span className="flex w-3 h-3 shrink-0">{phone ? <PhoneIcon /> : <MonitorIcon />}</span>;
+  const deviceOption = (d: MeshDeviceRow) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && reach === 'known' }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') });
   const options = [
-    { value: HERE, label: `This ${deviceNoun()}`, icon: icon(deviceNoun() === 'phone') },
-    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && reach === 'known' }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
+    ...(home ? [deviceOption(home)] : []),
+    { value: HERE, label: `This ${deviceNoun()}`, icon: icon(phone) },
+    ...others.filter((d) => d !== home).map(deviceOption),
   ];
   const offer = state.kind === 'ok' ? state.offer : null;
   const usable = (kind: MeshNewChatWish['kind']) => !!offer?.kinds.some((k) => k.kind === kind && !k.refusal);
