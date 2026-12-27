@@ -54,6 +54,9 @@ export class Keeping {
   private seen?: { head: string; at: number };
   constructor(private readonly p: KeepPort) {}
 
+  /** Only the note is stored (too big, refused, or no version to start from): the files themselves have not left this device. */
+  get left(): boolean { return this.p.get()?.base === null; }
+
   /** One look, inside the project's queue. `holders` = where each device that holds the project says it stands. It never waits for the server. */
   async look(head: string, away: Away[], holders: string[], hurry: boolean): Promise<void> {
     const p = this.p; const { keep, dropKept } = p.link;

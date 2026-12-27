@@ -1532,8 +1532,12 @@ export class MeshProject {
     for (const [key, u] of [...this.unheldTips]) {
       const cur = this.state.peerHeads[u.sender];
       if (cur && cur !== u.tip) { this.unheldTips.delete(key); continue; }   // superseded: the newer one is waited for on its own
-      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries
-      if (this.o.online && !this.o.online(u.sender)) continue;
+      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries. Nor is anything wrong: a "never arrived" said
+      // just before it was seen to be off is taken back (the quiet "has newer files and is offline" says it), and counted again when it returns.
+      if (this.o.online && !this.o.online(u.sender)) {
+        if (u.told) { u.told = false; u.asked = 0; this.clearAttention('update-never-arrived', u.sender.slice(0, 8)); }
+        continue;
+      }
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip)) || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
@@ -2028,6 +2032,8 @@ export class MeshProject {
     catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.helloOnce(); }
   }
   /** Is an update still on its way to a device that is connected? */
+  /** Changes here that off devices lack and nothing is holding for them: what a quit leaves behind. */
+  get leftBehind(): boolean { return this.keeping.left; }
   get sending(): boolean { return this.keeping.busy || (this.keeping.unstored && this.now() < this.hurryUntil) || [...this.out].some(([peer, t]) => !t.stopped && (!this.o.online || this.o.online(peer))); }
   private helloOnce(): Promise<void> {
     return this.serial(async () => {
