@@ -183,7 +183,7 @@ export class MeshProjects {
     const claudeProjects = this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir;
     const newest = this.mesh.chatOwner.newest;
     if (!claudeProjects || !newest || INTERNAL_PROJECT_IDS.has(projectId)) return;
-    await settleNotes({ folder, claudeProjects, projectId, record: path.join(this.mesh.dir, 'files', 'notes', `${notesKey(projectId).slice(10)}.json`), all: (k) => newest.all(k), set: (k, n, v) => newest.set(k, n, v), log: (note) => this.mesh.o.log('files', { note }) });
+    await settleNotes({ folder, claudeProjects, projectId, record: path.join(this.mesh.dir, 'files', 'notes', `${notesKey(projectId).slice(10)}.json`), all: (k) => newest.all(k), set: (k, n, v) => newest.set(k, n, v), log: (note) => this.mesh.o.log('files', { note }), self: toHex(this.mesh.id.deviceId) });
   }
 
   start(link: Link): void {
@@ -930,7 +930,8 @@ export class MeshProjects {
   /** Share a folder of THIS device with the other devices: it keeps one project id for good (project-ids.ts) and is registered again at every start. Returns the project. */
   /** The id the folder's own mark names and what to do with it (M1): `{id}` = keep that id (not registered anywhere, here already, or its old folder is gone: moved); `{duplicate}` = another existing folder is registered under it with the same mark (a COPY of a shared folder, never shared under the same id); null = no id in the mark. */
   private async markedIdFor(real: string, ids: ProjectIds): Promise<{ id: string } | { duplicate: true } | null> {
-    const id = await readMeshMarkerId(real); if (!id) return null;
+    // WHY never an app folder's id: those are fixed, known names, so a mark in a downloaded folder could name one (registering it then refuses the folder)
+    const id = await readMeshMarkerId(real); if (!id || INTERNAL_PROJECT_IDS.has(id)) return null;
     const at = await ids.folderOf(id);
     if (!at || path.resolve(at) === path.resolve(real)) return { id };
     if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') return { duplicate: true };
