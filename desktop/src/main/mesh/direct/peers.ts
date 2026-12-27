@@ -54,7 +54,7 @@ export interface DirectLimits {
 const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, newsMs: 3_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
 /** How long one try at calling each other lasts, and how long a named port stays the one named. */
-const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000;
+const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000; const ALONE_RETRY_MS = 60_000;
 const SKEW_TTL_MS = 10 * 60_000;
 
 export interface DirectOptions {
@@ -221,7 +221,7 @@ export class DirectCarrier implements Carrier {
     });
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
-    this.#recheck = setInterval(() => { this.revalidate(); void this.refreshIfAddressesChanged(); }, this.#lim.recheckMs);
+    this.#recheck = setInterval(() => { this.revalidate(); void this.refreshIfAddressesChanged(); this.callRemembered(); }, this.#lim.recheckMs);
     this.#recheck.unref?.();
   }
   #hostsSeen = '';
@@ -317,11 +317,12 @@ export class DirectCarrier implements Carrier {
   }
   /** TEST CONTROL (through the service): cut every connection as a network failure would; nothing redials unless discovery or a caller does. */
   /** Drop the connections that have been silent longer than the pings allow (after a sleep), without waiting for the next ping's look. */
-  revive(): void { for (const p of [...this.#peers.values()]) if (this.now() - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'woke'); }
+  revive(): void { this.#aloneSlot = -1; for (const p of [...this.#peers.values()]) if (this.now() - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'woke'); }
   dropAll(): void { for (const p of [...this.#peers.values()]) this.drop(p, 'cut'); }
   /** Close every connection to a device that is no longer a current member. */
   revalidate(): void {
     for (const p of [...this.#peers.values()]) if (!this.#o.signKeyFor(p.chan.peer)) this.drop(p, 'removed');
+    for (const hex of [...this.#last.keys()]) if (!this.#o.signKeyFor(Buffer.from(hex, 'hex'))) this.#last.delete(hex);
   }
 
   // ---------------------------------------------------------------- the two sides of a handshake
@@ -400,6 +401,16 @@ export class DirectCarrier implements Carrier {
   readonly #punch = new Map<string, { port: number; at: number }>();
   readonly #punching = new Set<string>();
   readonly #told = new Set<string>();
+  // WHY remembered (in memory only): a firewalled computer can be reached only by a told address, and with the server unreachable nobody tells it again.
+  readonly #last = new Map<string, { where: Where; mine: number | undefined }>();
+  #aloneSlot = -1;
+  /** While a device told about is not connected, call it again each minute. WHY on the clock's minute: two firewalls let the calls through only when both devices call at once. */
+  private callRemembered(): void {
+    const slot = Math.floor(this.now() / ALONE_RETRY_MS);
+    if (slot === this.#aloneSlot) return;
+    this.#aloneSlot = slot;
+    for (const [hex, r] of this.#last) this.call(hex, r.where, r.mine);
+  }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
   whereFor(peerHex: string, ask: boolean): Where | null {
     if (this.#stopped || !this.#active || !this.#port) return null;
@@ -412,16 +423,20 @@ export class DirectCarrier implements Carrier {
   }
   /** A device said where it is: call it (which works when its side can be called), and also call it from the port named to it, at the moment it does the same (which works when neither side can). One try each. */
   reach(peerHex: string, w: Where): void {
+    const mine = this.#punch.get(peerHex)?.port;
+    if (this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) this.#last.set(peerHex, { where: w, mine });
+    this.call(peerHex, w, mine);
+  }
+  private call(peerHex: string, w: Where, mine: number | undefined): void {
     if (this.#stopped || !this.#active || this.hasPeer(peerHex) || !this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) return;
     const pair = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true);
     if (!pair) return;
     const direct = `${pair.remote}:${w.port}`; this.#told.add(direct);
     this.dial(pair.remote, w.port);
-    const mine = this.#punch.get(peerHex);
     if (!mine || this.#punching.has(peerHex)) return;
     this.#punching.add(peerHex);
     const lower = this.#o.identity.deviceId.compare(Buffer.from(peerHex, 'hex')) < 0;
-    const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine.port });
+    const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine });
     const done = (): void => { this.#punching.delete(peerHex); };
     sock.once('close', done);
     // WHY long enough for several of the system's own re-sends (1 s, 3 s, 7 s): the first call of whichever side is earlier is dropped by the other's firewall
