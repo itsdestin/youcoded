@@ -39,6 +39,7 @@ import { useReach } from './reach';
 import { cancelPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
 import { MoveWaits } from './MoveWaits';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
+import { useWatchedFact } from './watched-fact';
 import { reportContinueFailure } from './continue-failure';
 import { openAfterMove } from './open-after-move';
 import { confirmStarted } from './confirm-started';
@@ -145,15 +146,15 @@ export interface MoveDialogProps {
   devices: MeshDeviceRow[];
   /** The device the person picked. */
   target: MeshDeviceRow;
-  /** Lines of the chat this device knows it is missing. */
-  behindBy?: number;
   onClose: () => void;
 }
 
-export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClose }: MoveDialogProps) {
+export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveDialogProps) {
   const fromHere = !watch;
   const toHere = target.isThis;
   const running = useRunningFacts(sessionId);
+  // Lines of the chat this device knows it is missing. WHY asked here and not passed in: the popup opens from several places and all must say it
+  const behindBy = useWatchedFact(watch?.chatId, watch?.version)?.behindBy;
   const [step, setStep] = useState<Step>({ kind: 'checking' });
   const [report, setReport] = useState(false);
   const [offer, setOffer] = useState<OfferTarget | null>(null);
@@ -427,9 +428,10 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
           </OneJobText>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
-        ) : lines.length === 0 ? null : (
+        ) : (
           <OneJobText>
-            <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+            {lines.length === 0 ? <p>{M.none(toHere ? 'this device' : target.name)}</p>
+              : <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
           </OneJobText>
         )}
       </OneJobCard>

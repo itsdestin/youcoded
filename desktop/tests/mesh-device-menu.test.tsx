@@ -94,6 +94,13 @@ describe('the menu of devices', () => {
     expect(seen).toHaveBeenCalled(); expect(takeOpenDevices()).toBe(true);
     window.removeEventListener(OPEN_DEVICES_EVENT, seen);
   });
+  it('"Continue here" picked in the menu says how far behind this device is, as the strip does', async () => {
+    (window as any).claude.mesh.chats = async () => [{ chatId: 'claude-code:abc', behindBy: 3 }];
+    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'laptop', version: 'ab12', chatId: 'claude-code:abc', state: 'host-offline' }); });
+    await openMenu('Laptop');
+    fireEvent.click(row('This computer'));
+    expect(await screen.findByText('Laptop has 3 newer lines and is offline.')).toBeInTheDocument();
+  });
   it('picking the device the chat is on does nothing', async () => {
     await openMenu('This computer');
     fireEvent.click(row('This computer'));
@@ -105,10 +112,10 @@ describe('moving a chat that runs here to another device', () => {
   // the facts have arrived once the move button can be pressed
   const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeEnabled());
   const pick = async () => { await openMenu('This computer'); fireEvent.click(row('Phone')); await screen.findByRole('dialog'); };
-  it('asks first: the popup names the move, has no sentence when nothing is lost, and Cancel changes nothing', async () => {
+  it('asks first: the popup names the move, says where the chat goes when nothing is lost, and Cancel changes nothing', async () => {
     await pick();
     await ready();
-    expect(screen.queryByText(/will continue/)).toBeNull();
+    expect(screen.getByText('The chat will continue on Phone.')).toBeInTheDocument();
     expect(screen.getAllByText('Move to Phone').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
