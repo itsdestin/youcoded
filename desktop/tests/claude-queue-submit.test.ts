@@ -5,6 +5,7 @@ beforeEach(()=>Object.defineProperty(window,'localStorage',{value:queueBrowserSt
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { announce } from '../src/renderer/utils/announce';
+import { setConnectionMode } from '../src/renderer/platform';
 vi.mock('../src/renderer/utils/announce',()=>({announce:vi.fn()}));
 afterEach(()=>{delete(window as any).claude;window.localStorage.clear();vi.mocked(announce).mockClear();});
 describe('host queued Claude submission',()=>{
@@ -167,7 +168,7 @@ describe('host queued Claude submission',()=>{
   }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);vi.useRealTimers();}
  });
  it('on another device, says it is the computer whose disk is full',async()=>{
-  const { setConnectionMode }=await import('../src/renderer/platform');setConnectionMode('remote');
+  setConnectionMode('remote');
   try{
    (window as any).claude={session:{queue:{action:vi.fn(async()=>({status:'rejected',message:'x',reason:'disk-full'}))},sendInput:vi.fn()}};
    sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'x',content:'x',paths:[],dispatch:vi.fn()});
