@@ -1251,7 +1251,10 @@ export class MeshProjects {
   isHomeFolder(recorded: string): boolean {
     const home = this.mesh.o.homeFolder;
     if (this.mesh.o.platform !== 'android' && home && pathKey(recorded) === pathKey(home)) return true;
-    return this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '');
+    if (!this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '')) return false;
+    // WHY: another device's mark never turns a project kept here into the home folder
+    const kept = [...(this.mesh.o.listedFolders?.() ?? []), ...this.#listedProjects().map((h) => h.folder)];
+    return !kept.some((f) => (!home || pathKey(f) !== pathKey(home)) && placeInside(f, recorded) !== null);
   }
   /** Is `recorded` No folder, here or as the device that wrote it named it? Never a project to ask about or copy. */
   isNoFolder(recorded: string): boolean {
