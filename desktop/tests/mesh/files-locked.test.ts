@@ -55,6 +55,8 @@ describe('a file that cannot be written here yet', () => {
     await send('from A\n');
     fs.writeFileSync(b, 'typed on B meanwhile\n');
     for (let i = 0; i < 4; i++) await rounds();
+    // tries that fail leave nothing behind (several have been made by now: every round tries)
+    expect(fs.readdirSync(path.join(S.B.root, '.youcoded', 'mesh-files', 'tmp'))).toEqual([]);
     expect([read(b), await waiting()]).toEqual(['typed on B meanwhile\n', [1, 1]]);
     busy = false;
     await writtenByItself(b, 'from A\n');

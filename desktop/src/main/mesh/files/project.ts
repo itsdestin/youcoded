@@ -1334,7 +1334,8 @@ export class MeshProject {
     if (stillSafe && !(await stillSafe())) { await fs.promises.rm(tmp, { force: true }); return false; }
     try { await fs.promises.rename(tmp, full); }
     catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+      // (removed, or every retry of a locked file would leave one more full copy)
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') { await fs.promises.rm(tmp, { force: true }); throw e; }
       // a drive mounted inside the project: the new content is put beside the file on that drive first, under the name the sync already ignores, so the last step is still a rename
       const beside = path.join(path.dirname(full), `.youcoded-import-${path.basename(tmp)}.part`);
       try {
