@@ -2,12 +2,14 @@
 // transcript:read-meta), one table entry each, served to the computer's windows and to a phone.
 //
 // Bodies that need registerIpcHandlers' private state stay there and arrive through bindSessionOps.
+import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { noteFolderUsed } from '../folders-service';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
+import { listTagsForHost } from '../conversations/tag-registry-service';
 import { SESSION_FLAG_NAMES, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
 import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
@@ -34,13 +36,26 @@ import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { detectTerminalPrograms } from '../terminal-programs';
+import { remoteChats, PHONE_VIEW } from '../mesh-remote-chats';
+import { forwarded, ifWatched, meshMoveHold, movingWords, watchFailureText } from './watched';
+
+/** A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not. */
+const isSubmittedLine = (text: unknown): boolean => typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text);
+export { meshMoveHold, movingWords };
+import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
+import { activeMeshUi } from '../mesh/active';
+import { reportFailure } from '../report-failure';
+import { isVisit, withMeshChats } from '../mesh-lists';
+import { log } from '../logger';
+import { SEND_REFUSALS } from '../../shared/send-refusal';
+import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
 export interface SessionOps {
   queueAction?: import('../../shared/conversation-queue-channel-types').ConversationQueueBridge['action'];
   // createSession is here for engine:run-in-terminal's plain shell.
-  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady'>;
+  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'terminalLooked' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'> & Partial<Pick<SessionManager, 'talkOnlyBlocks'>>;
   /** desktop session id -> conversation id (session-state.ts): the ONE copy. */
   sessionIdMap: Map<string, string>;
   nativeHost: NativeSessionHost;
@@ -51,6 +66,8 @@ export interface SessionOps {
    *  claimed before its first await (tests/window-request-ownership.test.ts). */
   createSession(sender: { id: number; isDestroyed?: () => boolean } | null, opts: any): Promise<any>;
   destroySession(sessionId: string): Promise<boolean>;
+  /** Will a resume with the switch left alone skip permissions? (resume-mode-sources.ts) */
+  resumeSkip(sessionId: string, projectPath: string): Promise<boolean | null>;
   /** `windowId`: flow control needs to know WHICH terminal is ready. */
   signalTerminalReady(sessionId: string, windowId?: number): void;
   /** A window finished drawing `chars` characters of this session's output. */
@@ -115,6 +132,93 @@ function ops(): SessionOps {
 // Concurrent browses with the same exclusions share one scan.
 const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>();
 
+/**
+ * The chat's close (session:destroy), from a window, a phone or a paired device. Destin: "closing a conversation should move it out of active sessions on every device".
+ * WHY it travels ONLY with `userClose`: session:destroy is also how the app ends a chat's old copy for a MOVE and for "Continue here", and how a start that was abandoned is cleaned up. Those are plain local
+ * teardowns and must never tell another device anything (they would kill the chat that just started elsewhere). Only the person's own close actions (tab X, the session dropdown, the buddy's X, a phone's close) pass
+ * `userClose: true`. Quitting, sleeping, a crash or a restart never come through here at all.
+ * WHY the mark names the OPEN it closes (`instance`): a device ends a chat only if its running open is the one named, so a close can never end a newer open, however late it arrives.
+ * A failed note is logged, never a failed close: the tab closes either way. A close whose open is not known travels nowhere (when in doubt, leave the chat open).
+ */
+async function closeSession(sessionId: string, userClose: boolean, only?: 'view' | 'running'): Promise<boolean> {
+  const ui = userClose ? activeMeshUi() : null;
+  // WHY (a built-in chat keeps one id on every device): ending the view of a chat must never end the chat running here, and the reverse. `only: 'running'` does not see a view at all; a view that is already gone leaves nothing to end.
+  if (only === 'view' && !remoteChats()?.owns(sessionId)) return true;
+  const w = only === 'running' ? null : remoteChats();
+  // WHY read before the teardown: the chat id and open of a live session are only known while it lives.
+  const watched = w?.owns(sessionId) ?? false;
+  const watchedVersion = watched ? w!.versionOf(sessionId) : null;
+  const chat = !ui ? null : watchedVersion ? ui.chatOfVersion(watchedVersion) : meshHost()?.chatIdForSession(sessionId) ?? null;
+  const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
+  const said = watched ? w!.saidOf?.(sessionId) : undefined;   // (read before the view is closed)
+  // WHY (review): a watch tab whose open is not known would close without telling anyone, and the chat would stay open on the device running it. The running device is asked to close its current open itself.
+  if (watched && ui && chat && !instance) {
+    const r = await w!.call(sessionId, 'mesh:close-chat', {});
+    log('INFO', 'Mesh', `close asked of the device running the chat (open not known here): ${r.ok ? 'done' : `not done (${r.reason})`}`);
+    if (!r.ok) reportFailure({ what: 'close the chat on the device running it (this tab is closed; the chat may still be open there)', cause: r.reason, where: 'mesh.chat-closed' });
+  }
+  // WHY every close and not only the person's: this is the only door that closes a moved chat's leftover tab (the hand-over itself ends sessions without it), and its pending open must stop with it
+  if (!(only === 'running' && remoteChats()?.owns(sessionId))) activeMeshUi()?.tabClosed?.(sessionId);
+  const ending = watched ? (w!.close(sessionId), Promise.resolve(true)) : ops().destroySession(sessionId);
+  // WHY noted now and not after the program has ended: a move under way for this chat must find the close before it decides anything, and a program can be slow to end.
+  const told = ui && chat && instance ? ui.userClosedChat(chat, instance, said).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' })) : null;
+  const closed = await ending;
+  // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
+  log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
+  await told;
+  return closed;
+}
+
+/**
+ * The Mesh's id for a chat this device is changing something on, or null when the Mesh does not know it. WHY three sources, in order: a chat this window only WATCHES is named by the version it watches; a live chat by its session;
+ * a SAVED chat (the Resume list) only by its own id, so the Mesh is asked whether it knows that id (a rename or note must never invent a chat). Shared by every change that is mirrored.
+ */
+async function meshChatFor(sessionId: string): Promise<string | null> {
+  const ui = activeMeshUi(); if (!ui) return null;
+  const w = remoteChats();
+  let chat = (w?.owns(sessionId) ? ui.chatOfVersion(w.versionOf(sessionId) ?? '') : null) ?? meshHost()?.chatIdForSession(sessionId) ?? null;
+  if (!chat) {
+    const id = ops().sessionIdMap.get(sessionId) || sessionId;
+    // WHY through the alias (2026-12-19): a chat placed beside an older file runs under a fresh id; the chat is the one the placed file names
+    const candidate = ui.chatKeyFor(meshKindOf(await sessionProviderFor(id)), id);
+    // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
+    chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
+  }
+  return chat;
+}
+
+/**
+ * The ids a per-chat setting (effort, Fast mode: chat-modes.ts) is kept under, for a window's tab id: the conversation id (what this device stores it under), the Mesh's id for the chat (null: the Mesh does not know it), and whether the chat
+ * runs on ANOTHER device (this window only watches it; then the Mesh's copy is the only record here).
+ */
+export async function chatKeysFor(sessionId: string): Promise<{ conversationId: string; meshChat: string | null; watched: boolean }> {
+  const watched = remoteChats()?.owns(sessionId) === true;
+  const meshChat = await meshChatFor(sessionId);
+  // WHY the chat's own id when the Mesh names one (2026-12-19): a placed chat runs under a fresh session id, but its effort and Fast mode are kept, and sent to the other devices, under the chat's id
+  const own = meshChat?.startsWith('claude-code:') ? meshChat.slice('claude-code:'.length) : null;
+  return { conversationId: watched ? sessionId : (own ?? (ops().sessionIdMap.get(sessionId) || sessionId)), meshChat, watched };
+}
+
+/**
+ * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
+ * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
+ * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
+ */
+async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean } | { setting: { field: string; value: string } }): Promise<{ ok: false; error: string } | null> {
+  const ui = activeMeshUi(); if (!ui) return null;
+  // WHY (2026-12-17, renames and flags of a chat that is not running on this device never travelled): the Resume list passes the SAVED chat's own id, which has no live session, so the live lookup alone answered
+  // "not a chat the Mesh knows" and the change stayed on this device. See meshChatFor.
+  const chat = await meshChatFor(sessionId);
+  if (!chat) return null;
+  try {
+    if ('rename' in what) await ui.renameChat(chat, what.rename); else if ('flag' in what) await ui.flagChat(chat, what.flag, what.on); else await ui.setSetting(chat, what.setting.field, what.setting.value);
+    return null;
+  } catch (cause) {
+    reportFailure({ what: 'tell the other devices about a change made from one of them', cause, where: 'mesh.chat-meta' });
+    return { ok: false, error: ctx.peer === true ? 'The change was saved on the device running this chat, but the other devices were not told. Try again.' : 'The change was saved here, but the other devices were not told. Try again.' };
+  }
+}
+
 /** Provider bucket to READ a resolved session's meta from. 'native' when the host recognizes the id
  *  (live now, or a persisted ~/.youcoded/sessions file); otherwise probe the store's native bucket — a
  *  store-only native browse row (record synced, transcript not local yet) is still native. A null store
@@ -145,6 +249,8 @@ function announceMeta(resolved: string, change: Record<string, unknown>): void {
   // would reach nobody.
   ops().publish(resolved, IPC.SESSION_META_CHANGED, { sessionId: resolved, ...change }, { windowArgs: [resolved, change], everyPhone: true });
   emitConversationMetaChanged();
+  // WHY: a device watching this chat does not hear the window event above; tell the mesh so it can say "read it again" to them.
+  notifyHostMeta(resolved);
 }
 
 /** The transcript for a conversation id: the folder hint first (scroll-up pages often), else a scan.
@@ -177,12 +283,28 @@ function nativeLiveFor(host: NativeSessionHost, sessionId: string): NativeLive |
   };
 }
 
+/** A control request this device understands (anything else is refused by the handler). */
+function isControl(payload: unknown): payload is { sessionId: string; request: ClaudeControlRequest } {
+  const { sessionId, request } = (payload ?? {}) as { sessionId?: unknown; request?: unknown };
+  return typeof sessionId === 'string' && !!sessionId && sessionId.length <= 128 && isClaudeControlRequest(request)
+    && (request.kind !== 'send-text' || isSendId(request.sendId));
+}
+
 /** Also used for late mod receipts after an invoke timed out; these updates are idempotent. */
 export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSend' | 'noteSendRefused'> | undefined, sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult, mayClearRefusal = true): void {
   if (!records || request.kind !== 'send-text') return;
   // A control send-text bypasses `session:input`, so it counts the milestone here.
   if (result.status === 'accepted') { records.noteSend(sessionId, request.sendId); noteMilestone('first_message'); }
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
+}
+
+/**
+ * True when the chat that PRODUCED a path is one ANOTHER device runs. WHY by origin (Destin, watching deck W-13: "a chat another device runs must never read, or act on, this device's files"): a path in a watched chat names a file on the OTHER
+ * device; opening the same path here would open a different file that happens to share it. The first version asked "is the asking window showing a watched chat", which also refused Settings, project and download actions in that window with a
+ * false "on another device". Now each open/reveal request carries the chat it came from (renderer chat-shell.ts); a request with no chat origin is never refused here.
+ */
+export function isWatchedOrigin(originSessionId: unknown): boolean {
+  return typeof originSessionId === 'string' && originSessionId.length > 0 && !!remoteChats()?.owns(originSessionId);
 }
 
 const sessionEntries: MainChannelDef[] = [
@@ -205,13 +327,16 @@ const sessionEntries: MainChannelDef[] = [
     },
     // A phone may not open a shell with its own folder or initialCommand through this payload.
     // That the app never runs a command for anyone is enforced by prepareRunInTerminal.
+    // WHY the mesh fields too: `talkOnly`, `meshStart` and `contextNote` change what the assistant may do and are set only by the Mesh's own start; a phone's payload never carries them.
     remoteGuard: (opts) => (opts?.provider === 'shell'
       ? { ok: false, error: 'A terminal session can only be opened from the app itself.' }
-      : undefined),
+      : (opts?.talkOnly !== undefined || opts?.meshStart !== undefined || opts?.contextNote !== undefined)
+        ? { ok: false, error: 'This kind of start can only be made by the app itself.' }
+        : undefined),
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),
-  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => ops().destroySession(sessionId) }),
+  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId, userClose, only }) => closeSession(sessionId, userClose === true, only) }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
     // Two providers can list the same model id, so each native session is stamped with its provider type.
@@ -222,14 +347,17 @@ const sessionEntries: MainChannelDef[] = [
       if (ctx.door === 'desktop' && ctx.windowId !== undefined) ops().handStatusTo?.(ctx.windowId);
       // A phone has no window: it sees every session. A window sees its own; a session with no owner yet
       // (started from a phone) belongs to the primary window.
-      if (ctx.door === 'remote' || !registry) return all;
+      if (ctx.door === 'remote') return ctx.peer === true ? all : [...all, ...(remoteChats()?.infosFor(PHONE_VIEW) ?? [])];
+      if (!registry) return all;
       const callerId = ctx.windowId;
       const primaryId = registry.getLeaderId();
-      return all.filter((s) => {
+      const own = all.filter((s) => {
         const owner = registry.getOwner(s.id);
         if (owner == null) return callerId === primaryId;
         return owner === callerId;
       });
+      // chats this window shows but another device runs (mesh-remote-chats.ts): none unless something opened one
+      return [...own, ...(remoteChats()?.infosFor(callerId) ?? [])];
     },
   }),
   // What each window is showing, cached to tell phones. A phone must never write it.
@@ -242,13 +370,15 @@ const sessionEntries: MainChannelDef[] = [
 
   // WHY a separate channel: terminal keys and plan/menu answers must never be inferred as chat controls.
   defineChannel({
-    name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle',
+    name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle', peerAllowed: true, scope: 'session',
+    personSaid: (p) => p?.request?.kind === 'send-text' || p?.request?.kind === 'command',
+    // typed text and stop go to the device running a watched chat (an unsupported request falls through to the refusal below)
+    watched: (p) => (isControl(p) ? ifWatched(p.sessionId, (w, id) => w.control(id, p.request)) : undefined),
+    // A moving chat takes no NEW message (mesh/move-chat.ts hold): every kind, so /compact, /clear and a model change are held too; Stop is never held.
+    holdWhileMoving: { when: (p) => isControl(p) && p.request.kind !== 'stop', answer: (to) => ({ status: 'rejected' as const, message: movingWords(to) }) },
     handler: async (payload, ctx): Promise<ClaudeControlResult> => {
-      const { sessionId, request } = payload ?? {};
-      if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128 || !isClaudeControlRequest(request)
-        || (request.kind === 'send-text' && !isSendId(request.sendId))) {
-        return { status: 'rejected', message: 'This Claude control request is not supported.' };
-      }
+      if (!isControl(payload)) return { status: 'rejected', message: 'This Claude control request is not supported.' };
+      const { sessionId, request } = payload;
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
       const o = ops(); const records = ctx.runtime?.records;
@@ -263,9 +393,23 @@ const sessionEntries: MainChannelDef[] = [
       try { result = await o.sessionManager.control(sessionId, request); }
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
-      o.liveFacts?.directCommandFinished(sessionId, request, result);
-      if (newSize !== null && result.status === 'accepted') autoCompactSizes.noteSet(sessionId, newSize);
-      return result;
+      // WHY (live: Stop, then /compact): Claude Code refuses helper commands until the person types something. The refusal is
+      // definite, so at an idle, empty message box the host types the person's own command right here (the same write, and the same
+      // notes, as a typed line from the screen); anywhere else the loud refusal stands. (/clear does the same in the queue.)
+      const s = o.screens;
+      const bridge = o.sessionManager.claudeBridgeForQueues?.();
+      const typeLine = (line: string): boolean => {
+        if (!o.sessionManager.sendInput(sessionId, line)) return false;
+        o.liveFacts?.noteInput(sessionId, line); s?.noteInput(sessionId, line);
+        return true;
+      };
+      const answer = await answerAfterStoppedRefusal(request, result, s && records && bridge ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true, turnActive: id => bridge.turnActive(id) } : undefined, sessionId, typeLine);
+      // WHY the live-facts side hears the ANSWER, not the raw refusal: the refusal alone ended the pending compaction as failed
+      // ("Compaction may have failed" drawn above the real "Conversation compacted"). Typed instead, it stays pending under the
+      // typed line, which ends it by its own summary, or once as failed if no proof ever comes.
+      o.liveFacts?.directCommandFinished(sessionId, request, answer);
+      if (newSize !== null && answer.status === 'accepted') autoCompactSizes.noteSet(sessionId, newSize);
+      return answer;
     },
   }),
 
@@ -274,14 +418,22 @@ const sessionEntries: MainChannelDef[] = [
   // Older screens still send `notice`; it is ignored.
   defineChannel({
     name: IPC.SESSION_INPUT, kind: 'on',
+    personSaid: (p) => isSubmittedLine(p.text),
+    // M7: typing into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C still goes through; there is nowhere to show a message, so the keys are simply not sent.
+    holdWhileMoving: { when: (p) => typeof p.text === 'string' && /[^\x00-\x1f]|\r|\n/.test(p.text), answer: () => undefined },
     handler: ({ sessionId, text, sendId }, ctx) => {
       const o = ops();
       const deliver = () => {
         // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
         if (!o.sessionManager.sendInput(sessionId, text)) return;
         o.liveFacts?.noteInput(sessionId, text);
-        // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
-        if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
+        // WHY (two-computer test: after Auto -> Normal on the running device, a watching device kept saying AUTO MODE for good): Claude Code draws no footer for its plain mode, so nothing ever told this device's own record
+        // that the mode had changed, and that record is what the status push sends to watchers. A Shift+Tab typed here is read off the screen once it settles, exactly as a step asked for by a watcher already is (peer-actions.ts).
+        if (text === '\x1b[Z') {
+          const screens = o.screens;
+          o.liveFacts?.noteModeStepped(sessionId, () => (!screens || screens.queueInputBlock(sessionId) !== null ? { covered: true, screen: null } : { covered: false, screen: screens.visibleScreen(sessionId) }));
+        }
+        if (isSubmittedLine(text)) { noteMilestone('first_message'); ctx.runtime?.records?.noteInputTaken?.(sessionId); /* WHY (run 19): taken but not yet a user line: a move must wait for it */ }
         o.screens?.noteInput(sessionId, text);
         o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
@@ -291,7 +443,7 @@ const sessionEntries: MainChannelDef[] = [
       if (!terminalInputHold.offer(sessionId, deliver)) deliver();
     },
   }),
-  defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }) => { const o = ops(); o.sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
+  defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }, ctx) => { if (ctx.remote) ctx.remote.terminal.resize(sessionId, cols, rows); else ops().sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
   // The renderer says its terminal is mounted; main then releases the output it buffered. A phone needs no
   // such gate (it replays the PTY buffer on connect), so the message is dropped silently.
   defineChannel({
@@ -309,14 +461,28 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.TERMINAL_REPAINT, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId }, ctx) => { ops().requestTerminalRepaint(sessionId, ctx.sender?.id); },
   }),
+  // Desktop only: a visitor's screen is not somebody at the computer.
+  defineChannel({
+    name: IPC.TERMINAL_LOOKED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
+    handler: ({ sessionId }) => { ops().sessionManager.terminalLooked(sessionId); },
+  }),
+  // WHY a channel: the window's console never reaches desktop.log. Only a known reason is written, never message text.
+  defineChannel({
+    name: IPC.NOTE_SEND_REFUSED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
+    handler: ({ sessionId, reason }) => { if ((SEND_REFUSALS as readonly string[]).includes(reason)) log('INFO', 'Send', 'Send refused', { sessionId: String(sessionId).slice(0, 64), reason }); },
+  }),
   // One device at a time answers a menu: the same lock the computer's windows use.
-  // MESH-STANDIN(P12): the real handlers come with the session wiring.
-  defineChannel({ name: IPC.TERMINAL_LOOKED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' }, handler: () => {} }),
-  defineChannel({ name: IPC.NOTE_SEND_REFUSED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' }, handler: () => {} }),
-  defineChannel({ name: IPC.SESSION_RESUME_MODE, kind: 'handle', handler: async () => ({ skipPermissions: null }) }),
   defineChannel({ name: IPC.SESSION_MENU_LOCK, kind: 'handle', handler: ({ sessionId, holder, action }) => menuAnswerLock.handle(sessionId, holder, action) }),
 
   // ── Browsing and history ─────────────────────────────────────────────────────
+  defineChannel({
+    name: IPC.SESSION_RESUME_MODE, kind: 'handle',
+    // WHY checked here: a phone's payload reaches this; the id is used in a file name.
+    handler: async (req, ctx) => ({
+      skipPermissions: typeof req?.sessionId === 'string' && SAFE_ID_RE.test(req.sessionId) && typeof req.projectPath === 'string'
+        ? await (await sessionOpsWhenReady(ctx)).resumeSkip(req.sessionId, req.projectPath) : null,
+    }),
+  }),
   defineChannel({
     name: IPC.SESSION_BROWSE, kind: 'handle',
     handler: (payload, ctx) => {
@@ -340,18 +506,18 @@ const sessionEntries: MainChannelDef[] = [
         // Conversation id to the open chat showing it; native and Antigravity use one id for both.
         const tabOf = new Map<string, string>();
         for (const [desktopId, claudeId] of sessionIdMap.entries()) if (sessionManager.getSession(desktopId)) tabOf.set(claudeId, desktopId);
-        return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
+        return withMeshChats(browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true, openSessionId: tabOf.get(r.sessionId) ?? r.sessionId } : r));
-        });
+        }), activeIds, isVisit(ctx));
       }
-      return browseOnce([...activeIds].sort().join(','), async () => {
+      return withMeshChats(browseOnce([...activeIds].sort().join(','), async () => {
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
         return listPastSessions(activeIds, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
-      });
+      }), activeIds, isVisit(ctx));
     },
   }),
   // Paged history: a page depends on the session, not on who asks.
@@ -362,8 +528,27 @@ const sessionEntries: MainChannelDef[] = [
   // The ONE way a screen is filled (session-open.ts). This screen's pushes are held until the answer
   // is sent (audience-fill.ts), so answer and live stream never overlap or gap.
   defineChannel({
-    name: IPC.SESSION_OPEN, kind: 'handle',
+    name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
+      if (typeof req?.sessionId === 'string') ctx.remote?.terminal.opened(req.sessionId);
+      // A chat this window only WATCHES (it runs on another device, mesh-remote-chats.ts): answered from the mesh proxy's fill, with the same hold the local path uses below so the
+      // answer and the live stream never overlap. A window or a phone shows one; a paired device asking is told the chat is not here.
+      const watched = remoteChats();
+      const watchedId = typeof req?.sessionId === 'string' ? req.sessionId : '';
+      if (watched && watchedId && watched.owns(watchedId) && ctx.runtime) {
+        const rt = ctx.runtime; const sessionId = watchedId;
+        const view = ctx.door === 'desktop'
+          ? (ctx.windowId !== undefined ? { key: `w${ctx.windowId}`, id: ctx.windowId } : null)
+          : (ctx.peer !== true && ctx.audienceId !== undefined ? { key: `s${ctx.audienceId}`, id: PHONE_VIEW } : null);
+        if (!view) return { ok: false as const, error: 'That conversation is not open on this computer.', gone: true };
+        const key = view.key;
+        rt.fills.begin(key, sessionId, { reset: true });
+        const answer = watched.open(sessionId, view.id);
+        if (ctx.door !== 'desktop' && ctx.audienceId !== undefined) watched.visitOpened(sessionId, ctx.audienceId);
+        if (ctx.afterReply) ctx.afterReply(() => rt.fills.release(key, sessionId));
+        else rt.fills.release(key, sessionId);
+        return answer;
+      }
       const o = ops();
       const rt = ctx.runtime;
       if (!rt) return { ok: false as const, error: 'The computer is still starting. Try again.' };
@@ -425,6 +610,8 @@ const sessionEntries: MainChannelDef[] = [
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       if (ctx.door !== 'desktop' && ctx.audienceId !== undefined && sessionId) {
         ops().windowRegistry?.unsubscribe(sessionId, ctx.audienceId);
+        remoteChats()?.visitClosed(sessionId, ctx.audienceId);
+        ctx.remote?.terminal.closed(sessionId);
         // An open still in flight must not deliver its held pushes to a screen that has just said it no longer wants them.
         ctx.runtime?.fills.cancel(`s${ctx.audienceId}`, sessionId);
       }
@@ -434,7 +621,9 @@ const sessionEntries: MainChannelDef[] = [
 
   // "Did the computer get my message?", asked after a lost connection. Read-only.
   defineChannel({
-    name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle',
+    name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle', peerAllowed: true, scope: 'session',
+    // the device running a watched chat holds the record of what it received
+    watched: (p) => ifWatched(p?.sessionId, (w, id) => w.sendOutcomes(id, (Array.isArray(p.ids) ? p.ids : []).slice(0, SEND_OUTCOMES_MAX_IDS).filter(isSendId), typeof p.epoch === 'string' ? p.epoch : undefined)),
     handler: (req, ctx) => {
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       const ids = (Array.isArray(req?.ids) ? req.ids : []).slice(0, SEND_OUTCOMES_MAX_IDS);
@@ -446,8 +635,10 @@ const sessionEntries: MainChannelDef[] = [
   // ── Flags, tags, notes ───────────────────────────────────────────────────────
   // Set a named flag (complete, priority, ...). Open to phones by decision.
   defineChannel({
-    name: IPC.SESSION_SET_FLAG, kind: 'handle',
-    handler: async ({ sessionId, flag, value }) => {
+    name: IPC.SESSION_SET_FLAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    // A watched chat is flagged by the device running it and nothing is written here (a record for another device's id would be a phantom). An unknown flag is refused by the handler.
+    watched: (p, channel) => (SESSION_FLAG_NAMES.includes(p?.flag as SessionFlagName) ? forwarded<typeof p>(({ flag, value }) => ({ flag, value: !!value }), (r) => ({ ok: false as const, error: watchFailureText(r) }))(p, channel) : undefined),
+    handler: async ({ sessionId, flag, value }, ctx) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
       const { nativeHost } = ops();
       const resolved = ops().storeIdOf(sessionId);
@@ -462,13 +653,14 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag, value: !!value });
-        return { ok: true as const };
+        return (await mirrorToControlLog(ctx, sessionId, { flag, on: !!value })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),
   defineChannel({
-    name: IPC.SESSION_SET_TAG, kind: 'handle',
-    handler: async ({ sessionId, tagId, value }) => {
+    name: IPC.SESSION_SET_TAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: (p, channel) => (typeof p?.tagId === 'string' && p.tagId.startsWith('tag_') ? forwarded<typeof p>(({ tagId, value }) => ({ tagId, value: !!value }), (r) => ({ ok: false as const, error: watchFailureText(r) }))(p, channel) : undefined),
+    handler: async ({ sessionId, tagId, value }, ctx) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
       const { nativeHost } = ops();
       const resolved = ops().storeIdOf(sessionId);
@@ -482,13 +674,19 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag: key, value: !!value });
-        return { ok: true as const };
+        return (await mirrorToControlLog(ctx, sessionId, { flag: key, on: !!value })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),
   defineChannel({
-    name: IPC.SESSION_SET_NOTE, kind: 'handle',
-    handler: async ({ sessionId, note }) => {
+    name: IPC.SESSION_SET_NOTE, kind: 'handle', peerAllowed: true, scope: 'session',
+    // WHY a note edited while the device running the chat is OFF is written to the Mesh directly (2026-12-18): it used to fail with "not reachable". The running device applies it from the Mesh when it is back. Only when the host is known to be away
+    // (host-offline / connecting): a "no answer" may mean it WAS applied there, so that one still says so and nothing is written twice.
+    watched: forwarded(({ note }: { sessionId: string; note: string }) => ({ note: String(note ?? '') }), async (r, { sessionId, note }) => {
+      if ((r === 'host-offline' || r === 'connecting') && String(note ?? '').length <= 8000 && await meshChatFor(sessionId)) return (await mirrorToControlLog({}, sessionId, { setting: { field: 'note', value: String(note ?? '') } })) ?? { ok: true as const };
+      return { ok: false as const, error: watchFailureText(r) };
+    }),
+    handler: async ({ sessionId, note }, ctx) => {
       const { nativeHost } = ops();
       const resolved = ops().storeIdOf(sessionId);
       if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
@@ -500,14 +698,17 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { note: text });
-        return { ok: true as const };
+        // WHY the note goes to the Mesh too (2026-12-18): notes used to travel only with the old Personal-folder sync, which the Mesh switch-over stops. A chat the Mesh does not know is skipped.
+        return (await mirrorToControlLog({ peer: ctx.peer }, sessionId, { setting: { field: 'note', value: text } })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),
   // A live or past session's applied tags + note (session:browse excludes live sessions, so the in-session
   // tag chip reads here).
   defineChannel({
-    name: IPC.SESSION_GET_META, kind: 'handle',
+    name: IPC.SESSION_GET_META, kind: 'handle', peerAllowed: true, scope: 'session',
+    // WHY: a watched chat has no record here; reading the local store showed pin / complete / tags as off. A failed ask is the existing "could not be read" answer (the editor greys out with the reason), never a quiet "off".
+    watched: forwarded(() => ({}), (r) => ({ tags: [], note: '', supported: true, unreadable: watchFailureText(r) })),
     handler: async ({ sessionId }) => {
       const store = getConversationStore();
       const resolved = ops().storeIdOf(sessionId);
@@ -528,7 +729,12 @@ const sessionEntries: MainChannelDef[] = [
           if (v.value && k.startsWith('tag:')) tags.push(k.slice(4));
           else if (v.value && (SESSION_FLAG_NAMES as string[]).includes(k)) reserved[k] = true;
         }
-        return { tags, note: rec.note || '', supported: true, flags: reserved };
+        // WHY: carry each applied tag's name and colour with the answer. A device that only WATCHES this chat
+        // has a different tag list (tags are per device), so without these it knew the ids and drew nothing.
+        // Read failure here just omits them (ids still answer); it never turns the whole read into a failure.
+        const all = await listTagsForHost();
+        const tagDefs = Array.isArray(all) ? all.filter((t) => tags.includes(t.id)) : undefined;
+        return { tags, note: rec.note || '', supported: true, flags: reserved, ...(tagDefs ? { tagDefs } : {}) };
       } catch (e) { return { tags: [], note: '', supported: true, unreadable: e instanceof Error && e.message ? e.message : "the conversation's record could not be read" }; }
     },
   }),
@@ -539,6 +745,17 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
+  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', peerAllowed: true, scope: 'session',
+    // a watched chat is renamed on the device running it (which tells every device through the control log); this device keeps no record of its own
+    watched: forwarded(({ title }: { sessionId: string; title: string }) => ({ title: String(title ?? '') }), (r) => ({ ok: false as const, error: watchFailureText(r) }), (result, { sessionId }) => {
+      const out = result as { ok?: boolean; name?: string } | undefined;
+      if (out?.ok && typeof out.name === 'string') remoteChats()?.noteRenamed(String(sessionId), out.name);
+    }),
+    handler: async ({ sessionId, title }, ctx) => {
+    const out = await ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as { ok?: boolean; name?: string };
+    if (out?.ok && typeof out.name === 'string') { const failed = await mirrorToControlLog(ctx, String(sessionId ?? ''), { rename: out.name }); if (failed) return failed as any; }
+    return out as any;
+  } }),
   // Your titles for Claude Code's session codes; read-only.
   defineChannel({
     name: IPC.SESSION_PEER_TITLES, kind: 'handle',
@@ -574,7 +791,6 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
     handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
   }),
-  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
   // Which assistant programs the new-chat form's Terminal can offer. Only this computer's windows offer a terminal.
   defineChannel({
@@ -617,6 +833,3 @@ export const sessionChannels: MainChannelDef[] = sessionEntries.map((def) => NEE
     return def.handler(payload, ctx);
   })),
 }));
-
-// MESH-STANDIN(P12): true when the request came from a tab that only watches a chat another device runs (ipc/shell.ts refuses to open its paths here).
-export function isWatchedOrigin(_originSessionId: unknown): boolean { return false; }
