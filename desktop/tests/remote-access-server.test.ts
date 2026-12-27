@@ -254,9 +254,9 @@ describe('a phone starting and driving sessions', () => {
     expect(compact).toHaveBeenCalledWith('s1', 'keep corrections');
     // Attached files must reach the model-facing runtime; only string paths count.
     await ask('native:send', { sessionId: 's1', text: 'look /up/a.png', attachments: ['/up/a.png', 42] });
-    expect(send).toHaveBeenCalledWith('s1', 'look /up/a.png', ['/up/a.png'], ['/up/a.png']);
+    expect(send).toHaveBeenCalledWith('s1', 'look /up/a.png', ['/up/a.png'], ['/up/a.png'], undefined);
     await ask('native:send', { sessionId: 's1', text: 'no files' });
-    expect(send).toHaveBeenLastCalledWith('s1', 'no files', [], []);
+    expect(send).toHaveBeenLastCalledWith('s1', 'no files', [], [], undefined);
   });
 
   it('context-size choices round-trip, and a refused or failed save is reported as one', async () => {
