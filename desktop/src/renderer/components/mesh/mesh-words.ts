@@ -352,6 +352,8 @@ export const moveWords = {
   working: (name: string) => `Moving to ${name}…`,
   workingHere: 'Continuing here…',
   checking: 'Checking…',
+  /** Said when the move costs nothing and nothing runs (the approved picture of this popup). */
+  none: (name: string) => `The chat will continue on ${name}.`,
   cancel: 'Cancel',
   ok: 'OK',
   cannot: (name: string) => `${name} can't take this chat`,
