@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import { Button } from './ui';
 import { BackIcon, ForwardIcon } from './Icons';
 import { announce } from '../utils/announce';
+import { notFromRemote } from '../../shared/watch-limits';
 import { useIsWatchedChat } from '../state/watch-state';
 
 interface TerminalToolbarProps {
@@ -57,6 +58,8 @@ export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
   }, [sessionId]);
 
   return (
+    <>
+    {watched && <p className="px-3 pt-1 text-2xs text-fg-dim">{notFromRemote('Sending terminal keys')}</p>}
     <div className="scroll-mask scroll-mask--chips flex px-3 py-1 overflow-x-auto scrollbar-none">
       <div className="flex flex-1 items-center gap-1">
         <Key disabled={watched} label="Ctrl" pressed={ctrl} onClick={() => setCtrlHeld(sessionId, !ctrl)} />
@@ -70,6 +73,7 @@ export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
         <Key disabled={watched} label="Right" icon={<ForwardIcon className="w-4 h-4" />} onClick={() => send('\x1b[C')} />
       </div>
     </div>
+    </>
   );
 }
 

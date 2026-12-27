@@ -4,11 +4,14 @@ import { Tooltip } from '../ui';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 import { chatTroubleWords } from './mesh-words';
 
+/** This copy is behind and the device with the rest is off. A total above what is held means lines are known to be missing (chat-facts.ts). */
+const newerElsewhere = (f: MeshChatFact): boolean => !f.isThisDevice && !f.deviceOnline && f.contents === 'here' && (f.bytesTotal ?? 0) > f.bytesHere;
+
 /** `waiting` is the list's own label: the open chat already shows what was typed. */
 function troubles(f: MeshChatFact | undefined, waiting: boolean): Array<keyof typeof chatTroubleWords> {
   if (!f) return [];
   return [
-    ...(waiting && f.notSentYet ? ['waiting' as const] : []),
+    ...(waiting && (f.notSentYet || newerElsewhere(f)) ? ['waiting' as const] : []),
     ...(f.syncStopped ? ['stopped' as const] : []),
     ...(f.unreadable?.length ? ['unreadable' as const] : []),
   ];

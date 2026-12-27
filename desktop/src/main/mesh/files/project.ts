@@ -1934,6 +1934,8 @@ export class MeshProject {
     try { await this.helloOnce(); }
     catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.helloOnce(); }
   }
+  /** Is an update still on its way to a device that is connected? */
+  get sending(): boolean { return [...this.out].some(([peer, t]) => !t.stopped && (!this.o.online || this.o.online(peer))); }
   private helloOnce(): Promise<void> {
     return this.serial(async () => {
       await this.loadState();
