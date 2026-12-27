@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunsOn, { fitTo } from '../src/renderer/components/mesh/RunsOn';
 import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
+import { warnedKey } from '../src/renderer/components/first-time-warnings';
 import { resetReach } from '../src/renderer/components/mesh/reach';
 import { watchWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
 
@@ -163,5 +164,18 @@ describe('Runs on with no network', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Runs on' })); });
     expect(screen.getByRole('option', { name: 'Attic' }).getAttribute('aria-disabled')).toBe('true');
     vi.restoreAllMocks();
+  });
+});
+
+describe('Skip permissions for another device', () => {
+  it.each([true, false])('the switch is shown only when that device allows it (%s)', async (skipAllowed) => {
+    mesh.newChatOffer = vi.fn(async () => ({ ok: true, offer: { ...offer, skipAllowed } }));
+    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === warnedKey('skip-permissions') ? '1' : null), setItem: () => {}, removeItem: () => {} });   // the first-time warning has been read
+    await mount(); await pick('Laptop');
+    expect(!!screen.queryByRole('switch', { name: 'Skip permissions' })).toBe(skipAllowed);
+    if (!skipAllowed) return;
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Skip permissions' })); });
+    await press();
+    expect(mesh.startChatOn.mock.calls[0][0].wish.mode).toBe('bypass');
   });
 });

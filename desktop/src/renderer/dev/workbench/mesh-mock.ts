@@ -274,7 +274,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     newChatOffer: async () => ({ ok: true, offer: {
       projects: [{ path: '/home/sam/projects/recipe-book', name: 'recipe-book' }],
       kinds: [{ kind: 'claude-code', refusal: null }, { kind: 'native', refusal: null }, { kind: 'antigravity', refusal: 'agy-missing' }],
-      claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false },
+      claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false }, skipAllowed: true,
     } }),
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')

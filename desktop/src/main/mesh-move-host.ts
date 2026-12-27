@@ -2,6 +2,9 @@
 // Kept outside mesh/ for the same reason mesh-host-app.ts is: the Mesh must not import the session manager. Everything here is a thin translation to code the app already has.
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathKey } from './saved-folders';
+import { peerFolderIsDir } from './peer-folder';
+import { NEW_CHAT_MODES } from '../shared/mesh-chat-kind';
 import type { MoveHostApp, NewChatStart, SignInRefusal } from './mesh/move-bridge';
 import type { MeshNewChatOffer, MeshNewChatWish } from '../shared/mesh-devices-types';
 import { NO_FOLDER_CWD } from '../shared/no-folder';
@@ -19,6 +22,8 @@ export interface MoveHostDeps {
   watchedWaiting?: MoveHostApp['watchedWaiting'];
   takeInWaiting?: MoveHostApp['takeInWaiting'];
   startingFor?(conversationId: string): boolean;
+  /** This computer's Skip permissions switch in Assistant settings. */
+  skipAllowed?(): Promise<boolean>;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
   busyWhy?(sessionId: string): string;
@@ -97,12 +102,22 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     }
     return out;
   };
+  /** EVERY start another device causes goes through here: this computer's Skip permissions switch decides, and only a mode this computer knows is used. */
+  const startForAnother = async <O extends { skipPermissions?: boolean }, W extends NewChatOwn | undefined>(create: (opts: O, own: W) => Promise<unknown>, kind: MeshChatKind, opts: O, own: W): Promise<unknown> => {
+    const allowed = (await d.skipAllowed?.()) === true;
+    const known = own?.mode && NEW_CHAT_MODES[kind].includes(own.mode) && (allowed || own.mode !== 'bypass') ? own.mode : undefined;
+    return create({ ...opts, skipPermissions: allowed && opts.skipPermissions === true }, (own && { ...own, mode: known }) as W);
+  };
+  const saved = (folder: string): boolean => (d.projects?.() ?? []).some((f) => pathKey(f.path) === pathKey(folder));
+  /** A chat with nothing said in it names its folder on the other device's word alone: only a folder saved here is used. */
+  const unsavedFolder = (a: { fresh?: unknown; talkOnly?: boolean; cwd: string | null }): boolean => !!a.fresh && !a.talkOnly && !!a.cwd && !saved(a.cwd);
   const offerNewChat = async (): Promise<MeshNewChatOffer> => {
     const native = await d.modelsFor('native'); const agy = await d.modelsFor('antigravity');
     const kinds: MeshNewChatOffer['kinds'] = [];
     for (const kind of ['claude-code', 'native', 'antigravity'] as const) kinds.push({ kind, refusal: await signInRefusal(kind) });
     return {
       projects: await folders(), kinds,
+      skipAllowed: (await d.skipAllowed?.()) === true,
       claudeModels: (await d.modelsFor('claude-code')).claudeAliases,
       nativeModels: {
         providers: [...new Set(native.native.map((x) => x.providerId))].map((id) => ({ id, label: native.providerLabels[id] ?? id, type: native.providerTypes?.[id] ?? '', ready: true as const })),
@@ -126,10 +141,10 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     const model = picked.alias ?? agyModel ?? undefined;
     let id: string;
     try {
-      ({ id } = await d.createNewSession({
+      ({ id } = (await startForAnother(d.createNewSession, wish.kind, {
         name: project?.name ?? 'No folder', cwd: project?.path ?? NO_FOLDER_CWD, skipPermissions: wish.mode === 'bypass', provider: providerOfKind(wish.kind),
         ...(model ? { model } : {}), ...(picked.binding ? { binding: picked.binding } : {}), ...(wish.preset ? { preset: wish.preset } : {}),
-      }, { ...(wish.mode && wish.mode !== 'bypass' ? { mode: wish.mode } : {}), ...(wish.effort ? { effort: wish.effort } : {}), ...(wish.fast !== null ? { fast: wish.fast } : {}) }));
+      }, { ...(wish.mode ? { mode: wish.mode } : {}), ...(wish.effort ? { effort: wish.effort } : {}), ...(wish.fast !== null ? { fast: wish.fast } : {}) })) as { id: string });
     } catch (e) { return cannot(e instanceof Error ? e.message : String(e)); /* benign: the cause goes to the asking device */ }
     const until = Date.now() + (d.newChatWaitMs ?? NEW_CHAT_WAIT_MS);
     for (;;) {
@@ -148,7 +163,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       const s = sessionOf(chat); if (!s || !d.sessionFacts) return null;
       return { ...(await d.sessionFacts(s)), mode: d.modeOf?.(s) ?? null };
     },
-    offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
+    offersProject: saved,
     startNewChat,
     helpersLanded: (chat, keys) => { const id = sessionOf(chat); if (id) d.showHelpers?.(id, kindOfChatId(chat), keys); },
     hasSession: (chat) => sessionOf(chat) !== null,
@@ -171,6 +186,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return { windowId, sessionId: s };
     },
     async canStart(a) {
+      if (unsavedFolder(a)) return 'project-missing';
       // WHY the sign-in question comes FIRST (two-computer run 4: with the app's hook relay missing, a device with no sign-in was told "cannot start this kind of chat" and never the real reason): an unsigned device always gets the sign-in answer.
       { const signed = await signInRefusal(a.runtime); if (signed) return signed; }
       // (agy's tools cannot be switched off, so it has no way to talk without the files)
@@ -178,7 +194,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // WHY a talk-only start skips this: it is the one start that is MEANT to run without the project folder (in a scratch folder, no tools).
       // WHY a talk-only check includes the scratch folder: it must be creatable BEFORE the chat is taken over, or the start would fail afterwards.
       if (a.talkOnly) { try { if (!d.talkOnlyDir) return 'cannot-start'; await d.talkOnlyDir(a.chat); } catch { return 'cannot-start'; /* benign: no scratch folder = this device cannot start it; named, nothing changed */ } }
-      if (!a.talkOnly && a.cwd) { try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
+      if (!a.talkOnly && a.cwd && !(await peerFolderIsDir(a.cwd))) return 'project-missing';
       // WHY one model check for every kind of chat: the target's OWN list (host-models.ts) decides, so a move is refused `model-missing` exactly when the model picker of a watching device would not offer the chat's model.
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
@@ -220,7 +236,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
       if (!a.talkOnly) {
         if (!a.cwd && !a.fresh) return failed('This chat has no project folder on this device.');
-        if (a.cwd) try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
+        if (a.cwd && (unsavedFolder(a) || !(await peerFolderIsDir(a.cwd)))) return failed(`Not a folder: ${a.cwd}`);
       }
       if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.');
       const picked = resolveChatModel(await d.modelsFor(a.runtime, a.cwd), a.runtime, a.model, a.provider);
@@ -233,7 +249,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         // WHY a new start under the same id for a chat with no message yet: there is no file to resume
         const fresh = a.fresh && byKind(a.runtime, { 'claude-code': true, native: false, antigravity: true }) ? a.fresh : null;
         const own: NewChatOwn | undefined = fresh ? { ...(fresh.mode ? { mode: fresh.mode } : {}), ...(fresh.effort ? { effort: fresh.effort } : {}), ...(fresh.fast !== null ? { fast: fresh.fast } : {}), conversationId: a.sessionId } : undefined;
-        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: fresh?.mode === 'bypass', provider, ...(fresh ? {} : { resumeSessionId: a.sessionId }), meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) }, own);
+        await startForAnother(d.createSession, kindOfChatId(a.chat), { name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: fresh?.mode === 'bypass', provider, ...(fresh ? {} : { resumeSessionId: a.sessionId }), meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) }, own);
         // (not waited for when new: it may be asking "Trust this folder?", which the person answers from any device)
         if (own) {
           const s = sessionOf(a.chat); if (!s) return failed('The program started and then had no session.');

@@ -966,8 +966,8 @@ export class MeshChats {
         if (wish.copy) { this.#copyAnswers.set(chat, await this.mesh.projectOwner.copyStep(chat, wish.copy)); return 'project-missing'; }
         // WHY here, before the hand-over: an old copy of this chat that will not end would fail the start AFTER the chat had moved, so the person was told "Something went wrong" about a move that happened
         try { await this.#endStaleSession(chat); } catch { return 'error'; /* benign: nothing is taken, and the move says so */ }
-        const here = !row.project || await (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(row.project);
-        const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.mesh.localProjectFolder(row.project), runtime: row.runtime, chat };
+        const here = !row.project || await this.#folderCounts(row.project, row.empty && wish.fresh ? await this.mesh.localProjectFolder(row.project) : null);
+        const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.mesh.localProjectFolder(row.project), runtime: row.runtime, chat, ...(row.empty && wish.fresh ? { fresh: wish.fresh } : {}) };
         // WHY once per press: a move asks before it copies, before the old program quits and after; only the last lines can have changed since
         const press = wish.press ? this.presses.of(chat, wish.press) : undefined;
         const question = JSON.stringify([run.model, run.provider, run.cwd, run.runtime, wish.talk, here]);
@@ -1240,6 +1240,12 @@ export class MeshChats {
   }
 
   /** The model a move would start the chat on here: what the request picked, else what was picked for it on this device, else the chat's own (with the giving device's provider). */
+  /** Is the chat's project folder here? `named`: the folder of a chat with nothing said in it, which rests on another device's word, so it must also be saved here (as mesh-move-host.ts asks). */
+  async #folderCounts(recorded: string, named: string | null): Promise<boolean> {
+    if (named && moveHost()?.offersProject?.(named) === false) return false;
+    return (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(recorded);
+  }
+
   async #wished(chat: string, row: Awaited<ReturnType<MeshService['chats']>>[number], wish: MoveWish): Promise<{ model: string | null; provider: string | null }> {
     if (wish.model) return { model: wish.model, provider: wish.prov };
     const own = await this.#chatModel(chat, row);
@@ -1486,7 +1492,7 @@ export class MeshChats {
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
       //  - project missing and nobody asked: refuse.
       talk: async (c, f) => {
-        const here = this.#forceRestricted.has(c) ? false : f.cwd ? await (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(f.cwd) : false;
+        const here = this.#forceRestricted.has(c) ? false : f.cwd ? await this.#folderCounts(f.cwd, (f as { fresh?: unknown }).fresh ? f.cwd : null) : false;
         let on = false;
         try { on = await this.talkOnlyOn(c); } catch { return { refuse: true }; /* benign: an unreadable log is "not known": no start on a guess */ }
         if (here || (!f.cwd && this.#fresh.has(c))) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };

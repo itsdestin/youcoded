@@ -33,3 +33,8 @@ export const helpersSitAmongChats = (kind: MeshChatKind): boolean => byKind(kind
 export const needsModelSetUpHere = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: true, antigravity: false });
 /** A phone cannot run Antigravity (Google's program is not in the app), so it is never offered one of its chats: it reads and watches them. */
 export const phoneCannotRun = (platform: string, kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: false, antigravity: true }) && /android|ios|phone|ipad/i.test(platform);
+
+/** The permission modes a new or moved chat of each kind may be started in. */
+export const NEW_CHAT_MODES: Record<MeshChatKind, readonly string[]> = {
+  'claude-code': ['normal', 'auto-accept', 'plan', 'auto', 'bypass'], native: ['ask', 'auto-edit', 'full-auto'], antigravity: [],
+};
