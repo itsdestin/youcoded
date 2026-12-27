@@ -1,4 +1,5 @@
 // chats: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { NewestValues, type NewestValue } from './newest';
 import { movesOf, noteGone, noteWords, markWords, lastMessageUuid, type Move, type MoveMark } from './move-mark';
 import { READ_STATE_FIELDS } from './read-state';
 import { derivedId, versionName, writeResumedChat } from './version-resume';
@@ -32,6 +33,7 @@ import type { MissingToStart } from '../../shared/mesh-devices-types';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog } from './control';
+import { controlGroup } from './control/control-log';
 import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
@@ -151,6 +153,8 @@ export class MeshChats {
   #ctl: ControlLog | null = null;
   /** The personal records log (tags, projects): its own log beside #ctl, see control-log.ts `scope` and settings.ts. */
   #records: ControlLog | null = null;
+  #newest: NewestValues | null = null;
+  get newest(): NewestValues | null { return this.#newest; }
   readonly #recordListeners = new Set<(key: string) => void>();
   readonly #logStartListeners = new Set<() => void>();
   /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
@@ -247,7 +251,7 @@ export class MeshChats {
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
   }
   reset(): void {
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#newest = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
     this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
@@ -273,12 +277,19 @@ export class MeshChats {
       sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
     });
     await this.#rep.start();
+    // Values where only the newest counts, kept beside the logs (newest.ts), in the records log's group.
+    this.#newest = new NewestValues({
+      dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: controlGroup(setId, 'records'), signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
+      setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
+      onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); },
+    });
+    await this.#newest.start();
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
     const ctl = new ControlLog({
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), link, setId, now: this.mesh.o.now, log: this.mesh.quietWhenStopped,
-      scope: { name: '', owns: isChatLogKey },
+      scope: { name: '', owns: isChatLogKey }, beside: this.#newest,
       onChange: (chat) => { this.mesh.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
     });
     // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
@@ -347,8 +358,9 @@ export class MeshChats {
     const gone = (this.mesh.roster.verified as import('./crypto/roster').RosterVerifier | null)?.removed;
     for (const e of (await this.#ctl?.entries(chat)) ?? []) {
       newer ||= isNewerEntry(e.entry) && !gone?.has(toHex(e.entry.device));
-      const b = e.body; if (b?.kind === 'summary' && b.projectId && b.projectDir) this.mesh.projectOwner.projectRefs.add(b.projectDir, b.projectId, b.projectRel ?? '');
     }
+    const s = (await this.#ctl?.row(chat))?.summary;
+    if (s?.projectId && s.projectDir) this.mesh.projectOwner.projectRefs.add(s.projectDir, s.projectId, s.projectRel ?? '');
     if (newer) this.#newer.add(chat); else this.#newer.delete(chat);
   }
   /** Name the project of every chat whose folder is in one here and that no summary names yet: a project shared after the chat, and chats recorded before chats named one. Its host's copy of the chat speaks for it. */
@@ -1749,7 +1761,7 @@ export class MeshChats {
   placedSessionOf(chat: string): string | null { return this.#chatFile.resumeId(chat); }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
-  announceControl(ask = false): void { if (this.#ctl) this.mesh.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce(undefined, ask));
+  announceControl(ask = false): void { this.#newest?.announce(); if (this.#ctl) this.mesh.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce(undefined, ask));
     if (this.#records) this.mesh.bg('tell the other devices which tag and project records are held (repeated on the timer)', this.#records.announce(undefined, ask)); }
   /** First time this device writes a chat into the store: say "I host it" and give it a title. Skipped when this device's claim already exists (a restart). No chat text is logged. */
   /** WHY told: a chat's file appearing here is when its pin, complete, tags and note can be written into its record, though nothing about it changed in the log. */
@@ -1853,6 +1865,12 @@ export class MeshChats {
     await log.setting(key, field, value, at, keepAt);
     return true;
   }
+  /** A value where only the newest counts, one per writing device (newest.ts). True: the server holds it; false: saved here, the others get it later. */
+  async putNewest(key: string, name: string, value: string): Promise<boolean> {
+    if (!this.#newest) return false;
+    return (await this.#newest.put(key, name, value)) && this.mesh.cloudCaching();
+  }
+  allNewest(key: string): NewestValue[] { return this.#newest?.all(key) ?? []; }
   /** Every personal record key that has entries, with its folded settings. */
   async recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#records ? (await this.#records.rows()).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
   /** Every chat that has a note, a chat setting or a flag, for applying them to this device's own records. */
