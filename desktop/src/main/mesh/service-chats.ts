@@ -281,6 +281,7 @@ export class MeshChats {
     // Values where only the newest counts, kept beside the logs (newest.ts), in the records log's group.
     this.#newest = new NewestValues({
       dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: controlGroup(setId, 'records'), signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
+      removedAt: (d) => this.mesh.roster.removedAt(d),
       setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
       // (a writer this set never had: the set those automation values belonged to was left)
       stale: (key, writer) => key.startsWith(AUTOMATION_PREFIX) && this.mesh.roster.knownSignKeyFor(writer) === undefined,

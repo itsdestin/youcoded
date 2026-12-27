@@ -142,6 +142,21 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     expect(A.status().currentGeneration).not.toBe(1);
   });
 
+  it('a removal goes first: it waits behind no rename, and no chat message the server will not take', async () => {
+    const { A, B } = await trio({ removeWaitMs: 5_000, relayRetryMs: 20 });
+    relay.onlyRemovals = true;
+    relay.busy = true; // every stored message is refused as over the limit
+    await A.renameThisDevice('Renamed A');
+    await A.sendNote('waits');
+    await until(() => A.status().relayPending === 1, 'the rename is waiting');
+    expect(await A.removeDevice(idOf(B))).toBe('done');
+    await until(() => B.status().relay === 'removed' || B.removedHere(), 'B cut off');
+    expect(relay.accepted.map((a) => a.kind).slice(-1)).toEqual(['remove']);
+    relay.onlyRemovals = false;
+    relay.busy = false;
+    await until(() => A.status().relayPending === 0, 'the rename follows');
+  });
+
   it('a removal still pending survives a restart: the new secret was saved first, the queue is on disk, and the restart finishes it', async () => {
     const { A, B, C } = await trio({ removeWaitMs: 100, relayRetryMs: 20 });
     const bId = idOf(B);

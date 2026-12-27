@@ -946,7 +946,9 @@ export class MeshDevices {
     this.#draining = true;
     try {
       for (;;) {
-        const id = this.#sync.pending[0];
+        // WHY a removal goes first: a lost or stolen device must not wait behind a rename or a new device the relay will not take just now.
+        const kindOf = (x: string): string | undefined => this.mesh.roster.entryById(Buffer.from(x, 'hex'))?.kind;
+        const id = this.#sync.pending.find((x) => kindOf(x) === 'remove') ?? this.#sync.pending[0];
         if (!id) break;
         if (!this.#relay || this.#relay.state !== 'ready' || this.mesh.stopped) break;
         const entry = this.mesh.roster.entryById(Buffer.from(id, 'hex'));
@@ -959,6 +961,7 @@ export class MeshDevices {
           // 'not-found' on a removal: the relay already has that device as gone: the outcome we wanted.
           await this.#sync.settle(id, true);
           this.settled(id, 'ok');
+          if (entry.kind === 'remove') await this.afterRelayRemoval(entry);
           continue;
         }
         if (r === 'network' || TRANSIENT.has(r)) { this.scheduleRelayRetry(); break; }
@@ -972,6 +975,15 @@ export class MeshDevices {
       this.#draining = false;
       if (this.#drainAgain) { this.#drainAgain = false; this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); }
     }
+  }
+  /** The server has the removal: an add of that device still waiting must not follow it there, and what waits to carry the removal can go now. */
+  private async afterRelayRemoval(removal: SignedEntry): Promise<void> {
+    const gone = toHex(Buffer.from((removal.body as { target: Uint8Array }).target));
+    for (const id of [...this.#sync.pending]) {
+      const e = this.mesh.roster.entryById(Buffer.from(id, 'hex'));
+      if (e?.kind === 'add' && toHex(deviceIdFor((e.body as { signKey: Uint8Array }).signKey)) === gone) { await this.#sync.settle(id, false); this.settled(id, 'refused'); }
+    }
+    this.mesh.link?.kick();
   }
   private scheduleRelayRetry(): void {
     if (this.#retryTimer || this.mesh.stopped) return;

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NewestValues } from '../../src/main/mesh/newest';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
+import { encodeEntry, signEntry } from '../../src/main/mesh/crypto/roster';
 import type { LinkFrame } from '../../src/main/mesh/link';
 import type { ControlLog } from '../../src/main/mesh/control/control-log';
 import { serviceWorld } from './service-world';
@@ -18,11 +19,12 @@ function world(n: number, r: (n: number) => number) {
   const devs: Dev[] = []; let queue: Array<{ to: number; from: number; kind: string; body: unknown }> = [];
   let now = 1_000_000; let loss = 0;
   const removed = new Set<string>();
+  const removedTimes = new Map<string, number>();
   const signKeyFor = (d: Buffer): Buffer | null => devs.find((x) => x.id.deviceId.equals(d))?.id.signKey ?? null;
   const post = (from: number, kind: string, body: unknown, to?: Buffer): void => { devs.forEach((d, i) => { if (i !== from && (!to || d.id.deviceId.equals(to))) queue.push({ to: i, from, kind, body }); }); };
   async function make(i: number): Promise<void> {
     const d = devs[i];
-    d.v = new NewestValues({ dir: d.dir, identity: d.id, group: 'g', signKeyFor, now: () => now + d.skew, onChange: () => undefined, setTimeout: () => ({ cancel: () => undefined }),
+    d.v = new NewestValues({ dir: d.dir, identity: d.id, group: 'g', signKeyFor, now: () => now + d.skew, removedAt: (w) => removedTimes.get(w.toString('hex')), onChange: () => undefined, setTimeout: () => ({ cancel: () => undefined }),
       link: { sendLive: (a) => { post(i, a.kind, a.body, a.to); return true; }, sendDurable: async (a) => post(i, a.kind, a.body, a.to) } });
     await d.v.start();
   }
@@ -40,7 +42,7 @@ function world(n: number, r: (n: number) => number) {
   /** No loss any more: rounds of "this is what I hold" until nothing is sent but the lists. */
   const settle = async (): Promise<void> => { loss = 0; for (let k = 0; k < 3; k++) { for (const d of devs) if (!d.off) d.v.announce(); await deliver(); } };
   return {
-    devs, removed, deliver, settle, tick: (ms = 10) => { now += ms; }, lose: (p: number) => { loss = p; }, restart: make,
+    devs, removed, removedTimes, deliver, now: () => now, inject: (to: number, raw: Buffer) => devs[to].v.onFrame({ group: 'g', header: { kind: 'new.put', from: devs[0].id.deviceId }, body: { entries: [raw] } } as unknown as LinkFrame), settle, tick: (ms = 10) => { now += ms; }, lose: (p: number) => { loss = p; }, restart: make,
     async add(): Promise<void> { devs.push({ id: generateIdentity(), dir: tmp(), v: undefined as never, skew: 0, off: false }); await make(devs.length - 1); },
   };
 }
@@ -162,4 +164,34 @@ describe('newest-only values between real services', () => {
     expect((await ctl.row(chat)).title).toBe('Sensible');
     held.mockRestore();
   }, 180_000);
+
+  it('keeps only the exact shape it writes, and no more bytes from one writer than its share', async () => {
+    const w = world(2, rng(3)); await w.add(); await w.add();
+    const [A, B] = w.devs;
+    const sign = (over: Record<string, unknown>, name = 'runs') => encodeEntry(signEntry(A.id, { kind: 'newest', chat: KEYS[0], body: { name, value: 'x', n: 5 }, at: w.now(), ...over }));
+    for (const over of [{ body: { name: 'runs', value: 'x', n: 5, more: 'y' } }, { seen: [Buffer.alloc(32)] }, { must: ['later'] }, { extra: { pad: 'y' } }]) await w.inject(1, sign(over));
+    expect(B.v.all(KEYS[0])).toEqual([]);
+    await w.inject(1, sign({}));
+    expect(B.v.all(KEYS[0]).map((x) => x.value)).toEqual(['x']);
+    const big = 'v'.repeat(16_000);
+    for (let i = 0; i < 1_100; i++) await w.inject(1, encodeEntry(signEntry(A.id, { kind: 'newest', chat: KEYS[1], body: { name: `n${i}`, value: big, n: 5 }, at: w.now() })));
+    const bytes = fs.readdirSync(B.dir).reduce((n, f) => n + fs.statSync(path.join(B.dir, f)).size, 0);
+    expect(bytes).toBeLessThanOrEqual(16 * 1024 * 1024);
+    expect(bytes).toBeGreaterThan(15 * 1024 * 1024);
+  }, 120_000);
+
+  it('a removed device\'s values from before its removal stay; later ones are neither shown, taken nor kept', async () => {
+    const w = world(2, rng(5)); await w.add(); await w.add(); await w.add();
+    const [A, B, C] = w.devs; const gone = A.id.deviceId.toString('hex');
+    await A.v.put(KEYS[0], 'runs', 'before'); await w.settle();
+    C.off = true;
+    const removedAt = w.now();
+    w.tick(3_600_000); await A.v.put(KEYS[0], 'used', 'after'); await w.settle();
+    w.removedTimes.set(gone, removedAt); w.removed.add(gone);
+    expect(B.v.all(KEYS[0]).map((x) => x.value)).toEqual(['before']);
+    C.off = false; await w.settle();
+    expect(C.v.all(KEYS[0]).map((x) => x.value)).toEqual(['before']);
+    await w.restart(1);
+    expect(fs.readdirSync(B.dir)).toHaveLength(1);
+  });
 });

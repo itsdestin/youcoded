@@ -66,5 +66,11 @@ export const signRosterStatement = (id: DeviceIdentity, s: Omit<RosterStatement,
 export const relayCreateHeader = (id: DeviceIdentity, dialledHost: string, room: string): string =>
   `${id.signKey.toString('hex')}.${signWith(id, utf8(`${LABEL}relay-create\0${dialledHost}\0${room}`)).toString('hex')}`;
 
+/** Sent with every later connect request, before the challenge: it earns this device its own waiting place at the relay, nothing more. */
+export const relayMemberHeader = (id: DeviceIdentity, dialledHost: string, room: string, at: number): string => {
+  const dev = id.deviceId.toString('hex');
+  return `${dev}.${at}.${signWith(id, utf8(`${LABEL}relay-member\0${dialledHost}\0${room}\0${dev}\0${at}`)).toString('hex')}`;
+};
+
 /** The relay's name for a pairing meeting point: SHA-256 of the typed code's random MEETING part ONLY (never the secret part). */
 export const meetingIdFor = (meetingPart: Bytes): Buffer => sha256(utf8(LABEL + 'meet\0'), meetingPart);
