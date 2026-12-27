@@ -146,7 +146,9 @@ export class AutomationsPort implements AutomationMesh {
   private async put(key: string, name: string, value: string): Promise<boolean> {
     const own = this.svc.allNewest(key).find((v) => v.name === name && v.writer === this.svc.status().deviceId)?.value;
     // (a claim is sent again even when unchanged: true must mean the server holds it, and an earlier try may not have got there)
-    if (name === 'claim' ? Number(own?.split('|')[0] ?? 0) > Number(value.split('|')[0]) : own === value) return this.svc.cloudCaching();
+    // WHY only a sane higher claim holds back a new one: a claim made while this clock was wrong is read by nobody
+    const held = Number(own?.split('|')[0] ?? 0);
+    if (name === 'claim' ? held > Number(value.split('|')[0]) && held <= this.svc.now() + AHEAD_MS : own === value) return this.svc.cloudCaching();
     return this.within(this.svc.putNewest(key, name, value), STORED_MS + 1000, false);
   }
 
@@ -155,7 +157,15 @@ export class AutomationsPort implements AutomationMesh {
     for (const [field, value] of Object.entries(fields)) {
       if (field === 'claimed') ok = await this.put(key, 'claim', `${value}|${String(fields.claimedBy ?? self)}`) && ok;
       else if (field === 'runs') ok = await this.put(key, 'runs', JSON.stringify(readHistory(value).filter((l) => l.by === self))) && ok;
-      else if (field === 'used') { const mine = readUsed(value, this.svc.now())[self]; if (mine) ok = await this.put(key, 'used', writeUsed({ [self]: mine })) && ok; }
+      else if (field === 'used') {
+        const mine = readUsed(value, this.svc.now())[self];
+        // WHY, while connected, only once caught up: a restored older profile must hear its own higher figure before it
+        // writes over it. Offline it is saved as it is: there is nothing to hear, and it has to travel later.
+        const log = this.svc.chatOwner.records; const link = this.svc.link;
+        const hear = !!mine && !!log && !!link && this.linkNumber() !== null;
+        if (hear && !(await this.within(link.caughtUp(log.group), STORED_MS, false))) ok = false;
+        else if (mine) ok = await this.put(key, 'used', writeUsed({ [self]: mine })) && ok;
+      }
       else if (field.startsWith('result')) ok = await this.put(key, `result:${field.slice(6)}`, String(value)) && ok;
     }
     return ok;

@@ -146,9 +146,9 @@ attention.presence#2 | send attention:presence {"sessionId":"s","id":"i","toEnd"
 attention.report#0 | send attention:report "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#1 | send attention:report "s0" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#2 | send attention:report {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
-automations.answer#0 | invoke automations:answer {"id":"<undefined>","allow":"<undefined>","note":"<undefined>","fromNowOn":"<undefined>"} | = | = | =
-automations.answer#1 | invoke automations:answer {"id":"s0","allow":"s1","note":"s2","fromNowOn":"s3"} | = | = | =
-automations.answer#2 | invoke automations:answer {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"note":3,"fromNowOn":true} | = | = | =
+automations.answer#0 | invoke automations:answer {"id":"<undefined>","allow":"<undefined>","note":"<undefined>","fromNowOn":"<undefined>","question":"<undefined>"} | = | = | =
+automations.answer#1 | invoke automations:answer {"id":"s0","allow":"s1","note":"s2","fromNowOn":"s3","question":"<undefined>"} | = | = | =
+automations.answer#2 | invoke automations:answer {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"note":3,"fromNowOn":true,"question":"<undefined>"} | = | = | =
 automations.list | invoke automations:list  | = | = | =
 automations.onChanged |  | fn | fn | fn
 automations.onProposed |  | fn | fn | fn

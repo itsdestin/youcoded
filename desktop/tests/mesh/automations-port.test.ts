@@ -148,6 +148,17 @@ describe('the claim in the synced record', () => {
     expect((await get('B', 'job_1'))!.claimed).toBe('1000');
   }, 180_000);
 
+  it('a claim made while the clock was a year ahead does not stop later claims from being recorded', async () => {
+    await two();
+    const far = W.clock.now() + 365 * 86_400_000;
+    await during(port('A').write('j1', { def: 'x', claimed: String(far), claimedBy: id('A') }), 'w1');
+    const real = W.clock.now();
+    const stored = await during(port('A').write('j1', { claimed: String(real), claimedBy: id('A') }), 'w2');
+    await W.elapse(60_000, 1_000);
+    expect(stored).toBe(true);
+    expect((await get('B', 'j1'))?.claimed).toBe(String(real));
+  }, 180_000);
+
   it('a removal stays, and a field nobody defined is not taken', async () => {
     await two();
     await during(port('A').write('job_1', { deleted: true, cannot: '' }), 'remove');
