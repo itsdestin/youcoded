@@ -417,3 +417,29 @@ describe('a project that stays shared while the run of syncing rises', () => {
     await shared(A, B, ra, rb);
   }, 600_000);
 });
+
+describe('an update a device cannot take', () => {
+  it('is sent ever more rarely, is said as "Sync problem", and "Try again" sends it at once', async () => {
+    const { A, B, ra, rb } = await pair();
+    const pa = A.svc.sharedProject(ra)!; const pb = B.svc.sharedProject(rb)!;
+    const inbox = (pb as unknown as { inbox: { accept: (...a: unknown[]) => Promise<unknown> } }).inbox;
+    const real = inbox.accept.bind(inbox);
+    const { InboxRefusal } = await import('../../src/main/mesh/files/inbox');
+    inbox.accept = async () => { throw new InboxRefusal('checksum' as never, 'cannot take it right now'); };
+    const sends = vi.spyOn(pa as unknown as { sendBundle: (...a: unknown[]) => Promise<void> }, 'sendBundle');
+    write(ra, 'second.txt', 'from A\n');
+    const minutes = async (n: number): Promise<void> => { for (let i = 0; i < n; i++) { await pa.pump(); await pb.pump(); await W.elapse(60_000, 5_000); } };
+    const sentIn = async (n: number): Promise<number> => { const from = sends.mock.calls.length; await minutes(n); return sends.mock.calls.length - from; };
+    const first = await sentIn(60);
+    await minutes(120);
+    const later = await sentIn(60);
+    expect(later).toBeGreaterThan(0);   // never given up
+    expect(later).toBeLessThan(first / 2);
+    expect(A.svc.failingProjects().map((f) => f.folder)).toEqual([fs.realpathSync(ra)]);
+    inbox.accept = real;
+    const before = sends.mock.calls.length;
+    await A.svc.retryProject(ra); await pa.pump();
+    expect(sends.mock.calls.length).toBeGreaterThan(before);
+    await W.until(async () => { await pa.pump(); await pb.pump(); return fs.existsSync(path.join(rb, 'second.txt')) && A.svc.failingProjects().length === 0; }, 'it arrives and the problem is gone', 600_000, 30_000);
+  }, 900_000);
+});
