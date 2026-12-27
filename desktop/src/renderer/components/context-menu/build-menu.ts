@@ -175,13 +175,15 @@ function textBasics(bubble: Element | null): MenuEntry[] {
   ];
 }
 
-/** The phone apps' stores require a way to report what the assistant said. Always the whole reply, whatever part was held. */
+/** The phone apps' stores require a way to report what the assistant said. Always the whole reply, whatever part was held,
+ *  and only its own words: an opened tool card in the same bubble can hold a private file. */
 function reportReply(target: Element): MenuEntry[] {
   if (!isAndroid()) return [];
   const bubble = target.closest('.assistant-bubble');
   if (!bubble) return [];
+  const words = [...bubble.querySelectorAll('[data-message-find-body], [data-plan-body]')].map((el) => readableText(el).trim());
   const pictures = [...bubble.querySelectorAll('img[data-media-id]')].map((img) => `[Picture: ${img.getAttribute('alt')?.trim() || 'no description'}]`);
-  const reply = [readableText(bubble).trim(), ...pictures].filter(Boolean).join('\n');
+  const reply = [...words, ...pictures].filter(Boolean).join('\n');
   if (!reply) return [];
   return [
     { type: 'sep' },

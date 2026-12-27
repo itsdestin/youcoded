@@ -78,8 +78,10 @@ export default function MarketplaceScreen({
   useEffect(() => { if (mp.registryError) console.warn('[marketplace] refresh failed:', plainMessage(mp.registryError)); }, [mp.registryError]);
   useEffect(() => { if (stats.error) console.warn('[marketplace] counts failed to load:', plainMessage(stats.error)); }, [stats.error]);
   const statsFailed = !!stats.error && Object.keys(stats.plugins).length === 0 && Object.keys(stats.themes).length === 0;
-  const currentPlatform = useCurrentPlatform();
+  const hostPlatform = useCurrentPlatform();
   const isPhoneDevice = deviceNoun() === 'phone';
+  // The phone's backend says "linux", but a phone cannot run what a Linux computer can.
+  const currentPlatform = isPhoneDevice ? 'android' : hostPlatform;
   const [filter, setFilter] = useState<FilterState>(() => {
     const f = emptyFilter();
     if (initialTypeChip) f.type = initialTypeChip;

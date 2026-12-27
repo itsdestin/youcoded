@@ -965,6 +965,7 @@ async function runClaudeInstall(): Promise<{ success: boolean; error?: string }>
     try { await box.ensure(); return { success: true }; }
     catch (e) { return { success: false, error: String((e as Error)?.message ?? e) }; }
   }
+  if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
   try {
     log('INFO', 'prereq', 'Installing Claude Code via native installer...');
 

@@ -41,7 +41,7 @@ class RuntimeInstaller(private val context: Context) {
     fun isCurrent(): Boolean = stampFile.isFile && stampFile.readText() == stamp() && File(backend, "dist/main/headless/headless-main.js").isFile
 
     /** Lay everything out. Safe to repeat: each step replaces what it owns. [progress] gets plain sentences. */
-    fun install(progress: (String) -> Unit) {
+    fun install(progress: (String) -> Unit) = synchronized(INSTALL_LOCK) {
         val startedAt = System.currentTimeMillis() // logged at the end: how long an update keeps the user on this screen
         progress("Setting up YouCoded…")
         listOf(bin, lib, File(usr, "libexec/git-core"), etc, home, tmp, userData).forEach { it.mkdirs() }
@@ -210,6 +210,9 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     companion object {
+        /** Stop then reopen can start a second service while the first still unpacks into the same folders. */
+        private val INSTALL_LOCK = Any()
+
         /** The highest icu/<version> that holds a data file; leftovers and empty folders must not break startup. */
         fun newestIcuDir(icu: File): File? =
             icu.listFiles { f -> f.isDirectory && f.listFiles { d -> d.name.startsWith("icudt") && d.name.endsWith(".dat") }?.isNotEmpty() == true }

@@ -159,7 +159,7 @@ Optionally, an "improve my wording" button sends your description and log excerp
 
 **iPhone test version (TestFlight).** If you test the iPhone app through Apple's TestFlight, you can send us feedback, screenshots and crash reports there. They reach us through Apple and may include your email address (if you share it), your device and iOS version, and anything visible in a screenshot. We use them only to fix and improve YouCoded. Apple handles TestFlight under its own privacy policy. Please do not include anything private in a screenshot.
 
-**Reporting a reply from the assistant (phone apps).** Press and hold a reply and choose "Report this reply" to tell us it is offensive or harmful. This sends us the text of that one reply and the note you write, and nothing else: not your name or account, not the rest of the chat, and not which device it came from. You see the exact text before you send it. We use reports to find and reduce harmful replies. Reports are private, kept on YouCoded's server for 90 days, then deleted.
+**Reporting a reply from the assistant (phone apps).** Press and hold a reply and choose "Report this reply" to tell us it is offensive or harmful. This sends us the text of that one reply and the note you write, and nothing else: not your name or account, not the rest of the chat, and not which device it came from. To stop abuse, Cloudflare's cache keeps a counter keyed to your internet address for up to one day; it is not stored with the report. You see the exact text before you send it. We use reports to find and reduce harmful replies. Reports are private, kept on YouCoded's server for 90 days, then deleted.
 
 ### 3.9 Background lookups that carry nothing about you
 

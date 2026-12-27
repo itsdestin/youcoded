@@ -2,7 +2,7 @@
 // updates itself nor links to donations.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { canAddPrograms, isPlayStoreCopy, PHONE_PROGRAMS_MESSAGE } from '../src/main/headless/host-bridge';
-import { installGhUserLocal, installGit, installNode } from '../src/main/prerequisite-installer';
+import { installClaude, installGhUserLocal, installGit, installNode } from '../src/main/prerequisite-installer';
 import { EngineAcquisition } from '../src/main/engine/engine-acquisition';
 import { isPlayStoreApp } from '../src/renderer/android-page';
 import { ANDROID_PAGE_ORIGIN } from '../src/shared/android-page-origin';
@@ -20,7 +20,7 @@ describe('the Android phone adds no programs', () => {
 
   it('every installer refuses before it downloads anything', async () => {
     vi.stubEnv('YOUCODED_HOST_OS', 'android');
-    for (const install of [installNode, installGit, installGhUserLocal]) {
+    for (const install of [installNode, installGit, installGhUserLocal, installClaude]) {
       expect(await install()).toEqual({ success: false, error: PHONE_PROGRAMS_MESSAGE });
     }
     await expect(EngineAcquisition.prototype.install.call({} as EngineAcquisition, {} as never, () => {})).rejects.toThrow(PHONE_PROGRAMS_MESSAGE);

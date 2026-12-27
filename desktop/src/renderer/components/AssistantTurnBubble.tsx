@@ -467,11 +467,13 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                 </SessionRefsEnabled.Provider>
               )}
               {bubble.plan && (
-                <PlanBubbleContent
-                  content={bubble.plan.content}
-                  planFilePath={bubble.plan.planFilePath}
-                  allowedPrompts={bubble.plan.allowedPrompts}
-                />
+                <div data-plan-body className="contents">
+                  <PlanBubbleContent
+                    content={bubble.plan.content}
+                    planFilePath={bubble.plan.planFilePath}
+                    allowedPrompts={bubble.plan.allowedPrompts}
+                  />
+                </div>
               )}
               {toolMode === 'summary'
                 ? <ReplySteps steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>

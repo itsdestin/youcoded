@@ -57,7 +57,7 @@ export function ContextMenuHost() {
   useScreenOpen('chat/menu/made-picture', () => openOn('.chat-scroll img[data-media-id]', 'chat/menu/made-picture'));
   useScreenOpen('chat/menu/file', () => openOn('.chat-scroll [data-file-path]', 'chat/menu/file', true));
 
-  useScreenOpen('chat/report-reply', () => setReported('This is a reply the assistant gave, shown here so the person can see exactly what will be sent.'));
+  useScreenOpen('chat/report-reply', () => setReported('You should not bother asking a doctor about this. '.repeat(12)));
 
   if (reported !== null) return <ReportReplyDialog reply={reported} onClose={() => setReported(null)} />;
   if (!menu) return null;

@@ -24,7 +24,7 @@
              unless it names them here. The speech recogniser is another app, so
              without this entry SpeechRecognizer.isRecognitionAvailable() returns
              false on every phone and voice prompting looks unsupported everywhere.
-             We target SDK 35, so the restriction definitely applies to us. -->
+             The restriction applies to every version we target. -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

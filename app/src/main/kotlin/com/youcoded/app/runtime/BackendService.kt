@@ -87,6 +87,7 @@ class BackendService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            hostServer?.close(); hostServer = null // a late status message would put the notification back
             MainActivity.current?.finishAndRemoveTask()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -115,6 +116,7 @@ class BackendService : Service() {
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)
         scope.cancel()
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         _state.value = State.Starting("Stopped")
         super.onDestroy()
     }

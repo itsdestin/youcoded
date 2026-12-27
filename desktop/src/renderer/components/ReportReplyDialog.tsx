@@ -48,7 +48,9 @@ export function ReportReplyDialog({ reply, onClose }: { reply: string; onClose: 
       ) : (
         <div className="flex flex-col gap-3">
           <Callout compact>Only this reply and your note are sent to the YouCoded team, without your name or the rest of the chat.</Callout>
-          <div className="max-h-40 overflow-y-auto rounded-lg bg-inset px-3 py-2 text-xs text-fg-dim whitespace-pre-wrap break-words" aria-label="The reply being reported" role="region" tabIndex={0}>{text}</div>
+          <div className="rounded-lg bg-inset overflow-hidden">
+            <div className="scroll-mask max-h-40 overflow-y-auto px-3 py-2 text-xs text-fg-dim whitespace-pre-wrap break-words" aria-label="The reply being reported" role="region" tabIndex={0}>{text}</div>
+          </div>
           <Textarea
             aria-label="What's wrong with it? (optional)"
             size="md"

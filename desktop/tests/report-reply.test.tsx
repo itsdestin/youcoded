@@ -21,7 +21,7 @@ function chat(html: string) {
   return el;
 }
 const reportItem = (el: Element) => buildContextMenu(el as HTMLElement)?.find((e) => e.type === 'item' && e.id === 'report-reply');
-const REPLY = '<div class="assistant-bubble"><p>Hello there</p><pre>code()</pre><a href="https://x.test">link</a><button>Copy</button></div>';
+const REPLY = '<div class="assistant-bubble"><div>private reasoning</div><span data-message-find-body="0"><p>Hello there</p><pre>code()</pre><a href="https://x.test">link</a><button>Copy</button></span><div>contents of private.txt</div></div>';
 
 describe('where Report is offered', () => {
   it('is on the text, code and links of a reply in the phone app', () => {
@@ -53,6 +53,8 @@ describe('the report', () => {
     expect(shown).toHaveTextContent('Hello there');
     expect(shown).toHaveTextContent('code()');
     expect(shown).not.toHaveTextContent('Copy');
+    // Thinking and opened tool cards share the bubble; the dialog promises only the reply is sent.
+    expect(shown).not.toHaveTextContent('private');
   });
 
   it('sends exactly the shown reply and the note', async () => {
