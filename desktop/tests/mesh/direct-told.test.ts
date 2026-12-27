@@ -1,7 +1,7 @@
 // Two devices that never hear each other's announcements connect because each is told, through the relay, where the other listens.
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
-import { sameNetworkPair, parseWhere } from '../../src/main/mesh/direct/where';
+import { sameNetworkPair, parseWhere, networkMark, sameNetworkMark } from '../../src/main/mesh/direct/where';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -50,6 +50,16 @@ describe('devices told where each other are through the relay', () => {
     await W.until(async () => { await new Promise((r) => setTimeout(r, 250)); return connected(A2, B2); }, 'connected after the restart', 100_000, 1_000);
     expect(A2.carrier.online || B2.carrier.online).toBe(false);
   }, 120_000);
+  it('the remembered address is for the network it was told on', () => {
+    const home = (v4: string, v6: string[] = []) => networkMark(v4, { lan0: [{ family: 'IPv4', address: v4, netmask: '255.255.255.0' }, ...v6.map((address) => ({ family: 'IPv6', address, internal: false }))] } as never)!;
+    const a = home('192.168.1.20', ['2001:db8:1:2::5', 'fe80::1']);
+    expect(a.v6).toEqual(['2001:db8:1:2']);
+    expect(sameNetworkMark(a, home('192.168.1.20', ['2001:db8:1:2:aaaa::9']))).toBe(true);
+    expect(sameNetworkMark(a, home('192.168.1.20'))).toBe(true);                              // the router stopped handing out its range
+    expect(sameNetworkMark(a, home('192.168.1.21', ['2001:db8:1:2::5']))).toBe(false);
+    expect(sameNetworkMark(a, home('192.168.1.20', ['2001:db8:9:9::5']))).toBe(false);       // same numbers, another router
+    expect(networkMark('10.0.0.1', {})).toBeNull();
+  });
   it('only an address inside one of my own networks is ever called', () => {
     const ifaces = { lan0: [{ family: 'IPv4', address: '192.168.4.46', netmask: '255.255.252.0' }] } as never;
     const pair = (t: string) => sameNetworkPair(['192.168.4.46'], [t], false, ifaces)?.remote ?? null;

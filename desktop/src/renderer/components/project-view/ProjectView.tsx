@@ -462,6 +462,9 @@ export function ProjectView(props: ProjectViewProps) {
     }
     let cancelled = false;
     const { id, path } = activeProject;
+    // WHY nothing is kept while the folder is gone: what is read then ("0 files", no context) would still be shown when it is back
+    const gone = !!activeProject.missing;
+    if (gone) { convCache.current.delete(id); ctxCache.current.delete(id); }
     // Reset only on a real project change; a counts refresh must not flash zeros.
     const projectChanged = prevHeroProjectRef.current !== id;
     prevHeroProjectRef.current = id;
@@ -491,7 +494,7 @@ export function ProjectView(props: ProjectViewProps) {
         const res = await (window.claude as any).project.listConversations(path);
         if (!res?.ok) throw new Error(typeof res?.error === 'string' ? res.error : 'the list was refused');
         const list: ConversationSummary[] = res.conversations ?? [];
-        convCache.current.set(id, list);
+        if (!gone) convCache.current.set(id, list);
         if (!cancelled) setConvError(null);
         return list;
       } catch (e) {
@@ -508,7 +511,7 @@ export function ProjectView(props: ProjectViewProps) {
         const res = await (window.claude as any).project.listContext(path);
         if (!res?.ok) throw new Error(typeof res?.error === 'string' ? res.error : 'the list was refused');
         const groups: ContextGroup[] = res.groups ?? [];
-        ctxCache.current.set(id, groups);
+        if (!gone) ctxCache.current.set(id, groups);
         if (!cancelled) setCtxError(null);
         return groups;
       } catch (e) {
@@ -563,7 +566,7 @@ export function ProjectView(props: ProjectViewProps) {
     })();
     return () => { cancelled = true; };
         // refreshKey and countsKey keep the counts live; conversations and context stay cached.
-  }, [activeProject?.id, activeProject?.path, refreshKey, countsKey]);
+  }, [activeProject?.id, activeProject?.path, activeProject?.missing, refreshKey, countsKey]);
 
   // Per-project sync state. catch → null: no sync handlers means no sync affordances.
   useEffect(() => {

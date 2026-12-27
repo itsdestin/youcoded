@@ -22,7 +22,7 @@ import type { DeviceIdentity } from '../crypto/identity';
 import type { Carrier } from '../link';
 import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
 import { encodeAsk, parseAsk, type Ask } from './messages';
-import { MAX_WHERE_HOSTS, sameNetworkPair, type Where } from './where';
+import { MAX_WHERE_HOSTS, sameNetworkPair, networkMark, sameNetworkMark, type Where } from './where';
 import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
 
 export interface DirectLimits {
@@ -54,10 +54,11 @@ export interface DirectLimits {
 const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, newsMs: 3_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
 /** How long one try at calling each other lasts, and how long a named port stays the one named. */
-const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000; const ALONE_RETRY_MS = 60_000;
+const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000; const ALONE_RETRY_MS = 60_000; const FORGET_MS = 28 * 24 * 60 * 60_000;
 const SKEW_TTL_MS = 10 * 60_000;
 
-export interface Remembered { where: Where; mine: number | undefined }
+/** `net`: the network it was told on. `at`: the last time it was told or connected. */
+export interface Remembered { where: Where; mine: number | undefined; net: NonNullable<ReturnType<typeof networkMark>>; at: number }
 export interface DirectOptions {
   identity: DeviceIdentity;
   /** Every set secret this device holds, by generation label. */
@@ -125,7 +126,7 @@ export class DirectCarrier implements Carrier {
   readonly #change: Array<(what?: 'addresses') => void> = [];
   #recheck: NodeJS.Timeout | null = null;
 
-  constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; for (const [hex, r] of o.remembered?.list ?? []) this.#last.set(hex, r); }
+  constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; for (const [hex, r] of o.remembered?.list ?? []) if (r.net) this.#last.set(hex, r); }
 
   private now(): number { return (this.#o.now ?? Date.now)(); }
   private log(e: string, f?: Record<string, string | number>): void { this.#o.log?.(e, f); }
@@ -414,7 +415,16 @@ export class DirectCarrier implements Carrier {
     const slot = Math.floor(this.now() / ALONE_RETRY_MS);
     if (slot === this.#aloneSlot) return;
     this.#aloneSlot = slot;
-    for (const [hex, r] of this.#last) this.call(hex, r.where, r.mine);
+    // WHY only on the network it was told on: the same private addresses exist elsewhere, and a stranger holding one must not be called.
+    for (const [hex, r] of [...this.#last]) {
+      if (this.now() - r.at > FORGET_MS) { this.#last.delete(hex); this.#o.remembered?.save([...this.#last]); continue; }
+      const local = sameNetworkPair(this.hostsQuiet(), r.where.hosts, this.#o.allowLoopback === true)?.local;
+      const here = local ? networkMark(local) : null;
+      if (this.hasPeer(hex)) continue;
+      const same = !!here && sameNetworkMark(r.net, here);
+      this.log('direct-recall', { why: same ? 'calling' : here ? 'other-network' : 'network-unknown' });
+      if (same) this.call(hex, r.where, r.mine);
+    }
   }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
   whereFor(peerHex: string, ask: boolean): Where | null {
@@ -429,7 +439,9 @@ export class DirectCarrier implements Carrier {
   /** A device said where it is: call it (which works when its side can be called), and also call it from the port named to it, at the moment it does the same (which works when neither side can). One try each. */
   reach(peerHex: string, w: Where): void {
     const mine = this.#punch.get(peerHex)?.port;
-    if (this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) { this.#last.set(peerHex, { where: w, mine }); this.#o.remembered?.save([...this.#last]); }
+    const local = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true)?.local;
+    const net = local ? networkMark(local) : null;
+    if (net && this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) { this.#last.set(peerHex, { where: w, mine, net, at: this.now() }); this.#o.remembered?.save([...this.#last]); }
     this.call(peerHex, w, mine);
   }
   private call(peerHex: string, w: Where, mine: number | undefined): void {
@@ -442,8 +454,10 @@ export class DirectCarrier implements Carrier {
     this.#punching.add(peerHex);
     const lower = this.#o.identity.deviceId.compare(Buffer.from(peerHex, 'hex')) < 0;
     const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine });
-    const done = (): void => { this.#punching.delete(peerHex); };
-    sock.once('close', done);
+    // WHY every outcome logged: a missed call leaves no other trace, and the two computers' lines together say which side did not call.
+    let end = 'no-answer'; sock.on('error', (e) => { end = (e as NodeJS.ErrnoException).code ?? 'error'; });
+    sock.once('connect', () => { end = 'connected'; });
+    sock.once('close', () => { this.#punching.delete(peerHex); this.log('direct-punch-end', { why: end }); });
     // WHY long enough for several of the system's own re-sends (1 s, 3 s, 7 s): the first call of whichever side is earlier is dropped by the other's firewall
     const give = setTimeout(() => { if (sock.connecting) sock.destroy(); }, PUNCH_MS);
     give.unref?.();
@@ -532,6 +546,8 @@ export class DirectCarrier implements Carrier {
       this.drop(old, 'duplicate');
     }
     this.#peers.set(p.hex, p);
+    const kept = this.#last.get(p.hex);
+    if (kept) { kept.at = this.now(); this.#o.remembered?.save([...this.#last]); }
     const chunks: Buffer[] = []; let have = 0;
     // WHY `need` and a timer (review N4): the packets of a record are joined ONCE, when the whole record is here (it used to re-join on every packet: quadratic CPU for an 8 MB record sent in tiny pieces),
     // and a record that has begun must finish within recordMs, so a slow trickle cannot hold memory for the idle window.

@@ -128,8 +128,9 @@ export interface ProjectOptions {
   /** Files over this stay out of history as a note (files/large.ts). Absent: off, until the files themselves can be fetched. */
   largeFileBytes?: number;
   /** Told when large files are waiting for their bytes (files/large-fetch.ts fetches them). */
-  /** Which run of syncing this is: it rises each time a stopped project is synced again. Every stored change carries it. */
-  run?: number;
+  /** Which run of syncing this is: it rises each time a stopped project is synced again. Every stored change carries it.
+   *  WHY asked and never kept: it rises under a project that stays registered (this device was off through a Stop and the switch back on). */
+  run?: () => Promise<number>;
   /** False: big files are only listed until asked for (a phone). */
   fetchesLarge?: boolean;
   onArriving?: (projectId: string) => void;
@@ -1694,7 +1695,7 @@ export class MeshProject {
         this.stats.bundlesSent++;
         await this.took(sender, t.head);
         // (a report, not a hello: it asks for no answer; the other device states its own head when its folder moves)
-        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, true), to: Buffer.from(sender, 'hex') });
+        this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(t.head, t.count, true)), to: Buffer.from(sender, 'hex') });
         if (t.head === await this.head()) return false;
         return true;   // we have moved on (or this was one step of the way): a round now cuts the rest
       }
@@ -2071,8 +2072,8 @@ export class MeshProject {
     this.storeSig = sig;
   }
 
-  private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
-    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: this.o.run }) };
+  private async tipFrame(head: string, count: number, ack: boolean): Promise<{ kind: string; body: CborValue }> {
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: await this.o.run?.() }) };
   }
 
   /** Big files this folder's history names that are on their way here. Not where they are only listed until asked for. */
@@ -2094,7 +2095,7 @@ export class MeshProject {
     for (const p of this.o.peers()) {
       const owed = this.owe.delete(p);
       if (this.state.peerHeads[p] && !owed) continue;
-      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame('0'.repeat(40), 0, owed), to: Buffer.from(p, 'hex') });
+      this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame('0'.repeat(40), 0, owed)), to: Buffer.from(p, 'hex') });
     }
   }
 
@@ -2119,7 +2120,7 @@ export class MeshProject {
       // no history yet: say so with the all-zero id, so peers send the whole project instead of assuming what we hold
       const tip = head ?? '0'.repeat(40);
       const count = head ? await this.hist.count(head) : 0;
-      for (const p of this.o.peers()) { const f = this.tipFrame(tip, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(p, 'hex') }); }
+      for (const p of this.o.peers()) { const f = await this.tipFrame(tip, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(p, 'hex') }); }
     });
   }
 
@@ -2141,7 +2142,7 @@ export class MeshProject {
       const ph = this.state.peerHeads[peer];
       // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
       // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
-      if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
+      if (ph === undefined) { const f = await this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
       // WHY nothing but the hello above while a re-setup has not yet taken in another device's history: our new history shares nothing with theirs, so they would refuse it as unrelated. The merged history is sent instead.
       // WHY a device that said it holds this project with NOTHING in it (an all-zero tip) does not hold the wait: there is no history there for ours to diverge from, so ours is sent and the wait is over. A device that is away, or has a history, still waits for it to be taken in.
       if (this.state.rejoin && !this.state.rejoined) {
@@ -2157,7 +2158,7 @@ export class MeshProject {
       if ((known && (await this.hist.isAnc(head, ph))) || (has && (await this.hist.isAnc(head, has)))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
         await this.dropTransfer(peer);
-        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(head, count, true)), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
       const owed = this.owe.delete(peer);
@@ -2179,12 +2180,12 @@ export class MeshProject {
       const shared = !has && !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && !this.askedBy.has(peer) && !this.activeRejoiningPeers().includes(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
       // nothing of ours is newer than what it already has from GitHub: our tip is enough, and it sends us the rest
       if (shared && (await this.hist.isAnc(head, shared))) {
-        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(head, count, true)), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
       const base = has ?? (known && !this.forceFull.has(peer) ? ph : shared);
       // WHY the head as well as any update: the other device must know it is behind for as long as the update takes to reach it
-      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
+      if (owed) this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(head, count, true)), to: Buffer.from(peer, 'hex') });
       const t = this.out.get(peer);
       // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
       if (t) {

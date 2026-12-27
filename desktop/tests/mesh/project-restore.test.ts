@@ -103,6 +103,27 @@ describe('Restore on the computer that shared it first', () => {
   });
 });
 
+describe('the screens are told', () => {
+  it('reads the list again when the folder goes and drops the problem as soon as it is back', async () => {
+    const s = await setup();
+    let listRead = 0; s.B.svc.onFailingSaves = () => { listRead++; }; s.B.svc.lookAtProjects();
+    // what a window holds: the list as it was when it was last told to ask
+    let problems: string[] = []; let asked = Promise.resolve();
+    const ask = (): void => { asked = asked.then(async () => { problems = (await s.B.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)); }); };
+    s.B.svc.onProjectAttention(ask);
+    const before = listRead;
+    fs.renameSync(s.folderB, path.join(s.homeB, 'away'));
+    await W.elapse(150_000, 10_000); await asked;
+    expect(listRead).toBeGreaterThan(before);
+    expect(problems).toContain('project-root-gone:missing');
+    expect(s.B.svc.failingProjects()).toEqual([]);   // a missing folder is the missing-folder page's to say, never "Sync problem"
+    const gone = listRead;
+    await copyHere(s); await asked;
+    expect(listRead).toBeGreaterThan(gone);
+    expect(problems).not.toContain('project-root-gone:missing');
+  });
+});
+
 describe('Locate folder', () => {
   it('a moved folder is taken up where it is, without a question, and replaces the old entry in the list', async () => {
     const s = await setup();
