@@ -127,8 +127,10 @@ export interface WelcomeBackStore {
   offerEntries(): ReopenEntry[];
   /** The person closed this open of a chat on another device: drop the entries that came from it (this run's strip and the offer). */
   forgetInstance(instance: string): void;
-  /** The screen was answered or left. */
+  /** These chats are open again, or the person closed them: they are no longer waiting to reopen. */
   forget(ids: string[]): void;
+  /** The person closed this tab: its chat must not come back from an earlier launch's list. */
+  closed(desktopId: string): void;
   /** Resolves once queued writes have landed. */
   flush(): Promise<void>;
 }
@@ -273,6 +275,11 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
       applyForget(state, ids);
       if (state.offer.length === before) return;
       void enqueueWrite();
+    },
+
+    closed(desktopId): void {
+      const conversation = state.open[desktopId]?.conversationId;
+      if (conversation) this.forget([conversation]);
     },
 
     flush(): Promise<void> {

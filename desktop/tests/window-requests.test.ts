@@ -104,7 +104,7 @@ const resumeOpts = (id: string, extra: object = {}) => ({ name: 'Resume', cwd: '
 const E1 = { sender: { id: 1 } };
 const exitHandlers = (manager: any) => manager.on.mock.calls.filter((c: any) => c[0] === 'session-exit').map((c: any) => c[1]);
 const fakeWelcomeStore = () => ({
-  ready: Promise.resolve(), track: vi.fn(), untrack: vi.fn(), remap: vi.fn(),
+  ready: Promise.resolve(), track: vi.fn(), untrack: vi.fn(), closed: vi.fn(), remap: vi.fn(),
   offerIds: vi.fn(() => []), forget: vi.fn(), flush: vi.fn(async () => {}), startup: vi.fn(async () => {}),
 });
 // A live-tracking manager: createSession makes `info` live, getSession reports it.
@@ -292,8 +292,8 @@ describe('reopening a conversation (admission and the sync lease)', () => {
     await handler('session:create')(E1, resumeOpts('c1', { cwd: info.cwd }));
     heard('session-created', info);
     heard('session-exit', info.id, code, 'claude');
-    expect(window.webContents.send.mock.calls.find((c: any) => c[0] === 'session:destroyed')!.slice(1)).toEqual(code === 0 ? [info.id, 0]
-      : [info.id, 1, { claudeSessionId: 'c1', projectSlug: '-tmp-my-project', projectPath: '/tmp/my.project' }]);
+    expect(window.webContents.send.mock.calls.find((c: any) => c[0] === 'session:destroyed')!.slice(1)).toEqual(code === 0 ? [info.id, 0, undefined, 'c1']
+      : [info.id, 1, { claudeSessionId: 'c1', projectSlug: '-tmp-my-project', projectPath: '/tmp/my.project' }, 'c1']);
   });
 
   it('starts no Claude chat without Claude Code, and asks only for Claude chats', async () => {
@@ -405,7 +405,7 @@ describe('resuming a native conversation whose saved data is gone or unreadable'
       expect(reasons.noFolder).toContain('no-such-project-anywhere'); // names the folder it could not find
       expect(w.manager.destroySession).toHaveBeenCalledTimes(5);
       // A resume is tracked as open at creation; a refused one must be untracked or Welcome back re-offers a phantom.
-      expect(store.track).toHaveBeenCalledWith(RESUME_ID, RESUME_ID, 'native', false);
+      expect(store.track).toHaveBeenCalledWith(RESUME_ID, RESUME_ID, 'native', false, expect.any(String), undefined);
       expect(store.untrack).toHaveBeenCalledWith(RESUME_ID);
       expect(new Set(Object.values(reasons)).size).toBe(4);
     } finally { fs.rmSync(file, { force: true }); fs.rmSync(projDir, { recursive: true, force: true }); }
@@ -734,7 +734,7 @@ describe('Welcome back tracking hooks', () => {
     const store = fakeWelcomeStore();
     const { handler, manager } = wire({ manager: claudeManager('desktop-r1'), welcomeBack: store });
     await handler('session:create')(E1, resumeOpts('conv-1'));
-    expect(store.track).toHaveBeenCalledWith('desktop-r1', 'conv-1', 'claude', false);
+    expect(store.track).toHaveBeenCalledWith('desktop-r1', 'conv-1', 'claude', false, expect.any(String), undefined);
     // An ordinary exit calls destroySession directly and must NOT untrack: a crash or quit leaves it tracked.
     manager.destroySession('desktop-d1');
     expect(store.untrack).not.toHaveBeenCalled();
@@ -789,7 +789,7 @@ describe('Welcome back tracking hooks', () => {
       const store = fakeWelcomeStore();
       // The hook belongs to a chat that is running; one for a closed chat is ignored.
       const running = { id: 'desktop-c2', provider: 'claude', cwd: '/tmp', status: 'active' };
-      const { handler } = wire({ manager: { ...claudeManager('desktop-c2'), getSession: vi.fn(() => running) }, hookRelay, welcomeBack: store });
+      const { handler } = wire({ manager: { ...claudeManager('desktop-c2'), getSession: vi.fn(() => running), isTalkOnly: vi.fn(() => false) }, hookRelay, welcomeBack: store });
       // A brand-new session gets its sessionIdMap entry from CC's SessionStart hook, not from creation.
       lastHookEvent(hookRelay)({ sessionId: 'desktop-c2', payload: { session_id: 'conv-2', hook_event_name: 'SessionStart', source: 'startup' } });
       expect(store.track).not.toHaveBeenCalled(); // mapped, but no message yet
@@ -800,7 +800,7 @@ describe('Welcome back tracking hooks', () => {
       emit(event);
       emit(event); // a second message must not re-track
       expect(store.track).toHaveBeenCalledTimes(1);
-      expect(store.track).toHaveBeenCalledWith('desktop-c2', 'conv-2', 'claude', false);
+      expect(store.track).toHaveBeenCalledWith('desktop-c2', 'conv-2', 'claude', false, expect.any(String), '/tmp');
       await handler('session:create')(E1, resumeOpts('conv-old'));
       store.remap.mockClear();
       const ended = vi.spyOn(conversationsService, 'noteSessionEnded').mockImplementation(() => {});
