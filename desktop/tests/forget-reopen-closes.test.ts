@@ -13,8 +13,7 @@ describe('session:forget-reopen', () => {
     vi.spyOn(active, 'activeMeshUi').mockReturnValue({ chatKeyFor: () => null, chatElsewhere: async (_k: string, id: string) => (id === 'c2' ? 'claude-code:c2' : null), userClosedChat: async (chat: string, open: string) => { told.push(`${chat} ${open}`); } } as never);
     bindSessionOps({ welcomeBackStore: { ready: Promise.resolve(), atLaunch: async () => [{ conversationId: 'c1', provider: 'claude', instance: 'open-1' }, { conversationId: 'c2', provider: 'claude', instance: 'open-2' }], forget: (ids: string[]) => { forgotten.push(ids); } } } as never);
     await (findChannel(IPC.SESSION_FORGET_REOPEN)!.handler as (p: unknown, c: unknown) => Promise<unknown>)({ ids: ['c1', 'c2'] }, { door: 'desktop' });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(told).toEqual(['claude-code:c1 open-1']);
+    await vi.waitFor(() => expect(told).toEqual(['claude-code:c1 open-1']));
     expect(forgotten).toEqual([['c1', 'c2']]);
   });
 });
