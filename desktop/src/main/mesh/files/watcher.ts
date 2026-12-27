@@ -20,7 +20,7 @@ import { reportFailure } from '../../report-failure';
 import { ProjectRootGone } from './project';
 
 /** What the watcher needs to know of a round's result. */
-export interface RoundResult { sendFailures?: number; oversize?: string[]; braked?: number; held?: number }
+export interface RoundResult { sendFailures?: number; oversize?: string[]; braked?: number; held?: number; unstored?: boolean }
 
 /** The source of "something changed in the folder". The default is chokidar; a test hands in its own. */
 export interface WatchHandlers {
@@ -224,6 +224,8 @@ export class ProjectWatcher {
     if ((res.oversize?.length ?? 0) > 0) this.bad('oversize', 'keep every file of this project in sync (some files are over the size limit and stay on this device)', new Error(`${res.oversize!.length} file(s) over the limit`));
     else this.ok('oversize');
     if ((res.held ?? 0) > 0) this.recheckSoon(this.#o.settleMs ?? 1000); else this.ok('held');
+    // the newest change still waits to be stored for a device that is off: look again once it has been quiet (files/keep.ts; files still settling get their own, sooner look)
+    if (res.unstored && !res.held && this.#recent.size === 0) this.recheckSoon(this.#o.recheckMs ?? 15_000);
     if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
   }
   #failStreak = 0;

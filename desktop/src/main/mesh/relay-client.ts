@@ -76,7 +76,7 @@ export interface RelayClientOptions {
   protocolVersion?: number;
 }
 
-export interface HoldArgs { group: string; session: string; n: number; frame: Uint8Array; line?: boolean }
+export interface HoldArgs { group: string; session: string; n: number; frame: Uint8Array; line?: boolean; /** a stored project change (the server's files class) */ files?: boolean }
 export type HoldResult = { op: 'stored'; seq: number; fill: string } | { op: 'duplicate' } | { op: 'over-limit'; why: string } | { op: 'refused'; reason: string };
 /** `writer`: the device the RELAY says wrote the frame (stamped from the writer's authenticated connection), or null (old relay / old row). Never taken from the frame itself. */
 export interface FetchedFrame { seq: number; bytes: Buffer; writer?: string | null }
@@ -341,7 +341,7 @@ export class RelayClient extends EventEmitter {
 
   /** Store a sealed frame. `stored` means the relay holds it; the relay's own `duplicate` means "already had it". */
   async hold(a: HoldArgs): Promise<HoldResult> {
-    const r = await this.request({ op: 'hold', g: a.group, from: this.#o.identity.deviceId.toString('hex'), session: a.session, n: a.n, ...(a.line ? { line: true } : {}) }, a.frame);
+    const r = await this.request({ op: 'hold', g: a.group, from: this.#o.identity.deviceId.toString('hex'), session: a.session, n: a.n, ...(a.line ? { line: true } : {}), ...(a.files ? { files: true } : {}) }, a.frame);
     const h = r.header;
     if (h.op === 'stored') { this.full = h.fill === 'full'; return { op: 'stored', seq: h.seq as number, fill: String(h.fill) }; }
     if (h.op === 'over-limit' && h.why === 'set') this.full = true;
@@ -356,6 +356,10 @@ export class RelayClient extends EventEmitter {
     if (r.header.op !== 'ok') return String(r.header.reason ?? r.header.op);
     this.setHoldingKnown(on);
     return 'ok';
+  }
+  async drop(group: string, before: number): Promise<void> {
+    const r = await this.request({ op: 'drop', g: group, before });
+    if (r.header.op !== 'ok') throw new Error(`drop refused: ${String(r.header.reason ?? r.header.op)}`);
   }
   async fetchAfter(group: string, seq: number, max?: number): Promise<FetchResult> {
     const r = await this.request({ op: 'fetch-after', g: group, seq, ...(max ? { max } : {}) }, undefined, true);

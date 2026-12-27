@@ -15,7 +15,6 @@ import { ArtifactThumbnail } from '../src/renderer/components/ArtifactThumbnail'
 import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
 import { createArtifactToolUseTracker } from '../src/renderer/state/artifact-tool-use-tracker';
 import { sendClaudeCommand } from '../src/renderer/state/claude-control';
-import { notFromRemote } from '../src/shared/watch-limits';
 
 const chatTools = vi.hoisted(() => ({ calls: new Map<string, unknown>() }));
 vi.mock('../src/renderer/state/chat-context', async (real) => ({ ...(await real<object>()), useChatState: () => ({ toolCalls: chatTools.calls }) }));
@@ -71,15 +70,16 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     // the one question asked: whether this computer holds a copy of an attached file by that name (no folder, so nothing at the path is looked at)
     expect(reads).toEqual(['artifacts.resolvePath']);
   });
-  it('the terminal view shows the notice instead of a terminal, and the toolbar keys are switched off', () => {
+  it('the terminal view shows the notice instead of a terminal, and a toolbar key goes to the running device by name', () => {
     watch();
     render(<SessionTerminal sessionId={W} provider="claude" visible />);
     expect(screen.getByText(/This lives on/)).toBeInTheDocument();
     cleanup();
     render(<TerminalToolbar sessionId={W} />);
-    for (const k of ['Ctrl', 'Esc', 'Tab', 'Enter', 'Space', 'Left', 'Right']) expect(screen.getByRole('button', { name: k })).toBeDisabled();
-    expect(screen.getByText(notFromRemote('').trim(), { exact: false })).toBeInTheDocument();
+    const sent: unknown[] = [];
+    (window as any).claude.mesh.watchCall = async (...a: unknown[]) => { sent.push(a); return { ok: true, result: { status: 'done' } }; };
     fireEvent.click(screen.getByRole('button', { name: 'Esc' }));
+    expect(sent).toEqual([[W, 'session:terminal-key', { key: 'escape' }]]);
     expect(reads).toEqual([]);
   });
   it('the kept card reads no terminal, types nothing, and still lets the person dismiss it', () => {
