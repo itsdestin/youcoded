@@ -47,7 +47,8 @@ const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 const SUPER_HOST_BOX_MS = 3_600_000;
 const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' AM', ' am').replace(' PM', ' pm');
 
-function rowStatus(d: MeshDeviceRow, now: number, known: boolean): string {
+function rowStatus(d: MeshDeviceRow, now: number, known: boolean, catchingUp = false): string {
+  if (d.superHost && catchingUp) return `${W.catchingUp} · ${kindLabel(d.platform)}`;
   // WHY first, even for this device: the holder fetching back what it let go says so on its own card
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
   if (d.updateNeeded) return `${watchWords.updateNeeded} · ${kindLabel(d.platform)}`;
@@ -69,9 +70,10 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything, so only then does the box say so. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching, catchingUp }: { catchingUp?: boolean; /** Cloud caching is on: only then is the server holding anything, so only then does the box say so. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   const known = useReach() === 'known';
-  if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
+  // WHY repair is asked first: a device that lost its key is "not in a set" and no longer knows the others, so its red box is all there is to draw
+  if (!inSet && !onRepair) return null;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
   const row = (d: MeshDeviceRow) => {
@@ -80,7 +82,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     const control = d.isThis
       ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
       : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
-    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now, known)} control={control} />;
+    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now, known, catchingUp)} control={control} />;
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
     // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
@@ -95,9 +97,9 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
   return (
     <div className="space-y-4">
       {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
-      {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
-        ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here.name} · {repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
-        : row(here)}</section>}
+      {(here || onRepair) && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
+        ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here ? `${here.name} · ` : ''}{repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
+        : here && row(here)}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
   );

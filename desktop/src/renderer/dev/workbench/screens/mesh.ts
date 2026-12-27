@@ -130,6 +130,8 @@ export const MESH: readonly ScreenEntry[] = [
   { name: 'settings#devices-row-phone', tags: ['settings', 'drawer', 'mesh'], ...params('list'), viewport: PHONE, mark: 'settings' },
   // the Mesh is switched on but could not start: the Devices row says so (general error, no invented cause)
   ...dlg('start-failed', params('start-failed')),
+  { name: 'settings/devices/about', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
+  { name: 'settings/devices/about#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices/about', ...params('list') },
   // design-2 S-1: the one-time popup after pairing a phone
   { name: 'settings/devices-battery', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
   { name: 'settings/devices-battery#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-battery', ...params('list') },
