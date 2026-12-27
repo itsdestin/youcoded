@@ -58,6 +58,8 @@ import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VI
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled, ownConversation } from './mesh/active';
 import { reopenOpenChats } from './reopen-open-chats';
+import { createReadState } from './read-state-wiring';
+import { chatKeysFor } from './ipc/session';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
 import { listPickerFolders } from './folders-service';
@@ -235,6 +237,9 @@ export function registerIpcHandlers(
   const movedAway = new Map<string, string>();
   const toldMoved = new Set<string>();
   if (remoteServer) remoteServer.handOverOf = (id) => movedAway.get(id);
+  /** The name the chat goes by, when it is not the session's own id. */
+  const chatNameOf = (sessionId: string): string | undefined => { const chat = opens.nameOf(sessionId); return chat && chat !== sessionId ? chat : undefined; };
+  if (remoteServer) remoteServer.chatNameOf = (id) => chatNameOf(id);
   // A visitor's terminal size goes back only while there is a window here to take it (a hidden one counts).
   if (remoteServer) remoteServer.hasOwnWindow = () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && windowRegistry?.getKind(w.webContents.id) !== 'buddy');
   runtime.fills.setExpireHandler((key, sessionId) => {
@@ -253,7 +258,11 @@ export function registerIpcHandlers(
   });
   const announceEnded = (sessionId: string, exitCode: number, ...resume: unknown[]): void => {
     const chatId = movedAway.get(sessionId);
-    if (chatId === undefined) return void sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    if (chatId === undefined) {
+      // WHY the chat's name too: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it.
+      const chat = chatNameOf(sessionId);
+      return void sendForSession(sessionId, IPC.SESSION_DESTROYED, chat ? [sessionId, exitCode, resume[0], chat] : [sessionId, exitCode, ...resume]);
+    }
     if (toldMoved.has(sessionId)) return;
     toldMoved.add(sessionId);
     publish(sessionId, IPC.SESSION_REPLACED, { oldId: sessionId, newId: '', chatId }, { windowArgs: [sessionId, '', chatId], everyPhone: true });
@@ -1053,6 +1062,16 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.ATTENTION_CHIME, payload: {} });
     },
   });
+  const readState = createReadState({
+    mesh: activeMeshUi,
+    runningChat: (id) => meshHost()?.chatIdForSession(id) ?? null,
+    shownChat: async (id) => (await chatKeysFor(id)).meshChat,
+    summary: (id) => runtime.records.summary(id),
+    attention: runtime.replyAttention,
+  });
+  Object.assign(runtime.replyScreens, { marked: readState.marked, seen: readState.seen });
+  runtime.records.addSummaryListener(readState.summaryChanged);
+  sessionManager.on('session-exit', (id: string) => readState.closed(id, movedAway.has(id)));
   void runtime.replyAttention.start();
   // Input inside a page preview never reaches our page's listeners. Only our own windows count: the assistant drives
   // its Browser with the same events.

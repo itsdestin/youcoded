@@ -72,7 +72,7 @@ import { AudienceFills } from './audience-fill';
 import { mediaServiceFor } from './media/service';
 import { hostOs } from './headless/host-bridge';
 import { pageToolsService } from './pages/page-tools-native';
-import { ReplyAttention, type ScreenDoor } from './reply-attention';
+import { ReplyAttention, type ScreenDoor, type Unseen } from './reply-attention';
 import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
@@ -136,6 +136,9 @@ interface ReplyScreens {
   /** Computer alerts (system-notifications-desktop.ts). */
   ended(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
   moved(): void;
+  /** A chat waits unread, or was looked at (read-state-wiring.ts). */
+  marked?(sessionId: string, unseen: Unseen): void;
+  seen?(sessionId: string): void;
 }
 
 export interface NativeRuntime {
@@ -558,6 +561,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     chime: () => replyScreens.chime(),
     ended: (sessionId, kind) => replyScreens.ended(sessionId, kind),
     moved: () => replyScreens.moved(),
+    marked: (sessionId, unseen) => replyScreens.marked?.(sessionId, unseen),
+    seen: (sessionId) => replyScreens.seen?.(sessionId),
     load: async () => {
       const saved = JSON.parse(await fs.promises.readFile(unseenFile, 'utf8')) as { unseen?: Record<string, number> } | null;
       return saved?.unseen && typeof saved.unseen === 'object' ? saved.unseen : {};
