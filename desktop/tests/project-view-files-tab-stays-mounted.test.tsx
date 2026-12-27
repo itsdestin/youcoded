@@ -307,3 +307,20 @@ describe('the project card while it is still counting', () => {
     expect(hero.textContent).toContain('— instructions & memories');
   });
 });
+
+describe('the project card after files arrive on disk', () => {
+  it('counts again when the list is read again', async () => {
+    const listeners = new Set<(e: unknown) => void>();
+    (window as any).claude.artifacts.onChanged = (cb: (e: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb); };
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const hero = () => view.container.querySelector('[data-guide-anchor="project-hero"]')!.textContent;
+    await waitFor(() => expect(hero()).toContain('1 files'));
+    const arrived = [...FILES, { ...FILES[0], id: 'f2', path: 'plan.md' }];
+    listAllFiles.mockResolvedValue({ ok: true, files: arrived });
+    listFolder.mockImplementation((_id: string, dir: string, opts: any) => Promise.resolve(folderPageFromRecords(arrived as any, dir, opts)));
+    act(() => { for (const cb of listeners) cb({ projectRoot: project.path, by: 'external', kind: 'add' }); });
+    await findByHint(view.container, 'plan.md');
+    await waitFor(() => expect(hero()).toContain('2 files'));
+  });
+});

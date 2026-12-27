@@ -160,6 +160,7 @@ function FilesTabImpl({
   view,
   onViewChange,
   refreshKey,
+  onFilesReread,
   onCurrentDirChange,
   onClearSearch,
   hidden,
@@ -179,6 +180,7 @@ function FilesTabImpl({
   // The view switch is drawn here, so the setter comes too.
   onViewChange: (v: FileViewMode) => void;
   refreshKey: number;  // bumped after "+ Add file" to reload
+  onFilesReread?: () => void;  // the files changed on disk: whoever counts them counts again
   // Reports the browsed folder to ProjectView, the "+ Add file" destination.
   onCurrentDirChange?: (relDir: string) => void;
   // Clears the shared search box from the no-results state.
@@ -391,6 +393,7 @@ function FilesTabImpl({
   const refreshArtifacts = () => {
     loadFolder(Math.max(loadedCountRef.current, 1));
     if (allFor.current !== null) loadAll();
+    onFilesReread?.();
   };
   const refreshRef = useRef(refreshArtifacts);
   refreshRef.current = refreshArtifacts;
