@@ -83,8 +83,8 @@ export function unsafeNameReason(p: string): string | null {
   if (p.includes('\\')) return 'backslash in path (a separator on Windows)';
   if (p.startsWith('/')) return 'absolute path';
   const parts = p.split('/');
-  // a project's comments and Claude's notes about it are the parts of this app's folder that travel: every part below it is checked as anyone's name is
-  for (let i = isCommentsSidecar(p) || isClaudeNote(p) ? 2 : 0; i < parts.length; i++) {
+  // a project's comments are the one part of this app's folder that travels: every part below it is checked as anyone's name is
+  for (let i = isCommentsSidecar(p) ? 2 : 0; i < parts.length; i++) {
     const c = parts[i];
     if (c === '' ) return 'empty folder name';
     if (c === '.' || c === '..') return 'dot folder';
@@ -104,14 +104,6 @@ export const COMMENTS_DIR = '.youcoded/comments/';
 /** `.youcoded/comments/<file>.json`, spelled exactly so: a project's comments (doc-comments-store.ts). Never `.pending/`, its queue of requests on this computer. */
 export function isCommentsSidecar(p: string): boolean {
   return p.startsWith(COMMENTS_DIR) && p.endsWith('.json') && !p.startsWith(`${COMMENTS_DIR}.pending/`);
-}
-
-export const NOTES_DIR = '.youcoded/claude-notes/';
-/** The notes' own list, which every note adds a line to: two computers' lines are both kept. */
-export const NOTES_INDEX = 'MEMORY.md';
-/** A copy of one of Claude's notes about the project (claude-notes.ts): one level, no folders below. */
-export function isClaudeNote(p: string): boolean {
-  return p.startsWith(NOTES_DIR) && p.endsWith('.md') && !p.slice(NOTES_DIR.length).includes('/');
 }
 
 /** A file of ours that every other device would refuse the whole update over, so it stays here instead. */
@@ -184,7 +176,6 @@ const COPY_SUFFIX = / \(from [^()]*\)/g;
  *  under any other "*.key" folder is secret. */
 export function neverSyncRule(path: string, keynotes?: ReadonlySet<string>): string | null {
   // a comment quotes its file, so the comments of a file that never leaves this computer stay here too
-  if (isClaudeNote(path)) return neverSyncRule(path.slice(NOTES_DIR.length), keynotes);
   if (isCommentsSidecar(path)) return neverSyncRule(path.slice(COMMENTS_DIR.length, -'.json'.length), keynotes);
   let p = path;
   if (keynotes) {

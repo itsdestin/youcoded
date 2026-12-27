@@ -1,4 +1,5 @@
 // projects: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { notesKey, settleNotes } from './claude-notes';
 import path from 'path';
 import { HOME_PROJECT_ID, NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
 import { ownNoFolder } from '../no-folder';
@@ -6,7 +7,7 @@ import { pathKey } from '../saved-folders';
 import { toHex } from './crypto/bytes';
 import { Link, type LinkFrame } from './link';
 import { type ChatRow } from './chat-read';
-import { defaultProjectFolder } from './transcript-place';
+import { defaultProjectFolder, transcriptCwds } from './transcript-place';
 import { randomBytes } from 'crypto';
 import type { CopyStep } from './move-chat';
 import { offHolder } from './files/off-holder';
@@ -47,21 +48,6 @@ import type { MeshService, RemoteCopy } from './service';
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
 /** Begins the token of a stop that only undoes a "sync it again" that came to nothing. */
 const UNDO = 'u-';
-/** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads at most three files, 64 KB each. */
-async function transcriptCwds(dir: string): Promise<string[]> {
-  const out = new Set<string>();
-  const names = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: unreadable means no evidence */)).filter((n) => n.endsWith('.jsonl')).slice(0, 3);
-  for (const n of names) {
-    const fh = await fs.promises.open(path.join(dir, n), 'r').catch(() => null /* benign: unreadable means no evidence */); if (!fh) continue;
-    try {
-      const buf = Buffer.alloc(64 * 1024); const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-      for (const line of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
-        try { const j = JSON.parse(line) as { cwd?: unknown }; if (typeof j.cwd === 'string' && path.isAbsolute(j.cwd)) { out.add(j.cwd); break; } } catch { /* benign: a cut or non-JSON line carries no folder */ }
-      }
-    } finally { await fh.close().catch(() => { /* benign: nothing more to do with a file that will not close */ }); }
-  }
-  return [...out];
-}
 /** A project id as a file name, as the save counter's file is named (files/project.ts). */
 const projectFileName = (id: string): string => id.replace(/[^\w.-]/g, '_');
 
@@ -192,6 +178,14 @@ export class MeshProjects {
     this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#sharedFolders.clear();
   }
 
+  /** Claude's notes about a project of the person's (claude-notes.ts): the folder is this computer's own record of where the project is, never anything read in it. */
+  private async settleProjectNotes(projectId: string, folder: string): Promise<void> {
+    const claudeProjects = this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir;
+    const newest = this.mesh.chatOwner.newest;
+    if (!claudeProjects || !newest || INTERNAL_PROJECT_IDS.has(projectId)) return;
+    await settleNotes({ folder, claudeProjects, projectId, record: path.join(this.mesh.dir, 'files', 'notes', `${notesKey(projectId).slice(10)}.json`), all: (k) => newest.all(k), set: (k, n, v) => newest.set(k, n, v), log: (note) => this.mesh.o.log('files', { note }) });
+  }
+
   start(link: Link): void {
     if (this.mesh.o.files?.env.YOUCODED_MESH_FILES === '1') {
       // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
@@ -281,6 +275,7 @@ export class MeshProjects {
     this.#offNames?.();
     const named = stopKey('');
     this.#offNames = this.mesh.onRecordChange((key) => {
+      for (const s of this.#sharedProjects.values()) if (key === notesKey(s.id)) this.mesh.bg("take in Claude's notes from another computer (taken at the next save)", this.settleProjectNotes(s.id, s.folder));
       if (!key.startsWith(named)) return;
       for (const s of this.#sharedProjects.values()) if (s.id === key.slice(named.length)) this.mesh.bg('show the new name of a project (it is shown at the next start)', this.showProjectName(s.id, s.folder));
     });
@@ -670,7 +665,7 @@ export class MeshProjects {
       await this.showProjectName(projectId, space.root);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), claudeProjects: INTERNAL_PROJECT_IDS.has(projectId) ? undefined : this.mesh.o.chatRoots?.find((r) => r.runtime === 'claude-code')?.dir, onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);
@@ -686,6 +681,8 @@ export class MeshProjects {
       // (not for a folder with no history yet: after a Stop, what is still at the server belongs to the sharing that was stopped)
       if (had) void link.sync(`project:${projectId}`);
       await p.hello(); this.armAbsent();
+      // (notes that arrived while this computer was closed, or before this folder was synced here)
+      this.mesh.bg("take in Claude's notes about a project (taken at the next save)", this.settleProjectNotes(projectId, space.root));
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);

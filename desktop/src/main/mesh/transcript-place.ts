@@ -132,3 +132,19 @@ export async function descendsFrom(a: string, b: string): Promise<boolean> {
   await ib.return(undefined);
   return total > 0 && same >= Math.ceil(total / 2);
 }
+
+/** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads at most three files, 64 KB each. */
+export async function transcriptCwds(dir: string, files = 3): Promise<string[]> {
+  const out = new Set<string>();
+  const names = (await fsp.readdir(dir).catch(() => [] as string[] /* benign: unreadable means no evidence */)).filter((n) => n.endsWith('.jsonl')).slice(0, files);
+  for (const n of names) {
+    const fh = await fsp.open(nodePath.join(dir, n), 'r').catch(() => null /* benign: unreadable means no evidence */); if (!fh) continue;
+    try {
+      const buf = Buffer.alloc(64 * 1024); const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      for (const line of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+        try { const j = JSON.parse(line) as { cwd?: unknown }; if (typeof j.cwd === 'string' && nodePath.isAbsolute(j.cwd)) { out.add(j.cwd); break; } } catch { /* benign: a cut or non-JSON line carries no folder */ }
+      }
+    } finally { await fh.close().catch(() => { /* benign: nothing more to do with a file that will not close */ }); }
+  }
+  return [...out];
+}
