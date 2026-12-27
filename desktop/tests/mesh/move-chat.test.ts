@@ -203,7 +203,16 @@ describe('moving a chat to another device', () => {
 });
 
 describe('nothing is said or written in a chat while it is being given away', () => {
-  it('a reply running or a message waiting refuses by name', async () => {
+  it('a move waits for the running reply only: what is waiting is held at the press and goes with the chat', async () => {
+    const w = new World(); const a = w.add(A, { holdWaiting: async () => { w.events.push('held'); w.waiting.delete(A); } }); w.add(B);
+    w.replying.add(A); w.waiting.add(A);
+    expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'reply-running' });
+    expect(w.events).toEqual(['held']);
+    w.replying.clear(); w.events.length = 0;
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: true });
+    expect(w.host).toBe(B);
+  });
+  it('a reply running, or a message that may have arrived, refuses by name', async () => {
     const { w, a } = two();
     w.replying.add(A); expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'reply-running' });
     w.replying.clear(); w.waiting.add(A); expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'message-waiting' });

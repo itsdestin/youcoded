@@ -451,6 +451,8 @@ export class NativeSessionHost extends EventEmitter {
     this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
   }
+  /** Everything still waiting becomes "not sent": the chat is about to move. */
+  holdQueued(sessionId: string): void { const entry = this.live.get(sessionId); if (entry) this.holdWaiting(sessionId, entry); }
   private restoreHeld(sessionId: string, entry: LiveEntry): void {
     void this.heldStore?.load(sessionId).then((rows) => {
       const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));

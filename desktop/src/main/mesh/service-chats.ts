@@ -930,6 +930,7 @@ export class MeshChats {
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       replyWhy: (chat) => moveHost()?.replyWhy?.(chat) ?? '',
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
+      holdWaiting: async (chat) => { await moveHost()?.holdWaiting?.(chat); },
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
       savedProvider: (chat) => this.#providers.get(chat),
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,

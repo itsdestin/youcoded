@@ -662,14 +662,12 @@ export function registerIpcHandlers(
       }
     }
     // Ownership BEFORE the first native await, or session-created (next tick) reaches the wrong window. A buddy's
-    // session belongs to the leader window.
-    if (windowRegistry && event) {
-      let targetId = event.sender.id;
-      if (windowRegistry.getKind(event.sender.id) === 'buddy') {
-        const leader = windowRegistry.getLeaderId();
-        if (leader != null) targetId = leader;
-      }
-      try { windowRegistry.assignSession(info.id, targetId); }
+    // session belongs to the leader window, and so does one no window asked for (back at launch, moved here, started
+    // from another device or a phone): closing, notices, sounds and badges ask "whose window" and skip an unowned chat.
+    if (windowRegistry) {
+      const from = event?.sender.id;
+      const targetId = from !== undefined && windowRegistry.getKind(from) !== 'buddy' ? from : windowRegistry.getLeaderId() ?? from;
+      try { if (targetId !== undefined) windowRegistry.assignSession(info.id, targetId); }
       catch (e) { log('WARN', 'IPC', 'assignSession failed', { error: String(e) }); }
     }
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
@@ -1911,7 +1909,7 @@ export function registerIpcHandlers(
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     busyWhy: (id) => runtime?.records.busyWhy(id) ?? '',
-    holdWaiting: async (id) => claudeQueues?.hold(id),
+    holdWaiting: async (id) => { nativeHost.holdQueued(id); await claudeQueues?.hold(id); },
     showHelpers: (id, kind, keys) => {
       const of = (re: RegExp): Set<string> => new Set(keys.flatMap((k) => re.exec(k)?.[1] ?? []));
       const events = kind === 'claude-code' ? transcriptWatcher.helperEvents(id, of(/(?:^|\/)subagents\/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$/))

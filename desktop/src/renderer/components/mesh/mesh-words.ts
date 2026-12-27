@@ -382,7 +382,6 @@ export interface MoveSituation {
   commandsRunning: number;
   helpersRunning: number;
   /** A message is waiting to be sent in the chat (queued behind a card or pop-up). */
-  messageWaiting?: boolean;
 }
 /** The decided sentence (decided-sources 2.1, table "The switch waits for a running reply to end."). */
 export const MOVE_WAITS_LINE = 'The switch waits for a running reply to end.';
@@ -400,7 +399,7 @@ export function moveLines(m: MoveSituation): string[] {
   const out: string[] = [];
   // WHY the move now waits instead of refusing (owner's decision, questions-13 Q-7, decided-sources 2.1: "The switch waits for a running reply to end"): the sentence is the decided one, word for word.
   // A message still waiting to be sent is delivered by the chat's own queue first (nothing is dropped or sent twice), so it is the same wait.
-  if (m.replyRunning || m.messageWaiting) out.push(MOVE_WAITS_LINE);
+  if (m.replyRunning) out.push(MOVE_WAITS_LINE);
   const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
   if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));

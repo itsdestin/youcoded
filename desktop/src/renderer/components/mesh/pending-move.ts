@@ -23,7 +23,8 @@ const listeners = new Set<() => void>();
 const changed = (): void => { for (const l of listeners) l(); };
 
 /** `onGiveUp` runs only when the person presses Cancel on the wait (`giveUpPending`). WHY not on every `cancelPending`: a move away ends the tab while its own try is still running, and that try must finish. */
-export function startPending(chatKey: string, attempt: PendingAttempt, pollMs = POLL_MS, onGiveUp?: () => void): void {
+/** `firstMs` 0: the first try is the press itself, which the running device needs at once (it holds what is waiting from then). */
+export function startPending(chatKey: string, attempt: PendingAttempt, pollMs = POLL_MS, onGiveUp?: () => void, firstMs = pollMs): void {
   cancelPending(chatKey);
   const job: Job = { cancelled: false, timer: null, onGiveUp };
   jobs.set(chatKey, job);
@@ -40,7 +41,7 @@ export function startPending(chatKey: string, attempt: PendingAttempt, pollMs = 
       end();
     });
   };
-  job.timer = setTimeout(tick, pollMs);
+  job.timer = setTimeout(tick, firstMs);
   changed();
 }
 
