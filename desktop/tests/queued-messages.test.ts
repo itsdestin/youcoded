@@ -509,4 +509,12 @@ describe('a message held for a move is not a stopped one', () => {
     await q.holdAll(id);
     expect(q.snapshot(id).items.map((i) => [i.queueItemId, !!i.held, !!i.stopped])).toEqual([[one, true, true], [two, true, false]]);
   });
+  it('Stop while a move is being decided, then the move is called off: the stopped one stays held', async () => {
+    const { q, id } = await fixture();
+    await enqueue(q, id, payload('one')); await enqueue(q, id, payload('two'));
+    const ids = q.pause(id);
+    await q.stop(id, 'live-one', [ids[0]]);
+    q.stopPausing(id); await q.unpause(ids);
+    expect(q.snapshot(id).items.map((i) => !!i.held)).toEqual([true, false]);
+  });
 });
