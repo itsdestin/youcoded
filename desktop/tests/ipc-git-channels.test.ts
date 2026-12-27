@@ -188,6 +188,13 @@ describe('git:watch / git:unwatch', () => {
     expect(watcher.unwatchGit).toHaveBeenCalledWith('/work/proj\0inner/a.txt', 8); // even if that repo is gone by now
   });
 
+  it('a reloaded page leaves no watch behind', async () => {
+    const on = vi.fn();
+    await call('git:watch', { projectRoot: '/work/proj' }, ctx({ sender: { ...mkSender(9), on } }));
+    on.mock.calls.find(([ev]) => ev === 'did-start-navigation')![1]({ isMainFrame: true, isSameDocument: false });
+    expect(watcher.dropGitSubscriber).toHaveBeenCalledWith(9);
+  });
+
   it('unwatch always answers ok for a known root, and only unwatches with a sender', async () => {
     expect(await call('git:unwatch', { projectRoot: '/work/proj' }, ctx({ sender: mkSender(3) }))).toEqual({ ok: true });
     expect(watcher.unwatchGit).toHaveBeenCalledWith('/work/proj\0', 3);

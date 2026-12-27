@@ -156,6 +156,17 @@ describe('what counts as a change', () => {
     expect(heard).toEqual([false]);
   });
 
+  it.concurrent('is not disturbed by what the app and git keep in dot folders', async () => {
+    const at = await place();
+    await old(at('.youcoded/artifacts.json')); await old(at('shown/a.md'));
+    const { heard } = await watching(at(), 'folder');
+    await fsp.writeFile(at('.youcoded/new.json'), 'x');
+    await fsp.writeFile(at('nudge.tmp'), 'x');
+    recheckAll();
+    await settle();
+    expect(heard).toEqual([]);
+  });
+
   it.concurrent('keeps hearing a folder that was deleted and made again at once', async () => {
     const at = await place();
     await old(at('docs/a.md'));
@@ -167,6 +178,19 @@ describe('what counts as a change', () => {
     heard.length = 0;
     await fsp.writeFile(at('docs/b.md'), 'x');
     await changed(heard);
+  });
+
+  it('leaves a file alone once closed, even while it is being written', async () => {
+    const at = await place();
+    const file = await old(at('growing.log'));
+    const { stop } = await watching(file, 'file');
+    await fsp.appendFile(file, 'more');
+    await new Promise((r) => setTimeout(r, 350)); // the first look has seen it, and waits to see it hold still
+    stop();
+    const stat = vi.spyOn(fs.promises, 'stat');
+    await fsp.appendFile(file, 'more');
+    await settle();
+    expect(stat).not.toHaveBeenCalled();
   });
 
   it('still refreshes when the system refuses the watch', async () => {

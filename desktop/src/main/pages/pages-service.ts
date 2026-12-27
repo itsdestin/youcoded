@@ -271,16 +271,31 @@ class PagesService {
     }
   }
 
+  // One question per project at a time: a drive that stopped answering holds a file-system thread for each.
+  private asking = new Map<string, Promise<boolean>>();
+  private hasPagesFolder(projectPath: string): Promise<boolean> {
+    let answer = this.asking.get(projectPath);
+    if (!answer) {
+      // benign: no Pages/ folder in that project
+      answer = fsp.stat(path.join(projectPath, PAGES_DIR)).then((s) => s.isDirectory(), () => false)
+        .finally(() => { this.asking.delete(projectPath); });
+      this.asking.set(projectPath, answer);
+    }
+    return answer;
+  }
+
   private async pagesFoldersInProjects(): Promise<string[]> {
     const projects = await this.deps.listProjects();
-    // benign: no Pages/ folder in that project
-    const has = await Promise.all(projects.map((p) => fsp.stat(path.join(p.path, PAGES_DIR)).then((s) => s.isDirectory(), () => false)));
+    const has = await Promise.all(projects.map((p) => this.hasPagesFolder(p.path)));
     return projects.filter((_, i) => has[i]).map((p) => p.path);
   }
 
   /** A project's first Pages/ folder has no watcher yet, so this is asked whenever one may have been made. */
   async noticeNewFolders(): Promise<void> {
-    if ((await this.pagesFoldersInProjects()).some((p) => !this.projectWatchers.has(path.join(p, PAGES_DIR)))) this.schedule();
+    for (const { path: root } of await this.deps.listProjects()) {
+      if (this.projectWatchers.has(path.join(root, PAGES_DIR)) || this.asking.has(root)) continue;
+      void this.hasPagesFolder(root).then((found) => { if (found) this.schedule(); });
+    }
   }
 
   private schedule(): void {

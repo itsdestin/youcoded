@@ -3,6 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { log } from './logger';
+import { mapLimit } from './map-limit';
 
 /**
  * file: this file's content was replaced or edited.
@@ -21,6 +22,9 @@ const STEADY_MS = 500;
 const SUBFOLDERS_MS = 5_000;
 // A timed look may use at most this share of the time, however big the folder or slow the drive.
 const LOOK_SHARE = 0.01;
+// ... but never waits longer than this, or one slow answer would leave a screen stale for minutes.
+const LONGEST_WAIT_MS = 60_000;
+const STATS_AT_ONCE = 32;
 // macOS and Windows return from fs.watch() a moment before events start.
 const ARMING_MS = 500;
 // A file written this recently may have been read half-written by the screen that is now asking.
@@ -37,6 +41,7 @@ interface Target {
   seen: string | null | undefined;
   /** Different from `seen`, but not yet for long enough. */
   pending: { now: string | null; since: number } | null;
+  steadyTimer: ReturnType<typeof setTimeout> | null;
   /** The app is writing it now. */
   holds: number;
   /** Moves on after each own write, so a look that began before one is thrown away. */
@@ -68,15 +73,16 @@ async function signature(t: Target): Promise<string | null | undefined> {
   try {
     if (t.kind === 'file') return stamp(await fs.promises.stat(t.path, { bigint: true }));
     const entries = await fs.promises.readdir(t.path, { withFileTypes: true });
-    const parts = entries.filter((e) => !isScratchName(e.name, t.kind) && !e.isSymbolicLink()).map(async (e) => {
+    const parts = await mapLimit(entries.filter((e) => !isScratchName(e.name, t.kind) && !e.isSymbolicLink()), STATS_AT_ONCE, async (e) => {
       const isDir = e.isDirectory();
       const label = `${isDir ? 'd' : 'f'}:${e.name}`;
-      if (isDir !== (t.kind === 'folder')) return label;
+      // The app and git write in dot folders all the time; no list counts what is in one until it is opened.
+      if (isDir !== (t.kind === 'folder') || (isDir && e.name.startsWith('.'))) return label;
       // benign: it went away between the two calls, and that raises its own event
       const s = await fs.promises.stat(path.join(t.path, e.name), { bigint: true }).catch(() => null);
       return s ? `${label}:${stamp(s)}` : label;
     });
-    return (await Promise.all(parts)).sort().join('\n');
+    return parts.sort().join('\n');
   } catch (e) {
     return isMissing(e) ? null : undefined;
   }
@@ -89,7 +95,7 @@ function report(t: Target, gone: boolean): void {
 }
 
 async function check(t: Target): Promise<void> {
-  if (t.holds > 0) return;
+  if (t.holds > 0 || t.listeners.size === 0) return;
   const writes = t.writes;
   const now = await signature(t);
   if (now === undefined || t.holds > 0 || t.writes !== writes) return;
@@ -101,7 +107,9 @@ async function check(t: Target): Promise<void> {
   if (t.kind === 'file' || now === null) {
     if (t.pending?.now !== now) {
       t.pending = { now, since: Date.now() };
-      setTimeout(() => { void check(t); }, STEADY_MS).unref?.();
+      if (t.steadyTimer) clearTimeout(t.steadyTimer);
+      t.steadyTimer = setTimeout(() => { t.steadyTimer = null; void check(t); }, STEADY_MS);
+      t.steadyTimer.unref?.();
       return;
     }
     // Timers may fire a little early.
@@ -140,9 +148,10 @@ async function open(f: Folder): Promise<boolean> {
 async function look(f: Folder): Promise<void> {
   if (f.looking) { f.lookAgain = true; return; }
   f.looking = true;
-  const began = Date.now();
+  let began: number;
   let started = false;
   do {
+    began = Date.now();
     f.lookAgain = false;
     // A watch stays on the folder it was opened on, silently, when that is moved away or replaced.
     if (f.watcher && (f.replaced || await inodeOf(f.dir) !== f.inode)) release(f);
@@ -151,7 +160,7 @@ async function look(f: Folder): Promise<void> {
     await Promise.all([...f.targets.values()].map((t) => check(t)));
   } while (f.lookAgain && !f.closed);
   f.looking = false;
-  const atLeast = (Date.now() - began) / LOOK_SHARE;
+  const atLeast = Math.min(LONGEST_WAIT_MS, (Date.now() - began) / LOOK_SHARE);
   if (!f.watcher) plan(f, Math.max(RETRY_MS, atLeast), true);
   else if (started) plan(f, ARMING_MS, true);
   else if ([...f.targets.values()].some((t) => t.kind === 'folder')) plan(f, Math.max(SUBFOLDERS_MS, atLeast), true);
@@ -194,7 +203,7 @@ export function watchPath(absPath: string, kind: WatchKind, onChange: OnChange):
   const key = `${kind}:${absPath}`;
   let t = folder.targets.get(key);
   if (!t) {
-    t = { path: absPath, kind, listeners: new Set(), seen: undefined, pending: null, holds: 0, writes: 0 };
+    t = { path: absPath, kind, listeners: new Set(), seen: undefined, pending: null, steadyTimer: null, holds: 0, writes: 0 };
     folder.targets.set(key, t);
   }
   const target = t;
@@ -203,6 +212,7 @@ export function watchPath(absPath: string, kind: WatchKind, onChange: OnChange):
   void look(folder);
   return () => {
     if (!target.listeners.delete(listener) || target.listeners.size > 0) return;
+    if (target.steadyTimer) clearTimeout(target.steadyTimer);
     folder.targets.delete(key);
     if (folder.targets.size === 0) close(folder);
   };
@@ -211,6 +221,7 @@ export function watchPath(absPath: string, kind: WatchKind, onChange: OnChange):
 function close(f: Folder): void {
   f.closed = true;
   if (f.timer) clearTimeout(f.timer);
+  for (const t of f.targets.values()) { t.listeners.clear(); if (t.steadyTimer) clearTimeout(t.steadyTimer); }
   release(f);
   if (folders.get(f.dir) === f) folders.delete(f.dir);
 }

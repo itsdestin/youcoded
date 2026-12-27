@@ -295,6 +295,14 @@ describe('watch / unwatch', () => {
     expect(once).toHaveBeenCalledTimes(2);
   });
 
+  it('a folder that is gone is watched where it was', async () => {
+    m.locateFolder.mockResolvedValueOnce({ ok: false, error: 'not-found' }).mockResolvedValueOnce({ ok: false, error: 'not-found' }).mockResolvedValueOnce({ ok: true, realPath: '/real/p' });
+    const lost = { projectRoot: '/p', relDir: 'docs/old' };
+    expect(await watch(lost, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: true });
+    expect(m.locateFolder.mock.calls.map((c: any[]) => c[1])).toEqual(['docs/old', 'docs', '']);
+    expect(m.watchArtifact).toHaveBeenLastCalledWith(lost, path.join('/real/p', 'docs/old'), 1);
+  });
+
   it('a page that reloads while its watch is still being checked leaves no watch behind', async () => {
     const on = vi.fn();
     const sender = { id: 9303, once: vi.fn(), on };

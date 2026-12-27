@@ -9,6 +9,7 @@ import { gitFileStatus, gitFileReview, gitCommitFileDiff, gitStage, gitUnstage, 
 import { watchGit, unwatchGit, dropGitSubscriber } from '../git/git-watcher';
 import { resolveRepoRoot, invalidateRepoRootCache } from '../git/git-exec';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { pageOf, stillOnPage } from './page-of';
 import { isVisitor } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import fs from 'fs';
@@ -73,9 +74,6 @@ const watchedRepo = (projectRoot: string, relPath: unknown) =>
 
 const askedAs = (projectRoot: string, relPath: unknown) => `${projectRoot}\0${typeof relPath === 'string' ? relPath : ''}`;
 
-// A closed renderer never sends unwatch: drop its refs on destroy, one listener per webContents.
-const gitWatchedSenders = new Set<number>();
-
 export const gitChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.GIT_FILE_STATUS, kind: 'handle', remoteGuard: refusePrivateFile,
@@ -104,16 +102,13 @@ export const gitChannels: MainChannelDef[] = [
     name: IPC.GIT_WATCH, kind: 'handle',
     handler: ({ projectRoot, relPath }, ctx) =>
       gitGate<{ ok: boolean }>(projectRoot, { ok: false }, async () => {
+        const sender = ctx.sender;
+        const page = !ctx.remote && sender ? pageOf(sender, dropGitSubscriber) : undefined;
         const repoRoot = await watchedRepo(projectRoot, relPath);
         if (!repoRoot) return { ok: false };
         // A phone's id is negative (never a window id) and dies with its socket.
         if (ctx.remote) return watchGit(repoRoot, ctx.remote.watchSubscriberId(), askedAs(projectRoot, relPath));
-        const sender = ctx.sender;
-        if (!sender) return { ok: false };
-        if (!gitWatchedSenders.has(sender.id)) {
-          gitWatchedSenders.add(sender.id);
-          sender.once?.('destroyed', () => { gitWatchedSenders.delete(sender.id); dropGitSubscriber(sender.id); });
-        }
+        if (!sender || !stillOnPage(sender, page!)) return { ok: false };
         return watchGit(repoRoot, sender.id, askedAs(projectRoot, relPath));
       }),
   }),
