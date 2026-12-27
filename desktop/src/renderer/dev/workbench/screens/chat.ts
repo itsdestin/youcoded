@@ -168,6 +168,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/handoff', 'view'), session: 'wb-1' },
   { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' } },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
+  // chats whose project is not on this device: "(Not Available)" after the name, the name shortening first (computer and phone width)
+  { ...chat('chat/resume#stress-not-available', 'dialog'), scenario: 'stress', params: { notAvailable: '1' } },
+  { ...chat('chat/resume#stress-not-available-phone', 'dialog'), scenario: 'stress', params: { notAvailable: '1' }, viewport: { width: 390, height: 844 }, mark: 'chat/resume' },
+  // the preview pane of a chat whose project is not here (computer width; the phone shows the list and the preview one after the other)
+  { ...chat('chat/resume/preview#not-available', 'dialog'), scenario: 'stress', params: { notAvailable: '1' } },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
   { ...chat('chat/tags#complete', 'dialog'), open: [{ do: 'click', target: { role: 'switch', label: 'Mark complete' } }] },
@@ -195,6 +200,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }] },
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
+  // a file attached to a message, on a screen with no app of its own to open it: a phone browser (with Download) and the Android app
+  { ...chat('chat/attached-file#browser', 'dialog'), params: { connection: 'remote' }, viewport: { width: 390, height: 844 }, mark: 'chat/attached-file' },
+  { ...chat('chat/attached-file#browser-wide', 'dialog'), params: { connection: 'remote' }, mark: 'chat/attached-file' },
+  { ...chat('chat/attached-file#android', 'dialog'), params: { platform: 'android' }, viewport: { width: 390, height: 844 }, mark: 'chat/attached-file' },
   chat('chat/quick-chips', 'dialog'),
   chat('chat/quick-chips/edit', 'dialog'),
   chat('chat/quick-chips/add', 'dialog'),
