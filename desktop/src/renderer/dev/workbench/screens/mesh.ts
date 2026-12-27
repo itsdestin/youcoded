@@ -109,7 +109,6 @@ export const MESH: readonly ScreenEntry[] = [
   ...watchChat('connecting', 2200),
   // q7#Q-1: the off device is known to hold newer lines, in the strip and in the Continue here question
   { name: 'chat#mesh-watch-behind', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'offline', behind: '120' }, waitMs: 1500 },
-  { name: 'chat#mesh-watch-behind-popup', tags: ['chat', 'dialog', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'offline', behind: '120' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Continue here' } }] },
   // messages that did not go before the chat left: "Not sent"
   // this device cannot tell who is on (`-nonet` = no network, `-noserver` = server not answering): the strip, the device menu, the popup, the Devices list and New chat's "Runs on"
   ...menuScenes('chat#mesh-watch-nonet', { watch: 'offline', more: { reach: 'unknown', network: 'offline' }, steps: [] }),

@@ -406,6 +406,6 @@ function seedWatch(phoneHere: boolean, scene: string): void {
   const hostDevice = scene === 'offline' || scene === 'failed' ? 'laptop' : there;
   const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' || scene === 'busy' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
   // `?watchId=wb-2`: the assistant chat is the watched one
-  applyWatchState({ sessionId: new URLSearchParams(location.search).get('watchId') ?? 'wb-1', hostDevice, version: 'aa', state });
+  applyWatchState({ sessionId: new URLSearchParams(location.search).get('watchId') ?? 'wb-1', hostDevice, version: 'aa', state, ...(new URLSearchParams(location.search).has('behind') ? { chatId: 'claude-code:wb-1' } : {}) });
   if (scene === 'notsent') noteNotSent('wb-1', 'host-offline');
 }
