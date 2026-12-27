@@ -94,7 +94,7 @@ function world(o: Opts) {
       return reaches(d, e) && !chance(o.chaos / 2) ? a : null;
     },
     answerWith: (fn) => { d.onAsk = fn; },
-    leftSet: async () => false,
+    leftSet: async () => false, forget: async () => {},
   });
 
   const start = (d: Dev): void => {
@@ -189,7 +189,7 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
         peers: async () => ({ self: 'a', devices: state.blocked ? [] : [{ id: 'a', name: 'a', phone: false }, { id: 'b', name: 'b', phone: false }], superHost: null, online: [], cloudCaching: true, link: state.blocked ? null : state.link }),
         records: async () => ({ caughtUp: !state.blocked, list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),
         write: async (_id, f) => { if (!state.blocked) Object.assign(record, f); if (over.drops) state.link++; return !state.blocked; },
-        ask: async () => null, answerWith: (fn) => { state.ask = fn; }, leftSet: async () => false,
+        ask: async () => null, answerWith: (fn) => { state.ask = fn; }, leftSet: async () => false, forget: async () => {},
       },
       store: { list: async () => [state.job], get: async () => state.job, save: async (j) => { state.job = j; }, remove: async () => {} },
       start: async () => { state.ran++; return { started: true, runId: 'r' }; },
@@ -250,7 +250,7 @@ describe('the last runs, on every device', () => {
           write: async (_id, f) => { if (!up[self]) return false; Object.assign(record, f); return true; },
           ask: async () => (answers ? { ok: true } : null),
           answerWith: () => {},
-          leftSet: async () => false,
+          leftSet: async () => false, forget: async () => {},
         },
         zone: 'UTC', now: () => now,
         store: { list: async () => [...local.values()], get: async (id) => local.get(id), save: async (j) => { local.set(j.id, j); }, remove: async (id) => { local.delete(id); } },
@@ -311,7 +311,7 @@ const def = JSON.stringify({ job: { id: 'j1', enabled: true, start: { kind: 'man
 function usedBy(record: Record<string, any>, self: string, mine: { runsToday: number; dollars: number; tokens: number }) {
   return new MeshRuns({
     mesh: { peers: async () => ({ self, devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
-      records: async () => ({ caughtUp: true, list: [{ id: 'j1', fields: record }] }), write: async (_i, f) => { Object.assign(record, f); return true; }, ask: async () => null, answerWith: () => {}, leftSet: async () => false },
+      records: async () => ({ caughtUp: true, list: [{ id: 'j1', fields: record }] }), write: async (_i, f) => { Object.assign(record, f); return true; }, ask: async () => null, answerWith: () => {}, leftSet: async () => false, forget: async () => {} },
     store: { list: async () => [], get: async () => undefined, save: async () => {}, remove: async () => {} }, now: () => LATER, zone: 'UTC',
     runs: async () => [], counts: async () => mine, question: async () => undefined, control: async () => ({ ok: true }), transcript: async () => ({ ok: false, error: 'x' }), changed: async () => {},
     start: async () => ({ started: true, runId: 'r' }), noteMissed: async () => {}, running: () => false, cannotRun: async () => null,

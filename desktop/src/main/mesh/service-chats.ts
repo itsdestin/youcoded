@@ -38,7 +38,7 @@ import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
 import { cleanedSetting, tokensOf, UNREADABLE } from './control/settings';
-import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
+import { AUTOMATION_PREFIX, isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult } from './become-host';
 import { ChatFiles } from './chat-files';
@@ -281,6 +281,8 @@ export class MeshChats {
     this.#newest = new NewestValues({
       dir: path.join(this.mesh.dir, 'newest'), identity: id, link, group: controlGroup(setId, 'records'), signKeyFor: (d) => this.mesh.roster.knownSignKeyFor(d), now: () => (this.mesh.o.now ?? Date.now)(),
       setTimeout: (fn, ms) => this.mesh.clock.setTimeout(fn, ms),
+      // (a writer this set never had: the set those automation values belonged to was left)
+      stale: (key, writer) => key.startsWith(AUTOMATION_PREFIX) && this.mesh.roster.knownSignKeyFor(writer) === undefined,
       onChange: (key) => { if (!isRecordKey(key) && this.#ctl) this.mesh.bg('apply a chat change (the next change applies it again)', this.onControlChanged(key)); this.tellRecordListeners(key); },
     });
     await this.#newest.start();

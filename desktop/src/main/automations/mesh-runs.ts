@@ -32,8 +32,9 @@ export interface MeshPeers {
 export interface AutomationMesh {
   /** Null: the Mesh is off, or there is no other device. */
   peers(): Promise<MeshPeers | null>;
-  /** The automations' synced records. `caughtUp` false: they could not be read to the end. */
-  records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  /** The automations' synced records. `caughtUp` false: they could not be read to the end.
+   *  `quick`: what this device holds now, without waiting to hear the server (`caughtUp` is then false). */
+  records(quick?: boolean): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
   /** Saved on this device when it resolves; true once the relay has stored it too (false if it has not within seconds). */
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   /** Null: no answer. */
@@ -41,6 +42,8 @@ export interface AutomationMesh {
   answerWith(fn: (from: string, body: string) => Promise<MeshAnswer>): void;
   /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
   leftSet(): Promise<'left' | 'off' | false>;
+  /** Empty this device's own newest-only values of a deleted automation. */
+  forget(id: string): Promise<void>;
 }
 
 export interface MeshRunsDeps {
@@ -140,7 +143,7 @@ export class MeshRuns {
     this.queue = next.catch(() => undefined /* benign: the caller has the failure */);
     return next;
   }
-  private async fields(id: string): Promise<Fields> { return (await this.d.mesh.records()).list.find((r) => r.id === id)?.fields ?? {}; }
+  private async fields(id: string, quick?: boolean): Promise<Fields> { return (await this.d.mesh.records(quick)).list.find((r) => r.id === id)?.fields ?? {}; }
 
   /** The person saved, switched on or off, or removed an automation here. */
   saved(id: string): Promise<void> {
@@ -176,7 +179,11 @@ export class MeshRuns {
       const records = (await this.d.mesh.records()).list;
       for (const r of records) {
         const have = await this.d.store.get(r.id);
-        if (r.fields.deleted === true) { if (have) { await this.d.store.remove(r.id); await this.d.changed(r.id); } continue; }
+        if (r.fields.deleted === true) {
+          if (have) { await this.d.store.remove(r.id); await this.d.changed(r.id); }
+          await this.d.mesh.forget(r.id);
+          continue;
+        }
         const s = shared(r.fields);
         if (!s || s.job.id !== r.id) continue;
         const job = { ...s.job, enabled: r.fields.on !== false };
@@ -257,8 +264,8 @@ export class MeshRuns {
   async note(id: string): Promise<void> { await this.publish(id); }
 
   /** What every device has run and spent: the limits are for all of them together. Counted when this one is alone too. */
-  async total(id: string, own: Counts): Promise<Counts> {
-    const read = await this.d.mesh.records();
+  async total(id: string, own: Counts, quick?: boolean): Promise<Counts> {
+    const read = await this.d.mesh.records(quick);
     const self = read.self ?? (await this.d.mesh.peers())?.self;
     const f = read.list.find((r) => r.id === id)?.fields;
     if (!self || !f) return own;
@@ -269,7 +276,7 @@ export class MeshRuns {
   /** The conversation of a run another device did, asked for now and kept nowhere here; null when no other device did it. */
   async farTranscript(id: string, run: string, before?: number): Promise<AutomationTranscript | null> {
     const set = await this.d.mesh.peers();
-    const line = readHistory((await this.fields(id)).runs).find((l) => l.id === run);
+    const line = readHistory((await this.fields(id, true)).runs).find((l) => l.id === run);
     if (!set || !line || line.by === set.self) return null;
     const failed: AutomationTranscript = { ok: false, error: `Couldn’t reach ${set.devices.find((d) => d.id === line.by)?.name ?? 'that device'}.` };
     let data = '';
@@ -285,9 +292,9 @@ export class MeshRuns {
     const out: Elsewhere = { going: [] };
     const set = await this.d.mesh.peers();
     if (!set?.devices.length) return out;
-    const lines = readHistory((await this.fields(id)).runs);
+    const lines = readHistory((await this.fields(id, true)).runs);
     const newest = lines.find((l) => l.by !== set.self);
-    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now(), readResults(await this.fields(id)))[0];
+    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now(), readResults(await this.fields(id, true)))[0];
     for (const l of lines) {
       if (l.by === set.self || !set.online.includes(l.by) || (l.outcome !== 'running' && l.outcome !== 'waiting' && !l.ask)) continue;
       const device = { id: l.by, name: set.devices.find((d) => d.id === l.by)?.name ?? 'another device' };
@@ -311,7 +318,7 @@ export class MeshRuns {
       return [{ id: 'not-started', when: wordWhen(this.d.now(), this.d.now()), outcome: 'missed', summary: NOT_STARTED, tokens: 0, seconds: 0 }, ...local];
     }
     const at = new Map((await this.d.runs(id)).map((r) => [r.id, r.startedAt]));
-    const f = await this.fields(id);
+    const f = await this.fields(id, true);
     const rows = historyRows(set, readHistory(f.runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now(), readResults(f));
     const stuck = this.blocked.get(id);
     if (!stuck) return rows;

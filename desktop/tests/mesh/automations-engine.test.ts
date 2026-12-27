@@ -24,7 +24,7 @@ function engine(n: string, skew: () => number) {
   const jobs = new Map<string, any>();
   const unsent = new Set<string>();
   const svc = () => W.devs[n].svc;
-  const mesh = { peers: () => svc().automations.peers(), records: () => svc().automations.records(), write: (i: string, f: any) => svc().automations.write(i, f), ask: (d: string, b: string) => svc().automations.ask(d, b), answerWith: (fn: any) => svc().automations.answerWith(fn), leftSet: () => svc().automations.leftSet() };
+  const mesh = { peers: () => svc().automations.peers(), records: (q?: boolean) => svc().automations.records(q), forget: (i: string) => svc().automations.forget(i), write: (i: string, f: any) => svc().automations.write(i, f), ask: (d: string, b: string) => svc().automations.ask(d, b), answerWith: (fn: any) => svc().automations.answerWith(fn), leftSet: () => svc().automations.leftSet() };
   const e = new MeshRuns({
     mesh, now: () => W.clock.now() + skew(), zone: 'UTC',
     store: { list: async () => [...jobs.values()], get: async (i) => jobs.get(i), save: async (j) => { jobs.set(j.id, j); }, remove: async (i) => { jobs.delete(i); } },
@@ -122,7 +122,7 @@ describe('the Mesh switched off on a device that was in a set', () => {
 describe('one automation seen from two devices', () => {
   const service = (n: string, engine: (run: any) => any, dir = tmp(`auto-${n}-`)) => new AutomationsService({
     dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
-    mesh: { peers: () => W.devs[n].svc.automations.peers(), records: () => W.devs[n].svc.automations.records(), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() },
+    mesh: { peers: () => W.devs[n].svc.automations.peers(), records: (q?: boolean) => W.devs[n].svc.automations.records(q), forget: (i: string) => W.devs[n].svc.automations.forget(i), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() },
   });
   const job: any = { id: 'j2', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: false, limit: 1, maxRunsPerDay: 5, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
   it('a waiting run is answered and stopped from the other device, and the limits count both', async () => {
@@ -185,7 +185,7 @@ describe('what a run said, on the other device', () => {
     const said = 'Two  spaces,\na new line, and ' + 'x'.repeat(3000);
     const dirA = tmp('auto-A-'); 
     const mk = (n: string, dir: string, engine: any) => new AutomationsService({ dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
-      mesh: { peers: () => W.devs[n].svc.automations.peers(), records: () => W.devs[n].svc.automations.records(), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() } });
+      mesh: { peers: () => W.devs[n].svc.automations.peers(), records: (q?: boolean) => W.devs[n].svc.automations.records(q), forget: (i: string) => W.devs[n].svc.automations.forget(i), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() } });
     const a = mk('A', dirA, (run: any) => ({ done: (async () => { await run.spent(0, 7); fs.mkdirSync(path.dirname(a.transcriptFor('j3', run.runId)), { recursive: true }); fs.writeFileSync(a.transcriptFor('j3', run.runId), JSON.stringify({ type: 'user-message', sessionId: run.runId, uuid: 'u1', timestamp: 1, data: { text: 'do it' } }) + '\n'); return { summary: said }; })(), stop: () => {} }));
     const b = mk('B', tmp('auto-B-'), () => ({ done: new Promise(() => {}), stop: () => {} }));
     const job: any = { id: 'j3', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: true, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
