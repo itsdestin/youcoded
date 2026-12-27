@@ -74,6 +74,10 @@ jobs:
           echo "version=$NAME" >> "$GITHUB_OUTPUT"
       - name: Install XcodeGen
         run: brew install xcodegen
+      # As the desktop and Android releases do (desktop/src/main/official-build.ts): stamped before the backend is bundled.
+      - name: Mark as an official build
+        run: node desktop/scripts/stamp-official-build.mjs
+
       - name: Build the page, the backend bundle and the Xcode project
         run: bash ios/build-resources.sh
       - name: Archive, sign and upload

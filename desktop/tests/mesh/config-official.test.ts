@@ -1,5 +1,5 @@
 // Finding 9: test mode and the insecure key file must be impossible in any RELEASE build on every boot path, headless (the phone's) included.
-// A release is stamped OFFICIAL_BUILD = true by both release workflows (scripts/stamp-official-build.mjs, desktop-release.yml and android-release.yml);
+// A release is stamped OFFICIAL_BUILD = true by every release workflow (scripts/stamp-official-build.mjs: desktop, Android and iPhone);
 // config.ts and keystore.ts read that build-time constant, not `isPackaged` (headless is never packaged) and not the environment.
 import fs from 'fs';
 import path from 'path';
@@ -30,7 +30,7 @@ describe('a stamped (official) build, unpackaged boot path as on the phone', () 
 describe('release workflows stamp the build before they build it', () => {
   const dir = path.join(__dirname, '..', '..', '..', '.github', 'workflows');
   const have = fs.existsSync(dir);
-  for (const [file, buildMarkers] of [['desktop-release.yml', ['npm run build', 'electron-builder', 'npm run dist']], ['android-release.yml', ['build-web-ui.sh', 'gradlew']]] as const) {
+  for (const [file, buildMarkers] of [['desktop-release.yml', ['npm run build', 'electron-builder', 'npm run dist']], ['android-release.yml', ['build-web-ui.sh', 'gradlew']], ['ios-testflight.yml', ['build-resources.sh']]] as const) {
     it.skipIf(!have)(`${file} runs stamp-official-build.mjs, and before any build step`, () => {
       const lines = fs.readFileSync(path.join(dir, file), 'utf8').split('\n');
       const stamp = lines.findIndex((l) => /^\s*run:\s*node\s+(desktop\/)?scripts\/stamp-official-build\.mjs/.test(l));
