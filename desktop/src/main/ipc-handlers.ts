@@ -907,6 +907,13 @@ export function registerIpcHandlers(
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
   const crashedChats = new Set<string>();
+  const dismissCrashed = (sessionId: string): void => {
+    if (!crashedChats.delete(sessionId)) return;
+    // To every window: the exit already dropped who owned it, so sendForSession would reach only the leader.
+    send(IPC.SESSION_DESTROYED, sessionId, 0);
+    remoteServer?.announceClosed?.(sessionId);
+    untrackWelcomeBack(sessionId);
+  };
   // An ended chat keeps the id it is saved under, for what is still set on its leftover tab. null = it ended before
   // it had one, and saving under the screen's own id would seed a junk record that syncs to every device.
   const endedChats = new Map<string, string | null>();
@@ -956,12 +963,8 @@ export function registerIpcHandlers(
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
-    } else if (crashedChats.delete(sessionId)) {
-      // Closing a chat that already crashed: the person is done with it, on every screen still showing it. To every
-      // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
-      send(IPC.SESSION_DESTROYED, sessionId, 0);
-      remoteServer?.announceClosed?.(sessionId);
-      untrackWelcomeBack(sessionId);
+    } else if (crashedChats.has(sessionId)) {
+      dismissCrashed(sessionId); // Closing a chat that already crashed: the person is done with it, on every screen still showing it.
     }
     return result;
   };
@@ -1900,7 +1903,7 @@ export function registerIpcHandlers(
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).
   // What the mesh may ask of the app's sessions (watching a chat from another device). Only functions; nothing runs until the mesh service asks.
-  bindMeshHost(makeMeshHostApp({
+  const meshHostApp = makeMeshHostApp({
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
     providerOf: (id) => sessionManager.getSession(id)?.provider,
     claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
@@ -1917,7 +1920,8 @@ export function registerIpcHandlers(
     info: (line) => log('INFO', 'Mesh', line),
     forgetWelcomeBack: (instance) => welcomeBackStore?.forgetInstance(instance),
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
-  }));
+  });
+  bindMeshHost({ ...meshHostApp, dropCrashedTab: dismissCrashed });
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
