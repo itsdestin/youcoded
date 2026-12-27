@@ -31,6 +31,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetNativeStartups(); vi.unstubAllGlobals(); });
 
 describe('InputBar recovery — draft without submission', () => {
+  // "No, exit": the words come back while the box still shows the chat that is about to go.
+  it.each([['another chat is shown next', 'other'], ['no chat is left', null]])('keeps words for a chat whose tab is going (%s)', (_, next) => {
+    const ref = React.createRef<InputBarHandle>();
+    const wrap = (id: string | null) => <ChatProvider><SkillProvider>{id && <InputBar ref={ref} sessionId={id} provider="native" />}</SkillProvider></ChatProvider>;
+    const view = render(wrap('going'));
+    act(() => { ref.current!.keepAfterEnd('going', 'keep these words', []); view.rerender(wrap(next)); });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:going')?.text).toBe('keep these words');
+  });
+
   it('adds to another chat\'s newest saved draft, not an older copy the box still holds', () => {
     const wrap = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
     const view = render(wrap('two-boxes-a'));

@@ -848,9 +848,14 @@ function AppInner() {
     const onDestroyed = (id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: EndedInfo['resume'], chat?: string): void => {
       forgetNativeStartup(id);
       const replaced = tabs.onEnding(id, setClosePromptFor, chat);
+      const declined = takeExitChoice(id); // "No, exit": the person's own choice, so the chat goes
       // It ended before its assistant was up: the message waiting for it was never sent, so its words go back in the box.
       const unsent = takeFirstMessage(id);
-      if (unsent) { dispatch({ type: 'SEND_DISCARD', sessionId: id, sendId: unsent.sendId }); returnWords(id, unsent); }
+      if (unsent) {
+        dispatch({ type: 'SEND_DISCARD', sessionId: id, sendId: unsent.sendId });
+        if (declined && inputBarRef.current) inputBarRef.current.keepAfterEnd(id, unsent.words, unsent.paths);
+        else returnWords(id, unsent);
+      }
       const refused = unansweredRef.current.get(id);
       unansweredRef.current.delete(id);
       if (refused?.shown) {
@@ -877,7 +882,6 @@ function AppInner() {
       // A chat that crashed or could not start stays, to say so and offer a way back. A shell tab's code is only its last
       // command's, and a chat the person is closing just goes. A refused reopening goes too: its past chat takes over.
       // So does one whose person chose "No, exit".
-      const declined = takeExitChoice(id);
       const crashed = exitCode !== 0 && !refused && !declined ? registry.get().sessions.find((s) => s.id === id) : undefined;
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
