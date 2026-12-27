@@ -1,5 +1,4 @@
 // devices: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
-import os from 'os';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -1009,7 +1008,7 @@ export class MeshDevices {
   async refreshHoldings(): Promise<void> {
     try {
       // (Home is on every device's list without anyone having made it a project)
-      const listed = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()));
+      const listed = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(this.mesh.o.homeFolder ?? ''));
       const mine = listed && (await Promise.all(listed.map((f) => fs.promises.access(f).then(() => [f], () => [] as string[] /* benign: the folder is gone, so it is not counted */)))).flat();
       this.#holdings = this.mesh.o.holdings ? await this.mesh.o.holdings() : { chats: this.mesh.chatOwner.repNow ? (await this.mesh.chats()).length : 0, projects: mine?.length ?? null };
     } catch (cause) { reportFailure({ what: 'count what this device holds for the join screen (the counts are left out)', cause, where: 'mesh.service' }); this.#holdings = null; }
