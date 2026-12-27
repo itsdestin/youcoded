@@ -134,7 +134,11 @@ export function addFolder(folderPath: string, nickname: string | undefined, file
 /** A folder device sync shares must be on the list. Adds it unless it already shows there (under any spelling); returns how to take that entry off again, or null. */
 export async function listSharedFolder(folderPath: string, file?: string): Promise<(() => void) | null> {
   const real = (p: string): Promise<string> => fs.promises.realpath(p).then(pathKey, () => pathKey(path.resolve(p)) /* benign: not there */);
-  const [wanted, ...listed] = await Promise.all([folderPath, ...listPickerFolders(file).map((f) => f.path)].map(real));
+  listPickerFolders(file);   // (seeds the list on first use)
+  // WHY the SAVED entries and not the picker's list: a project under YouCoded/Projects shows there only while its folder exists; without an entry of its own a deleted or moved one would
+  // vanish from the list instead of showing as missing, with Restore and Locate folder
+  const saved = readSavedList(file) ?? [];
+  const [wanted, ...listed] = await Promise.all([folderPath, ...saved.filter((f) => !isRemovedFromLists(f.path, saved)).map((f) => f.path)].map(real));
   if (listed.includes(wanted)) return null;
   addFolder(folderPath, undefined, file);
   return () => { removeFolder(folderPath, file); };
