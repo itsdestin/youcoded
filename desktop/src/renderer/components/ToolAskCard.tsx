@@ -105,13 +105,14 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
           danger={dangerOf({ ...tool, command: asString(input.command) || undefined })?.note} onDismiss={settle} />;
   } else if (tool.toolName === 'AskUserQuestion' && isValidQuestions(input)) {
     // Keyed: the picks belong to this request, never the next one.
-    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} asker={who || undefined} onResponded={answered} onFailed={undeliverable} />;
+    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} sessionId={sessionId} asker={who || undefined} onResponded={answered} onFailed={undeliverable} />;
   } else if (nativePlan) {
     card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} allows={input.allowedPrompts} returnMode={tool.permissionMode} onResponded={answered} onFailed={undeliverable} />;
   } else if (isPlan && sessionId) {
     card = (
       <PlanApprovalCard
         sessionId={sessionId}
+        requestId={requestId}
         plan={plan}
         allows={input.allowedPrompts}
         onAnswered={() => {

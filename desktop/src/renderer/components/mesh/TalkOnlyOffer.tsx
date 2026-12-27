@@ -7,7 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
-import { carryPick, continueHereAsking, holdPick } from './model-ask';
+import { carryPick, continueHereAsking, keepModelPick } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
 import { continueWhenArrived, stopFlag } from './continue-wait';
 import { SameProjectCard } from './SameProjectCard';
@@ -158,7 +158,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   const [tooLate, setTooLate] = useState(true);
   const stopWaiting = useRef(stopFlag());
   const watchedAtPress = useRef(false);
-  const leave = useCallback(() => { stopWaiting.current.stopped = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
+  const leave = useCallback(() => { stopWaiting.current.stopped = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) keepModelPick(key, null); onClose(); }, [onClose, target]);
   const continueOnce = useCallback(async (press: string): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
@@ -195,7 +195,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     if (alive.current) setBusy(false);
     if (r !== 'retry') return;
     const flag = stopWaiting.current; const key = target.chatId ?? target.version!;
-    startPending(sessionId!, attempt, undefined, () => { flag.stopped = true; holdPick(key, null); });
+    startPending(sessionId!, attempt, undefined, () => { flag.stopped = true; keepModelPick(key, null); });
   }, [target, attempt, sessionId]);
   const pending = usePending(sessionId ?? '');
 

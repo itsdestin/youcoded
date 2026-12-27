@@ -166,7 +166,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
     const { wants, label } = askLine(first, segToTool(seg));
     const subject = askSubject(seg.input);
     // Buttons never stand beside a shortened line: the whole request is open above them.
-    const whole = !seg.requestId?.startsWith('agy:');
+    const whole = !seg.requestId?.startsWith('agy-');
     const said = (
       <div className="text-xs leading-snug">
         <span className="font-medium text-fg">{wants}</span>

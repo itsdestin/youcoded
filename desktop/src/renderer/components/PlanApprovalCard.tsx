@@ -5,6 +5,7 @@ import { AskButton, AskFrame } from './ask-card/AskCard';
 import { useAskQueuePlace } from './ask-card/queue-context';
 import { usePermissionRespond, UnconfirmedNote } from './tool-card/use-permission-respond';
 import type { NativePermissionMode } from '../../shared/permission-types';
+import { getWatchState } from '../state/watch-state';
 import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PlanMenu } from '../parser/plan-menu-parser';
@@ -65,13 +66,15 @@ function PlanFeedback({ value, onChange, onSend, disabled, label }: { value: str
   );
 }
 
-export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
+export function PlanApprovalCard({ sessionId, plan, allows, onAnswered, requestId }: {
   sessionId: string;
   plan: string;
   allows?: unknown;
+  /** The plan ask's own id. Only a chat another device runs needs it (the pick names the ask, and the menu is read from that device's screen). */
+  requestId?: string;
   onAnswered: () => void;
 }) {
-  const read = usePlanMenu(sessionId);
+  const read = usePlanMenu(sessionId, requestId);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
@@ -98,6 +101,15 @@ export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
   const answer = useCallback(async (shown: PlanMenu, a: PlanAnswer) => {
     setSending(true);
     setError(null);
+    // Destin, watching deck W-13: full parity. A chat another device runs: that device types the keys against ITS screen; this window sends the pick and the options it showed.
+    if (getWatchState(sessionId)) {
+      const sent = requestId ? await window.claude.session.promptAnswer(sessionId, { kind: 'plan', requestId, signature: shown.signature, answer: a }).catch(() => null) : null; // benign: no answer is shown below as "could not be reached, so nothing was sent"
+      if (!mounted.current) return;
+      if (sent && sent.status === 'done') { onAnsweredRef.current(); return; }
+      setSending(false);
+      setError(sent && sent.status === 'refused' ? sent.message : "The device running this chat could not be reached, so nothing was sent.");
+      return;
+    }
     const res = await answerPlanMenu(shown.signature, a, {
       read: () => getVisibleScreenText(sessionId),
       // Deliberately bypasses pty-input-gate: driving this menu is its purpose.
@@ -112,7 +124,7 @@ export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
     }
     setSending(false);
     setError(FAILURE_COPY[res.reason]);
-  }, [sessionId]);
+  }, [sessionId, requestId]);
 
   if (!menu) {
     return (

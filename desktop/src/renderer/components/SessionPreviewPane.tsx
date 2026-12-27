@@ -7,7 +7,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';
-import { COPY, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { COPY, copyOfCursor, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { useJumpToMatch } from './resume-browser/use-jump-to-match';
 import type { TranscriptPageResult } from '../../shared/types';
 
@@ -19,13 +19,13 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, bottomInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, version, backdrop = true, topInset = 0, bottomInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
   /** Fired once a first load settles. The Resume browser holds its arrival animation until then. */
   onSettled?: (id: string) => void;
-  // MESH-STANDIN(P9): read one saved second version of a chat instead of the chat.
+  /** Which stored copy of a chat that has two. Omitted = the chat itself. */
   version?: string;
   /** With it, main opens the file without an index lookup. */
   projectSlug?: string;
@@ -67,22 +67,30 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   // Both "Report bug" and "Diagnose" open it.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
 
-  const read = useCallback(async (before?: number): Promise<TranscriptPageResult> => {
+  const read = useCallback(async (older?: TranscriptPageResult['cursor']): Promise<TranscriptPageResult> => {
     const req = {
       provider, id,
-      ...(before === undefined ? {} : { before }),
+      ...(older ? { before: older.offset, ...copyOfCursor(older) } : {}),
       ...(projectSlug ? { projectSlug } : {}),
+      ...(version ? { copy: version } : {}),
     };
-    const res = readPage ? await readPage(before) : await window.claude.chatsearch.read(req);
+    const res = readPage ? await readPage(older?.offset) : await window.claude.chatsearch.read(req);
     // Never invent a cause: an empty message gives the general Report-bug card.
     if (!res?.ok) throw new Error(res?.error);
     if (!Array.isArray(res.events)) throw new Error();
     return res as TranscriptPageResult;
-  }, [provider, id, projectSlug, readPage]);
+  }, [provider, id, projectSlug, version, readPage]);
 
   // A ref, so an inline callback does not rebuild loadNewest and re-read.
   const onSettledRef = useRef(onSettled);
   onSettledRef.current = onSettled;
+
+  const show = useCallback((page: TranscriptPageResult) => {
+    dispatch({ type: 'SESSION_INIT', sessionId: key });
+    dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
+    jumpToEnd.current = true;
+    setPhase({ kind: 'ready' });
+  }, [key]);
 
   const loadNewest = useCallback(() => {
     const myGen = ++genRef.current;
@@ -92,19 +100,35 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     keepFromBottom.current = null;
     return read().then((page) => {
       if (genRef.current !== myGen) return;
-      dispatch({ type: 'SESSION_INIT', sessionId: key });
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
-      jumpToEnd.current = true;
-      setPhase({ kind: 'ready' });
+      show(page);
       onSettledRef.current?.(id);
     }).catch((e) => {
       if (genRef.current !== myGen) return;
       onSettledRef.current?.(id);
       setPhase({ kind: 'error', message: e instanceof Error ? e.message : '' });
     });
-  }, [read, key, id]);
+  }, [read, show, id]);
 
   useEffect(() => { void loadNewest(); }, [loadNewest]);
+  // A chat whose messages are still being copied here is asked for again until they arrive. Quietly: the message stays up
+  // until there is something to put in its place. WHY a timer: nothing announces that a chat's lines have landed.
+  const waiting = phase.kind === 'error' && (phase.message === COPY.meshArriving || phase.message === COPY.meshAway);
+  useEffect(() => {
+    if (!waiting || !active) return;
+    let asking = false;
+    const timer = setInterval(() => {
+      // Nobody is looking while hidden (tests/visible-intervals.test.ts).
+      if (document.hidden || asking) return;
+      asking = true;
+      const myGen = genRef.current;
+      read().then((page) => {
+        if (genRef.current === myGen) show(page);
+      }).catch((e) => {
+        if (genRef.current === myGen) setPhase({ kind: 'error', message: e instanceof Error ? e.message : '' });
+      }).finally(() => { asking = false; });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [waiting, active, read, show]);
   // A read finishing after unmount must count as superseded, or onSettled sets state on a torn-down tree.
   useEffect(() => () => { genRef.current++; }, []);
 
@@ -119,7 +143,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId: key });
     setOlderError(null);
     try {
-      const page = await read(cursor.offset);
+      const page = await read(cursor);
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
