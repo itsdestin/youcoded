@@ -2141,6 +2141,8 @@ export class MeshProject {
       if (!this.warnedOutgoing.has(head)) { this.warnedOutgoing.add(head); this.emit({ type: 'unsafe-outgoing', project: this.o.projectId, issues: out.issues.slice(0, 20) }); }
       return { sent: 0, finish: async () => 0 };
     }
+    // WHY here too: the device that waited its turn may get no further merge, and would say its history is being rebuilt for good
+    await this.endRejoinIfRelated(head);
     const count = await this.hist.count(head);
     let sent = 0; let cutFailures = 0;
     const away: Away[] = [];
@@ -2156,8 +2158,11 @@ export class MeshProject {
       if (this.state.rejoin && !this.state.rejoined) {
         if (ph && /^0+$/.test(ph) && this.emptyPeers.has(peer)) { this.state.rejoined = true; await this.saveState(); }
         // WHY the smaller device id goes first (review S1): a peer that ALSO rebuilt its history waits for ours exactly as we wait for its, for ever. The same rule on both sides picks one sender; the other takes it in against an empty base (adds only) and sends the joined history back.
+        // WHY also this: their history is already inside ours, so there is nothing left to take in and nothing else would ever end the wait
+        else if (ph && (await this.hist.has(ph)) && (await this.hist.isAnc(ph, head))) { this.state.rejoined = true; await this.saveState(); }
         else if (this.activeRejoiningPeers().includes(peer) && this.o.selfId < peer) { /* send */ }
-        else continue;
+        // WHY still answered: the tip says we rebuilt too. Unheard, the device that goes first never learns it has to, and both wait for ever
+        else { if (this.owe.delete(peer)) this.o.link.sendLive({ group: this.o.group, ...(await this.tipFrame(head, count, true)), to: Buffer.from(peer, 'hex') }); continue; }
       }
       const known = ph && (await this.hist.has(ph));
       if (known && (this.state.lastHeld ??= {})[peer] !== ph) { this.state.lastHeld[peer] = ph; await this.saveState(); }
