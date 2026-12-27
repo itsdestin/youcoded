@@ -613,6 +613,8 @@ export class MeshProjects {
       if (this.#unsynced.delete(projectId)) this.#tellAttention();
       this.lookAtProjects();
       if (!INTERNAL_PROJECT_IDS.has(projectId)) this.mesh.clock.setTimeout(() => { if (!this.mesh.stopped) this.mesh.chatOwner.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
+      // WHY asked for here: following a group reads nothing by itself. A connection reads what it follows then, so a project registered after it left the change stored while this computer was closed at the server until some other message arrived.
+      void link.sync(`project:${projectId}`);
       await p.hello(); this.armAbsent();
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
