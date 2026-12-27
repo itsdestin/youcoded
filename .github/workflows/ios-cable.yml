@@ -10,6 +10,11 @@ name: iPhone cable copy
 
 on:
   workflow_dispatch:
+    inputs:
+      mesh_test:
+        description: Build the second app "YouCoded Mesh test" (com.youcoded.app.dev), beside the installed one
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +34,7 @@ jobs:
       # OUR copy, with the cable test tools (ios/YouCoded/DevCable.swift). A build for outside testers or the
       # App Store must NOT set this.
       YOUCODED_IOS_TOOLS: '1'
+      YOUCODED_IOS_MESH_TEST: ${{ inputs.mesh_test && '1' || '0' }}
       # WHY 100000 is added: iOS may refuse to install a build numbered below the one already on the phone, and
       # TestFlight builds use this repository's other run counter. TestFlight itself installs any build over any.
       YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}

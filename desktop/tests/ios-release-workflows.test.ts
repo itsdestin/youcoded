@@ -107,3 +107,20 @@ describe('iPhone builds', () => {
     expect(cable).toContain('.replace(/-/g, "").toLowerCase()');
   });
 });
+
+describe('the Mesh test copy', () => {
+  const read = (p: string): string => readSource(join(root, p));
+  it('is a second app, asked for by hand, and only ever a copy with the cable tools', () => {
+    expect(read('ios/build-resources.sh')).toContain('a Mesh test copy needs YOUCODED_IOS_TOOLS=1');
+    expect(workflow('ios-cable').jobs.build.env.YOUCODED_IOS_MESH_TEST).toBe("${{ inputs.mesh_test && '1' || '0' }}");
+    for (const name of ['ios-testflight', 'ios-beta', 'ios-ci']) expect(text(name), name).not.toContain('MESH_TEST');
+  });
+  it('a release build reads no relay address from the phone', () => {
+    const swift = read('ios/YouCoded/BackendRunner.swift');
+    // the only mention of the file and of the variable is inside the cable-tools block
+    const outside = swift.replace(/#if DEV_TOOLS[\s\S]*?#endif/g, '');
+    expect(swift).toContain('mesh-test-relay');
+    expect(outside).not.toContain('mesh-test-relay');
+    expect(outside).not.toContain('YOUCODED_MESH_TRIAL_RELAY');
+  });
+});

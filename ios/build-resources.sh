@@ -97,6 +97,13 @@ if command -v xcodegen >/dev/null 2>&1; then
       -e "s/MARKETING_VERSION: \"0.0.0\"/MARKETING_VERSION: \"$VERSION\"/" \
       -e "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" \
       "$HERE/project.yml" > "$HERE/project.stamped.yml"
+  # A Mesh test copy is a SECOND app beside the installed one, with its own data: it must never install over it.
+  if [ "${YOUCODED_IOS_MESH_TEST:-0}" = 1 ]; then
+    [ $COPY = DEV_TOOLS ] || { echo "a Mesh test copy needs YOUCODED_IOS_TOOLS=1" >&2; exit 1; }
+    sed -e 's/PRODUCT_BUNDLE_IDENTIFIER: com\.youcoded\.app$/PRODUCT_BUNDLE_IDENTIFIER: com.youcoded.app.dev/' \
+        -e 's/APP_DISPLAY_NAME: YouCoded$/APP_DISPLAY_NAME: YouCoded Mesh test/' "$HERE/project.stamped.yml" > "$HERE/project.mesh.yml"
+    mv "$HERE/project.mesh.yml" "$HERE/project.stamped.yml"
+  fi
   (cd "$HERE" && xcodegen generate --spec project.stamped.yml --project .)
   rm -f "$HERE/project.stamped.yml"
 else
