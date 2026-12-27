@@ -770,11 +770,15 @@ export class MeshProjects {
   /** Set by the app: told when a project starts or stops failing to save. */
   onFailingSaves: (() => void) | null = null;
   /** Shared project folders whose saves keep failing here. */
-  failingProjects(): Array<{ folder: string; why: string }> { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why })); }
+  failingProjects(): Array<{ folder: string; why: string }> {
+    const failing = [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why }));
+    const stuck = [...this.#sharedProjects.values()].filter((h) => h.project.notGettingAcross && !failing.some((f) => f.folder === h.folder)).map((h) => ({ folder: h.folder, why: 'another device keeps refusing this project\'s changes' }));
+    return [...failing, ...stuck];
+  }
   /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
   lookAtProjects(): void {
     if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
-    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects()]);
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.waitingProjects(), this.failingProjects().map((f) => f.folder)]);
     if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
   }
   #shown = '';
@@ -787,7 +791,11 @@ export class MeshProjects {
     const named = (d: string): string => (!knows || this.mesh.direct?.peerIds().includes(d) ? '' : this.mesh.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device');
     return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) })));
   }
-  async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
+  async retryProject(folder: string): Promise<void> {
+    // (a folder that is gone is the round's to say)
+    await this.heldAt(path.resolve(folder))?.project.tryAgain().catch(() => undefined);
+    await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow();
+  }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
   /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */
