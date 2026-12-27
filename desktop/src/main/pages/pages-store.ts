@@ -573,6 +573,21 @@ export class PagesStore {
     return path.join(this.deps.localFallbackDir(), 'pages-pins.json');
   }
 
+  async pinnedIds(): Promise<string[]> { return this.readPins(); }
+
+  /** Pins another device made or removed. A page that is not here yet keeps its pin, and shows none until it is. */
+  async applyPins(changes: Record<string, boolean>): Promise<void> {
+    const target = this.pinsPath();
+    this.deps.noteOwnWrite?.(target);
+    await mutateFileUnderLock(target, (onDisk) => {
+      const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
+      const set = new Set<string>(saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? []);
+      const before = [...set].join('\n');
+      for (const [id, on] of Object.entries(changes)) if (!on) set.delete(id); else if (set.size < MAX_PINNED_PAGES) set.add(id);
+      return [...set].join('\n') === before ? null : JSON.stringify({ pinned: [...set] });
+    });
+  }
+
   private async readPins(): Promise<string[]> {
     try {
       const j = JSON.parse(await fs.readFile(this.pinsPath(), 'utf8')) as { pinned?: unknown };

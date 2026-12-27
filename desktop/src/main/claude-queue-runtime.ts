@@ -508,7 +508,8 @@ export class ClaudeQueueRuntime {
  }
  async close(): Promise<void> {
   this.closed = true; this.options.bridge.off('native-ready',this.onReady); this.options.bridge.off('state',this.onState);
-  for (const id of [...this.bindings.keys()]) await this.forget(id);
+  // One chat's queue already let go by its own exit must not stop the rest of quit's cleanup.
+  for (const id of [...this.bindings.keys()]) await this.forget(id).catch(error => log('INFO', 'ClaudeQueue', 'Queue already closed', { sessionId: id, error: String(error) }));
   if (this.service) await (await this.service).transport.close();
  }
 }

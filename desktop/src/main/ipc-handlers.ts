@@ -56,7 +56,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-import { activeMeshUi, meshBootNoted, meshSettled, ownConversation } from './mesh/active';
+import { activeMeshUi, meshBootNoted, meshLoaded, meshSettled, ownConversation } from './mesh/active';
 import { reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
@@ -477,9 +477,8 @@ export function registerIpcHandlers(
     // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
     const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: meshKindOf(opts.provider), id: opts.resumeSessionId } : null;
     if (resumed) {
-      // WHY no time limit: just after launch the log is not loaded yet, and going on without it would start a chat another device runs. A failed Mesh start resolves
-      // this too; how long to wait for sign-in or an answer is the Mesh's own (offline is at once).
-      await meshSettled();
+      // Just after launch the log is still loading; going on at once would start a chat another device runs.
+      await meshLoaded();
       const elsewhere = await activeMeshUi()?.startGate(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);

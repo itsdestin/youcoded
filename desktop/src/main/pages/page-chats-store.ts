@@ -11,6 +11,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import type { PageAssistantChat } from '../../shared/pages-types';
+import { notePrefsChanged } from '../synced-prefs/bus';
+import type { SyncedPageChat } from '../synced-prefs/rows';
 
 type Stored = Omit<PageAssistantChat, 'live'>;
 
@@ -46,10 +48,30 @@ export class PageChatsStore {
   private save(): void {
     const body = JSON.stringify({ v: 1, chats: this.chats ?? [] });
     // One write at a time, in order; a failed write is retried by the next change.
+    notePrefsChanged();
     this.saving = this.saving.catch(() => {}).then(async () => { // benign: the earlier save already told its own caller; this only keeps the queue moving
       await fs.mkdir(path.dirname(this.file()), { recursive: true });
       await atomicWrite(this.file(), body);
     });
+  }
+
+  /** The chats a person has, by saved conversation: what travels to their other devices (when each was last used stays here). */
+  async saved(): Promise<Record<string, SyncedPageChat>> {
+    return Object.fromEntries((await this.load()).filter((c) => !!c.conversationId).map((c) => [c.conversationId!, { pageId: c.pageId, provider: c.provider, cwd: c.cwd, startedAt: c.startedAt }]));
+  }
+
+  async applySaved(changes: Record<string, SyncedPageChat | undefined>): Promise<void> {
+    const chats = await this.load();
+    let changed = false;
+    for (const [conversationId, v] of Object.entries(changes)) {
+      const at = chats.findIndex((c) => c.conversationId === conversationId);
+      if (!v) { if (at >= 0) { chats.splice(at, 1); changed = true; } continue; }
+      if (at >= 0) continue;
+      chats.push({ pageId: v.pageId, provider: v.provider as PageAssistantChat['provider'], cwd: v.cwd, conversationId, startedAt: v.startedAt, usedAt: v.startedAt });
+      this.prune(v.pageId);
+      changed = true;
+    }
+    if (changed) this.save();
   }
 
   /** Resolves once every change so far is on disk (tests, and a clean quit). */

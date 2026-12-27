@@ -173,6 +173,10 @@ export class ProjectWatcher {
     return out;
   }
 
+  /** A change that no round has taken yet, or a round under way. */
+  get busy(): boolean { return !!this.#timer || !!this.#running || (!!this.#recheck && this.#recent.size > 0); }
+  /** Do not wait for the folder to settle longer: a round now (the app is quitting). */
+  flush(): void { if (!this.#timer) return; clearTimeout(this.#timer); this.#timer = null; this.#firstChange = 0; void this.round(); }
   /** Start a round soon (a network came back, the computer woke up, the relay reconnected). */
   nudge(): void { this.schedule(); }
 
