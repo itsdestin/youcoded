@@ -2968,7 +2968,7 @@ function AppInner() {
           reason={quitPrompt.reason}
           lastWindow={(windowDirectory?.windows.length ?? 1) <= 1}
           onCancel={() => answerClose({ close: false })}
-          onConfirm={(reopen) => answerClose({ close: true, reopen })}
+          onConfirm={() => answerClose({ close: true })}
         />
       )}
       <MeshContinueAskGate />
