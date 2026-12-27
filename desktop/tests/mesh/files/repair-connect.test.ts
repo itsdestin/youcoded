@@ -11,11 +11,10 @@ const emptyObject = (w: FilesWorld, rev: string): void => {
   const sha = w.git('B', ['rev-parse', rev]); const p = path.join(hist(w, 'B'), 'objects', sha.slice(0, 2), sha.slice(2));
   fs.chmodSync(p, 0o600); fs.writeFileSync(p, '');   // what a power cut leaves: the name with no content
 };
-const NOTHING_LEFT = 'every saved object gone';
 const DAMAGE: Record<string, (w: FilesWorld) => void> = {
   'an empty branch file': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'refs', 'heads', 'main'), ''),
   'an empty HEAD': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'HEAD'), ''),
-  [NOTHING_LEFT]: (w) => { fs.rmSync(path.join(hist(w, 'B'), 'objects'), { recursive: true, force: true }); fs.mkdirSync(path.join(hist(w, 'B'), 'objects')); },
+  'every saved object gone': (w) => { fs.rmSync(path.join(hist(w, 'B'), 'objects'), { recursive: true, force: true }); fs.mkdirSync(path.join(hist(w, 'B'), 'objects')); },
   'a garbled index': (w) => fs.writeFileSync(path.join(hist(w, 'B'), 'index'), 'garbage'),
   'an empty commit': (w) => emptyObject(w, 'HEAD'),
   'an empty file list': (w) => emptyObject(w, 'HEAD^{tree}'),
@@ -34,14 +33,8 @@ const editB = (w: FilesWorld): void => { w.write('B', 'from-a.txt', 'a, changed 
 async function healed(w: FilesWorld, damage: string): Promise<void> {
   expect(await w.quiesce({ cap: 200 })).not.toBeNull();
   for (const n of ['A', 'B']) {
-    if (damage !== NOTHING_LEFT) {
-      expect(w.files(n)).toEqual(['from-a.txt', 'from-b.txt', 'later.txt', 'unsaved.txt']);
-      expect(w.read(n, 'from-a.txt')).toBe('a, changed on B\n');
-    } else {
-      // no older place to go back to: the history is replaced and joined again, and a changed file is kept in both its versions
-      expect(w.files(n)).not.toContain('gone.txt');
-      expect(w.files(n).map((f) => w.read(n, f))).toEqual(expect.arrayContaining(['a, changed on B\n', 'a\n', 'not yet saved\n', 'x\n']));
-    }
+    expect(w.files(n), damage).toEqual(['from-a.txt', 'from-b.txt', 'later.txt', 'unsaved.txt']);
+    expect(w.read(n, 'from-a.txt')).toBe('a, changed on B\n');
     expect(w.read(n, 'from-b.txt')).toBe('b\n');
   }
   expect(w.events('A').filter((e) => e.type === 'diverged')).toEqual([]); expect(w.events('B').filter((e) => e.type === 'diverged')).toEqual([]);
