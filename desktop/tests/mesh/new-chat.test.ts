@@ -33,6 +33,7 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string; modelsFo
   const records = new SessionRecords();
   const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined, toMesh: (sid, seq, push) => notifyPublish(sid, seq, push) });
   const started: Array<{ opts: Record<string, unknown>; own: NewChatOwn }> = []; const ended: string[] = [];
+  let toldEnded = (): void => undefined; const firstEnd = new Promise<void>((r) => { toldEnded = r; });
   const live = new Set<string>();
   const resumed: Array<{ opts: Record<string, unknown>; own?: NewChatOwn }> = [];
   let cwdNow: string | null = folder;
@@ -56,7 +57,7 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string; modelsFo
     providerOf: () => 'claude',
     keepModes: async () => undefined,
     ownerOf: () => null,
-    destroySession: async (id) => { ended.push(id); live.delete(id); return true; },
+    destroySession: async (id) => { ended.push(id); live.delete(id); toldEnded(); return true; },
     newChatWaitMs: 300,
     busy: () => ({ reply: false, waiting: false }),
   };
@@ -71,7 +72,7 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string; modelsFo
     bindMoveHost(makeMoveHost(deps as MoveHostDeps));
   };
   bindMoveHost(makeMoveHost(deps as MoveHostDeps));
-  return { asAntigravity, publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
+  return { asAntigravity, publish, started, ended, firstEnd, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
 }
 
 const manyModels = () => Array.from({ length: 600 }, (_, i) => ({ providerId: `provider-${i % 4}`, modelId: `vendor-${i % 4}/a-rather-long-model-name-${i}-instruct`, label: `Vendor ${i % 4}: A Rather Long Model Name ${i} (Instruct)` }));
@@ -303,7 +304,10 @@ describe('starting a new chat on another device', () => {
 
   it('ends a start that never reports its conversation, and says it could not start', async () => {
     const { B, app, a } = await setup({ silent: true });
-    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: false, reason: 'cannot-start' });
+    const answer = B.svc.newChats!.start(a, REQUEST, wish());
+    // WHY waited for first: the app gives up after a REAL wait, and moving the world's clock meanwhile let the asking device give up before it ("no-answer")
+    await app.firstEnd;
+    expect(await settled(answer)).toMatchObject({ ok: false, reason: 'cannot-start' });
     expect(app.ended).toEqual(['app-1']);
   }, 120_000);
 
