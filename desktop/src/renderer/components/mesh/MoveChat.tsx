@@ -410,10 +410,11 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
           <OneJobText><FailureLine failure={{ reason: refuses }} deviceName={toHere ? undefined : target.name} /></OneJobText>
         ) : step.kind === 'arriving' ? (
           <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
+        ) : fromOff ? (
+          // WHY before the check: with the device off there is nothing to wait for before saying what continuing does
+          <OneJobText><p>{watchWords.continueOffline(fromName)}</p></OneJobText>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
-        ) : fromOff ? (
-          <OneJobText><p>{watchWords.continueOffline(fromName)}</p></OneJobText>
         ) : lines.length === 0 ? null : (
           <OneJobText>
             <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
