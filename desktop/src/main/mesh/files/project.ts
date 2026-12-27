@@ -126,6 +126,8 @@ export interface ProjectOptions {
   /** Files over this stay out of history as a note (files/large.ts). Absent: off, until the files themselves can be fetched. */
   largeFileBytes?: number;
   /** Told when large files are waiting for their bytes (files/large-fetch.ts fetches them). */
+  /** False: big files are only listed until asked for (a phone). */
+  fetchesLarge?: boolean;
   onArriving?: (projectId: string) => void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
@@ -768,7 +770,10 @@ export class MeshProject {
         await this.large.know(rel, sha); await this.here.see([rel]);
         delete held[rel];
       }
+      const was = this.lacking();
       await this.saveHeld(held); await this.large.saveSeen();
+      // WHY said at once: the sender shows "Waiting" until it hears that the last big file is here
+      if (was && !this.lacking()) { for (const p of this.o.peers()) this.owe.add(p); void this.pump().catch((cause) => reportFailure({ what: 'tell the other devices the big files are here', cause, where: 'mesh.files', scope: this.o.projectId })); }
       if (from !== part) await fs.promises.rm(part, { force: true });
       if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
     });
@@ -1500,6 +1505,7 @@ export class MeshProject {
       // WHY remembered (review S1): two devices that both rebuilt their history each wait for the other's; the flag lets them break the tie (see sendRound)
       if (b.rejoin) this.rejoiningPeers.set(sender, this.now()); else this.rejoiningPeers.delete(sender);
       this.theirStopped.set(sender, b.stopped ?? null);
+      if (b.lacking) this.lackingPeers.add(sender); else this.lackingPeers.delete(sender);
       await this.saveState();
       await this.noteAgreed(sender, b.tip);
       if (!b.ack) this.owe.add(sender);
@@ -2019,8 +2025,13 @@ export class MeshProject {
   }
 
   private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
-    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined }) };
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking() }) };
   }
+
+  /** Big files this folder's history names that are on their way here. Not where they are only listed until asked for. */
+  private lacking(): boolean { return this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving'); }
+  /** Devices that last said so: they are not up to date, whatever their history says. */
+  private readonly lackingPeers = new Set<string>();
 
   /** With no history: say hello (the all-zero head) only to peers that never reported to us, or that told us where they are and are waiting for an answer. Nothing is sent once both know. */
   private async helloUnheard(): Promise<void> {
@@ -2178,8 +2189,9 @@ export class MeshProject {
     const now: string[] = [];
     for (const p of this.o.peers()) {
       const tip = this.tookIn.get(p) ?? this.state.peerHeads[p];
-      if (!head || !tip || /^0+$/.test(tip) || tip === head || this.state.diverged?.[p] || this.state.refused[tip]) continue;
-      if (this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
+      const lacks = this.lackingPeers.has(p);
+      if (!head || !tip || /^0+$/.test(tip) || (tip === head && !lacks) || this.state.diverged?.[p] || this.state.refused[tip]) continue;
+      if (!lacks && this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
       // one that no longer keeps the project is not waited for
       if (this.o.peerHas && !(await this.o.peerHas(p))) continue;
       now.push(p);

@@ -64,7 +64,7 @@ export class MeshFilesTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online, mayKeep: this.o.mayKeep,
-      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, counterDir: this.o.counterDir,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), fetchesLarge: this.o.autoLarge !== false, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, counterDir: this.o.counterDir,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
