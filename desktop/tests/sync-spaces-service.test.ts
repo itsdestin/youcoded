@@ -611,6 +611,16 @@ describe('sync-spaces service transition serialization', () => {
     } finally { svc.setDeviceSyncProjects(null); }
   });
 
+  it('a rename of a project on the list is passed to device sync', async () => {
+    const svc = await enabledSvc();
+    const asked: Array<[string, string]> = [];
+    svc.setDeviceSyncProjects({ turnOn: async () => {}, reconcile: async () => {}, renamed: async (f, name) => { asked.push([f, name]); } });
+    try {
+      await svc.syncSpacesFolderRenamed('/fake/elsewhere/own', 'Taxes');
+      expect(asked).toEqual([['/fake/elsewhere/own', 'Taxes']]);
+    } finally { svc.setDeviceSyncProjects(null); }
+  });
+
   it('discovery materializes a registered active project missing locally', async () => {
     const svc = await enabledSvc();
     h.registry = [{ schemaVersion: 1, name: 'gamma', repoName: 'r-gamma', displayName: 'gamma', state: 'active', updatedAt: 1 }];

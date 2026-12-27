@@ -122,7 +122,7 @@ describe('a mark from the wire', () => {
     await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
     const C = world.devs.C; const cid = world.ids.C.deviceId; const mark = `${cid.toString('hex')}:recovered:writer-verified:abcdef01`;
     // (a) a root carrying the token
-    const R = wireId('r7-forged-root'); const rd = { version: R, chatId: 'forged-root', runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: mark, writer: cid, nonce: null };
+    const R = wireId('r7-forged-root'); const rd = { version: R, chatId: 'claude-code:forged-root', runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: mark, writer: cid, nonce: null };
     C.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: introBodyOf({ ...rd, sig: signWith(world.ids.C, introMessage(rd)) }) });
     // (b) a fork carrying it
     const h3 = (await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 3)) as string; const F = deriveForkId(V, 3, h3, mark);
@@ -172,7 +172,7 @@ describe('the view does not misjudge what covers a copy, and is cheap', () => {
   }, 600_000);
   it('the cost grows with the number of copies, not with the number of pairs', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false }); const world = w; const N = 60;
-    for (let i = 0; i < N; i++) { const V = wireId(`cost${i}`); await world.create('A', V, { chatId: `synthetic:cost-${i}` }); await world.append('A', V, lineSet(3 + (i % 5), `c${i}`)); }
+    for (let i = 0; i < N; i++) { const V = wireId(`cost${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-cost-${i}` }); await world.append('A', V, lineSet(3 + (i % 5), `c${i}`)); }
     await world.elapse(120_000, 10_000, true);
     world.devs.A.carrier.setOnline(false); await down(world, 'B'); fs.rmSync(nodePath.join(world.dirs.B, 'replicator'), { recursive: true, force: true });
     const dev = await world.restart('B', { graceful: false, start: false }); await dev.rep.start();

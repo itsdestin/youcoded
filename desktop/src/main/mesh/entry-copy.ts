@@ -42,15 +42,22 @@ async function valueAt(store: Store, c: { local: Buffer; lines: number; hash: st
   return v;
 }
 
-/** Lines a program leaves behind when it closes: a copy that differs only in these has nothing a person would look for. WHY so narrow: showing an extra version is acceptable, hiding one is not. */
+/** Line types that are neither a message, a reply or part of one, nor a tool call or its result. A type not named here counts. */
+const HOUSEKEEPING: ReadonlySet<string> = new Set(['custom-title', 'agent-name', 'summary', 'turn-complete', 'subagent-usage', 'model-switch', 'agy-set', 'agy-ignore']);
+/** Would nobody miss this line? Only where a copy ENDS: a copy that goes on past another in such lines alone is not a second version. WHY the deny-list of combine-chain.ts underneath: showing an extra version is acceptable, hiding one is not. */
 function leftOver(line: Buffer): boolean {
   if (!countsForCombine(line)) return true;
   try {
-    const o = JSON.parse(line.toString('utf8')) as { type?: unknown; attachment?: { type?: unknown } };
-    // only the program's own reminders: an attachment can also be a file or picture a person added
-    return o.type === 'custom-title' || (o.type === 'attachment' && /_reminder$/.test(String(o.attachment?.type)));
+    const o = JSON.parse(line.toString('utf8')) as { type?: unknown; subtype?: unknown; attachment?: { type?: unknown } };
+    if (o.type === 'system') return o.subtype === 'stop_hook_summary';
+    // only the program's own reminders and its hooks' output: an attachment can also be a file or picture a person added
+    if (o.type === 'attachment') return /_reminder$|^hook_/.test(String(o.attachment?.type));
+    return HOUSEKEEPING.has(o.type as string);
   } catch { return false; /* benign: a line that cannot be read counts */ }
 }
+/** Is this a message, a reply or part of one, a tool call or its result (or a line this build does not know)? */
+export const wouldBeMissed = (line: Buffer): boolean => !leftOver(line);
+
 /** How many lines of `x` there are up to its last one that matters. */
 async function toLastThatMatters(store: Store, x: StoredCopy): Promise<number> {
   const byCopy = seen.get(store) ?? (seen.set(store, new Map()), seen.get(store) as Map<string, { at: string; lines: number }>);

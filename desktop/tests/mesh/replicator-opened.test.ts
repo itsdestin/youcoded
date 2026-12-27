@@ -14,7 +14,7 @@ async function copy(opened: number | null): Promise<{ done: number[]; before: nu
   w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w;
   world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
   const vs: Buffer[] = [];
-  for (let i = 0; i < K; i++) { const V = wireId(`op${i}`); await world.create('A', V, { chatId: `synthetic:chat-${i}` }); await world.append('A', V, lineSet(LINES, `c${i}`)); vs.push(V); }
+  for (let i = 0; i < K; i++) { const V = wireId(`op${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-chat-${i}` }); await world.append('A', V, lineSet(LINES, `c${i}`)); vs.push(V); }
   await world.settle(300_000, 15, 3); world.hub.stored.length = 0;   // nothing waits at the relay: D fetches from A
   await world.restart('D');
   const whole = new Set<number>(); const done: number[] = [];
@@ -23,7 +23,7 @@ async function copy(opened: number | null): Promise<{ done: number[]; before: nu
   for (; t < 400; t++) {
     await world.clock.advance(1000); await world.settle(300_000, 15, 3); await look();
     if (opened === null) { if (whole.size === K) break; continue; }
-    if (!asked && await world.devs.D.rep.localId(vs[opened]).catch(() => null)) { world.devs.D.rep.prefer(`synthetic:chat-${opened}`); asked = true; from = t; before = whole.size; }
+    if (!asked && await world.devs.D.rep.localId(vs[opened]).catch(() => null)) { world.devs.D.rep.prefer(`claude-code:synthetic-chat-${opened}`); asked = true; from = t; before = whole.size; }
     if (whole.has(opened)) break;
   }
   return { done, before, seconds: t - from };

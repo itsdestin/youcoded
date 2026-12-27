@@ -228,9 +228,9 @@ describe('F3 wire ids and store ids are different spaces', () => {
     await world.create('A', W1); await world.append('A', W1, lineSet(5));
     await vi.waitFor(async () => expect((await headOf(world, 'B', W1)).lines).toBe(5)); await world.settle();
     const W2 = incarnationId(W1, 1);
-    sendLive(world, KIND_INTRO, intro(world, 'M', W2, 'c-m'), 'B'); await world.settle();
-    const ml = lineSet(2, 'M-OWN'); const ch = chainOver('c-m', ml);
-    await world.devs.M.link.sendDurable({ group: chatGroup(world.setId, 'c-m'), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: W2, from: 0, lines: ml, head: { lines: 2, hash: ch, sig: signWith(world.ids.M, headMessage(W2, 2, ch)) } }) }); await world.settle();
+    sendLive(world, KIND_INTRO, intro(world, 'M', W2, 'claude-code:c-m'), 'B'); await world.settle();
+    const ml = lineSet(2, 'M-OWN'); const ch = chainOver('claude-code:c-m', ml);
+    await world.devs.M.link.sendDurable({ group: chatGroup(world.setId, 'claude-code:c-m'), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: W2, from: 0, lines: ml, head: { lines: 2, hash: ch, sig: signWith(world.ids.M, headMessage(W2, 2, ch)) } }) }); await world.settle();
     world.devs.A.carrier.passFilter = () => 'drop'; world.devs.B.carrier.passFilter = () => 'drop';
     await world.devs.B.store.setAsideDamaged((await world.localOf('B', W1)) as Buffer);
     await world.devs.B.rep.reportCorrupt(W1); await world.settle();
@@ -243,8 +243,8 @@ describe('F3 wire ids and store ids are different spaces', () => {
     w = await repWorld(['A', 'B'], { autoStart: false }); const world = w; const V = wireId('f3d');
     // WHY B is offline while the squatter is made: B's replicator exists (not started) and A's live announcement could reach it before the squatter was registered; the test depended on that race (review 7)
     world.devs.B.carrier.setOnline(false);
-    await world.devs.A.rep.start(); await world.create('A', V, { chatId: 'real-chat' });
-    await world.devs.B.store.registerVersion(incarnationId(V, 0), { chatId: 'some-other-chat', runtime: 'claude-code' }); // squatter
+    await world.devs.A.rep.start(); await world.create('A', V, { chatId: 'claude-code:real-chat' });
+    await world.devs.B.store.registerVersion(incarnationId(V, 0), { chatId: 'claude-code:some-other-chat', runtime: 'claude-code' }); // squatter
     await world.devs.B.rep.start(); world.devs.B.carrier.setOnline(true);
     await world.append('A', V, lineSet(2));
     await vi.waitFor(async () => expect(await st(world, 'B', V)).toMatch(/^stuck\(folder-belongs-to-another-version\)/));
@@ -268,7 +268,7 @@ describe('F4 the interim directory decides first-wins at once and remembers a co
     const A = (await repWorld(['A', 'B'], { autoStart: false })); w = A;
     const dirB = new LegacyDirectory(realFs, tmp('dir-'), { self: A.ids.B.deviceId, sign: (m) => signWith(A.ids.B, m), knows: () => true, verify: () => true }, { setId: Buffer.alloc(32) });
     const V = wireId('f4a');
-    const mk = (who: string) => { const b = { version: V, chatId: 'c', runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: A.ids[who].deviceId }; return { ...b, sig: signWith(A.ids[who], introMessage(b)) }; };
+    const mk = (who: string) => { const b = { version: V, chatId: 'claude-code:c', runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: A.ids[who].deviceId }; return { ...b, sig: signWith(A.ids[who], introMessage(b)) }; };
     const results = await Promise.all([dirB.accept(mk('A')), dirB.accept(mk('B'))]);
     expect(results).toEqual(['new', 'conflict']);
     expect(dirB.describe(V)?.writer.equals(A.ids.A.deviceId)).toBe(true);
@@ -288,7 +288,7 @@ describe('F4 the interim directory decides first-wins at once and remembers a co
     w = await withHostile(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
     for (let t = 0; t < 4; t++) {
       const V = wireId(`f4c-${t}`);
-      sendLive(world, KIND_INTRO, intro(world, 'M', V, 'c'), 'B'); sendLive(world, KIND_INTRO, intro(world, 'A', V, 'c'), 'B');
+      sendLive(world, KIND_INTRO, intro(world, 'M', V, 'claude-code:c'), 'B'); sendLive(world, KIND_INTRO, intro(world, 'A', V, 'claude-code:c'), 'B');
       await world.settle();
       expect(world.devs.B.rep.describe(V)?.writer.equals(world.ids.M.deviceId)).toBe(true); // first in wins (decided before any wait), and it is the same every time
     }
@@ -332,7 +332,7 @@ describe('F6 a paired hostile device cannot make a device do unbounded work', ()
   });
   it('a stream of tiny sum frames asking for an answer is answered at a bounded rate (store.head is not called per frame)', async () => {
     w = await withHostile(['A'], { discoveryMs: 600_000 }); const world = w;
-    for (let i = 0; i < 40; i++) await world.create('A', wireId(`sum-${i}`), { chatId: `chat-${i}` });
+    for (let i = 0; i < 40; i++) await world.create('A', wireId(`sum-${i}`), { chatId: `claude-code:chat-${i}` });
     await world.settle();
     let calls = 0; const orig = world.devs.A.store.head.bind(world.devs.A.store);
     (world.devs.A.store as unknown as { head: unknown }).head = (...a: Parameters<typeof orig>) => { calls++; return orig(...a); };

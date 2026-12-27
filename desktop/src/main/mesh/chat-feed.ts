@@ -24,6 +24,7 @@
 import { helpersSitAmongChats } from '../../shared/mesh-chat-kind';
 import { isAutomationSlug } from '../slug-encoding';
 import { placedNonce } from './chat-fold';
+import { splitChatId } from './transcript-place';
 import { isHelperHeader } from './side-files/helper-header';
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
@@ -325,6 +326,7 @@ export class ChatFeed {
     if (!st.isFile()) return;                            // a link or anything else is never followed
     if (this.#o.ignore?.(file, st.size, st.mtimeMs)) return;
     const chatId = this.#o.binding?.chatOf(file) ?? `${root.runtime}:${path.basename(file, '.jsonl')}`;
+    if (!splitChatId(chatId)) return;                    // a hand-copied "<id> (1).jsonl" is not a chat: it is never announced
     // WHY the older file of a bound chat is skipped: this device resumes the chat from the file it was bound to; the older one differs from the chat and must stay untouched and unread
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
     if (boundTo !== null && boundTo !== file) return;
