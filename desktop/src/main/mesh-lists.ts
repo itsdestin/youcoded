@@ -92,8 +92,11 @@ export async function pastChatsByProject(visit = false): Promise<Array<{ slug: s
   const here = new Map<string, Promise<string>>();
   const local = (d: string): Promise<string> => here.get(d) ?? here.set(d, ui.localFolder(d).catch(() => d /* benign: counted under the recorded folder */)).get(d)!;
   const placed = await Promise.all(rows.map(async (row) => {
-    if (!row.mesh || row.mesh.transcriptHere || !row.projectPath) return { slug: row.projectSlug, row };
-    return { slug: defaultProjectFolder(row.mesh.runtime, await local(row.projectPath)) ?? row.projectSlug, row };
+    if (!row.mesh || !row.projectPath) return { slug: row.projectSlug, row };
+    const at = await local(row.projectPath);
+    // WHY a chat stored here is placed by its file, except when its project now lives at another folder ("Locate folder"): it stays with the project
+    if (row.mesh.transcriptHere && at === row.projectPath) return { slug: row.projectSlug, row };
+    return { slug: defaultProjectFolder(row.mesh.runtime, at) ?? row.projectSlug, row };
   }));
   return placed.sort((a, b) => b.row.lastModified - a.row.lastModified);
 }
