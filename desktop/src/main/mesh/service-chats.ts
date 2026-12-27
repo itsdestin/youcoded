@@ -1205,7 +1205,7 @@ export class MeshChats {
     if (!ctl || !row || !v) return null;
     const d = await this.hostChange.decision(chat);
     return { moves: movesOf(await ctl.entries(chat), d.versions[d.main]?.hostEntry ?? null), runtime: row.runtime,
-      lines: (from, to = v.lines) => this.mesh.chatLines(v.version, Math.min(from, v.lines), Math.min(to, v.lines)), name: (dev) => this.mesh.deviceOwner.deviceName(dev) ?? 'another device' };
+      lines: (from, to = v.lines) => this.mesh.chatLines(v.version, Math.min(from, v.lines), Math.min(to, v.lines)), name: (dev) => this.mesh.deviceOwner.deviceName(dev) ?? this.mesh.roster.nameOf(dev) ?? 'another device' };
   }
   /** What to tell the assistant at this start, once: the chat moved here and nothing has been said since. Null: nothing. */
   async moveNote(chat: string): Promise<string | null> {
