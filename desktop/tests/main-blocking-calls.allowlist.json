@@ -7,6 +7,9 @@
     "unreviewed-hot-path-candidate = seeded 2026-09-23 from the code as it stood, not yet judged; converting these to async is welcome — then delete the entry."
   ],
   "startup-or-shutdown-only": [
+    {"file": "mesh/files/internal-projects.ts", "fn": "themeExcludeLines.bytes", "call": "fs.readdirSync", "count": 1, "reason": "once per start, only while themes are carried between devices: the folder's skip list must be known before the carrier is built; themes are a handful of small folders"},
+    {"file": "mesh/files/internal-projects.ts", "fn": "themeExcludeLines.bytes", "call": "fs.statSync", "count": 1, "reason": "once per start, only while themes are carried between devices: the folder's skip list must be known before the carrier is built; themes are a handful of small folders"},
+    {"file": "mesh/files/internal-projects.ts", "fn": "themeExcludeLines", "call": "fs.readdirSync", "count": 1, "reason": "once per start, only while themes are carried between devices: the folder's skip list must be known before the carrier is built; themes are a handful of small folders"},
     {"file": "owned-lock.ts", "fn": "acquireOwnedLock.releaseSync", "call": "fs.readFileSync", "count": 1, "reason": "shutdown only: the app is exiting and cannot await the async release; reads one tiny owner file to confirm the lock is still ours"},
     {"file": "owned-lock.ts", "fn": "acquireOwnedLock.releaseSync", "call": "fs.rmSync", "count": 1, "reason": "shutdown only: removes the lock folder at exit"},
     {"file": "headless/superhost-appimage.ts", "fn": "noteWhenAskedToStop", "call": "fs.writeFileSync", "count": 1, "reason": "the super-host is shutting down on a signal and the note must be on disk before it exits; one tiny write, never in the app with a window"},
