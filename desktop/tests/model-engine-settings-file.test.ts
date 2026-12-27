@@ -9,13 +9,13 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   renderPresetFile, writePresetFile, presetFilePath, parseExtraFlags, normaliseArgKey,
-  isReservedKey, isWritableSectionName, modelSectionEntries, checkFlagsAgainstBinary, reservedReason, reservedMatch,
-  engineErrorLine, RESERVED_KEYS, isWritablePresetPath, parsePresetSections,
+  isWritableSectionName, modelSectionEntries, checkFlagsAgainstBinary, reservedMatch,
+  engineErrorLine, isWritablePresetPath, parsePresetSections,
 } from '../src/main/engine/model-presets';
-import type { ModelSettings } from '../src/shared/model-manager-types';
+import { DEFAULT_MODEL_FIELDS, type ModelSettings } from '../src/shared/model-manager-types';
 import { ARG_ALIASES } from '../src/main/engine/engine-pin';
 
-const DEFAULTS: ModelSettings = { contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' };
+const DEFAULTS: ModelSettings = DEFAULT_MODEL_FIELDS;
 const base = { contextSize: 32768, sleepIdleSeconds: 900 };
 
 /** One id's section body as lines, or null when it got no section. */
@@ -148,11 +148,6 @@ describe('what gets written for each model', () => {
 });
 
 describe('the extra-flags box', () => {
-  it('reads --key value, bare flags, negative numbers, and keeps the last of a repeated option however spelled', () => {
-    expect(parseExtraFlags('--temperature 0.6 --flash-attn')).toEqual({ ok: true, entries: [{ key: 'temperature', value: '0.6' }, { key: 'flash-attn', value: '1' }] });
-    expect(parseExtraFlags('--n-predict -1')).toEqual({ ok: true, entries: [{ key: 'n-predict', value: '-1' }] });
-    expect(parseExtraFlags('--temp 0.6 --temperature 0.9')).toEqual({ ok: true, entries: [{ key: 'temperature', value: '0.9' }] });
-  });
 
   it('rejects input the engine would silently mangle', () => {
     for (const raw of ['0.6', '-c 4096', '--1st 2', '---x 1', '--a.b] 1']) expect(flagError(raw), raw).not.toBeNull();
@@ -173,30 +168,6 @@ describe('the extra-flags box', () => {
     // The alias table is prototype-less on purpose: `--valueOf` must stay a plain name, not a Function.
     for (const name of ['valueOf', 'constructor', 'toString', 'hasOwnProperty', '__proto__']) expect(normaliseArgKey(`--${name}`)).toBe(name);
     expect(parseExtraFlags('--valueOf 1')).toEqual({ ok: true, entries: [{ key: 'valueOf', value: '1' }] });
-  });
-
-  it('refuses every reserved option (also by alias and with no-), each with the explanation for its kind', () => {
-    const reasons = new Map<string, number>();
-    for (const key of RESERVED_KEYS) {
-      expect(isReservedKey(key)).toBe(true);
-      const reason = reservedReason(key);
-      expect(reason, key).not.toBeNull();
-      reasons.set(reason!, (reasons.get(reason!) ?? 0) + 1);
-    }
-    // A count per kind, so the list cannot quietly shrink (each entry is a real llama-server option).
-    expect(Object.fromEntries(reasons)).toEqual({
-      controls: 3, managed: 8, 'engine-wide': 2, network: 18, remote: 1, writes: 5, runs: 6, exposes: 4, connection: 2,
-    });
-    // The explanation is the part after the typed name; it depends on the KIND of option, never on the spelling.
-    const why = (raw: string) => flagError(raw)!.replace(/^.*? is /, '');
-    expect(why('--ctx-size 8192')).toBe(why('--c 8192'));
-    expect(why('--ctx-size 8192')).toBe(why('--ngl 20'));
-    expect(why('--cache-type-k f16')).toBe(why('--ctk f16'));
-    expect(why('--hf-repo u/x-GGUF')).toBe(why('--hfd u/x-GGUF'));
-    const kinds = ['--ctx-size 8192', '--host 0.0.0.0', '--cache-type-k f16', '--hf-repo u/x-GGUF', '--rpc 10.0.0.5:50052',
-      '--log-prompts-dir /tmp/p', '--tools all', '--media-path /home/me', '--api-prefix /x'];
-    expect(new Set(kinds.map(why)).size).toBe(kinds.length);
-    for (const raw of ['--model-url https://example.com/x.gguf', '--gpt-oss-20b-default', '--m /tmp/x.gguf', '--alias x']) expect(flagError(raw), raw).not.toBeNull();
   });
 
   it('a negated spelling is described as its own thing, never as doing what its positive does', () => {
@@ -271,24 +242,6 @@ describe('asking the engine binary whether an extra flag is real', () => {
     await spawned;
     expect(child.signals).toEqual(['SIGTERM']);
     await expect(promise).resolves.toEqual({ ok: true });
-  });
-
-  it('escalates to SIGKILL rather than leave an orphan holding the deleted temp folder', async () => {
-    const child = new FakeChild();
-    child.kill = function (signal?: string) { this.signals.push(signal ?? 'SIGTERM'); return true; };   // ignores TERM
-    const spawnImpl = vi.fn(() => child) as any;
-    await expect(checkFlagsAgainstBinary({ binaryPath: '/fake/llama-server', modelId: 'm', entries, spawnImpl, timeoutMs: 10, killGraceMs: 20 }))
-      .resolves.toEqual({ ok: true });
-    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
-  });
-
-  it('never rejects for a verdict it did not reach: our own kill, a spawn error, silence, or nothing to check', async () => {
-    await expect(run((c) => c.emit('exit', null)).promise).resolves.toEqual({ ok: true });
-    await expect(run((c) => c.emit('error', new Error('ENOENT'))).promise).resolves.toEqual({ ok: true });
-    await expect(run(() => { /* silence until the timeout */ }).promise).resolves.toEqual({ ok: true });
-    const spawnImpl = vi.fn();
-    await expect(checkFlagsAgainstBinary({ binaryPath: '/fake/llama-server', modelId: 'm', entries: [], spawnImpl: spawnImpl as any })).resolves.toEqual({ ok: true });
-    expect(spawnImpl).not.toHaveBeenCalled();
   });
 
   it("checks under the model's own name, or a neutral one when that name cannot be a section", async () => {

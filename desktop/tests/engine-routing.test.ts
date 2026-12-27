@@ -1,6 +1,7 @@
 // EngineManager against a running router (child_process.spawn faked): the context window and slot count it reads off
 // /props, per-model settings, engine-wide settings, what is held back while a reply streams, and the vision flag.
 // Real-spawn behaviour (install, folders, downloads) lives in tests/engine-lifecycle.test.ts.
+import { DEFAULT_ENGINE_SPEED } from '../src/shared/engine-types';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path';
 import { EngineManager, resolveSlotCount } from '../src/main/engine/engine-manager';
@@ -401,7 +402,7 @@ describe('engine-wide settings: speed switches wait, context changes reload', ()
     const { reply } = await bootStream(); const first = children[0];
     await m!.setConfig({ speed: { speculative: false } });
     expect(engineCfg().speed).toEqual({ speculative: false }); // saved at once (cache compression is off unless asked for)
-    expect([m!.status().configApplyPending, m!.status().speed]).toEqual([true, { speculative: false, compressCache: false }]);
+    expect([m!.status().configApplyPending, m!.status().speed]).toEqual([true, { ...DEFAULT_ENGINE_SPEED, speculative: false }]);
     await m!.setConfig({ speed: { speculative: true } });
     await settled(); expect(first.kill).not.toHaveBeenCalled();
     await reply.finish(); expect(reply.received()).toBe('the first half and the second.');
@@ -415,12 +416,12 @@ describe('engine-wide settings: speed switches wait, context changes reload', ()
     const { f } = await bootStream({ configApplyMaxWaitMs: 1_000 }); f.urls.length = 0; // the stream never finishes
     await m!.setConfig({ speed: { speculative: false } });
     await new Promise((r) => setTimeout(r, 20));
-    await m!.setConfig({ contextSize: 8_192, speed: { compressCache: true } });
+    await m!.setConfig({ contextSize: 8_192, speed: { compress: 'half' } });
     await settle();
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(readPreset()).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     expect(f.reloads()).toEqual([]); // the fresh process reads it on the way up; reloading the one being torn down is wasted work
-    expect(engineCfg()).toMatchObject({ contextSize: 8_192, speed: { compressCache: true, speculative: false } });
+    expect(engineCfg()).toMatchObject({ contextSize: 8_192, speed: { compress: 'half', speculative: false } });
   });
 
   it('a context length changed WHILE a restart is running still gets applied afterwards', async () => {

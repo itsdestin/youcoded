@@ -33,6 +33,8 @@ export type ScreenEntry = {
   /** Escape puts another popup on top: `top` is its name. It lands over every layer (a confirm), or with
    * `replaces` takes the place of the top one (the popup this one was opened from). */
   escapeShows?: { top: string; replaces?: boolean; why: string };
+  /** Why Escape asks a question first; `shoot --check` then expects one layer added and every other still open. */
+  escapeAsks?: string;
   /** Another screen this one is EXPECTED to look identical to, and why. */
   sameAs?: { name: string; why: string };
 };

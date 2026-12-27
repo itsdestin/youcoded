@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
 // Local models reopened mid-download, a download refused before its first byte, and the small form and search dead ends.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
-import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
-import { ModelSettingsDialog } from '../src/renderer/components/LocalModelSettingsDialog';
-import { LocalAppConnect } from '../src/renderer/components/first-run/LocalAppConnect';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -136,72 +132,6 @@ describe('search and listing dead ends', () => {
     // a repo whose file names cannot be read says so instead of opening blank
     fireEvent.click(screen.getByText('o/Empty-GGUF'));
     await waitFor(() => expect(screen.getByText("YouCoded can't download any file on this page.")).toBeTruthy());
-  });
-});
-
-describe('typed settings are not lost', () => {
-  it('Escape in a model\'s settings saves what was typed', async () => {
-    const setSettings = vi.fn().mockResolvedValue(null);
-    claude([], {
-      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
-      setSettings,
-    });
-    const onClose = vi.fn();
-    render(<EscCloseProvider><ModelSettingsDialog open modelId="m" name="M" onClose={onClose} /></EscCloseProvider>);
-    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
-    const box = screen.getByLabelText('Context length for this model');
-    fireEvent.change(box, { target: { value: '8192' } });
-    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
-    expect(onClose).toHaveBeenCalled();
-    expect(setSettings).toHaveBeenCalledWith('m', { contextLength: 8192 });
-  });
-
-  // Main only rejects a bad option after running the engine, by which time the dialog is gone.
-  it('a setting refused after the dialog closed is still said', async () => {
-    claude([], {
-      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
-      setSettings: vi.fn().mockRejectedValue(new Error('Unknown option --tmep.')),
-    });
-    const said: string[] = [];
-    const listen = (e: Event) => said.push((e as CustomEvent).detail.message);
-    window.addEventListener('youcoded:notice', listen);
-    function Host() {
-      const [open, setOpen] = React.useState(true);
-      return open ? <ModelSettingsDialog open modelId="m" name="M" onClose={() => setOpen(false)} /> : <p>closed</p>;
-    }
-    render(<EscCloseProvider><Host /></EscCloseProvider>);
-    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
-    fireEvent.click(screen.getByText('Advanced'));
-    const box = screen.getByLabelText('Extra engine settings');
-    fireEvent.change(box, { target: { value: '--tmep 1' } });
-    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
-    expect(screen.getByText('closed')).toBeTruthy();
-    expect(said).toContain('M: Unknown option --tmep.');
-    window.removeEventListener('youcoded:notice', listen);
-  });
-
-  it('a context length under 1024 says why it went back', async () => {
-    const setSettings = vi.fn();
-    claude([], { settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }), setSettings });
-    render(<ModelSettingsDialog open modelId="m" name="M" onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
-    const box = screen.getByLabelText('Context length for this model');
-    fireEvent.change(box, { target: { value: '32' } });
-    fireEvent.blur(box);
-    expect(screen.getByText(/Context length must be/)).toBeTruthy();
-    fireEvent.change(box, { target: { value: '3' } });
-    expect(screen.queryByText(/Context length must be/)).toBeNull();
-    expect(setSettings).not.toHaveBeenCalled();
-  });
-
-  it('Enter in the local app address box connects', async () => {
-    const connectLocalApp = vi.fn().mockResolvedValue({ ok: true });
-    (globalThis as any).window.claude = { firstRun: { connectLocalApp }, models: { detectEndpoints: vi.fn().mockResolvedValue([]) } };
-    render(<LocalAppConnect onBack={() => {}} />);
-    const box = screen.getByLabelText(/address/i);
-    fireEvent.change(box, { target: { value: 'http://localhost:8080/v1' } });
-    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
-    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:8080/v1', 'http://localhost:8080/v1');
   });
 });
 

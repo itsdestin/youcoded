@@ -70,7 +70,7 @@ function channelsThatCanAnswerNotOk(): Set<string> {
   for (const [file, re, channels] of tableEntries) if (re.test(read(file))) channels.forEach((c) => out.add(c));
   const engine = read('../src/main/ipc/engine.ts') + read('../src/main/ipc/models.ts') + read('../src/main/ipc/claude-code.ts');
   for (const [c, k] of [['claude-code:install', 'CLAUDE_CODE_INSTALL'], ['engine:run-in-terminal', 'ENGINE_RUN_IN_TERMINAL'], ['engine:set-config', 'ENGINE_SET_CONFIG'],
-    ['engine:prereqs', 'ENGINE_PREREQS'], ['models:settings', 'MODELS_SETTINGS'], ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:add-vision', 'MODELS_ADD_VISION'],
+    ['engine:prereqs', 'ENGINE_PREREQS'], ['models:settings', 'MODELS_SETTINGS'], ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:add-vision', 'MODELS_ADD_VISION'], ['models:undo-last-change', 'MODELS_UNDO_LAST_CHANGE'], ['models:speed-test', 'MODELS_SPEED_TEST'],
     ['models:add-folder', 'MODELS_ADD_FOLDER'], ['models:remove-folder', 'MODELS_REMOVE_FOLDER'], ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER']])
     if (engine.includes(`name: IPC.${k},`)) out.add(c);
   // The four host-administration refusals carry `refusal: hostAdminRefusal` ({ ok:false, error }).

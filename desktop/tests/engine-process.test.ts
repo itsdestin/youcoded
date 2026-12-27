@@ -168,9 +168,9 @@ describe('starting the engine', () => {
   it.each([
     // Key compression is opt-in (slower on every GPU build measured); speculative decoding is on.
     ['no speed section: speculative on, cache compression off', undefined, true, false],
-    ['both off', { speculative: false, compressCache: false }, false, false],
-    ['compress-cache off keeps speculative', { speculative: true, compressCache: false }, true, false],
-    ['speculative off keeps compress-cache', { speculative: false, compressCache: true }, false, true],
+    ['both off', { speculative: false, compress: 'off' }, false, false],
+    ['compress-cache off keeps speculative', { speculative: true, compress: 'off' }, true, false],
+    ['speculative off keeps compress-cache', { speculative: false, compress: 'half' }, false, true],
   ])('speed switches are independent: %s', async (_n, speed, spec, comp) => {
     await boot(router(), { speed });
     expect(spawnArgs()).toEqual(expectedArgs({ spec, comp }));
@@ -178,11 +178,11 @@ describe('starting the engine', () => {
 
   it('re-reads settings at EVERY spawn: a switch flipped between runs reaches the second command line and the preset', async () => {
     // A fresh object per call, as the real file read gives: one shared object would look the same to a supervisor that cached it.
-    let onDisk = { contextSize: 32768, speed: { speculative: true, compressCache: true } };
+    let onDisk = { contextSize: 32768, speed: { speculative: true, compress: 'half' } };
     await boot(router(), { readConfig: () => ({ cacheDir: FAKE_CACHE, contextSize: onDisk.contextSize, speed: { ...onDisk.speed } }) });
     expect(spawnArgs(0)).toEqual(expectedArgs({ comp: true }));
     await sup.stop();
-    onDisk = { contextSize: 8192, speed: { speculative: false, compressCache: true } };
+    onDisk = { contextSize: 8192, speed: { speculative: false, compress: 'half' } };
     await sup.ensureRunning();
     expect(spawnArgs(1)).toEqual(expectedArgs({ spec: false, comp: true }));
     expect(presetStore.get(PRESET_PATH)).toContain('ctx-size = 8192');

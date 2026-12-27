@@ -33,7 +33,8 @@ const RULES: readonly Rule[] = [
   { re: /unknown model architecture|unsupported model architecture|unknown architecture/i, kind: 'permanent', code: 'newer-engine',
     plain: 'This model needs a newer version of the local engine than YouCoded has.' },
   // Missing / unplugged. (engine-manager overrides this with the drive's name when it knows the drive is away.)
-  { re: /No such file or directory|failed to open GGUF file|file not found|cannot open/i, kind: 'permanent', code: 'file-missing',
+  // Only the model's own file: an add-on file that is missing is shown in the engine's words.
+  { re: /failed to open GGUF file/i, kind: 'permanent', code: 'file-missing',
     plain: "The model file couldn't be opened." },
   // Not a model file at all.
   { re: /invalid magic characters|failed to read magic|not a (?:valid )?GGUF|bad magic/i, kind: 'permanent', code: 'not-gguf',
@@ -57,6 +58,7 @@ const RULES: readonly Rule[] = [
 function bare(line: string): string {
   return line
     .replace(/^\s*(?:\[\d+\]\s+)?[\d.]+\s+[A-Z]\s+/, '')       // pid + timestamp + level
+    .replace(/^\s*\[\d+\]\s+/, '')                               // an argument error has the pid only
     .replace(/^(?:srv|cmn)\s+/, '')                              // the engine's source tag
     .replace(/^[A-Za-z_][\w.]*:\s+/, '')                          // the function name
     .replace(/^error loading model:\s+(?=\S)/i, '')              // the wrapper that repeats itself
@@ -90,7 +92,8 @@ export function engineLoadReason(output: string, modelId: string): string {
   }
   for (let i = start; i < end; i++) {
     const l = lines[i];
-    if (!/\sE\s/.test(l)) continue;                                // errors only
+    // Errors only. An option the engine cannot read is printed bare, with no log level.
+    if (!/\sE\s/.test(l) && !/^\s*(?:\[\d+\]\s+)?error(?: while handling argument|:)/.test(l)) continue;
     if (GENERIC.some((g) => g.test(l))) continue;
     const words = bare(l);
     if (words) return words;

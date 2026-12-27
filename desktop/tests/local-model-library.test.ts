@@ -445,10 +445,10 @@ describe('the memory estimate uses what the engine really gets', () => {
   // default, so an absent switch must read off on BOTH sides, or every model reads as fitting in half
   // the memory it needs.
   it.each([undefined, true, false] as const)('the estimate and the engine agree on cache compression when the switch is %s', async (stored) => {
-    if (stored !== undefined) await updateEngineConfig(home, { speed: { compressCache: stored } } as any);
+    if (stored !== undefined) await updateEngineConfig(home, { speed: { compress: stored ? 'half' : 'off' } } as any);
     const engine = new EngineManager(home, userData, 9999);
     const mm = new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null });
-    const spawnsCompressed = (engine as any).spawnConfig().speed?.compressCache === true;
+    const spawnsCompressed = (engine as any).spawnConfig().speed?.compress === 'half';
     expect((mm as any).cacheTypes().k).toBe(spawnsCompressed ? 'q8_0' : 'f16');
     expect(spawnsCompressed).toBe(stored === true);
   });
