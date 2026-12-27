@@ -19,6 +19,7 @@
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { answerRelayChallenge, relayCreateHeader } from './crypto/relay-auth';
+import { isTrialRelay } from './relay-url';
 import type { DeviceIdentity } from './crypto/identity';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
@@ -34,11 +35,12 @@ const MAX_FETCH_BYTES = FETCH_PAGE_BYTES + MAX_FRAME_BYTES; // one page, plus th
 /** A connection that stays ready this long counts as healthy: only then does the reconnect delay start over (review 15). */
 const STABLE_READY_MS = 10_000;
 
-/** ws:// is allowed only to this machine. WHY: a plain link lets anyone on the path read the relay's public metadata and inject frames. */
+/** ws:// is allowed only to this machine (and to a trial build's relay, relay-url.ts). WHY: a plain link lets anyone on the path read the relay's public metadata and inject frames. */
 export function assertSafeRelayUrl(url: string): void {
   const u = new URL(url);
   if (u.protocol === 'wss:') return;
   if (u.protocol === 'ws:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]' || u.hostname === '::1')) return;
+  if (isTrialRelay(url)) return;
   throw new Error('insecure-relay-url');
 }
 

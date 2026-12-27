@@ -61,6 +61,8 @@ android {
         targetSdk = 35
         versionCode = 21
         versionName = appVersionName
+        // Empty in every build but a Mesh trial build of the dev app (debug below).
+        buildConfigField("String", "MESH_TRIAL_RELAY", "\"\"")
         // WHY: the bundled programs (app/runtime/build-runtime.sh) are arm64 only, but ML Kit brings
         // native libs for all four ABIs, so the APK would advertise armeabi-v7a, x86 and x86_64 too and
         // install on phones it cannot run on. Filtering makes that honest at install time.
@@ -94,7 +96,11 @@ android {
         debug {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "YouCoded Dev")
+            // A Mesh trial build: -PmeshTrialFile=<file outside the repo> holding the trial relay's ws:// address.
+            val meshTrial = providers.gradleProperty("meshTrialFile").orNull?.let { file(it).readText().trim() }.orEmpty()
+            require(meshTrial.isEmpty() || Regex("ws://100\\.[0-9.]+:[0-9]+").matches(meshTrial)) { "meshTrialFile must hold ws://100.x.y.z:port" }
+            resValue("string", "app_name", if (meshTrial.isEmpty()) "YouCoded Dev" else "YouCoded Mesh test")
+            if (meshTrial.isNotEmpty()) buildConfigField("String", "MESH_TRIAL_RELAY", "\"$meshTrial\"")
             // A different backend port, or the Dev app collides with the released one and hangs on "Connecting...".
             buildConfigField("int", "BRIDGE_PORT", "9951")
             // Shrunk by R8 like the release, so the tested copy runs the code that ships. It stays debuggable.
