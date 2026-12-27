@@ -12,3 +12,6 @@ ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.
 ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:5
 ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:14
 ebd118882e2ea14e6cc309a43c1f27d47a5c558f:desktop/tests/mesh/mesh-roster-vectors.json:generic-api-key:31
+# A screen recording's scenario name ("key": "mcp-one-100x35"), not a secret.
+d13c80d773851b2f38eb61e81c1ca95671395b8b:desktop/tests/fixtures/approval-screens/cc-2.1.358-mcp-one-100x35.json:generic-api-key:4
+d13c80d773851b2f38eb61e81c1ca95671395b8b:desktop/tests/fixtures/approval-screens/cc-2.1.358-mcp-two-100x35.json:generic-api-key:4
