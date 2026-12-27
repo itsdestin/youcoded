@@ -3,7 +3,7 @@ import { isWatchedChat } from './watch-state';
 import { showRoutineToast } from './floating-notices';
 import { terminalKeyOf } from '../../shared/terminal-keys';
 
-export const KEY_NOT_SENT = 'That key was not sent.';
+const KEY_NOT_SENT = 'That key was not sent.';
 
 export function typeIntoTerminal(sessionId: string, data: string): void {
   if (!isWatchedChat(sessionId)) { window.claude.session.sendInput(sessionId, data); return; }

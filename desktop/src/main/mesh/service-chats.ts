@@ -47,7 +47,7 @@ import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import { firstMessageName } from './first-message';
-import fs, { existsSync, renameSync } from 'fs';
+import fs, { renameSync, statSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { Eraser, eraseFlag } from './version-erase';
@@ -1356,17 +1356,26 @@ export class MeshChats {
     const rep = this.#rep; const store = this.#repStore; const roots = this.mesh.o.chatRoots; const parts = splitChatId(chat);
     if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
     const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
-    if (!mv || mv.deleted || mv.host !== toHex(this.mesh.id.deviceId)) return;
+    // (no holder named: nobody else is known to run it; just after a restored backup the news may not have come yet, and a file written from our own lines is only those lines)
+    if (!mv || mv.deleted || (mv.host !== null && mv.host !== toHex(this.mesh.id.deviceId))) return;
     const fs = this.mesh.o.chatFs ?? realFs;
     const known = this.#knownFile(chat);
-    if (!(await this.#fileHere(chat))) {
-      const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
+    const here = known && (await fs.exists(known)) ? known : await findChatFile(fs, roots, chat);
+    let dest = here; let own: { local: Buffer; lines: number } | null;
+    if (here) own = await this.#heldBeyond(chat, here);
+    else {
+      own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
       const folder = own ? await this.#folderHere(parts.runtime, (await store.summary(own.local)).cwd) : null;
-      const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
+      dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
+      if (!own && mv.host === null) return;   // nothing held and no holder: not a chat this device can have run
       // WHY only a chat with no line anywhere passes (renamed or not): any other has a history, and a program started without its file would start without it
       if (!own || !dest) { if ((await this.mesh.chats(chat)).some((r) => r.chatId === chat && r.versions.every((v) => isWhole(v) && v.lines === 0))) return; throw new Error('the chat’s file is not here and there is nowhere to put it back from or to'); }
+    }
+    if (own && dest) {
       const { local, lines: total } = own;
-      // WHY written beside and swapped in here, in one tick: a file that appeared meanwhile (the program started, or another copy arrived) is never written over
+      const size = (): number => statSync(dest!, { throwIfNoEntry: false })?.size ?? -1;
+      const was = size();
+      // WHY written beside and swapped in here, in one tick: a file that appeared or grew meanwhile (the program started, or another copy arrived) is never written over
       const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);
       await placeTranscript(fs, staged, async (write) => {
         for (let from = 0; from < total; from += 2000) {
@@ -1375,12 +1384,31 @@ export class MeshChats {
           await write(Buffer.concat(got));
         }
       });
-      if (moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
+      if (moveHost()?.hasSession(chat) || size() !== was) { await fs.unlink(staged); return; }
       renameSync(staged, dest);
       this.mesh.o.log('swept-chat-restored', {});
       await this.#feed?.rebind(chat);
     }
     await this.#side?.placeHere(chat);
+  }
+  /** The copy the chat's file is copied into, when the file here is only its beginning (an older file, as after a restored backup); else null.
+   *  A file holding anything the copy does not is left alone. */
+  async #heldBeyond(chat: string, file: string): Promise<{ local: Buffer; lines: number } | null> {
+    const rep = this.#rep!; const store = this.#repStore as import('./store').ChatStore;
+    if (!this.#feed?.versionOf(chat)) await this.#feed?.rebind(chat);   // (asked for just after a launch: the feed has not looked at the file yet)
+    const wire = this.#feed?.versionOf(chat); if (!wire || rep.erased(Buffer.from(wire, 'hex')) !== null) return null;
+    const have = await (this.mesh.o.chatFs ?? realFs).readFile(file); if (!have) return null;
+    const local = await rep.localId(Buffer.from(wire, 'hex')); const total = (await store.head(local)).lines;
+    let at = 0;
+    for (let from = 0; from < total; from += 2000) {
+      const got = await store.read(local, 0, from, Math.min(total, from + 2000)); if (got === 'evicted') return null;
+      const bytes = Buffer.concat(got); const n = Math.min(bytes.length, have.length - at);
+      if (!bytes.subarray(0, n).equals(have.subarray(at, at + n))) return null;
+      at += n;
+      if (n < bytes.length) return { local, lines: total };
+      if (at === have.length && from + 2000 < total) return { local, lines: total };
+    }
+    return null;
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
   /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
