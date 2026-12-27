@@ -231,7 +231,7 @@ const SHA = /^[0-9a-f]{40}$/;
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; /** what comes with the copy: large files follow it and are not counted */ bytes: number; /** the large files' own size */ largeBytes?: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
-export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+export interface PumpResult { /** a device that is off does not have the newest change stored for it yet: a round a little later stores it */ unstored?: boolean; committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 /** Has a file been written since? (no content read: size, times and which file it is) */
 const stampOf = (st: fs.Stats | null | undefined): string => (st ? `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` : '');
@@ -2356,7 +2356,7 @@ export class MeshProject {
     });
     return round.then(async ({ snap, merged, head, plan }) => {
       const sendFailures = await plan.finish();
-      return { committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
+      return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
       // WHY here (and not at each caller): the watcher, an arriving message and a test all drive rounds through pump. repairIfDamaged answers true at most once per run, so this cannot loop.
       if (await this.repairIfDamaged(e)) return this.pump();

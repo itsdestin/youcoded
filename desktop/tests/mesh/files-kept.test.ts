@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { HoldRefused } from '../../src/main/mesh/link';
-import { KEEP_MAX_BYTES, keepGapMs } from '../../src/main/mesh/files/keep';
+import { KEEP_MAX_BYTES, KEEP_QUIET_MS, keepGapMs } from '../../src/main/mesh/files/keep';
 import { serviceWorld, type SDev } from './service-world';
 import { tmp } from './helpers';
 
@@ -15,10 +15,10 @@ let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
 const G = 'project:p1';
 
-async function world(names: string[]) {
+async function world(names: string[], extra: Record<string, Parameters<ReturnType<typeof serviceWorld>['boot']>[1]> = {}) {
   W = serviceWorld(names, { files: true });
   const D: Record<string, SDev> = {}; const S: Record<string, SyncSpace> = {}; const P: Record<string, MeshProject> = {};
-  for (const n of names) D[n] = await W.boot(n);
+  for (const n of names) D[n] = await W.boot(n, extra[n]);
   await D[names[0]].svc.createSet();
   for (const n of names.slice(1)) await W.pair(names[0], n);
   await W.until(() => names.every((n) => D[n].svc.status().rosterCount >= names.length + 1), 'all know all', 120_000);
@@ -100,6 +100,35 @@ describe('a change reaches a device that was asleep', () => {
     await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'second\n'; }, 'the second arrives', 120_000);
   }, 400_000);
 
+  it('a save inside the wait is stored as soon as the project has been quiet', async () => {
+    const t = await world(['A', 'B']);
+    t.sleep('B');
+    const start = await t.P.A.head();
+    t.write('A', 'a.txt', 'first\n');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== start && t.stored() === 2, 'first stored');
+    const first = await t.P.A.head();
+    t.write('A', 'a.txt', 'second\n');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
+    await W.elapse(KEEP_QUIET_MS, 5_000);
+    await storedBy(t, 'A', async () => (await t.isStored('A')) && t.stored() === 2, 'quiet: stored long before the wait is over');
+    t.sleep('A'); t.wake('B');
+    await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'second\n'; }, 'the second arrives', 120_000);
+  }, 400_000);
+
+  it('a computer going to sleep stores what was still waiting', async () => {
+    let sleeping: () => void = () => undefined;
+    const t = await world(['A', 'B'], { A: { sleepEvents: (cb) => { sleeping = cb; return () => undefined; } } });
+    t.sleep('B');
+    const start = await t.P.A.head();
+    t.write('A', 'a.txt', 'first\n');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== start && t.stored() === 2, 'first stored');
+    const first = await t.P.A.head();
+    t.write('A', 'a.txt', 'second\n');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
+    sleeping();
+    await W.until(async () => (await t.isStored('A')) && t.stored() === 2, 'stored on the way to sleep', 60_000);
+  }, 400_000);
+
   it('a change too big to store: only the note goes, the other device says so, and it arrives when both are on', async () => {
     const t = await world(['A', 'B']);
     t.sleep('B');
@@ -131,6 +160,23 @@ describe('a change reaches a device that was asleep', () => {
     expect(W.hub.stored.length).toBe(before + 1);
     expect(t.D.A.svc.link!.outboxBlocked()).toEqual([]);
   }, 600_000);
+
+  it('the server out of reach while the home network is fine: the stored change waits alone, every other message still goes', async () => {
+    const t = await world(['A', 'B']);
+    const hold = t.D.A.carrier.hold.bind(t.D.A.carrier);
+    let out = true;
+    t.D.A.carrier.hold = async (...a: Parameters<typeof hold>) => { if (out && a[5]) throw new Error('offline'); return hold(...a); };
+    t.sleep('B');
+    const at = await t.P.A.head();
+    t.write('A', 'a.txt', 'while the internet is out\n');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== at && (t.P.A as unknown as { keeping: { busy: boolean } }).keeping.busy, 'the change is on its way to the server');
+    const before = W.hub.stored.length;
+    await W.during(t.D.A.svc.link!.sendDurable({ group: 'roster', kind: 'note', body: 'another message' }), 'another message goes', 60_000);
+    expect(W.hub.stored.length).toBe(before + 1);
+    expect(t.stored()).toBe(0);
+    out = false;
+    await W.until(() => t.stored() === 2, 'the change is stored once the server is back', 120_000, 1_000);
+  }, 400_000);
 
   it('with "Enable cloud caching?" off nothing is stored', async () => {
     const t = await world(['A', 'B']);

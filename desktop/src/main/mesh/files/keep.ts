@@ -14,6 +14,8 @@ import { reportFailure } from '../../report-failure';
 export const KEEP_MAX_BYTES = 25 * 1024 * 1024;
 /** How long after storing before the next change is stored: 2 minutes, plus half a minute for every MB the last one was (a big one is not sent up again at every save). */
 export const keepGapMs = (bytes: number): number => 120_000 + (bytes / (1024 * 1024)) * 30_000;
+/** A project without a change for this long is stored at once: the wait above holds only while changes keep coming (a lid may be shut next). */
+export const KEEP_QUIET_MS = 15_000;
 
 /** What is stored now. `base` null: only the note. `first`: the server's number of its first message (older ones are below it). */
 export interface Kept { head: string; base: string | null; at: number; bytes: number; first?: number; /** a note of something newer still has been stored since */ noted?: true }
@@ -48,12 +50,17 @@ export class Keeping {
   busy = false;
   /** A change that off devices lack is not stored yet (it is too soon after the last one). */
   unstored = false;
+  /** The newest version looked at, and when it was first seen. */
+  private seen?: { head: string; at: number };
   constructor(private readonly p: KeepPort) {}
 
   /** One look, inside the project's queue. `holders` = where each device that holds the project says it stands. It never waits for the server. */
   async look(head: string, away: Away[], holders: string[], hurry: boolean): Promise<void> {
     const p = this.p; const { keep, dropKept } = p.link;
-    if (!keep || !dropKept || this.busy) return;
+    if (!keep || !dropKept) return;
+    if (this.seen?.head !== head) this.seen = { head, at: p.now() };
+    // (a store on its way carries an older version: this one is looked at again)
+    if (this.busy) { this.unstored = away.length > 0; return; }
     const kept = p.get();
     if (kept && holders.length && (await this.all(holders, async (at) => (await p.has(at)) && p.isAnc(kept.head, at)))) {
       // every device has it: nothing is left waiting
@@ -64,7 +71,7 @@ export class Keeping {
     this.unstored = false;
     if (!away.length) return;
     if (kept?.head === head && (kept.base === null || (await this.all(away, async (a) => a.base !== null && p.isAnc(kept.base!, a.base))))) return;
-    if (kept && !hurry && p.now() - kept.at < keepGapMs(kept.bytes)) {
+    if (kept && !hurry && p.now() - this.seen.at < KEEP_QUIET_MS && p.now() - kept.at < keepGapMs(kept.bytes)) {
       this.unstored = true;
       // WHY the note does not wait: a device waking now must hear that something newer exists. One is enough until the next store (which removes it).
       if (!kept.noted && kept.head !== head) {

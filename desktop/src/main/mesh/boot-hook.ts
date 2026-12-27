@@ -283,6 +283,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
           .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer waking so same-wifi can re-listen', cause, where: 'mesh.boot-hook' })));
         return () => { dead = true; off(); };
       },
+      sleepEvents: (cb) => {
+        let off = (): void => undefined; let dead = false;
+        void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('suspend', cb); off = () => { powerMonitor.removeListener('suspend', cb); }; })
+          .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer going to sleep so project changes are stored first', cause, where: 'mesh.boot-hook' })));
+        return () => { dead = true; off(); };
+      },
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in

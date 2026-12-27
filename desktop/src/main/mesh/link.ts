@@ -501,6 +501,15 @@ export class Link {
             for (const o of gone) o.reject(e);
             continue;
           }
+          // WHY only this key waits, whatever else went wrong: only the server can keep a stored project change, so "offline" here can be true while devices on the home network
+          // still take every other message. The frame takes a fresh number next time (a later hold of another key would make this one look like a repeat).
+          if (head.files && !(e instanceof NoSecretYet) && !(e instanceof MeshCryptoError) && !(e instanceof FrameRefused)) {
+            head.holdN = undefined;
+            const k = outKey(head); const tries = (this.#blocked.get(k)?.tries ?? 0) + 1;
+            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries });
+            this.log('send-stored-change-waits', { tries });
+            continue;
+          }
           if (e instanceof HoldRefused) {
             // WHY only this key waits, and only for a bounded number of tries: the relay said NO to this group (over its share) and that does not depend on other groups. Everything else in the outbox (the chat feed above all) goes on.
             // After QUOTA_MAX_TRIES every frame of the key is rejected, so its sender hears about it, and it is reported once (log file) until a frame of this key goes through again.

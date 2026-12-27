@@ -143,7 +143,9 @@ export class MeshProjects {
     const newer = await p.newerElsewhere();
     return this.mesh.roster.activeDevices().filter((d) => newer.includes(toHex(d.deviceId))).map((d) => d.name);
   }
+  #offSleep: (() => void) | null = null;
   stopTimers(): void {
+    this.#offSleep?.(); this.#offSleep = null;
     this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
   }
   async stop(): Promise<void> {
@@ -247,6 +249,8 @@ export class MeshProjects {
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
     });
+    this.#offSleep?.();
+    this.#offSleep = this.mesh.o.sleepEvents?.(() => this.flushFiles()) ?? null;
     // a project's name from another device (renameProject)
     this.#offNames?.();
     const named = stopKey('');

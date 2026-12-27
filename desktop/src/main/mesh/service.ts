@@ -152,6 +152,8 @@ export interface MeshServiceOptions {
   canRunPrograms?: boolean;
   /** Tells this service when the network may have changed (the computer woke from sleep). boot-hook.ts passes the app's power monitor; returns the way to stop listening. Used only while the same-wifi path runs. */
   networkEvents?: (cb: () => void) => () => void;
+  /** Tells this service the computer is about to sleep: what a device that is off lacks of a project is stored now (never holding the sleep up). Returns the way to stop listening. */
+  sleepEvents?: (cb: () => void) => () => void;
   /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (as every device does; no device lets a chat's lines go), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
   keeper?: boolean;
