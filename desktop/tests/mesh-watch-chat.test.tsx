@@ -18,6 +18,10 @@ import { noteEnded, noteStarted } from '../src/renderer/state/chat-draft';
 import { resetReach } from '../src/renderer/components/mesh/reach';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { MeshContinueResult, MeshDeviceRow, MeshState } from '../src/shared/mesh-devices-types';
+import { watchWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
+
+/** The named reason's sentence, from the screens' own table. */
+const said = (reason: string, device?: string): string => (failureWords({ reason } as never, device) as { message: string }).message;
 
 const dev = (id: string, name: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform: 'linux', isThis: false, online: true, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
 const DESKTOP = dev('desktop', 'Desktop', { isThis: true, online: false });
@@ -157,7 +161,7 @@ describe('the strip above the message box', () => {
   it('an unconfirmed message says only what is known and offers no button', async () => {
     watch('host-offline'); noteNotSent(SID, 'no-answer');
     strip();
-    expect(await screen.findByText('Phone did not confirm it got your message.')).toBeInTheDocument();
+    expect(await screen.findByText(watchWords.notConfirmed('Phone'))).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
   });
   it('the note about an unsent message goes away once the device is back', async () => {
@@ -179,7 +183,7 @@ describe('the strip above the message box', () => {
   it('the other states are one short plain line each', async () => {
     watch('update-needed');
     const a = strip();
-    expect(await screen.findByText('Update YouCoded to keep using this chat.')).toBeInTheDocument();
+    expect(await screen.findByText(watchWords.updateNeeded)).toBeInTheDocument();
     const asked = vi.fn(); window.addEventListener('youcoded:open-update', asked);
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     expect(asked).toHaveBeenCalled(); window.removeEventListener('youcoded:open-update', asked);
@@ -194,7 +198,7 @@ describe('the strip above the message box', () => {
   it.each(['gone', 'not-hosted'])('a typed message that could not go to a %s chat is said, with the way to continue here', async (state) => {
     watch(state); strip();
     act(() => { noteNotSent(SID, state); });
-    expect(await screen.findByText('Phone did not confirm it got your message.')).toBeInTheDocument();
+    expect(await screen.findByText(watchWords.notConfirmed('Phone'))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
   });
   it('"Connecting to…" for a chat the other device does not run goes away after a minute', async () => {
@@ -262,7 +266,7 @@ describe('the strip above the message box', () => {
       watch('host-offline', 'laptop');
       strip();
       await press();
-      expect(await screen.findByText(/Claude Code is not installed/)).toBeInTheDocument();
+      expect(await screen.findByText(said('claude-missing'), { exact: false })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }));
       await waitFor(() => expect(install).toHaveBeenCalled());

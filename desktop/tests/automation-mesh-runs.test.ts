@@ -104,7 +104,7 @@ function world(o: Opts) {
         runs.set(slot, [...(runs.get(slot) ?? []), d.id]);
         return { started: true, runId: 'r' };
       },
-      noteMissed: async () => {}, running: () => false, cannotRun: async () => null, changed: async () => {},
+      noteMissed: async () => {}, running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
       unsent: { list: async () => [], add: async () => {}, remove: async () => {} },
     });
   };
@@ -189,7 +189,7 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
       },
       store: { list: async () => [state.job], get: async () => state.job, save: async (j) => { state.job = j; }, remove: async () => {} },
       start: async () => { state.ran++; return { started: true, runId: 'r' }; },
-      noteMissed: async () => {}, running: () => false, cannotRun: async () => null, changed: async () => {},
+      noteMissed: async () => {}, running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
       unsent: { list: async () => [...unsent], add: async (id) => { unsent.add(id); }, remove: async (id) => { unsent.delete(id); } },
     });
     return { state, record, engine, pass: (ms: number) => { now += ms; } };
@@ -223,5 +223,79 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
     await t.engine.tick();
     expect(t.state.job.instruction).toBe('the new words');
     expect(JSON.parse(String(t.record.def)).job.instruction).toBe('the new words');
+  });
+});
+
+describe('the last runs, on every device', () => {
+  // Two devices and one shared record. `up` is what each can reach.
+  function pair() {
+    const record: Fields = {};
+    const up = { a: true, b: true };
+    let now = START;
+    const make = (self: 'a' | 'b') => {
+      const local = new Map<string, StoredAutomation>();
+      const runs: any[] = [];
+      const unsent = new Set<string>();
+      const other = self === 'a' ? 'b' : 'a';
+      let answers = true;
+      const engine = new MeshRuns({
+        mesh: {
+          peers: async () => ({ self, devices: [{ id: 'a', name: 'Desktop', phone: false }, { id: 'b', name: 'Laptop', phone: false }], superHost: 'a', online: up.a && up.b ? [other] : [], cloudCaching: true, link: up[self] ? 1 : null }),
+          records: async () => ({ caughtUp: up[self], list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),
+          write: async (_id, f) => { if (!up[self]) return false; Object.assign(record, f); return true; },
+          ask: async () => (answers ? { ok: true } : null),
+          answerWith: () => {},
+        },
+        zone: 'UTC', now: () => now,
+        store: { list: async () => [...local.values()], get: async (id) => local.get(id), save: async (j) => { local.set(j.id, j); }, remove: async (id) => { local.delete(id); } },
+        start: async () => ({ started: true, runId: 'r' }), running: () => false, cannotRun: async () => null, changed: async () => {},
+        noteMissed: async (_id, at, why) => { runs.unshift({ id: `m${at}`, startedAt: at, outcome: 'missed', summary: why, tokens: 0 }); },
+        runs: async () => runs, unsent: { list: async () => [...unsent], add: async (id) => { unsent.add(id); }, remove: async (id) => { unsent.delete(id); } },
+      });
+      return { engine, local, runs, silent: () => { answers = false; }, heard: () => { answers = true; } };
+    };
+    const a = make('a'); const b = make('b');
+    return { record, up, a, b, later: (ms: number) => { now += ms; } };
+  }
+  const run = (id: string, outcome: string, summary: string) => ({ id, startedAt: START - HOUR, outcome, summary, tokens: 9 });
+
+  it('a run made on one device is listed on the other, without its result', async () => {
+    const w = pair();
+    w.a.local.set('j1', job({ start: { kind: 'button', label: 'Run' } }));
+    w.a.runs.push(run('r1', 'news', 'Your balance is 12'));
+    await w.a.engine.tick(); await w.b.engine.tick();
+    expect(String(w.record.runs)).not.toContain('balance');
+    expect(await w.b.engine.history('j1', [])).toMatchObject([{ id: 'r1', outcome: 'news', summary: '', where: { ranOn: 'Desktop' } }]);
+  });
+  it('a run still going on a device that is off says it is waiting for it', async () => {
+    const w = pair();
+    w.a.local.set('j1', job({ start: { kind: 'button', label: 'Run' } }));
+    w.a.runs.push(run('r1', 'running', ''));
+    await w.a.engine.tick(); await w.b.engine.tick();
+    w.up.a = false;
+    expect((await w.b.engine.history('j1', []))[0].where).toEqual({ waitingFor: 'Desktop' });
+  });
+  it('a time the others could not be reached for is shown at once, and written down when it passes', async () => {
+    const w = pair();
+    w.a.local.set('j1', job());
+    await w.a.engine.tick();
+    w.a.silent(); w.later(HOUR);
+    await w.a.engine.tick();
+    expect((await w.a.engine.history('j1', []))[0]).toMatchObject({ outcome: 'missed', where: 'unreached' });
+    w.a.heard(); w.later(HOUR);
+    await w.a.engine.tick(); await w.b.engine.tick();
+    expect((await w.b.engine.history('j1', [])).filter((r) => r.outcome === 'missed')).toMatchObject([{ summary: 'Not run: couldn’t reach your other devices' }]);
+  });
+  it('deleted while the other was off: it goes there too, and an edit made there does not bring it back', async () => {
+    const w = pair();
+    w.a.local.set('j1', job());
+    await w.a.engine.tick(); await w.b.engine.tick();
+    w.up.b = false;
+    w.a.local.delete('j1'); await w.a.engine.saved('j1');
+    w.b.local.set('j1', job({ name: 'Edited apart' })); await w.b.engine.saved('j1');
+    w.up.b = true;
+    await w.b.engine.sync();
+    expect(w.b.local.has('j1')).toBe(false);
+    expect(w.record.deleted).toBe(true);
   });
 });

@@ -141,7 +141,7 @@ export class PromptAnswerer {
     const keys = Object.keys(answers);
     if (keys.length !== asked.size || keys.some((k) => !asked.has(k))) return refuse('bad-choice');
     if (notes && Object.keys(notes).some((k) => !asked.has(k))) return refuse('bad-choice');
-    const isNative = req.requestId.startsWith('native-');
+    const isNative = req.requestId.startsWith('native-') || req.requestId.startsWith('agy-'); // the two the question card reads ordered answers from
     const hasNotes = !!notes && Object.keys(notes).length > 0;
     const annotations = hasNotes ? Object.fromEntries(Object.entries(notes as Record<string, string>).map(([q, n]) => [q, { notes: n }])) : undefined;
     const delivered = await d.respond(req.requestId, {

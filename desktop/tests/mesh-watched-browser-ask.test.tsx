@@ -25,7 +25,7 @@ describe('a website question on a watched chat', () => {
     (window as any).claude = { browser: { answer }, mesh: { state: async () => ({ devices: [{ id: 'hostdev', name: 'Laptop' }] }) }, session: {} };
     applyWatchState({ sessionId: 'w', hostDevice: 'hostdev', version: 'v', state: 'live' });
     render(<ChatProvider><PhoneBrowserAskCard sessionId="w" prompt={handoff} /></ChatProvider>);
-    expect(await screen.findByText('Sign in to the shop. Do this in the browser on Laptop.')).toBeInTheDocument();
+    expect((await screen.findByText(/Sign in to the shop/)).textContent).toContain('Laptop');
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(["I can't do this"]);
     fireEvent.click(screen.getByRole('button'));
     expect(answer).toHaveBeenCalledWith('w', 'p1', 'cant');

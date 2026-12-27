@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunsOn, { fitTo } from '../src/renderer/components/mesh/RunsOn';
 import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
 import { resetReach } from '../src/renderer/components/mesh/reach';
+import { watchWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
+
+/** The named reason's sentence, from the screens' own table. */
+const said = (reason: string, device?: string): string => (failureWords({ reason } as never, device) as { message: string }).message;
 
 const offer = {
   projects: [{ path: '/home/sam/garden', name: 'garden' }, { path: '/home/sam/recipes', name: 'recipes' }],
@@ -118,7 +122,7 @@ describe('Runs on', () => {
     await mount();
     await pick('Laptop');
     await press();
-    expect(screen.getByText('This chat may already have started on Laptop. Check there before starting another.')).toBeTruthy();
+    expect(screen.getByText(/started on Laptop/)).toBeTruthy();
     await press();
     expect(mesh.startChatOn.mock.calls[1][0].request).toBe(mesh.startChatOn.mock.calls[0][0].request);
   });
@@ -140,7 +144,7 @@ describe('Runs on', () => {
     await pick('Laptop');
     await press();
     await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
-    expect(screen.getByText('That device is busy with another chat. Try again in a moment.')).toBeTruthy();
+    expect(screen.getByText(said('target-busy'))).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Runs on' }).textContent).toContain('Laptop');
   });
 
@@ -155,7 +159,7 @@ describe('Runs on with no network', () => {
     vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
     mesh.state.mockResolvedValue({ on: true, inSet: true, devices, whoIsOn: 'unknown' });
     await mount();
-    expect(screen.getByText('This device is offline right now.')).toBeTruthy();
+    expect(screen.getByText(watchWords.offlineHere)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Runs on' })); });
     expect(screen.getByRole('option', { name: 'Attic' }).getAttribute('aria-disabled')).toBe('true');
     vi.restoreAllMocks();

@@ -6,9 +6,11 @@
 //  - It reads what is claimed, asks every device that is on, writes its claim, and starts only once the claim is safe.
 //  - Safe means the relay stored it, on a connection that never dropped since before the reading. With cloud caching off
 //    the relay keeps no claims, so more than half of all devices must say yes and remember it.
-import type { StoredAutomation } from './automation-store';
+import type { AutomationRun } from '../../shared/automation-types';
+import type { StoredAutomation, StoredRun } from './automation-store';
+import { historyRows, mergeHistory, readHistory } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
-import { dueSince, nextDue } from './schedule';
+import { dueSince, nextDue, wordWhen } from './schedule';
 
 export interface MeshAnswer { ok: boolean; reason?: string }
 
@@ -43,6 +45,7 @@ export interface MeshRunsDeps {
   start(id: string, reason: StartReason, extra?: { instruction?: string; oneAtATime?: boolean }): Promise<StartResult>;
   noteMissed(id: string, dueAt: number, why?: string): Promise<void>;
   running(id: string): boolean;
+  runs(id: string): Promise<StoredRun[]>;
   /** Why this device cannot run it (no model, not signed in, folder missing), or null. */
   cannotRun(job: StoredAutomation): Promise<string | null>;
   /** Automations arrived or went: tell the runner and the screens. */
@@ -57,6 +60,8 @@ export interface MeshRunsDeps {
 const CLOCK_SLACK_MS = 5 * 60_000;
 /** Far enough back for a weekly schedule's last time. */
 const LOOK_BACK_MS = 8 * 24 * 3600_000;
+// DRAFT words, not yet approved (also automation-words.ts).
+const UNREACHED = 'Not run: couldn’t reach your other devices';
 
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
@@ -85,6 +90,9 @@ export class MeshRuns {
   private readonly mine = new Set<string>();
   private readonly theirs = new Map<string, string>();
   private readonly presses = new Map<string, Promise<MeshAnswer>>();
+  /** The due time this device was picked for and could not safely claim. */
+  private readonly blocked = new Map<string, number>();
+  private readonly seenRuns = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private pressSeq = 0;
   private readonly zone: string;
@@ -161,8 +169,31 @@ export class MeshRuns {
     await this.sync();
     for (const job of await this.d.store.list()) {
       if (job.enabled && job.start.kind === 'schedule') await this.consider(job);
+      await this.publish(job.id);
     }
     return true;
+  }
+
+  private async publish(id: string): Promise<void> {
+    const set = await this.d.mesh.peers();
+    if (!set || set.link === null) return;
+    const f = await this.fields(id);
+    if (!shared(f) || f.deleted === true) return;
+    const lines = mergeHistory(readHistory(f.runs), set.self, await this.d.runs(id));
+    const text = lines.length ? JSON.stringify(lines) : '';
+    if (text && text !== f.runs) await this.d.mesh.write(id, { runs: text });
+    if (text !== (this.seenRuns.get(id) ?? '')) { this.seenRuns.set(id, text); await this.d.changed(id); }
+  }
+
+  /** The run list the person sees: this device's runs with what the others did. */
+  async history(id: string, local: AutomationRun[]): Promise<AutomationRun[]> {
+    const set = await this.d.mesh.peers();
+    if (!set?.devices.length) return local;
+    const at = new Map((await this.d.runs(id)).map((r) => [r.id, r.startedAt]));
+    const rows = historyRows(set, readHistory((await this.fields(id)).runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now());
+    const slot = this.blocked.get(id);
+    if (slot === undefined) return rows;
+    return [{ id: `blocked-${slot}`, when: wordWhen(slot, this.d.now()), outcome: 'missed', summary: '', tokens: 0, seconds: 0, where: 'unreached' }, ...rows];
   }
 
   private async consider(job: StoredAutomation): Promise<void> {
@@ -173,6 +204,12 @@ export class MeshRuns {
     // A "count from" further ahead than now was written by a wrong clock; left standing it would stop the automation everywhere.
     const since = s.since > this.d.now() + 24 * 3600_000 ? 0 : s.since;
     const due = dueSince(job.start, Math.max(since, Number(f.claimed ?? 0), this.d.now() - LOOK_BACK_MS), this.d.now(), s.zone);
+    // A time that could not be claimed and is now past is written down as missed, unless another device took it.
+    const was = this.blocked.get(job.id);
+    if (was !== undefined && (due.kind === 'none' || due.dueAt !== was)) {
+      this.blocked.delete(job.id);
+      if (Number(f.claimed ?? 0) < was) await this.d.noteMissed(job.id, was, UNREACHED);
+    }
     if (due.kind === 'none') return;
     const slot = due.dueAt;
     const key = `${job.id}@${slot}`;
@@ -197,13 +234,15 @@ export class MeshRuns {
       } else why = (await this.d.cannotRun(job)) ?? 'No device that is on can run it.';
 
       const read = await mesh.records();
-      if (set.cloudCaching && (set.link === null || !read.caughtUp)) return;
-      if (Number(read.list.find((r) => r.id === job.id)?.fields.claimed ?? 0) >= slot) return;
+      if (set.cloudCaching && (set.link === null || !read.caughtUp)) return void this.blocked.set(job.id, slot);
+      const latest = read.list.find((r) => r.id === job.id)?.fields;
+      if (latest?.deleted === true || Number(latest?.claimed ?? 0) >= slot) return;
       const answers = await Promise.all(set.online.map((d) => mesh.ask(d, JSON.stringify({ t: 'run', id: job.id, slot }))));
-      if (answers.some((a) => !a?.ok)) return;
-      if (!set.cloudCaching && (answers.length + 1) * 2 <= set.devices.length) return;
+      if (answers.some((a) => a && !a.ok)) return;
+      if (answers.some((a) => !a) || (!set.cloudCaching && (answers.length + 1) * 2 <= set.devices.length)) return void this.blocked.set(job.id, slot);
       const stored = await mesh.write(job.id, { claimed: String(slot), claimedBy: set.self });
-      if (set.cloudCaching && !(stored && (await mesh.peers())?.link === set.link)) return;
+      if (set.cloudCaching && !(stored && (await mesh.peers())?.link === set.link)) return void this.blocked.set(job.id, slot);
+      this.blocked.delete(job.id);
       claimed = true;
 
       if (why) await this.d.noteMissed(job.id, slot, why);
@@ -267,6 +306,7 @@ export class MeshRuns {
     // Before any wait, so this device cannot start claiming it in between.
     this.theirs.set(key, from);
     const f = await this.fields(id);
+    if (f.deleted === true) return { ok: false, reason: 'deleted' };
     if (Number(f.claimed ?? 0) >= q.slot && f.claimedBy !== from) return { ok: false, reason: 'taken' };
     // With cloud caching off a yes is the only other copy of the claim.
     if (!set.cloudCaching) await this.d.mesh.write(id, { claimed: String(q.slot), claimedBy: from });
