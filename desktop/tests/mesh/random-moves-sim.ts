@@ -72,7 +72,7 @@ type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines' | 'slow-news
 export type Step =
   // 'die': the chat's program ends by itself and its app starts it again, in the same tab (other devices may be watching it).
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
-  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart' | 'die' | 'shut'; d: number; settle: boolean }
+  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart' | 'die' | 'shut' | 'old'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
   // two presses at the same moment: "Move to X" on the computer that runs the chat, and "Continue here" on `d` (X itself, or a third computer)
   | { k: 'both'; to: number; d: number; settle: boolean }
@@ -93,7 +93,9 @@ const WEIGHTS: Array<[Step['k'], number]> = [['say', 18], ['unanswered', 4], ['s
 /** `focus`: only these kinds of step, and more of the moves failing: to look hard at one area. */
 export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   const r = rng(seed); const n = (m: number): number => Math.floor(r() * m);
-  const weights = focus ? WEIGHTS.filter(([k]) => focus.includes(k)) : WEIGHTS; const faults = focus ? 0.5 : 0.3;
+  // MESH_SIM_OLD=1: also put a device's whole profile back as it was after the first turn (a restored backup); left out otherwise, so seeds keep their steps
+  const all: Array<[Step['k'], number]> = process.env.MESH_SIM_OLD ? [...WEIGHTS, ['old', 9]] : WEIGHTS;
+  const weights = focus ? all.filter(([k]) => focus.includes(k)) : all; const faults = focus ? 0.5 : 0.3;
   const devices = focus ? 3 + n(2) : 2 + n(3); const total = weights.reduce((s, [, w]) => s + w, 0);
   const out: Step[] = [];
   for (let i = 0; i < 4 + n(steps - 3); i++) {
@@ -563,6 +565,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const moved = async (by: string, owner: string | null): Promise<void> => { if (owner === by || (owner === null && app[by].wants)) await follow(by); else windowCloses(by, owner); };
   // (every press of a button has an id of its own, as the screen gives it)
   let presses = 0; const newPress = (): string => `press-${++presses}`;
+  /** 'old': each device's folders as they were after the first turn. */
+  const copies: Record<string, string> = {};
   const step = async (s: Step, offered = false): Promise<void> => {
     const at = (i: number): string => (i < 0 ? live().find((x) => app[x].open && !(extra.has(x) && held(x))) ?? live()[0] : live()[i % live().length]);
     if (s.k === 'move') {
@@ -724,6 +728,18 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       }
       case 'offline': if (online(d) && live().filter(online).length > 1) { dev[d].carrier.setOnline(false); cut = true; } return;
       case 'online': { const off = online(d) ? live().find((x) => !online(x)) : d; if (off) dev[off].carrier.setOnline(true); return; }
+      case 'old': {
+        if (removed.size || dead.has(d) || !copies[d]) return;
+        // what only this device ever held goes with the newer profile
+        const was = online(d); shut(d); await W.stop(d);
+        // words no other computer still in the set ever showed go with the newer profile, main chat included (another computer's, its writer lost for good, too)
+        if (claim?.on === d) claim = null;
+        cut = true;
+        for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d && !lost.has(x)) && (m.on === d || lost.has(m.on))) { exempt.add(m.id); inMain.delete(m.id); }
+        fs.rmSync(W.dirs[d], { recursive: true }); fs.cpSync(copies[d], W.dirs[d], { recursive: true, preserveTimestamps: true });
+        runs[d] = (runs[d] ?? 0) + 1; await boot(d); if (!was) dev[d].carrier.setOnline(false); await W.elapse(3_000, 1_000);
+        return;
+      }
       case 'restart': {
         const was = online(d);
         await W.stop(d); shut(d);
@@ -796,6 +812,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const start = seq.both === 'less' || (seq.both === 'more' && seq.shut?.join() === 'A') ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
     await W.until(async () => { notMuted(); for (const d of names) if ((await mainOf(d)) !== start) return false; return true; }, 'everyone holds the chat', 90_000, 250);
     await settle();
+    if (seq.steps.some((s) => s.k === 'old')) for (const d of names) {
+      const was = { ...app[d] }; await W.stop(d); shut(d);
+      copies[d] = `${W.dirs[d]}-old`; fs.cpSync(W.dirs[d], copies[d], { recursive: true, preserveTimestamps: true });
+      runs[d] = (runs[d] ?? 0) + 1; await boot(d); Object.assign(app[d], was); await W.elapse(3_000, 1_000);
+    }
     // with one of the two copies open, that computer keeps the chat, unless its copy lacks messages the closed one holds (then the closed, longer copy is the chat)
     if (seq.both && seq.shut?.length === 1) { const keeper = seq.shut[0] === 'A' && seq.both !== 'less' ? 'B' : 'A'; for (const d of names) if ((await hostOf(d)) !== keeper) throw new Broken('wrong-keeper', `${keeper} should keep the chat, and ${d} shows ${await hostOf(d)}`); }
     // the chat has one device now: the other's copy stays open, and asks before it takes a message
