@@ -145,10 +145,12 @@ export interface MoveDialogProps {
   devices: MeshDeviceRow[];
   /** The device the person picked. */
   target: MeshDeviceRow;
+  /** Lines of the chat this device knows it is missing. */
+  behindBy?: number;
   onClose: () => void;
 }
 
-export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveDialogProps) {
+export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClose }: MoveDialogProps) {
   const fromHere = !watch;
   const toHere = target.isThis;
   const running = useRunningFacts(sessionId);
@@ -321,7 +323,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     confirm();
   };
 
-  const title = fromOff && reach === 'known' ? `${fromName} is offline` : toHere ? M.here : M.to(target.name);
+  const title = fromOff && reach === 'known' ? (behindBy ? watchWords.behindOffline(fromName, behindBy) : `${fromName} is offline`) : toHere ? M.here : M.to(target.name);
   const asked = step.kind === 'ask' && step.facts?.targetRefuses && !NOT_YET.includes(step.facts.targetRefuses) ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');

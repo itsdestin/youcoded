@@ -121,7 +121,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   const runsOn = `This chat runs on ${name}.`;
   const asks = why || (prompt.ask && !away);
   // WHY no "<name> is offline" without knowing: with no network the one true sentence is the title; otherwise the popup's own question, or where the chat runs
-  const title = asks ? 'Continue this chat here?' : reach === 'known' ? `${name} is offline` : reach === 'offline' ? watchWords.offlineHere : away ? runsOn : 'Continue this chat here?';
+  const title = asks ? 'Continue this chat here?' : reach === 'known' ? (fact.behindBy ? watchWords.behindOffline(name!, fact.behindBy) : `${name} is offline`) : reach === 'offline' ? watchWords.offlineHere : away ? runsOn : 'Continue this chat here?';
   // (a chat already readable here has nothing to add to the title)
   const awayBody = !(prompt.kind === 'offline' && fact.contents === 'here') && reach === 'known' ? watchWords.storedOffline(name) : null;
   return (
