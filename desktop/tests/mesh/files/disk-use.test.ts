@@ -17,6 +17,10 @@ const hidden = (root: string): string => path.join(root, '.youcoded');
 const filesBytes = (root: string): number => used(root) - used(hidden(root));
 const total = (root: string): number => used(root);
 const ratio = (root: string): number => total(root) / filesBytes(root);
+/** For a failing ratio: the hidden folder's largest files, so the run that failed says what took the space. */
+const whatTookIt = (root: string): string => (fs.readdirSync(hidden(root), { recursive: true }) as string[])
+  .flatMap((f) => { const s = fs.statSync(path.join(hidden(root), f)); return s.isFile() ? [{ f, bytes: s.blocks * 512 }] : []; })
+  .sort((a, b) => b.bytes - a.bytes).slice(0, 12).map((x) => `${x.bytes} ${x.f}`).join(', ');
 
 /** A project of mixed content: big incompressible files (history cannot shrink them) and many small text files. */
 function fill(root: string): void {
@@ -34,7 +38,7 @@ describe('a synced project costs about twice its size, not three times', () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
     fill(w.devs.get('A')!.root);
     expect(await w.quiesce({ cap: 200 })).not.toBeNull();
-    for (const n of ['A', 'B']) expect(ratio(w.devs.get(n)!.root), `${n} after the first copy`).toBeLessThanOrEqual(2.2);
+    for (const n of ['A', 'B']) expect(ratio(w.devs.get(n)!.root), `${n} after the first copy; ${whatTookIt(w.devs.get(n)!.root)}`).toBeLessThanOrEqual(2.2);
     expect(Object.keys(treeOf(w.devs.get('B')!.root)).length).toBeGreaterThan(150);
     for (let r = 0; r < 5; r++) {
       const A = w.devs.get('A')!.root; const B = w.devs.get('B')!.root;
@@ -44,7 +48,7 @@ describe('a synced project costs about twice its size, not three times', () => {
     }
     for (const n of ['A', 'B']) {
       const root = w.devs.get(n)!.root;
-      expect(ratio(root), `${n} after the rounds`).toBeLessThanOrEqual(2.2);
+      expect(ratio(root), `${n} after the rounds; ${whatTookIt(root)}`).toBeLessThanOrEqual(2.2);
       expect(fs.existsSync(path.join(hidden(root), 'mesh-remote.git')), `${n}: one history only`).toBe(false);
     }
     expect(treeOf(w.devs.get('A')!.root)).toEqual(treeOf(w.devs.get('B')!.root));
