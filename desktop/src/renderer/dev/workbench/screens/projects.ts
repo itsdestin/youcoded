@@ -47,11 +47,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/gone#failed', 'view'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'failed' }, mark: 'projects/gone', waitMs: 900 },
   { ...pr('projects/gone#failed-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'failed', platform: 'android' }, mark: 'projects/gone', waitMs: 900 },
   { ...pr('projects/gone/locate#unrelated', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'unrelated' }, waitMs: 900 },
-  { ...pr('projects/gone/locate#unrelated-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'unrelated', platform: 'android' }, waitMs: 900 },
   { ...pr('projects/gone/locate#other', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'other' }, mark: 'projects/gone/notice', waitMs: 900 },
-  { ...pr('projects/gone/locate#other-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'other', platform: 'android' }, mark: 'projects/gone/notice', waitMs: 900 },
   { ...pr('projects/gone/locate#empty', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'empty' }, mark: 'projects/gone/notice', waitMs: 900 },
-  { ...pr('projects/gone/locate#empty-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'empty', platform: 'android' }, mark: 'projects/gone/notice', waitMs: 900 },
   // a project kept in step between paired devices (no GitHub sync): the same pill, box and confirmation
   { ...pr('projects#synced-devices', 'view'), params: { sync: 'mesh' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#synced-devices-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },

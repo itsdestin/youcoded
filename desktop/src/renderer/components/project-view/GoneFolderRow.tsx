@@ -1,5 +1,5 @@
 // The page of a synced project whose folder is gone from this device and is still on another one (simplify#Q-86, B "folder row"): one row with the missing folder, where it was, and the two ways back.
-// Restore is the ordinary copy from another device (same ring, Stop, resume, no room); nothing returns by itself. Locate folder takes up a folder the person moved.
+// Restore is the ordinary copy from another device (same ring, Stop, resume, no room); nothing returns by itself. Locate folder (not on phones) takes up a folder the person moved.
 import { useState } from 'react';
 import type { MeshFetchFailure, MeshOtherProject } from '../../../shared/mesh-devices-types';
 import { awayDevice } from '../../state/away-projects';
@@ -11,8 +11,9 @@ import { SameProjectCard } from '../mesh/SameProjectCard';
 import { awayFile, awayWait, stopAway } from '../mesh/away-ring';
 import { copyFacts, earlyRefusal, startCopy } from '../mesh/project-copy-actions';
 import { copyFailure } from '../mesh/project-copy-failure';
-import { goneWords as W, problemWords, sameProjectWords, watchWords } from '../mesh/mesh-words';
+import { goneWords as W, moveWords, problemWords, sameProjectWords, watchWords } from '../mesh/mesh-words';
 import { useReach } from '../mesh/reach';
+import { isAndroid } from '../../platform';
 import { FolderIcon } from './icons';
 
 type LocateProblem = 'other-project' | 'empty' | 'failed';
@@ -89,7 +90,8 @@ export function GoneFolderRow({ away, path, onLocated, onAsk }: {
           </div>
         ) : (
           <div className="shrink-0 flex flex-col-reverse sm:flex-row gap-2">
-            <Button variant="secondary" size="lg" disabled={busy} onClick={() => void locate()}>{W.locate}</Button>
+            {/* none on a phone: the Android app has no folder chooser (its backend's dialog always cancels) */}
+            {!isAndroid() && <Button variant="secondary" size="lg" disabled={busy} onClick={() => void locate()}>{W.locate}</Button>}
             <Button size="lg" disabled={busy || !!offWhy} onClick={() => void restore()}>{W.restore}</Button>
           </div>
         )}
@@ -101,7 +103,7 @@ export function GoneFolderRow({ away, path, onLocated, onAsk }: {
       {(words || locateProblem) && <ScreenMark name="projects/gone/notice" />}
       {unsure && (
         <Dialog open onClose={() => setUnsure(null)} busy={busy} size="panel" title={sameProjectWords.title} screen="projects/gone/locate">
-          <SameProjectCard name={away.name} device={holder} copying={false} busy={busy} onYes={() => void locateIn(unsure, true)} onNo={() => setUnsure(null)} />
+          <SameProjectCard name={away.name} device={holder} copying={false} busy={busy} onYes={() => void locateIn(unsure, true)} onNo={() => setUnsure(null)} noLabel={moveWords.cancel} />
         </Dialog>
       )}
     </div>
