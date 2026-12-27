@@ -792,7 +792,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean>; renamed?(folder: string, name: string): Promise<void> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -814,6 +814,10 @@ export async function syncedProjectFolders(): Promise<{ on: string[]; off: strin
 export async function syncSpacesFolderRemoved(folder: string): Promise<void> {
   if (roots?.listProjects().some((p) => path.resolve(p.path) === path.resolve(folder))) return;
   if (await deviceSync?.stop?.(folder, false)) notifyProjectsChanged();
+}
+/** A folder on the project list was renamed: a synced one outside YouCoded Projects shows that name on every device. Not awaited by the rename itself. */
+export async function syncSpacesFolderRenamed(folder: string, name: string): Promise<void> {
+  await deviceSync?.renamed?.(folder, name)?.catch(deviceSyncFailed);
 }
 /** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
 async function turnOnAfterSwitch(folder: string): Promise<void> {

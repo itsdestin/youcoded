@@ -138,6 +138,8 @@ export interface MeshServiceOptions {
   listedFolders?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
   folderUsedAt?: (folder: string) => number | undefined;
+  /** The name this device's project list shows for a folder, and the way to change it. */
+  projectNickname?: { get(folder: string): string | undefined; set(folder: string, name: string): void };
   /** The file and chat numbers on a folder's row, to tell the other devices. */
   folderCounts?: (folder: string) => Promise<{ files: number; more?: true; chats: number } | undefined>;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
@@ -379,6 +381,7 @@ export class MeshService {
   switchOnAgain(...a: Parameters<MeshProjects['switchOnAgain']>) { return this.projectOwner.switchOnAgain(...a); }
   stoppedProjectAt(...a: Parameters<MeshProjects['stoppedProjectAt']>) { return this.projectOwner.stoppedProjectAt(...a); }
   syncAgain(...a: Parameters<MeshProjects['syncAgain']>) { return this.projectOwner.syncAgain(...a); }
+  renameProject(...a: Parameters<MeshProjects['renameProject']>) { return this.projectOwner.renameProject(...a); }
   removedProjectAt(...a: Parameters<MeshProjects['removedProjectAt']>) { return this.projectOwner.removedProjectAt(...a); }
   shareFolder(...a: Parameters<MeshProjects['shareFolder']>) { return this.projectOwner.shareFolder(...a); }
   shareVerdict(...a: Parameters<MeshProjects['shareVerdict']>) { return this.projectOwner.shareVerdict(...a); }
