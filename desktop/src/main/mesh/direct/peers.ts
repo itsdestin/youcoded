@@ -452,14 +452,16 @@ export class DirectCarrier implements Carrier {
     if (!pair) return;
     const direct = `${pair.remote}:${w.port}`; this.#told.add(direct);
     this.dial(pair.remote, w.port);
-    if (!mine || this.#punching.has(peerHex)) return;
-    this.#punching.add(peerHex);
+    // WHY one at a time per PORT, not per device: a call made just after start is still waiting when the minute turns, and must not swallow the call for the new minute.
+    const punch = `${peerHex} ${mine}`;
+    if (!mine || this.#punching.has(punch)) return;
+    this.#punching.add(punch);
     const lower = this.#o.identity.deviceId.compare(Buffer.from(peerHex, 'hex')) < 0;
     const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine });
     // WHY every outcome logged: a missed call leaves no other trace, and the two computers' lines together say which side did not call.
     let end = 'no-answer'; sock.on('error', (e) => { end = (e as NodeJS.ErrnoException).code ?? 'error'; });
     sock.once('connect', () => { end = 'connected'; });
-    sock.once('close', () => { this.#punching.delete(peerHex); this.log('direct-punch-end', { why: end }); });
+    sock.once('close', () => { this.#punching.delete(punch); this.log('direct-punch-end', { why: end }); });
     // WHY long enough for several of the system's own re-sends (1 s, 3 s, 7 s): the first call of whichever side is earlier is dropped by the other's firewall
     const give = setTimeout(() => { if (sock.connecting) sock.destroy(); }, PUNCH_MS);
     give.unref?.();
