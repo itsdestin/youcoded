@@ -136,7 +136,9 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       let compactCommand = false;
       // WHY: a new chat's first page is asked for again as its first line arrives live, so the page can hold the reply before
       // the live feed does. What follows the newest message on screen comes live; drawn from the page it lands above it.
-      const newest = session.timeline.reduce<string | undefined>((last, e) => (e.kind === 'user' && !e.pending && e.uuid ? e.uuid : last), undefined);
+      // Only a screen that has shown no reply yet: one that has may be re-reading history it is missing.
+      const newest = session.timeline.some((e) => e.kind === 'assistant-turn') ? undefined
+        : session.timeline.reduce<string | undefined>((last, e) => (e.kind === 'user' && !e.pending && e.uuid ? e.uuid : last), undefined);
       let afterNewest = false;
       for (const ev of sources.events) {
         if (ev.type === 'user-message' && !ev.data.parentAgentToolUseId) afterNewest = ev.uuid === newest;
