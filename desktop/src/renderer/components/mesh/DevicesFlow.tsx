@@ -280,7 +280,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   } else if (hosting && ENGINE_STAGES.includes(hosting.stage)) {
     screen = hostingScreen({
       hosting, step: hostStep, busy, onReport: report_, onCounts: () => setHostStep('counts'),
-      onYes: () => void doAdd(), onNo: () => void run(() => b!.addDecide(false)), onDone: () => void toList(),
+      onYes: () => void doAdd(), onNo: () => void run(() => b!.addDecide(false)), onDone: () => void toList(), onRetry: () => void openAdd(),
     });
   } else if (view === 'remove' && preview) {
     screen = { title: W.removeTitle(preview.device.name), size: 'panel', destructive: true, body: <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={report_}
@@ -317,7 +317,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   // WHY: a refused rename or role move is said on its own window, where the person pressed it.
   if (s && failure && (view === 'rename' || view === 'super-confirm')) body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   const engineDriven = !!joining || (!!hosting && ENGINE_STAGES.includes(hosting.stage));
-  if (s && failure && engineDriven && joining?.stage !== 'failed') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
+  if (s && failure && engineDriven && joining?.stage !== 'failed' && hosting?.stage !== 'ended') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   return (
     <>
       <Dialog screen="settings/devices" open={open} onClose={close} title={title} size={size} destructive={destructive} onBack={onBack} footer={footer}>

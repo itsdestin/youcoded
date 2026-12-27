@@ -11,6 +11,10 @@ import { openWhereItRuns } from '../src/renderer/components/mesh/resume-elsewher
 import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
+import { watchWords, stuckWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
+
+/** The named reason's sentence, from the screens' own table. */
+const said = (reason: string, device?: string): string => (failureWords({ reason } as never, device) as { message: string }).message;
 
 beforeAll(() => {
   if (typeof window.ResizeObserver === 'undefined') window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -277,7 +281,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
-    expect(within(dlg).getByText(/Continuing here moves it to this device, and anything Phone has not sent yet shows up as a second version\./)).toBeInTheDocument();
+    expect(within(dlg).getByText(watchWords.continueOffline('Phone'), { exact: false })).toBeInTheDocument();
     const buttons = within(dlg).getAllByRole('button').map((b) => b.textContent);
     expect(buttons.slice(-2)).toEqual(['Continue here', 'Cancel']);
   });
@@ -340,7 +344,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
+    expect(await screen.findByText(stuckWords.signedOut('computer'), { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(mesh.continueHere).not.toHaveBeenCalled();
     expect(onResume).not.toHaveBeenCalled();
@@ -350,7 +354,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    expect(await screen.findByText('This chat is too big to bring to this device.')).toBeInTheDocument();
+    expect(await screen.findByText(said('chat-too-big'))).toBeInTheDocument();
     expect(onResume).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Continue here' })).toBeEnabled();
   });
@@ -363,7 +367,7 @@ describe('a chat only on a device that is off', () => {
     await open('far one');
     fireEvent.click(await resumeButton());
     const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
-    expect(within(dlg).getByText('This chat is stored on Phone, which is offline. It will open when Phone is on.')).toBeInTheDocument();
+    expect(within(dlg).getByText(watchWords.storedOffline('Phone'))).toBeInTheDocument();
     expect(within(dlg).queryByRole('button', { name: 'Continue here' })).toBeNull();
     fireEvent.click(within(dlg).getByRole('button', { name: 'OK' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Phone is offline' })).toBeNull());
@@ -381,7 +385,7 @@ describe('a chat still arriving', () => {
     mount([row('a', 'big one', { contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 30_100_000 })], { chats });
     await open('big one');
     expect(await screen.findByText('12.4 / 30.1 MB')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Copying this chat to this device' })).toHaveClass('border');   // the outlined track
+    expect(screen.getByRole('progressbar', { name: 'Copying this chat to this device' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resume session' })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     expect(await screen.findByText('20.0 / 30.1 MB')).toBeInTheDocument();

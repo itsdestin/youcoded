@@ -275,6 +275,7 @@ export class MeshDevicesUi {
     else if (h.decided === 'no' || last === 'joiner-declined') stage = 'declined';
     else if (last === 'welcome-sent') stage = 'added';
     else if (last === 'offer-sent') stage = 'waiting-agree';
+    else if (last === 'guest-gone') stage = 'ended';
     else if (this.#now() >= h.expiresAtMs) stage = 'closed';
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
@@ -926,6 +927,7 @@ export class MeshDevicesUi {
    */
   async addDecide(approve: boolean, question?: { id: string; number: string }): Promise<MeshAck> {
     const prompt = this.#svc.pairingPrompt();
+    if (this.#hosting && this.#svc.pairingState().events.at(-1) === 'guest-gone') return fail('meeting-ended');
     if (!prompt || !this.#hosting) return fail('error');
     if (approve && (question?.id !== prompt.conn || question.number !== prompt.sas)) return fail('question-changed');
     this.#hosting.decided = approve ? 'yes' : 'no';
@@ -959,6 +961,8 @@ export class MeshDevicesUi {
    */
   joinDecide(approve: boolean, number?: string): MeshAck {
     const q = this.#svc.joinPrompt();
+    const over = this.#svc.joinStatus().failed;
+    if (approve && over) return { ok: false, failure: failureFromJoin(over) };
     if (approve && !q) return fail('error');
     if (approve && q && (q.sas ?? '') !== number) return fail('question-changed');
     this.#svc.joinDecide(approve);
