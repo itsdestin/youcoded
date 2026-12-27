@@ -87,6 +87,11 @@ describe('a second launch arriving at the running copy', () => {
     handleSecondLaunch({ closing: () => true, reopenAfterExit, window: () => null });
     expect(reopenAfterExit).toHaveBeenCalled();
   });
+  it('opens a window when the app runs on without one (the super-host after its window was closed)', () => {
+    const open = vi.fn();
+    handleSecondLaunch({ closing: () => false, reopenAfterExit: vi.fn(), window: () => null, openIfRunningWithoutWindow: open });
+    expect(open).toHaveBeenCalled();
+  });
   it('does nothing while the first window is still on its way', () => {
     expect(() => handleSecondLaunch({ closing: () => false, reopenAfterExit: vi.fn(), window: () => null })).not.toThrow();
   });
