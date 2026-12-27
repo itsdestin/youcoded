@@ -298,11 +298,12 @@ export class SessionProxy {
     // a superseded host's events are ignored (design 5.5)
     if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || (this.#state === 'connecting' && !this.#late)) return;
     this.#caughtUp();
-    if (b.n <= this.#n) return;                               // already in the snapshot, or a repeat
-    if (b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.ask(); return; }  // a gap: a fresh snapshot, never a guess
+    // (0: said outside the numbered stream, after the chat's program is gone)
+    if (b.n && b.n <= this.#n) return;                        // already in the snapshot, or a repeat
+    if (b.n && b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.ask(); return; }  // a gap: a fresh snapshot, never a guess
     let payload: unknown;
     try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
-    this.#n = b.n;
+    if (b.n) this.#n = b.n;
     this.#said = Math.max(this.#said, b.said ?? 0);
     for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
   }

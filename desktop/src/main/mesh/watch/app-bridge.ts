@@ -126,6 +126,12 @@ export function onSessionPublish(cb: SessionPublishListener): () => void { liste
 /** publish.ts calls this for every numbered session event. */
 export function notifyPublish(sessionId: string, seq: number | null, push: { type: string; payload: unknown }): void { for (const cb of [...listeners]) cb(sessionId, seq, push); }
 
+type AfterExitListener = (sessionId: string, push: { type: string; payload: unknown }) => void;
+const afterExitListeners = new Set<AfterExitListener>();
+export function onAfterExit(cb: AfterExitListener): () => void { afterExitListeners.add(cb); return () => { afterExitListeners.delete(cb); }; }
+/** What happens to a session once its program is gone: it has no record any more, so publish.ts cannot carry it. */
+export function notifyAfterExit(sessionId: string, push: { type: string; payload: unknown }): void { for (const cb of [...afterExitListeners]) cb(sessionId, push); }
+
 // Destin, watching deck W-13: full parity. The status numbers (context %, usage windows, git branch, session stats) of every chat this device runs, as the 10-second status push builds them. The service reads the
 // chats that someone is watching out of it and forwards just those (router.pushStatus). With nobody listening this is an empty loop.
 export interface HostStatusData { contextMap?: Record<string, number | null>; gitBranchMap?: Record<string, string | null>; sessionStatsMap?: Record<string, unknown>; permissionModeMap?: Record<string, string>; usage?: unknown; chatgptUsage?: unknown }

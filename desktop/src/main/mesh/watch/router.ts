@@ -17,6 +17,7 @@
 // process and every call names the process, so a replay after a restart is refused by the bootId alone; inside one run the ids of the last
 // beat window are held in memory, and anything older than the window is refused by beat count regardless of id.
 import { randomBytes } from 'crypto';
+import { IPC } from '../../../shared/backend-contract';
 import type { LinkFrame } from '../link';
 import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
@@ -174,10 +175,11 @@ export class SessionRouter {
     for (const version of new Set([...this.#watchers.keys(), ...this.#waiting.keys()])) {
       if (!isThisChat(version)) continue;
       for (const d of new Set([...(this.#watchers.get(version) ?? []), ...(this.#waiting.get(version) ?? [])])) this.send(d, K.no, { version, reason: 'closed' } satisfies NoBody);
-      this.#watchers.delete(version); this.#waiting.delete(version); this.#served.delete(version);
+      this.#watchers.delete(version); this.#waiting.delete(version); this.#served.delete(version); this.#crashed.delete(version);
     }
   }
   chatMoved(version: string): void {
+    this.#crashed.delete(version);
     this.#served.delete(version); this.#waiting.delete(version);
     const set = this.#watchers.get(version);
     if (!set) return;
@@ -187,6 +189,21 @@ export class SessionRouter {
     // Destin, watching deck W-13: full parity. The numbers sent for a chat belong to that chat's entry; once it moves or ends they are forgotten, so an old push can never be sent under a new entry.
     this.#status.delete(version);
     for (const [k, u] of this.#uploads) if (u.version === version) this.dropUpload(k);
+  }
+
+  /** The crash of a chat's program, kept for a device that asks again while nothing has started it. */
+  readonly #crashed = new Map<string, { type: string; payload: unknown }>();
+  /** What the app says about a chat AFTER its program is gone (the end itself, the waiting messages it left). Outside the numbered stream (`n: 0`): the session's record is gone, so there is no number. */
+  afterExit(version: string, push: { type: string; payload: unknown }, devices?: string[]): void {
+    const set = this.#watchers.get(version);
+    const hostEntry = this.#o.port.hostEntryOf(version);
+    if (push.type === IPC.SESSION_DESTROYED) {
+      if ((push.payload as { exitCode?: number }).exitCode) this.#crashed.set(version, push); else this.#crashed.delete(version);
+    }
+    if (!hostEntry) return;
+    const json = JSON.stringify(push.payload ?? null);
+    if (json.length > MAX_EVENT_JSON) { this.log('live-event-too-big', { n: 0 }); return; }
+    for (const d of devices ?? set ?? []) this.send(d, K.live, { version, hostEntry, n: 0, type: push.type, json });
   }
 
   private send(deviceHex: string, kind: string, body: Parameters<typeof enc>[0]): boolean {
@@ -285,7 +302,8 @@ export class SessionRouter {
     const opened = await this.#o.port.open(version, wake, devices.length === 1 && this.#old.has(devices[0]), send, start.say).finally(start.end);
     const set = this.#watchers.get(version);
     // WHY read when sent, not before the open: the start may fail while the open waits for it
-    const no = (reason: NoBody['reason']): void => { const didNotStart = reason === 'gone' ? this.#o.port.didNotStart?.(version) : undefined; for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason, ...(didNotStart ? { didNotStart } : {}) } satisfies NoBody); } };
+    const no = (reason: NoBody['reason']): void => { const didNotStart = reason === 'gone' ? this.#o.port.didNotStart?.(version) : undefined; for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason, ...(didNotStart ? { didNotStart } : {}) } satisfies NoBody); }
+      const crash = reason === 'gone' ? this.#crashed.get(version) : undefined; if (crash) this.afterExit(version, crash, devices); };
     const hostEntry = this.#o.port.hostEntryOf(version);
     if (!hostEntry) return no('not-hosted');
     if (!opened.ok) {
@@ -303,6 +321,7 @@ export class SessionRouter {
     if (chunks > MAX_SNAP_CHUNKS) return no('too-big');
     // (the open may have started the chat: the session it started is the one served)
     this.#served.set(version, before || (this.#o.port.openKeyOf?.(version) ?? ''));
+    this.#crashed.delete(version);
     const snapId = `${this.bootId}-${++this.#snap}`;
     const have = this.#status.get(version);
     for (const d of devices) {
