@@ -24,6 +24,7 @@ export default function GuideTipHost({ busy }: Props) {
     <GuideBubble
       eyebrow="Tip"
       label="Tip"
+      pose="inquisitive"
       // WHY: the notes tip is raised BY the Close session popup, right where its confirm button is.
       underPopups={tip.id === 'notes'}
       buttons={[
