@@ -462,7 +462,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <SettingRow
             variant="item"
             title="Engine build"
-            description={status.cacheDir}
+            description={<span className="break-all">{status.cacheDir}</span>}
             value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
           />
         </EngineSettingsDialog>
