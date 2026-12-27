@@ -572,6 +572,7 @@ export const IPC = {
   MESH_NOTE_SWITCHED: 'mesh:note-switched',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
+  MESH_STATE_CHANGED: 'mesh:state-changed',
   MESH_PROJECT_FILES: 'mesh:project-files',
   MESH_WATCHED_FILES: 'mesh:watched-files',
   MESH_PROJECT_FILE_GET: 'mesh:project-file-get',

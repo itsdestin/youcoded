@@ -80,7 +80,7 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
 }
 
 /** Wait briefly for chat lines on their way; with `ask`, true when the close window should say some did not sync. Never throws, never blocks a quit. */
-export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
+export async function sentBeforeQuit(ask: boolean): Promise<boolean | 'files'> {
   const svc = runningSvc; if (!svc) return false;
   try {
     const q = await import('./quit-sync');
@@ -200,8 +200,14 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let stopProjects: (() => void) | null = null;
   let stopPlugged: (() => void) | null = null;
   let stopNight: (() => void) | null = null;
+  let stopStateWatch: (() => void) | null = null;
+  const tellState = async (): Promise<void> => {
+    const m = await import('./state-push');
+    const push = i.push; m.setMeshStatePage(push ? (s) => push(IPC.MESH_STATE_CHANGED, s) : null);
+    m.meshStateChanged();
+  };
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopProjects?.(); stopProjects = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopProjects?.(); stopProjects = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; stopStateWatch?.(); stopStateWatch = null; setSuperHostRole(false); setMoveProbe(null);
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -218,6 +224,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
     setMeshStartFailed(true);
     setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
+    await tellState();
   };
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
@@ -325,6 +332,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const { setActiveMeshUi } = await import('./active');
     const ui = new MeshDevicesUi(svc, { changed: () => tell?.() });
     setActiveMeshUi(ui);
+    const { watchMeshState, meshStateChanged } = await import('./state-push');
+    await tellState();
+    stopStateWatch = watchMeshState(() => ui.pairingOpen());
     const { pushToWindows } = await import('./active');
     const { meshWatcher } = await import('./watch/app-bridge');
     // WHY here: tags, projects and notes are kept in step between devices by the Mesh now (the old Personal-folder sync is stopped or push-only after the switch-over). The bridge writes what arrives into the app's own files and sends local edits;
@@ -342,7 +352,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY every roster change pokes the windows (it used to poke only when a NEW notice appeared): a device added or removed by THIS device's own screen makes no notice, so the Settings "Devices" row kept saying
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     // (a computer with windows has no `push`: visiting browsers are poked through the watched tabs they see)
-    const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); if (i.push) i.push(); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(IPC.MESH_NOTICES_CHANGED)).catch(() => undefined /* benign: the page asks again when it next shows the chat */); };
+    const pokeAll = (): void => { meshStateChanged(); pushToWindows(IPC.MESH_NOTICES_CHANGED); if (i.push) i.push(); else void import('../mesh-remote-chats').then((m) => m.remoteChats()?.tellViews(IPC.MESH_NOTICES_CHANGED)).catch(() => undefined /* benign: the page asks again when it next shows the chat */); };
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
     // WHY progress is thinned to about four a second per copy (review S8): the engine reports after every piece, and each report is a message to every window. A change of phase, the end and a failure are never dropped.
     const lastProgress = new Map<string, { at: number; phase: string }>();

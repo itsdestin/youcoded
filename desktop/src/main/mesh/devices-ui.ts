@@ -196,6 +196,11 @@ export class MeshDevicesUi {
     };
   }
 
+  pairingOpen(): boolean {
+    const j = this.#joinStarted ? this.#svc.joinStatus() : null;
+    return this.#hosting !== null || (j !== null && !j.done && !j.failed);
+  }
+
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
@@ -229,10 +234,10 @@ export class MeshDevicesUi {
     };
   }
 
-  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting'>> {
+  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting' | 'superHostCatchingUp'>> {
     const s = await this.#svc.superHostStatus();
     if (!s) return {};
-    return { ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
+    return { ...(s.catchingUp ? { superHostCatchingUp: true as const } : {}), ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
@@ -559,9 +564,17 @@ export class MeshDevicesUi {
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
     const steps: Record<string, number> = {}; const began = Date.now();
-    const r = await this.continueHereNow(req, (step) => { steps[step] = Date.now() - began; });
+    let r = await this.continueHereNow(req, (step) => { steps[step] = Date.now() - began; });
+    if (!r.ok && await this.blockedByFullServer(req, r.failure.reason)) r = fail('server-full');
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }), ms: Date.now() - began, ...steps });
     return r;
+  }
+  /** WHY so narrow: the cause is only named when it is known: the chat could not be brought from a device that is off, so only the server could have held it, and the server says it is full. */
+  private async blockedByFullServer(req: MeshContinueRequest, reason: MeshFailure['reason']): Promise<boolean> {
+    if ((reason !== 'chat-arriving' && reason !== 'chat-unreachable') || !this.#svc.serverFull?.()) return false;
+    const chatId = req.chatId ?? this.#svc.chatOfVersion(req.version ?? '') ?? undefined;
+    const chat = chatId ? (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId) : undefined;
+    return chat !== undefined && !chat.deviceOnline && !chat.isThisDevice;
   }
   private async moveEmptyHere(req: MeshContinueRequest, chatId: string, model: string | undefined, provider: string | undefined): Promise<MeshContinueResult> {
     if (req.talkOnly === true) await this.#svc.noteProjectAnswered(chatId);
@@ -1007,6 +1020,8 @@ export class MeshDevicesUi {
   placedSessionOf(chat: string): string | null { return this.#svc.placedSessionOf(chat); }
   holdsChatFile(chat: string): boolean { return this.#svc.holdsChatFile(chat); }
   syncPersonalFiles(folder: string): Promise<boolean> { return this.#svc.syncPersonalFiles(folder); }
+  syncSpecialists(folder: string): Promise<boolean> { return this.#svc.syncSpecialists(folder); }
+  syncThemes(folder: string, on: boolean): Promise<boolean> { return this.#svc.syncThemes(folder, on); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }

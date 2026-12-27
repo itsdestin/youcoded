@@ -16,9 +16,10 @@ import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type 
 // Fixed step lists: each must keep every promise (the first three fail when their old fix is switched off).
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe' | 'restart', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
+  ['a start cut off by a restart does not end the tab the new run of the app opened', seq(3, [move(0, 1, 'slow-start'), step('say'), step('say', 1), step('say', 2), step('restart'), step('continue', 1), step('say', 1), step('continue', 0)])],
   ['removing the device that runs a chat keeps what was moved to it', seq(3, [move(-1, 1), step('say'), step('remove', 1)])],
   ['removing the device that just continued a chat still leaves a main chat', seq(4, [step('close', -1), step('continue', 1, false), step('offline', 3, false), step('remove', -1, false)])],
   ['a hand-over made by a device that had not heard of a "Continue here" does not undo it', seq(4, [step('offline', 3), step('continue', 3), move(-1, 2)])],

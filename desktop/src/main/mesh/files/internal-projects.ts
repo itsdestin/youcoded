@@ -1,6 +1,25 @@
 // Folders the Mesh carries for the app itself, which are not the person's projects (service.ts #listedProjects).
+import fs from 'fs';
+import path from 'path';
+
 /** The personal Pages folder (~/YouCoded/Personal/Pages). One fixed id on every device: devices that carry it find each other by it. */
 export const PERSONAL_PAGES_ID = 'personal-pages';
 /** The person's own files in ~/YouCoded/Personal; the app's folders there are left out (sync-spaces/personal-folders.ts). */
 export const PERSONAL_FILES_ID = 'personal-files';
-export const INTERNAL_PROJECT_IDS: ReadonlySet<string> = new Set([PERSONAL_PAGES_ID, PERSONAL_FILES_ID]);
+/** The helpers the person made (~/.youcoded/specialists). */
+export const SPECIALISTS_ID = 'personal-specialists';
+/** Installed themes (~/.claude/wecoded-themes), carried only while "sync theme across devices" is on. */
+export const THEMES_ID = 'personal-themes';
+export const INTERNAL_PROJECT_IDS: ReadonlySet<string> = new Set([PERSONAL_PAGES_ID, PERSONAL_FILES_ID, SPECIALISTS_ID, THEMES_ID]);
+
+const THEME_MAX_BYTES = 50 * 1024 * 1024;
+/** What stays on this device in the themes folder: previews, sources and any theme over 50 MB. Looked at when the folder starts being carried. */
+export function themeExcludeLines(root: string): string[] {
+  const bytes = (dir: string): number => fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => {
+    const at = path.join(dir, e.name); return n + (e.isDirectory() ? bytes(at) : e.isFile() ? fs.statSync(at).size : 0);
+  }, 0);
+  let big: string[] = [];
+  try { big = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== '.youcoded' && bytes(path.join(root, e.name)) > THEME_MAX_BYTES).map((e) => `/${e.name.replace(/[*?\[\\]/g, '\\$&')}/`); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  return ['/_preview/', '/_sources/', ...big];
+}

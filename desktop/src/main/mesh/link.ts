@@ -769,7 +769,8 @@ export class Link {
         for (const g of [...this.#refused]) {
           if (this.#stopped) return;
           await this.sync(g);
-          if (this.#refused.has(g)) break;
+          if (this.#refused.has(g)) { this.#refused.delete(g); this.#refused.add(g); }   // to the back, so one that keeps failing holds nothing up
+          if (this.#refusedArmed) break;   // the relay said "not now" again
         }
         // whatever stopped it (refused again, or a read that failed), ask again while anything waits; without a connection the reconnect reads everything
         const left = this.#refused.values().next();
