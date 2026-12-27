@@ -186,6 +186,13 @@ describe('send, acknowledge, fetch, catch up', () => {
     expect((await c.fetchAfter('nothing-here', 0)).frames).toEqual([]);
     await c.received('g1', 2);
   });
+  it('a read refused for the allowance is told apart from a failure', async () => {
+    const r = await relay(); r.busy = true;
+    const { c } = mk(r);
+    c.start();
+    await when(c, 'ready');
+    expect(await c.fetchAfter('g1', 0)).toEqual({ frames: [], more: false, busy: true });
+  });
   it('fetched frames carry the writer device the relay stamped, as a 32-hex id (never anything the frame says)', async () => {
     const r = await relay();
     const { c, id } = mk(r) as { c: RelayClient; id?: { deviceId: Buffer } };

@@ -78,7 +78,7 @@ export interface Carrier {
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
   hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'>;
-  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number }>;
+  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number }; /** how far the other end has heard this device received */ had?: number; /** the relay's allowance is used up: nothing was read, ask again later */ busy?: boolean }>;
   /** "I have handled everything in `group` through `seq`." Best effort. */
   received(group: string, seq: number): Promise<void>;
   /** Live doorbell to the other devices: "there is something new in `group`". Never stored. */
@@ -666,7 +666,7 @@ export class Link {
       const res = await this.#o.carrier.fetchAfter(group, cursor, max);
       const bytes = res.frames.reduce((n, f) => n + f.bytes.length, 0);
       if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
-      this.#pagesSmall = !res.more && bytes <= SMALL_REPLY_BYTES;
+      this.#pagesSmall = !res.busy && !res.more && bytes <= SMALL_REPLY_BYTES;
       return { cursor, res };
     } catch (e) { ticket.done(); this.#pagesSmall = false; for (const heard of this.#noAnswer.splice(0)) heard(); throw e; }
     finally { this.#pagesOut--; for (const next of this.#pageWaiting.splice(0)) next(); }
@@ -680,6 +680,8 @@ export class Link {
       { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const { cursor, res } = await this.fetchPage(group);
+      if (res.busy) { this.askAgain(group); if (failed) this.retryLater(group); return; }
+      if (this.#refused.delete(group)) this.#refusals = 0;
       if (res.gap) {
         // The relay released frames this device had not collected (it was away more than the relay's keep time).
         // WHY the jump is bounded and only soft (finding 7): `through` is the relay's word; 9e15 once froze a device for good.
@@ -729,6 +731,26 @@ export class Link {
     s.tries++;
     this.#stuck.set(group, s);
     return s;
+  }
+  /** Groups the relay would not read for us. One timer asks again, with the same waits as a failed save but apart from it: nothing here is stuck.
+   *  WHY one group first: the allowance is the whole set's, so while one is refused the others would be too. */
+  readonly #refused = new Set<string>();
+  #refusals = 0;
+  #refusedArmed = false;
+  private askAgain(group: string): void {
+    this.#refused.add(group);
+    if (this.#refusedArmed) return;
+    this.#refusedArmed = true;
+    this.later(() => {
+      this.#refusedArmed = false;
+      void (async () => {
+        for (const g of [...this.#refused]) {
+          if (this.#stopped) return;
+          await this.sync(g);
+          if (this.#refused.has(g)) return;
+        }
+      })();
+    }, Math.min(60_000, 2000 * 2 ** this.#refusals++));
   }
   private retryLater(group: string): void {
     if (this.#stuck.get(group)?.armed) return;
