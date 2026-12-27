@@ -6,6 +6,7 @@
 //
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
+import { appAutomationMesh } from './automations-port';
 import os from 'os';
 import path from 'path';
 import { meshSwitch, readSuperHostSetting, writeSuperHostSetting } from './config';
@@ -89,6 +90,10 @@ export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
 }
 /** The running service and the folders the one-time import reads (set while the Mesh runs). WHY here: the switch-over (switchover/boot.ts) starts the Mesh through this file and then imports into it. */
 let runningSvc: import('./service').MeshService | null = null;
+/** The automations engine's view of the Mesh (automations-port.ts). */
+export const automationMesh = (): import('./automations-port').AutomationMesh => appAutomationMesh(() => runningSvc, startAsked);
+let tellStartAsked: (i: MeshBootInput) => void;
+const startAsked = new Promise<MeshBootInput>((resolve) => { tellStartAsked = resolve; });
 export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: MeshChatKind; dir: string }>; oldSyncConversationsDir?: string } | null> => {
   if (!runningSvc) return null;
   const personal = (await import('../sync-spaces/service')).getManagedRoots()?.personalRoot;
@@ -97,6 +102,7 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 
 /** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
 export function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+  tellStartAsked(i);
   const run = startIfSwitchedOn(i); noteMeshStarting(run); return run;
 }
 async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
