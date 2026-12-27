@@ -6,7 +6,6 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { NoInternetNotice } from '../src/renderer/components/SignInNotices';
 import SessionRenameDialog from '../src/renderer/components/SessionRenameDialog';
-import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
 import { usePillMenu } from '../src/renderer/components/header/use-pill-menu';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 

@@ -40,6 +40,7 @@ import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
+import { ChatTroubleMark } from './mesh/ChatTrouble';
 import { failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
@@ -1342,6 +1343,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
           <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
           {/* Sync problem mark (owner deck project-copy-3 Q-1): a quiet line under the project, only for a project the engine says needs a person (on this device's own rows too: the engine's list is per device); draws nothing when sync is off */}
           <SyncProblemMark projectPath={s.projectPath} chatId={s.mesh?.chatId} />
+          <ChatTroubleMark fact={s.mesh} />
         </div>
       </button>
       {/* The two icon buttons, overlaid on the card's top-right corner rather
