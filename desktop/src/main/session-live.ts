@@ -46,7 +46,7 @@ const COMPACT_CHECK_MS = 30_000;
 
 export interface SessionLiveDeps {
   publish: Publish;
-  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'openPromptEvents' | 'epochOf' | 'browserAskOf' | 'mediaAskOf' | 'mediaJobsOf'>;
+  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf' | 'mediaAskOf' | 'mediaJobsOf'>;
   /** Called once a Stop is confirmed for the session (the media ask book withdraws its open card). */
   onStopConfirmed?: (sessionId: string) => void;
   /** A question card from the terminal was put up. */
@@ -473,11 +473,6 @@ export class SessionLiveFacts {
   }
 
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */
-  /** Each open card again, unchanged (its `instance` too): a screen that has it ignores it, one that missed it draws it. */
-  restatePrompts(sessionId: string): void {
-    for (const card of this.deps.records.openPromptEvents(sessionId)) this.deps.publish(sessionId, IPC.SESSION_LIVE, card);
-  }
-
   dismissPrompt(sessionId: string, promptId: string): void {
     if (!this.deps.records.hasPrompt(sessionId, promptId)) return;
     this.live(sessionId, { kind: 'prompt-dismiss', promptId });

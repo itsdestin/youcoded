@@ -34,7 +34,7 @@ export interface ScreenTerminal {
 
 export interface SessionScreensDeps {
   records: Pick<SessionRecords, 'screenNeed'>;
-  live: Pick<SessionLiveFacts, 'attention' | 'showPrompt' | 'dismissPrompt' | 'inputBlock' | 'restatePrompts'>;
+  live: Pick<SessionLiveFacts, 'attention' | 'showPrompt' | 'dismissPrompt' | 'inputBlock'>;
   /** A Claude Code session (not native, not a shell)? */
   isClaude(sessionId: string): boolean;
   /** The terminal's current size, when main knows it. */
@@ -57,9 +57,6 @@ export interface SessionScreensDeps {
   peerTitles?: { get(code: string): string | undefined; warm(): void };
 }
 
-/** How often an open card is said again. */
-const CARD_RESTATE_MS = 3000;
-
 interface PerSession {
   term: ScreenTerminal | null;
   /** Writes handed to THIS terminal that have not finished parsing (reset with each new terminal, so a late callback of a disposed one cannot touch it). */
@@ -68,7 +65,6 @@ interface PerSession {
   /** The stuck check, while its gate is open. */
   tracker: StuckTracker | null;
   tickTimer: unknown | null;
-  cardTimer: unknown | null;
   tickWhenReady: boolean;
   /** What the computer last said about "stuck" for this session. */
   stuckShown: boolean;
@@ -92,7 +88,7 @@ interface PerSession {
 }
 
 const fresh = (): PerSession => ({
-  term: null, pending: 0, scanTimer: null, tracker: null, tickTimer: null, cardTimer: null, tickWhenReady: false,
+  term: null, pending: 0, scanTimer: null, tracker: null, tickTimer: null, tickWhenReady: false,
   stuckShown: false, reader: null, answeredId: null, lastAskClearedAt: 0, wasAsking: false, inputKey: '',
   screenGen: 0, screenCache: null, focusScreen: null, queueHeldByRecord: false,
 });
@@ -325,7 +321,6 @@ export class SessionScreens {
     this.clearTimer(s.scanTimer); s.scanTimer = null;
     s.reader?.dispose(); s.reader = null; s.answeredId = null;
     this.stopTicks(sessionId, s);
-    this.clearRepeat(s.cardTimer); s.cardTimer = null;
     const t = s.term;
     s.term = null; s.tracker = null; s.pending = 0; s.tickWhenReady = false;
     s.screenGen++; s.screenCache = null; s.focusScreen = null;
@@ -366,9 +361,6 @@ export class SessionScreens {
     if (gate && s.tickTimer === null) this.startTicks(sessionId, s);
     else if (!gate && s.tickTimer !== null) this.stopTicks(sessionId, s);
     else if (!gate && s.stuckShown) this.clearStuck(sessionId, s);
-    // WHY repeated: a card stands for a question that is still open. A screen that missed its one event (a chat moving, a reload) must still get it.
-    if (need.cards > 0 && s.cardTimer === null) s.cardTimer = this.setRepeat(() => this.deps.live.restatePrompts(sessionId), CARD_RESTATE_MS);
-    else if (need.cards === 0 && s.cardTimer !== null) { this.clearRepeat(s.cardTimer); s.cardTimer = null; }
     // A card closing can make input safe with no new output, so wake the queue on that edge.
     const held = need.holdsMessageBox;
     if (s.queueHeldByRecord && !held && this.queueInputSafe(sessionId)) this.deps.onQueueInputReady?.(sessionId);

@@ -943,9 +943,6 @@ export class SessionRecords {
   /** The open ask (permission, question or plan) with this request id, as its recorded event, or null when it is gone (answered or expired). */
   askEventOf(sessionId: string, requestId: string): unknown | null { return this.records.get(sessionId)?.asks.get(requestId)?.event ?? null; }
 
-  /** The open cards as the events that raised them, for telling a screen again. */
-  openPromptEvents(sessionId: string): SessionLive[] { return [...this.records.get(sessionId)?.prompts.values() ?? []]; }
-
   /** Is this card already open? (The host publishes a card once however many screens report it.) */
   hasPrompt(sessionId: string, promptId: string): boolean { return !!this.records.get(sessionId)?.prompts.has(promptId); }
 
@@ -1363,7 +1360,7 @@ export class SessionRecords {
         if (rec.prompts.size >= OPEN_PROMPTS_MAX && !rec.prompts.has(live.promptId)) return;
         if (!rec.prompts.has(live.promptId)) rec.alerts++;
         rec.prompts.set(live.promptId, live as OpenPrompt);
-        if (!rec.promptAt.has(live.promptId)) rec.promptAt.set(live.promptId, this.now());
+        rec.promptAt.set(live.promptId, this.now());
         return;
       case 'prompt-dismiss':
         if (typeof live.promptId === 'string') { rec.prompts.delete(live.promptId); rec.promptAt.delete(live.promptId); }

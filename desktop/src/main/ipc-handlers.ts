@@ -278,7 +278,7 @@ export function registerIpcHandlers(
   // WHY: closing the window or quitting on an unanswered trust question is not a "No": the chat must still reopen
   sessionManager.on('session-destroying', (id: string) => trustDeclined.started(id));
   const liveFacts = new SessionLiveFacts({
-    onPromptShown: (id, title) => { if (title === TRUST_PROMPT_TITLE) trustDeclined.asked(id); },
+    onPromptShown: (id, title) => { log('INFO', 'prompt-card', 'shown', { sessionId: id, title }); if (title === TRUST_PROMPT_TITLE) trustDeclined.asked(id); },
     publish,
     records: runtime.records,
     currentMode: (id) => sessionManager.getSession(id)?.permissionMode,
