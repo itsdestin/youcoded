@@ -15,6 +15,7 @@ import { summarize, type HoldingCounts, type MergeOffer, type JoiningInfo } from
 import type { RosterVerifier } from './crypto/roster';
 import { relayCarrier } from './carrier-relay';
 import { startDirect } from './direct';
+import type { DirectOptions, Remembered } from './direct/peers';
 import { PathCarrier } from './direct/path-carrier';
 import { KeeperPath } from './keeper-path';
 import { HoldingPolicy } from './holding-policy';
@@ -399,8 +400,9 @@ export class MeshDevices {
     // The same-wifi direct path: one PathCarrier over the relay (or none) and the direct connections; the link sees one carrier. startDirect() returns null (and opens nothing) unless the fence allows it.
     const dopt = this.mesh.o.direct;
     await this.loadSettings();   // WHY here: the person's same-wifi choice decides whether the path starts listening at all (loaded again later with the rest; reading is harmless)
+    const remembered = dopt ? await this.directAddresses() : undefined;
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.mesh.o.testMode }, env: dopt.env, carrier: {
-      identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.mesh.roster.signKeyFor(d),
+      remembered, identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.mesh.roster.signKeyFor(d),
       greet: (peer) => (this.#core?.news(peer) ?? []).flatMap((o) => { const frame = this.mesh.link?.sealFor({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to as Buffer, wide: o.wide }); return frame ? [{ group: GROUP_ROSTER, frame }] : []; }),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
       log: (e, f) => this.mesh.o.log(`direct-${e}`, f), startPaused: !this.directWanted(),
@@ -690,6 +692,13 @@ export class MeshDevices {
     });
     // WHY only now: a second caller during the save must do its own save, or its frame is acknowledged before the secret is on disk
     if (held.length === this.#book.held.size && held.every(([label, h]) => this.#book.held.get(label) === h)) this.#book.dirty = false;
+  }
+  /** Where each device was last told to be (same-wifi), sealed like the keys; an entry goes when its device is removed. */
+  private async directAddresses(): Promise<NonNullable<DirectOptions['remembered']>> {
+    const file = path.join(this.mesh.dir, 'direct-last.sealed'); const sealer = this.mesh.o.sealer;
+    let list: Array<[string, Remembered]> = []; let saving = Promise.resolve();
+    try { const raw = await readFileIfExists(file); if (raw) list = JSON.parse(sealer.open(raw).toString('utf8')) as typeof list; } catch (cause) { reportFailure({ what: 'read where the other devices were last on this network (they are learned again from the server)', cause, where: 'mesh.service' }); }
+    return { list, save: (next) => { saving = saving.then(() => writeFileDurable(file, sealer.seal(Buffer.from(JSON.stringify(next))), 0o600)).catch((cause) => reportFailure({ what: 'keep where the other devices are on this network', cause, where: 'mesh.service' })); } };
   }
   async loadSettings(): Promise<void> {
     const got = await loadKept(path.join(this.mesh.dir, 'mesh-settings.json'), (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as { directEnabled?: unknown; directAskShown?: unknown } : undefined));

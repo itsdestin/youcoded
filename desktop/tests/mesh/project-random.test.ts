@@ -332,8 +332,11 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         { const was = x.removedHere; x.removedHere = false; const wasStopped = x.stopped; x.stopped = null;
           const ok = await answer(x.dev.svc.shareFolder(x.folder, { chosen: true }).then(() => true));
           if (!ok) { x.removedHere = was; x.stopped = wasStopped; }
-          // WHY not while the press never left the computer it was made on: nothing can know of it yet. That it holds once everyone is back is checked at the end.
-          if (stoppedAll && x.online && (!stopper || stopper.sent || s[stopper.n].online)) { await reconcile(n); if (shared(n)) breaks('stop-undone', `${n} switched on a project stopped for every computer, and the next look left it on`); x.stopped = x.folder; x.presses++; } }
+          // (switching it on can set a second history aside when the Stop is heard again, whenever that is)
+          if (stoppedAll) x.presses++;
+          // WHY not checked while the Stop never left the computer it was pressed on: no other can know of it yet. That it holds once everyone is back is checked at the end.
+          const knows = !stopper || stopper.n === n || (x.online && (stopper.sent || s[stopper.n].online));
+          if (stoppedAll && knows) { await reconcile(n); if (shared(n)) breaks('stop-undone', `${n} switched on a project stopped for every computer, and the next look left it on`); x.stopped = x.folder; } }
         save(); break;
       case 'move-into': {
         if (!outside || !x.folder || x.movedIn || x.away || !(x.removedHere || x.stopped)) break;

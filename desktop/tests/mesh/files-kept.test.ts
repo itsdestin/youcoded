@@ -66,7 +66,9 @@ describe('a change reaches a device that was asleep', () => {
     t.write('A', 'a.txt', 'edited while the other app was closed\n');
     await storedBy(t, 'A', () => t.stored() >= 2, 'stored');
     t.sleep('A');
-    const B = await W.boot('B'); const pb = await B.svc.registerProject(t.S.B, 'p1');
+    const B = await W.boot('B');
+    await W.elapse(30_000, 500);   // the connection is up and has read all it was following before the project is taken up
+    const pb = await B.svc.registerProject(t.S.B, 'p1');
     await W.until(async () => { await pb.pump(); return t.read('B', 'a.txt') === 'edited while the other app was closed\n'; }, 'the change is applied after the start', 120_000, 500);
   }, 400_000);
 
