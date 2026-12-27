@@ -1680,10 +1680,10 @@ function AppInner() {
     else stayedHere();
     setStartingSession(false);
     // WHY patch from the reply: session:created runs before nativeHost.resume
-    // resolves the header-derived harnessId, so a resumed pill's announcement
-    // can carry undefined; the returned SessionInfo has the resolved identity.
+    // resolves the header-derived harnessId and model, so a resumed chat's announcement
+    // can carry neither; the returned SessionInfo has the resolved identity.
     if (info?.harnessId) {
-      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId, harnessName: info.harnessName } });
+      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId, harnessName: info.harnessName, ...(info.model ? { model: info.model } : {}) } });
     }
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.

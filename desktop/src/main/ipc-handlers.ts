@@ -795,6 +795,9 @@ export function registerIpcHandlers(
         info.harnessName = nativeHost.getHarnessName(info.id) ?? undefined;
         // So a new session's first render knows whose plan it spends.
         info.providerType = bindingToPortableModel(nativeHost.getBinding(info.id), await providerRegistry.list())?.providerType;
+        // WHY said as well as written: a resumed chat was announced before its saved model was read, so windows, phones and watching devices learn it here (no model, no model button)
+        const bound = nativeHost.getBinding(info.id);
+        if (bound) { info.model = bound.modelId; publish(info.id, IPC.SESSION_LIVE, { sessionId: info.id, kind: 'model', model: bound.modelId }); }
 
         // Native has no CC hook; this identity mapping also powers holder teardown.
         writerGenerations.set(info.id, (writerGenerations.get(info.id) ?? 0) + 1);
@@ -1489,6 +1492,9 @@ export function registerIpcHandlers(
     // "What the assistant was given": the same push the other engines use, so the session record keeps it for phones and windows opened later.
     context: (sessionId, context) => publish(sessionId, IPC.NATIVE_SESSION_CONTEXT, { sessionId, context }),
   });
+
+  // the session list and a later open say the switched model too
+  nativeHost.on('model-changed', (e: { sessionId: string; model: string }) => { const s = sessionManager.getSession(e.sessionId); if (s) s.model = e.model; });
 
   nativeHost.on('specialists-event', (event: SpecialistsEvent) => {
     publish(event.sessionId, IPC.SPECIALISTS_EVENT, event);
