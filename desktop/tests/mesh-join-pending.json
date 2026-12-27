@@ -17,8 +17,7 @@
     "P9 desktop/src/renderer/components/SessionPreviewPane.tsx",
     "P10 desktop/src/renderer/components/artifact-views/download-file.ts",
     "P11 desktop/src/renderer/components/SettingsBody.tsx",
-    "P12 desktop/src/main/ipc/session.ts",
-    "P13 desktop/src/main/remote-server.ts"
+    "P12 desktop/src/main/ipc/session.ts"
   ],
   "pendingTests": [
     "src/renderer/components/InputBar.watched.test.tsx",
