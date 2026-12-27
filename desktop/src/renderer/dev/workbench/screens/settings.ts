@@ -197,6 +197,23 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/sync', 'dialog', 'error-state'),
   { ...settings('settings/sync#phone-additional-open', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Additional backups…'] },
   { ...settings('settings/sync#log-open', 'dialog', 'fold'), params: { sync: 'ok' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Sync log', { do: 'scroll', dir: 'down', times: 8 }] },
+  // Walkthrough-1 Q-2 (the pill) and Q-1 (Restore from backup), computer then phone; the phone is the Android app (`phone=1`) at its own width.
+  { ...settings('settings/sync#backup-ok', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' } },
+  { ...settings('settings/sync#backup-amber', 'dialog'), params: { sync: 'ok', mesh: 'backup-amber' } },
+  { ...settings('settings/sync#backup-failed', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-failed' } },
+  { ...settings('settings/sync#backup-sign-in', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-auth' } },
+  { ...settings('settings/sync#restore-done', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' }, open: ['Restore'] },
+  // the choice of backup: not reachable by a press until a second provider's restore is built (RESTORABLE_PROVIDERS), so it is opened by name
+  { ...settings('settings/sync/restore-pick', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' } },
+  { ...settings('settings/sync#backup-ok-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
+  { ...settings('settings/sync#backup-amber-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-amber', phone: '1' } },
+  { ...settings('settings/sync#backup-failed-phone', 'dialog', 'error-state'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-failed', phone: '1' } },
+  // design-2 S-3: "Restore deleted files" under History, phones only: closed, open, and after one restore that had to keep a new name
+  // WHY the scroll: on a phone the opened list starts below the fold (taller type, e.g. the halftone theme, pushes it further), so its rows are not on screen yet and the click found nothing; scrolling brings them up, the same step the account screens use
+  { ...settings('settings/sync#trash-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, sameAs: { name: 'settings/sync#backup-ok-phone', why: 'the closed "Restore deleted files" row is part of every phone backup screen, so the plain phone screen already shows it' } },
+  { ...settings('settings/sync#trash-open-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…', { do: 'scroll', dir: 'down', times: 3 }] },
+  { ...settings('settings/sync#trash-kept-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…', { do: 'scroll', dir: 'down', times: 3 }, 'Restore notes/draft.md'] },
+  { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore'] },
   { ...settings('settings/sync#ok', 'dialog'), params: { sync: 'ok' } },
   { ...settings('settings/sync#back-up-failed-scrolled', 'dialog', 'error-state'), params: { sync: 'ok', fail: 'sync.force' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Back up all now'] },
   { ...settings('settings/sync#back-up-failed', 'dialog', 'error-state'), params: { sync: 'ok', fail: 'sync.force' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Back up all now', { do: 'scroll', dir: 'up', times: 8 }] },
