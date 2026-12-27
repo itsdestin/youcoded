@@ -738,6 +738,9 @@ describe('a chat in the home folder', () => {
       owner.projectRefs.add(dir, HOME_PROJECT_ID, '');
       expect(await owner.localProjectFolder(dir)).toBe(dir);
     }
+    // a project not on this computer yet: it is asked about, not started in home
+    owner.projectRefs.add('/Users/sam/later', 'not-here-yet', ''); owner.projectRefs.add('/Users/sam/later', HOME_PROJECT_ID, '');
+    expect(await owner.localProjectFolder('/Users/sam/later')).toBe('/Users/sam/later');
   });
 });
 
