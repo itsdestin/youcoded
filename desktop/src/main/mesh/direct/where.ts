@@ -36,3 +36,16 @@ export function sameNetworkPair(mine: string[], theirs: string[], allowLoopback:
   }
   return null;
 }
+
+/** A mark of the network `local` is on, from what every platform gives without asking: this device's own address and range, and the IPv6 ranges the router hands out there (if any). */
+export function networkMark(local: string, ifaces = os.networkInterfaces()): { v4: string; v6: string[] } | null {
+  for (const list of Object.values(ifaces)) {
+    const mine = list?.find((i) => i.family === 'IPv4' && i.address === local);
+    if (!mine) continue;
+    const range = (ip: string): string => { const [head, tail] = ip.split('::').map((s) => (s ? s.split(':') : [])); return [...head, ...Array<string>(tail ? 8 - head.length - tail.length : 0).fill('0'), ...(tail ?? [])].slice(0, 4).join(':'); };
+    return { v4: `${local}/${mine.netmask}`, v6: [...new Set(list!.filter((i) => i.family === 'IPv6' && !i.internal && !/^fe80/i.test(i.address)).map((i) => range(i.address)))] };
+  }
+  return null;
+}
+/** WHY IPv6 ranges only have to overlap when both sides have some: a router whose internet is down may stop handing out its range, which is when calling matters most. */
+export const sameNetworkMark = (a: { v4: string; v6: string[] }, b: { v4: string; v6: string[] }): boolean => a.v4 === b.v4 && (!a.v6.length || !b.v6.length || a.v6.some((x) => b.v6.includes(x)));

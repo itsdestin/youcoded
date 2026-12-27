@@ -26,6 +26,19 @@ describe('the phases a screen can show honestly', () => {
   }, 60000);
 });
 
+describe('where an empty folder at the chat\'s own path is filled', () => {
+  it.each([
+    [['work', 'thesis'], ['work', 'thesis']],
+    [['.config', 'autostart'], ['YouCoded Projects', 'autostart']],
+  ])('%s', async (at, goes) => {
+    let folder = '';
+    const r = await jobRig({}, { chatFolder: async () => folder }); r.world.write('A', 'a.txt', 'hello');
+    folder = path.join(r.homeB, ...at); fs.mkdirSync(folder, { recursive: true });
+    const f = await r.fetcher.facts(CHAT);
+    expect(f.ok && f.facts.destination).toBe(path.join(r.homeB, ...goes));
+  }, 60000);
+});
+
 describe('a project is copied here whole, and only then becomes visible', () => {
   it('copies the files, keeps secrets and generated folders behind, registers sync, and leaves nothing else beside it', async () => {
     const r = await jobRig({ homeA: (base) => base });   // A's home is above its folder: the copy lands at the same place relative to B's home
