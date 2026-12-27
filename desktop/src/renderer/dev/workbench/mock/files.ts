@@ -476,6 +476,8 @@ export function createFileMocks(ctx: MockContext) {
       return {
         ok: true as const, missing: mode === 'missing', excluded: false,
         versions: mode === 'none' ? [] : [
+          // `?versions=mesh`: one copy kept because another device's change arrived.
+          ...(mode === 'mesh' ? [{ id: 'v4', at: ago(0.2), reason: 'other-device' as const, bytes: 4_300 }] : []),
           { id: 'v3', at: ago(0.5), reason: 'assistant' as const, bytes: 4_200, chatName: 'Tighten the launch brief' },
           { id: 'v2', at: ago(26), reason: 'before-restore' as const, bytes: 4_050 },
           { id: 'v1', at: ago(75), reason: 'assistant' as const, bytes: 24 * 1024 * 1024, tooLarge: true, chatName: 'Draft the launch plan for the spring community garden open day' },

@@ -25,7 +25,7 @@ export interface NeedsYouNotice {
   /** Its own button (drawn filled, rightmost; Dismiss is the outlined one on the left). */
   action?: { label: string; onClick: () => void };
 }
-export interface FloatingState { routine: RoutineSlot | null; needsYou: NeedsYouNotice[] }
+export interface FloatingState { routine: RoutineSlot | null; needsYou: NeedsYouNotice[]; /** Keys whose notice waits unseen: the screen is already saying it. */ held?: string[] }
 
 let state: FloatingState = { routine: null, needsYou: [] };
 let shows = 0;
@@ -63,6 +63,12 @@ export function closeNeedsYouKey(key: string): void {
 /** Closes exactly this one; the others keep their places. */
 export function closeNeedsYou(id: number): void {
   if (state.needsYou.some((x) => x.id === id)) set({ ...state, needsYou: state.needsYou.filter((x) => x.id !== id) });
+}
+
+/** Keeps the notice about `key` off the screen until the returned release is called; it is not closed. */
+export function holdNeedsYouKey(key: string): () => void {
+  set({ ...state, held: [...(state.held ?? []), key] });
+  return () => { const held = [...(state.held ?? [])]; held.splice(held.indexOf(key), 1); set({ ...state, held }); };
 }
 
 /** Test and practice-screen reset. */

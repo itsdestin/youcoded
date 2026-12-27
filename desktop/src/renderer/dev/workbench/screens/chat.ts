@@ -545,6 +545,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/files/versions', 'dialog', 'viewer'),
   { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   { ...chat('chat/files/versions#none', 'dialog', 'viewer'), params: { versions: 'none' } },
+  { ...chat('chat/files/versions#other-device', 'dialog', 'viewer', 'mesh'), params: { versions: 'mesh' } },
   { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
   { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
   { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },

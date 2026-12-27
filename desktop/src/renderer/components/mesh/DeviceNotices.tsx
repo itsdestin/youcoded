@@ -6,10 +6,10 @@
 // acknowledgement means at most one repeat, never a lost notice.
 // WHY lazy (loaded by mesh-gate.tsx only when the Mesh is on): people with it off load nothing of this.
 import { useEffect, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_2, Dialog, OneJobCard, OneJobText } from '../ui';
+import { Button, Callout, CARD_LEVEL_2, Dialog, OneJobCard, OneJobText } from '../ui';
 import { deviceNoun } from '../../platform';
 import { announce } from '../../utils/announce';
-import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
+import { holdNeedsYouKey, showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
 import { W, clockWords, pairedWords } from './mesh-words';
 import { RepairAsk } from './RepairAsk';
@@ -27,6 +27,14 @@ function PairedWindow({ names, onDone }: { names: string[]; onDone: () => void }
       </OneJobCard>
     </Dialog>
   );
+}
+
+const CLOCK_NOTICE = 'mesh-clock';
+
+/** The clock box at the top of Devices. While it is on screen the floating notice with the same sentence waits unseen (design-2 S-6 has both). */
+export function ClockBox({ skew }: { skew: Parameters<typeof clockWords.line>[0] }) {
+  useEffect(() => holdNeedsYouKey(CLOCK_NOTICE), []);
+  return <Callout tone="warning" title={clockWords.title}>{clockWords.line(skew)} {clockWords.fix}</Callout>;
 }
 
 export default function DeviceNotices() {
@@ -82,7 +90,7 @@ export default function DeviceNotices() {
     let clockNotice = 0; let clockShown = false;
     const checkClock = (skew: { peerName: string | null; seconds: number } | undefined): void => {
       if (!alive) return;
-      if (skew && !clockShown) { clockShown = true; clockNotice = showNeedsYou({ message: `${clockWords.line(skew)} ${clockWords.fix}` }); }
+      if (skew && !clockShown) { clockShown = true; clockNotice = showNeedsYou({ key: CLOCK_NOTICE, message: `${clockWords.line(skew)} ${clockWords.fix}` }); }
       else if (!skew && clockShown) { clockShown = false; if (clockNotice) { closeNeedsYou(clockNotice); clockNotice = 0; } }
     };
     const offState = followMeshState((s) => checkClock(s?.clockSkew), (cause) => console.warn("[mesh] couldn't read the clock check:", cause instanceof Error ? cause.message : cause));

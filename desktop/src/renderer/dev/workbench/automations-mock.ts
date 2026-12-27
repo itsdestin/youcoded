@@ -118,7 +118,13 @@ function seedRuns(job: AutomationSummary): AutomationRun[] {
     { id: `${job.id}-5`, when: 'Monday at 7:00', outcome: 'failed', summary: 'Couldn’t reach the model. It will try again at the next run.', tokens: 0, seconds: 30 },
     { id: `${job.id}-6`, when: 'Sunday at 7:00', outcome: 'done', summary: 'Nothing unusual.', tokens: 7_700, seconds: 18, dollars: job.subscription ? undefined : 0.01 },
   ];
-  return [...last, ...older];
+  // `?autoRuns=mesh`: the rows only several devices produce (main/automations/mesh-runs.ts words them).
+  const mesh: AutomationRun[] = typeof location !== 'undefined' && new URLSearchParams(location.search).get('autoRuns') === 'mesh' ? [
+    { id: `${job.id}-m1`, when: 'Today at 9:00', outcome: 'missed', summary: 'Turned off here because your other devices still run it.', tokens: 0, seconds: 0 },
+    { id: `${job.id}-m2`, when: 'Today at 8:30', outcome: 'missed', summary: 'Not run: the clocks on Desktop and Laptop disagree', tokens: 0, seconds: 0 },
+    { id: `${job.id}-m3`, when: 'Today at 8:15', outcome: 'missed', summary: 'Not run: this device’s clock is wrong', tokens: 0, seconds: 0 },
+  ] : [];
+  return [...mesh, ...last, ...older];
 }
 
 export function createAutomationsMock(scenario: string): AutomationsBridge {

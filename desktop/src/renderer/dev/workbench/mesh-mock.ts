@@ -116,7 +116,8 @@ function meshVariant(v: string | null): MeshState {
     case 'backup-auth': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'github-auth' }] } });
     // design-2 S-6: the Laptop's clock is 5 minutes behind this one's (negative seconds), and 2 hours ahead
     // design-2 S-2: this phone lost its key
-    case 'repair': return base([DESKTOP, PHONE, LAPTOP], { needsRepair: true });
+    // a lost key takes the other devices' names with it: only this one is left to draw
+    case 'repair': return base([DESKTOP], { needsRepair: true, inSet: false });
     case 'away': return base([DESKTOP, PHONE, LAPTOP], { pairAgain: 'away' });
     case 'notice-followed': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'clock': case 'notice-clock': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
@@ -357,7 +358,13 @@ export function createMeshMock(variant: string | null): MeshBridge {
     onNoticesChanged: () => () => {},
     onSettingsArrived: () => () => {},
     // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
-    chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },
+    chats: async () => {
+      const v = meshChatsVariant();
+      if (v) return meshChatsFacts(v);
+      // `?behind=N`: this device knows the watched chat's off device holds N newer lines.
+      const behindBy = Number(new URLSearchParams(location.search).get('behind'));
+      return behindBy ? [{ ...meshChatsFacts('chats')[0], chatId: 'claude-code:wb-1', behindBy, deviceOnline: false, isThisDevice: false }] : [];
+    },
     openChat: async (chatId: string) => {
       if (neverAnswers()) return new Promise<never>(() => undefined);
       return meshChatsVariant() === 'chats-project' && meshChatsFacts('chats-project').some((f) => f.chatId === chatId && !f.deviceOnline) ? { ok: false as const, reason: 'device-offline' } : { ok: true as const, sessionId: 'wb-watched' };
