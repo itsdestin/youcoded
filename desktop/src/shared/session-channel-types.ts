@@ -29,7 +29,7 @@ interface SessionNamingPreference {
 
 /** What a `session:destroy` ends. A built-in chat has ONE id on every device, so the view of it from another device and the chat running here cannot be told apart by id: every caller says which.
  *  `userClose` = the person's own close (tab X, dropdown, phone): whatever the tab shows, and the person's other devices are told. */
-export type SessionEnd = { userClose: true } | { only: 'view' | 'running' };
+export type SessionEnd = { userClose: boolean } | { only: 'view' | 'running' };
 
 export interface SessionChannelTypes {
   // Lifecycle. A phone may create (except a plain terminal), destroy and list — as before.

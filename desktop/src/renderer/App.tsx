@@ -1659,7 +1659,8 @@ function AppInner() {
       // WHY a notice when other chats are open: the in-place error is drawn only on the empty screen, so setting it here would say
       // nothing now and leave a stale error for when the LAST chat is closed.
       const agy = agyErrorCopy(err?.message);
-      const why = err?.message ? plainMessage(err) : '';
+      // (a code, not words: the plain sentence says it)
+      const why = err?.message && !err.message.includes('mesh-start-check-failed') ? plainMessage(err) : '';
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
       const again = () => { setStartFailed(null); void (createSession as any)(...startArgs!); };
@@ -1707,9 +1708,10 @@ function AppInner() {
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
   // The person is done with a chat that ended by itself: the computer is told too, or Welcome back offers it again.
-  const dismissEnded = useCallback((id: string) => {
+  // `userClose: false` for Resume and Try again: they drop the old tab here and are no close of the chat.
+  const dismissEnded = useCallback((id: string, userClose = true) => {
     // benign: the chat is already gone there; this only drops it from Welcome back.
-    void Promise.resolve(window.claude.session.destroy(id, { userClose: true })).catch(() => {});
+    void Promise.resolve(window.claude.session.destroy(id, { userClose })).catch(() => {});
     removeSessionLocally(id);
   }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
@@ -2155,7 +2157,7 @@ function AppInner() {
       onClose: () => dismissEnded(id),
       onAgain: () => {
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
-        if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id); else removeSessionLocally(id);
+        if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id, false); else removeSessionLocally(id);
         const r = info.resume;
         if (!info.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider).then((next) => { if (typeof next === 'object') moveWords(id, next.opened); }); }
         else if (r) void handleResumeSession(r.claudeSessionId, r.projectSlug, r.projectPath, undefined, undefined, undefined, was?.provider);
