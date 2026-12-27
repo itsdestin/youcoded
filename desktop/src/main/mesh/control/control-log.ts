@@ -110,7 +110,9 @@ export class ControlLog {
     if (!all?.length) return row;
     const nowMs = (this.#o.now ?? Date.now)();
     const out = { ...row, settings: { ...row.settings }, settingsAt: { ...row.settingsAt } };
-    for (const v of [...all].filter((x) => plausibleAt(x.at, nowMs)).sort((a, b) => a.at - b.at)) {
+    // WHY a time from a clock that is wrong counts as the oldest rather than not at all: the value still shows where nothing else was written
+    const age = (at: number): number => (plausibleAt(at, nowMs) ? at : 0);
+    for (const v of [...all].sort((a, b) => age(a.at) - age(b.at))) {
       if (v.name === SUMMARY) {
         let s: ReturnType<typeof summaryOf> = null;
         try { s = summaryOf(JSON.parse(v.value)); } catch { /* benign: not a summary this build reads */ }
@@ -121,7 +123,7 @@ export class ControlLog {
       } else if (SETTING_FIELDS[v.name]?.beside && fieldFits(v.name, chat)) {
         const value = cleanedSetting(v.name, v.value);
         if (value === null || (SETTING_FIELDS[v.name].merge === 'highest' && Number(value) < Number(out.settings[v.name] ?? 0))) continue;
-        out.settings[v.name] = value; out.settingsAt[v.name] = v.at;
+        out.settings[v.name] = value; out.settingsAt[v.name] = age(v.at);
       }
     }
     return out;
