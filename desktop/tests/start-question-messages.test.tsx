@@ -6,6 +6,7 @@ import { renderHook } from '@testing-library/react';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { useStartingSends, cancelStartingSend } from '../src/renderer/state/starting-sends';
+import { readComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { ClaudeQueueRuntime } from '../src/main/claude-queue-runtime';
 import { makeRig, S } from './helpers/screens-rig';
 
@@ -49,6 +50,7 @@ describe('a message sent while the chat is on a start question', () => {
     state.reply = { status: 'rejected', message: 'The chat has ended.' };
     await vi.advanceTimersByTimeAsync(2000);
     expect([s.sendInput.mock.calls.length, s.control.mock.calls.length]).toEqual([0, 0]);
+    expect(readComposerDraft('composer:b')?.text).toBe('hello');
   });
 
   it('is typed once when the started chat has no queue of its own', async () => {

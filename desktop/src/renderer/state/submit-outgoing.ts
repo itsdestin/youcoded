@@ -159,7 +159,9 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       // Plain words on screen; the computer's own reason (written for diagnosis) goes to the log, or stuck chats
       // cannot be told apart.
       console.warn('[queue] not ready:', identity);
-      elsewhere = noteIfNotSent(o.sessionId, identity);
+      // A message that waited for the start question was never typed or queued, so it goes back to its chat's box. WHY not a
+      // bubble: after "No, exit" the chat closes, and a bubble goes with it while the box's words come back when it reopens.
+      elsewhere = noteIfNotSent(o.sessionId, identity) || !!held;
       throw new QueueSendNotice('retryable' in identity && identity.retryable
         ? CHAT_NOT_ANSWERING
         : CHAT_COULDNT_TAKE_MESSAGE, false);
