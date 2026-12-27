@@ -16,6 +16,8 @@ import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
 import { importedChatCount } from '../chat-import/run-import';
+import { getManagedRoots } from '../sync-spaces/service';
+import { isRemovedFromLists } from '../folders-service';
 import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
 import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
@@ -445,8 +447,11 @@ async function withRealForms(paths: readonly string[]): Promise<Set<string>> {
 }
 
 async function knownRoots(): Promise<string[]> {
+  const saved = readFolders();
   return [...await withRealForms([
-    ...readFolders().map((f) => f.path),
+    ...saved.map((f) => f.path),
+    // WHY: a project under YouCoded/Projects is on the project list without a saved entry (one downloaded from another device is one)
+    ...(getManagedRoots()?.listProjects() ?? []).map((p) => p.path).filter((p) => !isRemovedFromLists(p, saved)),
     ...(await listProjects(CLAUDE_DIR)).map((p) => p.path),
   ])];
 }
