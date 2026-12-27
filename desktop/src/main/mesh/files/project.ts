@@ -133,6 +133,8 @@ export interface ProjectOptions {
   /** False: big files are only listed until asked for (a phone). */
   fetchesLarge?: boolean;
   onArriving?: (projectId: string) => void;
+  /** Test seam: the first wait before a file that could not be written is tried again. */
+  lockedRetryMs?: number;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   /** Test seam: which disk a folder is on. */
@@ -207,6 +209,8 @@ const HEX32 = /^[0-9a-f]{32}$/;
 const WANT_AFTER_MS = 30_000;
 const WANT_TRIES = 5;
 const WANT_SLOW_MS = 10 * 60_000;
+/** First wait before a file that could not be written is tried again; it doubles up to six times this (a minute). */
+const LOCKED_RETRY_MS = 10_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
 /** How long after "quitting" a round stores without waiting. */
@@ -771,10 +775,7 @@ export class MeshProject {
         await this.large.know(rel, sha); await this.here.see([rel]);
         delete held[rel];
       }
-      const was = this.lacking();
       await this.saveHeld(held); await this.large.saveSeen();
-      // WHY said at once: the sender shows "Waiting" until it hears that the last big file is here
-      if (was && !this.lacking()) { for (const p of this.o.peers()) this.owe.add(p); void this.pump().catch((cause) => reportFailure({ what: 'tell the other devices the big files are here', cause, where: 'mesh.files', scope: this.o.projectId })); }
       if (from !== part) await fs.promises.rm(part, { force: true });
       if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
     });
@@ -1015,8 +1016,32 @@ export class MeshProject {
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
     const leftOut = [...fromSave, ...Object.entries(held).flatMap(([p, h]) => (h.why === 'arriving' || fromSave.some((l) => l.path === p) ? [] : [{ path: p, why: h.why }]))];
+    this.retryLocked(held);
     if (JSON.stringify([this.state.leftOut ?? [], this.state.held ?? {}]) === JSON.stringify([leftOut, held])) return;
+    const was = this.lacking();
     this.state.leftOut = leftOut; this.state.held = held; await this.saveState();
+    if (was === this.lacking()) return;
+    // WHY said at once: the other devices show "Waiting" from this word until the one that says it is all here
+    for (const p of this.o.peers()) this.owe.add(p);
+    this.o.onAttention?.();
+    void this.pump().catch((cause) => reportFailure({ what: 'tell the other devices whether every file is here', cause, where: 'mesh.files', scope: this.o.projectId }));
+  }
+
+  /** A file from another device that this disk cannot take now (open in another program, no permission). */
+  get notWritten(): boolean { return Object.values(this.state.held ?? {}).some((h) => h.why === 'unwritable' || h.why === 'unreadable'); }
+  private lockedTimer: ReturnType<typeof setTimeout> | null = null;
+  private lockedWait = 0;
+  // WHY its own timer: nothing tells the app a lock was let go, and the regular round is minutes away. Only the waiting files are tried.
+  private retryLocked(held: Held): void {
+    if (!Object.values(held).some((h) => h.why === 'unwritable' || h.why === 'unreadable')) { this.lockedWait = 0; return; }
+    if (this.lockedTimer || this.ackStopped) return;
+    const first = this.o.lockedRetryMs ?? LOCKED_RETRY_MS;
+    this.lockedWait = Math.min(this.lockedWait * 2 || first, first * 6);
+    this.lockedTimer = setTimeout(() => {
+      this.lockedTimer = null;
+      if (!this.ackStopped) void this.serial(() => this.writeHeld()).catch((cause) => reportFailure({ what: 'try again to write a file that was in use', cause, where: 'mesh.files', scope: this.o.projectId }));
+    }, this.lockedWait);
+    this.lockedTimer.unref?.();
   }
 
   private mergeBlockedSince: number | null = null;
@@ -1642,7 +1667,7 @@ export class MeshProject {
   }
   private ackStopped = false;
   /** Nothing is answered after the project stops, and what was waiting is forgotten. */
-  dropAcks(): void { this.ackStopped = true; for (const t of this.ackTimers.values()) clearTimeout(t); this.ackTimers.clear(); this.ackLast.clear(); }
+  dropAcks(): void { this.ackStopped = true; if (this.lockedTimer) clearTimeout(this.lockedTimer); for (const t of this.ackTimers.values()) clearTimeout(t); this.ackTimers.clear(); this.ackLast.clear(); }
   private readonly ackLast = new Map<string, number>();
   private readonly ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private clearAckTimer(key: string): void { const t = this.ackTimers.get(key); if (t) { clearTimeout(t); this.ackTimers.delete(key); } }
@@ -2043,8 +2068,8 @@ export class MeshProject {
     return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: await this.o.run?.() }) };
   }
 
-  /** Big files this folder's history names that are on their way here. Not where they are only listed until asked for. */
-  private lacking(): boolean { return this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving'); }
+  /** Files this folder's history names that are not here yet: ones this disk cannot take now, and big files on their way (not where those are only listed until asked for). */
+  private lacking(): boolean { return this.notWritten || (this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')); }
   /** Devices that last said so: they are not up to date, whatever their history says. */
   private readonly lackingPeers = new Set<string>();
 
