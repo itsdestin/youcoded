@@ -99,6 +99,15 @@ const toldTooLong = new Set<string>();
 
 const running = new Map<string, Promise<void>>();
 
+/** What was agreed last time: per note, the version and the ones it was made from. */
+async function readRecord(file: string, dir: string, there: boolean): Promise<{ text: string | null; seen: Record<string, string[]> }> {
+  const text = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: nothing agreed yet */);
+  let record: { dir?: string; seen?: Record<string, string[]> } = {};
+  try { if (text) record = JSON.parse(text) as typeof record; } catch { /* benign: unreadable reads as nothing agreed, which deletes nothing */ }
+  // WHY nothing counts as deleted when the notes folder is gone or has another name (the project was moved or renamed): it would delete the notes on every computer
+  return { text, seen: record.dir === dir && there ? { ...record.seen } : {} };
+}
+
 /** Brings this computer's notes folder for a synced project and the channel together; one at a time per project. */
 export function settleNotes(o: NotesOptions): Promise<void> {
   const run = (running.get(o.record) ?? Promise.resolve()).then(() => settle(o), () => settle(o));
@@ -115,12 +124,8 @@ async function settle(o: NotesOptions): Promise<void> {
   if (!here || await sharedWithAnotherFolder(projectDir, real)) return;
   const key = notesKey(o.projectId);
   const there = stated(o.all(key));
-  const text = await fs.promises.readFile(o.record, 'utf8').catch(() => null /* benign: nothing agreed yet */);
-  let record: { dir?: string; seen?: Record<string, string[]> } = {};
-  try { if (text) record = JSON.parse(text) as typeof record; } catch { /* benign: unreadable reads as nothing agreed, which deletes nothing */ }
-  // WHY nothing counts as deleted when the notes folder is gone or has another name (the project was moved or renamed): it would delete the notes on every computer
-  const seen: Record<string, string[]> = record.dir === dir && here.there ? { ...record.seen } : {};
-  const ownText = new Set(stated(o.all(key).filter((v) => v.writer === o.self)).entries().filter(([, v]) => v.bytes).map(([n]) => n));
+  const { text, seen } = await readRecord(o.record, dir, here.there);
+  const ownText = new Set([...stated(o.all(key).filter((v) => v.writer === o.self))].filter(([, v]) => v.bytes).map(([n]) => n));
   const send = async (name: string, mine: Buffer | undefined, chain: string[]): Promise<boolean> => {
     const value = JSON.stringify({ f: name, z: mine ? gzipSync(mine).toString('base64') : '', a: chain });
     if (value.length > VALUE_MAX) return false;
