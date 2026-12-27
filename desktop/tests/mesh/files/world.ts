@@ -40,6 +40,7 @@ export class FilesWorld {
 
   /** Create (or re-create, after a "crash") a device on its existing folder. */
   async device(name: string, extra: Partial<ProjectOptions> = {}): Promise<Dev> {
+    this.devs.get(name)?.transport.stop();   // a restart: the earlier one is gone, and so are its timers
     const root = path.join(this.base, name, 'work');
     fs.mkdirSync(root, { recursive: true });
     const events: FilesEvent[] = []; const log: string[] = [];
