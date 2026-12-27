@@ -11,7 +11,7 @@ import { promises as fs } from 'node:fs';
 import { readTranscriptPage } from '../transcript-page';
 import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
-import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript, AutomationWaiting } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
 import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
@@ -82,9 +82,17 @@ export class AutomationsService {
       claudeSessionDropped: (jobId, sessionId) => removeClaudeSession(projects(), this.workDirFor(jobId), sessionId),
       claudeJobDropped: (jobId) => removeClaudeJobSessions(projects(), this.workDirFor(jobId)),
     });
-    this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now });
+    this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now, others: async (id) => this.mesh?.others(id) ?? { runsToday: 0, dollars: 0, tokens: 0 } });
     if (deps.mesh) this.mesh = new MeshRuns({
       mesh: deps.mesh, store: this.store, now: this.now, runs: (id) => this.store.runs(id),
+      counts: (id) => this.store.counts(id, this.now()),
+      question: (id) => this.question(id),
+      control: async (id, what) => {
+        if (what.what === 'stop') { this.runner.stop(id, 'Stopped by you.'); this.changed(); return { ok: true }; }
+        const now = (await this.question(id))?.ask;
+        const same = now?.runId === what.run && now.action === what.action;
+        return same && await this.answerHere(id, what.allow === true, what.note, what.fromNowOn === true) ? { ok: true } : { ok: false, reason: 'no longer waiting' };
+      },
       start: (id, reason, extra) => this.runner.start(id, reason, extra),
       noteMissed: (id, dueAt, why) => this.runner.noteMissed(id, dueAt, why),
       running: (id) => this.runner.isRunning(id),
@@ -106,13 +114,22 @@ export class AutomationsService {
     this.pending = true;
     queueMicrotask(() => {
       this.pending = false;
-      void this.runner.summaries().then((jobs) => this.deps.broadcast(jobs)).catch(() => { /* benign: the next change sends a fresh list */ });
+      // a question just asked, or answered, shows on the other devices at once
+      void this.list().then(async (jobs) => { for (const j of jobs) if (this.runner.isRunning(j.id)) await this.mesh?.note(j.id); return jobs; }).then((jobs) => this.deps.broadcast(jobs)).catch(() => { /* benign: the next change sends a fresh list */ });
     });
   }
 
   // ---- what the screens call (AutomationsBridge) -------------------------------------------------------------
 
-  list(): Promise<AutomationSummary[]> { return this.runner.summaries(); }
+  async list(): Promise<AutomationSummary[]> {
+    const jobs = await this.runner.summaries();
+    if (!this.mesh) return jobs;
+    return Promise.all(jobs.map(async (job) => {
+      const far = await this.mesh!.elsewhere(job.id);
+      if (!far.going.length) return job;
+      return { ...job, going: true, ...(!job.waiting && far.waiting ? { waiting: far.waiting.ask } : {}) };
+    }));
+  }
   async runs(id: string): Promise<AutomationRun[]> {
     const local = await this.runner.runs(id);
     return this.mesh ? this.mesh.history(id, local) : local;
@@ -139,6 +156,9 @@ export class AutomationsService {
   /** Stop what is going now. The automation stays on, with its run listed as stopped. */
   async stopRuns(id: string): Promise<AutomationSummary[]> {
     this.runner.stop(id, 'Stopped by you.');
+    for (const device of (await this.mesh?.elsewhere(id))?.going ?? []) {
+      if (!(await this.mesh!.control(device.id, id, { what: 'stop' }))) throw new Error(`Couldn’t reach ${device.name}.`);
+    }
     this.changed();
     return this.list();
   }
@@ -175,8 +195,24 @@ export class AutomationsService {
   }
 
   async answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]> {
-    await this.runner.answer(id, allow, note, fromNowOn);
+    if (await this.answerHere(id, allow, note, fromNowOn)) return this.list();
+    const far = (await this.mesh?.elsewhere(id))?.waiting;
+    if (far && !(await this.mesh!.control(far.on.id, id, { what: 'answer', run: far.ask.runId, action: far.ask.action, allow, ...(note ? { note } : {}), ...(fromNowOn ? { fromNowOn } : {}) }))) {
+      throw new Error(`Couldn’t reach ${far.on.name}.`);
+    }
     return this.list();
+  }
+
+  private async answerHere(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<boolean> {
+    const answered = await this.runner.answer(id, allow, note, fromNowOn);
+    // the shared copy must carry "from now on", or the next look puts the old one back
+    if (answered && fromNowOn) await this.mesh?.saved(id);
+    return answered;
+  }
+
+  private async question(id: string): Promise<{ runId: string; ask: AutomationWaiting } | undefined> {
+    const ask = (await this.runner.summaries()).find((j) => j.id === id)?.waiting;
+    return ask && { runId: ask.runId, ask };
   }
 
   async remove(id: string): Promise<AutomationSummary[]> {

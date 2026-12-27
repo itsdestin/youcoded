@@ -107,6 +107,8 @@ export class RunStopped extends Error {
 export class PlainRunFailure extends Error {}
 
 export interface RunnerOpts {
+  /** What other devices have run and spent: the limits count all of them. */
+  others?: (jobId: string) => Promise<{ runsToday: number; dollars: number; tokens: number }>;
   store: AutomationStore;
   /** The engine for an automation, chosen by its model. */
   engineFor: (job: StoredAutomation) => RunEngine;
@@ -139,6 +141,11 @@ export class AutomationRunner {
   /** Is a run of this automation going right now? */
   isRunning(jobId: string): boolean { return this.liveFor(jobId).length > 0; }
 
+  private async counts(jobId: string, now: number): Promise<{ runsToday: number; dollars: number; tokens: number }> {
+    const [own, others] = await Promise.all([this.opts.store.counts(jobId, now), this.opts.others?.(jobId)]);
+    return others ? { runsToday: own.runsToday + others.runsToday, dollars: own.dollars + others.dollars, tokens: own.tokens + others.tokens } : own;
+  }
+
   // ---- starting ----------------------------------------------------------------------------------------------
 
   /** `oneAtATime`: nothing starts while a run is going, whatever the automation's own setting. */
@@ -159,7 +166,7 @@ export class AutomationRunner {
     if (!job.enabled && reason !== 'manual') return { started: false, why: 'paused', message: 'This automation is paused.' };
 
     const now = this.now();
-    const counts = await store.counts(jobId, now);
+    const counts = await this.counts(jobId, now);
     // One rule for every start (step4g G-limit): at its daily limit nothing starts, Run now included.
     if (job.maxRunsPerDay != null && counts.runsToday >= job.maxRunsPerDay) {
       return { started: false, why: 'limit', message: `Daily limit reached. ${counts.runsToday} of ${job.maxRunsPerDay} runs today. It can run again tomorrow.` };
@@ -352,7 +359,7 @@ export class AutomationRunner {
     run.record = { ...run.record, tokens: run.record.tokens + t, ...(d > 0 || run.record.dollars !== undefined ? { dollars: (run.record.dollars ?? 0) + d } : {}) };
     const job = this.snapshot.get(run.jobId);
     if (job && !job.subscription && job.limit != null) {
-      const month = await store.counts(run.jobId, this.now());
+      const month = await this.counts(run.jobId, this.now());
       // The step that crossed the limit finished; nothing after it starts (questions#Q-limit-hit).
       if (month.dollars >= job.limit) {
         this.stopRun(run, 'limit', `Stopped at its monthly limit: ${dollars(month.dollars)} of ${dollars(job.limit)} used.`);
@@ -410,7 +417,7 @@ export class AutomationRunner {
     const now = this.now();
     const out: AutomationSummary[] = [];
     for (const job of await store.list()) {
-      const [counts, runs] = await Promise.all([store.counts(job.id, now), store.runs(job.id)]);
+      const [counts, runs] = await Promise.all([this.counts(job.id, now), store.runs(job.id)]);
       const waitingRun = this.liveFor(job.id).find((r) => r.waiting.length > 0);
       const w = waitingRun?.waiting[0];
       out.push({

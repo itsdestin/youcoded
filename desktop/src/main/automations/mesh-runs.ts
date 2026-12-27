@@ -6,9 +6,9 @@
 //  - It reads what is claimed, asks every device that is on, writes its claim, and starts only once the claim is safe.
 //  - Safe means the relay stored it, on a connection that never dropped since before the reading. With cloud caching off
 //    the relay keeps no claims, so more than half of all devices must say yes and remember it.
-import type { AutomationRun } from '../../shared/automation-types';
+import type { AutomationRun, AutomationWaiting } from '../../shared/automation-types';
 import type { StoredAutomation, StoredRun } from './automation-store';
-import { historyRows, mergeHistory, readHistory } from './mesh-history';
+import { historyRows, mergeHistory, mergeUsed, othersUse, ownUse, readHistory, readUsed, writeUsed, type Counts, type Question, type Used } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
 import { dueSince, nextDue, wordWhen } from './schedule';
 
@@ -39,8 +39,8 @@ export interface AutomationMesh {
   /** Null: no answer. */
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: (from: string, body: string) => Promise<MeshAnswer>): void;
-  /** True once after this device left its set, was removed, or had the Mesh switched off while in one. */
-  leftSet(): Promise<boolean>;
+  /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
+  leftSet(): Promise<'left' | 'off' | false>;
 }
 
 export interface MeshRunsDeps {
@@ -50,6 +50,12 @@ export interface MeshRunsDeps {
   noteMissed(id: string, dueAt: number, why?: string): Promise<void>;
   running(id: string): boolean;
   runs(id: string): Promise<StoredRun[]>;
+  /** What this device alone has run today and used this month. */
+  counts(id: string): Promise<Counts>;
+  /** The question a run here is waiting on. */
+  question(id: string): Promise<Question | undefined>;
+  /** Stop or answer asked for from another device. */
+  control(id: string, what: Control): Promise<MeshAnswer>;
   /** Why this device cannot run it (no model, not signed in, folder missing), or null. */
   cannotRun(job: StoredAutomation): Promise<string | null>;
   /** Automations arrived or went: tell the runner and the screens. */
@@ -60,6 +66,11 @@ export interface MeshRunsDeps {
   zone?: string;
 }
 
+/** `run` and `action` name the question that was on the screen: a yes never lands on a later one. */
+export type Control = { what: 'stop' } | { what: 'answer'; run: string; action: string; allow: boolean; note?: string; fromNowOn?: boolean };
+/** Runs of it on other devices that are on. */
+export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { on: { id: string; name: string }; ask: AutomationWaiting } }
+
 /** A device whose clock is further off than this is not agreed with. */
 const CLOCK_SLACK_MS = 5 * 60_000;
 /** Far enough back for a weekly schedule's last time. */
@@ -67,6 +78,8 @@ const LOOK_BACK_MS = 8 * 24 * 3600_000;
 // DRAFT words, not yet approved (also automation-words.ts).
 const UNREACHED = 'Not run: couldn’t reach your other devices';
 const PAUSED = 'Turned off here because your other devices still run it.';
+// WHY other words: with the Mesh off this device cannot know whether any other one still runs them
+const PAUSED_OFF = 'Turned off here when syncing was switched off, so it can’t run twice. Switch it on to run it here.';
 const OWN_CLOCK = 'Not run: this device’s clock is wrong';
 const MY_CLOCK = 'my clock is wrong';
 const NOT_STARTED = 'Not run: syncing with your other devices couldn’t start';
@@ -104,6 +117,7 @@ export class MeshRuns {
   /** The due time this device was picked for and could not safely claim, and why. */
   private readonly blocked = new Map<string, { slot: number; why: string }>();
   private readonly seenRuns = new Map<string, string>();
+  private readonly heard = new Map<string, Used>();
   private queue: Promise<unknown> = Promise.resolve();
   private pressSeq = 0;
   private readonly zone: string;
@@ -178,7 +192,8 @@ export class MeshRuns {
   async tick(): Promise<boolean> {
     if (!(await this.d.mesh.peers())) {
       // WHY paused: the devices still in the set go on running these; a copy left on here would run them a second time
-      if (await this.d.mesh.leftSet()) await this.pause();
+      const left = await this.d.mesh.leftSet();
+      if (left) await this.pause(left === 'off' ? PAUSED_OFF : PAUSED);
       return false;
     }
     await this.sync();
@@ -189,11 +204,11 @@ export class MeshRuns {
     return true;
   }
 
-  private async pause(): Promise<void> {
+  private async pause(why: string): Promise<void> {
     for (const job of await this.d.store.list()) {
       if (!job.enabled) continue;
       await this.d.store.save({ ...job, enabled: false });
-      await this.d.noteMissed(job.id, this.d.now(), PAUSED);
+      await this.d.noteMissed(job.id, this.d.now(), why);
       await this.d.changed(job.id);
     }
   }
@@ -203,10 +218,52 @@ export class MeshRuns {
     if (!set || set.link === null) return;
     const f = await this.fields(id);
     if (!shared(f) || f.deleted === true) return;
-    const lines = mergeHistory(readHistory(f.runs), set.self, await this.d.runs(id));
+    const lines = mergeHistory(readHistory(f.runs), set.self, await this.d.runs(id), await this.d.question(id));
     const text = lines.length ? JSON.stringify(lines) : '';
     if (text && text !== f.runs) await this.d.mesh.write(id, { runs: text });
-    if (text !== (this.seenRuns.get(id) ?? '')) { this.seenRuns.set(id, text); await this.d.changed(id); }
+    const counts = await this.d.counts(id);
+    const used = this.used(id, f);
+    if (counts.runsToday || counts.dollars || counts.tokens) used[set.self] = ownUse(counts, this.d.now());
+    const spent = Object.keys(used).length ? writeUsed(used) : '';
+    if (spent && spent !== f.used) await this.d.mesh.write(id, { used: spent });
+    // WHY only the others' lines: this device's own changes already reach its screens, and telling them again from here loops
+    const theirs = JSON.stringify(lines.filter((l) => l.by !== set.self));
+    if (theirs !== (this.seenRuns.get(id) ?? '[]')) { this.seenRuns.set(id, theirs); await this.d.changed(id); }
+  }
+
+  private used(id: string, f: Fields): Used {
+    const all = mergeUsed(this.heard.get(id) ?? {}, readUsed(f.used));
+    this.heard.set(id, all);
+    return all;
+  }
+
+  /** Tell the other devices now rather than at the next look. */
+  async note(id: string): Promise<void> { await this.publish(id); }
+
+  /** What the other devices have run and spent: the limits are for all of them together. */
+  async others(id: string): Promise<Counts> {
+    const set = await this.d.mesh.peers();
+    if (!set?.devices.length) return { runsToday: 0, dollars: 0, tokens: 0 };
+    const f = await this.fields(id);
+    return othersUse(this.used(id, f), readHistory(f.runs), set.self, this.d.now());
+  }
+
+  async elsewhere(id: string): Promise<Elsewhere> {
+    const out: Elsewhere = { going: [] };
+    const set = await this.d.mesh.peers();
+    if (!set?.devices.length) return out;
+    for (const l of readHistory((await this.fields(id)).runs)) {
+      if (l.by === set.self || !set.online.includes(l.by) || (l.outcome !== 'running' && l.outcome !== 'waiting' && !l.ask)) continue;
+      const device = { id: l.by, name: set.devices.find((d) => d.id === l.by)?.name ?? 'another device' };
+      if (!out.going.some((g) => g.id === l.by)) out.going.push(device);
+      if (l.ask && !out.waiting) out.waiting = { on: device, ask: l.ask };
+    }
+    return out;
+  }
+
+  /** False when that device did not take it. */
+  async control(device: string, id: string, what: Control): Promise<boolean> {
+    return !!(await this.d.mesh.ask(device, JSON.stringify({ t: 'control', id, ...what })))?.ok;
   }
 
   /** The run list the person sees: this device's runs with what the others did. */
@@ -322,6 +379,11 @@ export class MeshRuns {
     if (!set || typeof q.id !== 'string') return { ok: false, reason: 'unreadable' };
     const id = q.id;
     const job = await this.d.store.get(id);
+    if (q.t === 'control') {
+      const done = await this.d.control(id, q as unknown as Control);
+      await this.publish(id);
+      return done;
+    }
     if (q.t === 'press' && typeof q.n === 'string') {
       // WHY remembered: the same press arriving twice starts one run.
       const have = this.presses.get(q.n);

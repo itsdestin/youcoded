@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
 import fs from 'node:fs';
+import { AutomationsService } from '../../src/main/automations/automations-service';
 import path from 'node:path';
 import { appAutomationMesh } from '../../src/main/mesh/automations-port';
 import { tmp } from './helpers';
@@ -28,7 +29,7 @@ function engine(n: string, skew: () => number) {
     mesh, now: () => W.clock.now() + skew(), zone: 'UTC',
     store: { list: async () => [...jobs.values()], get: async (i) => jobs.get(i), save: async (j) => { jobs.set(j.id, j); }, remove: async (i) => { jobs.delete(i); } },
     start: async (id) => { runs.push(`${n} ${id}`); return { started: true, runId: 'r' }; },
-    noteMissed: async (_i, _at, why) => { missed.push(`${n} ${why ?? ''}`); }, running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
+    noteMissed: async (_i, _at, why) => { missed.push(`${n} ${why ?? ''}`); }, counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
     unsent: { list: async () => [...unsent], add: async (i) => { unsent.add(i); }, remove: async (i) => { unsent.delete(i); } },
   });
   return { e, jobs };
@@ -112,6 +113,56 @@ describe('the Mesh switched off on a device that was in a set', () => {
     expect(await mesh.leftSet()).toBe(false);
     fs.mkdirSync(path.join(userData, 'mesh'), { recursive: true });
     fs.writeFileSync(path.join(userData, 'mesh', 'in-a-set'), 'abc');
-    expect([await mesh.leftSet(), await mesh.leftSet()]).toEqual([true, false]);
+    expect([await mesh.leftSet(), await mesh.leftSet()]).toEqual(['off', false]);
   });
+});
+
+describe('one automation seen from two devices', () => {
+  const service = (n: string, engine: (run: any) => any, dir = tmp(`auto-${n}-`)) => new AutomationsService({
+    dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
+    mesh: { peers: () => W.devs[n].svc.automations.peers(), records: () => W.devs[n].svc.automations.records(), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() },
+  });
+  const job: any = { id: 'j2', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: false, limit: 1, maxRunsPerDay: 5, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
+  it('a waiting run is answered and stopped from the other device, and the limits count both', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => W.devs.A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both', 60_000);
+    const answers: boolean[] = []; let stopped = false;
+    const a = service('A', (run) => ({ done: (async () => { await run.spent(1, 10); answers.push((await run.ask({ action: 'Send it' })).allow); await new Promise(() => {}); return { summary: 'ok' }; })(), stop: () => { stopped = true; } }));
+    const b = service('B', () => ({ done: new Promise(() => {}), stop: () => {} }));
+    const seen = async () => (await during(b.list())).find((j) => j.id === 'j2');
+    await during(a.save(job));
+    await during(a.runner.start('j2', 'manual'));
+    // (a monthly limit of 1 is reached by the first cost, which stops that run)
+    answers.length = 0;
+    await during(a.save({ ...job, limit: 3 }));
+    await during(a.runner.start('j2', 'manual'));
+    await W.until(async () => (await W.devs.B.svc.automations.records()).list.some((r) => String(r.fields.runs).includes('Send it')), 'B hears the question', 60_000);
+    await during(b.tick());
+    const there = await seen();
+    expect([there?.waiting?.action, there?.going, there?.usage.dollars, there?.runsToday]).toEqual(['Send it', true, 2, 2]);
+    await during(b.answer('j2', true));
+    await W.elapse(1_000, 500);
+    expect(answers).toEqual([true]);
+    await during(b.stopRuns('j2'));
+    expect(stopped).toBe(true);
+    // neither limit starts over on the other device: two runs and two dollars are used up
+    for (const over of [{ limit: 3, maxRunsPerDay: 2 }, { limit: 2, maxRunsPerDay: 9 }]) {
+      await during(b.save({ ...job, ...over }));
+      expect(await during(b.runner.start('j2', 'manual'))).toMatchObject({ why: over.limit === 2 ? 'money' : 'limit' });
+    }
+    b.stop(); a.stop();
+  }, 600_000);
+});
+
+describe('the Mesh switched on again', () => {
+  it('a copy that was switched off runs as the shared one does', async () => {
+    const { a, b } = await set();
+    b.jobs.set('j1', { ...b.jobs.get('j1'), enabled: false });
+    await during(b.e.sync());
+    expect([a.jobs.get('j1')?.enabled, b.jobs.get('j1')?.enabled]).toEqual([true, true]);
+    await W.elapse(HOUR, 60_000); await both(a, b);
+    expect(runs).toHaveLength(1);
+  }, 600_000);
 });
