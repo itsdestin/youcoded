@@ -346,6 +346,10 @@ export class MeshDevices {
   isSetOfOne(): boolean {
     return this.inSet() && !this.#removed && this.mesh.roster.activeDevices().length + this.mesh.roster.removedIds().size === 1 && this.mesh.roster.activeDevices().every((d) => d.deviceId.equals(this.id.deviceId));
   }
+  /** No other device is in this one's list: never paired, the others removed, or this one removed. */
+  noOtherDevice(): boolean {
+    return !this.inSet() || this.#removed || this.mesh.roster.isRemoved(this.id.deviceId) || !this.mesh.roster.activeDevices().some((d) => !d.deviceId.equals(this.id.deviceId));
+  }
   inSet(): boolean {
     return !!this.#k.setId && this.#k.secrets.size > 0 && this.mesh.roster.size > 0;
   }

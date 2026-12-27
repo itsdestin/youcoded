@@ -257,7 +257,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
       projectNickname: { get: (folder) => readFolders().find((f) => pathKey(f.path) === pathKey(folder))?.nickname, set: (folder, name) => { if (renameFolder(folder, name)) projectsNowChanged(); } },
       folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
-      onRosterChange: () => tell?.(),
+      onRosterChange: () => { tell?.(); svc.lookAtProjects(); },
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
       userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
@@ -335,7 +335,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const wentDown = new Promise<unknown>((resolve) => { svc.onLiveFailed = resolve; });
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
-    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0, renamed: (f, name) => svc.renameProject(f, name) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), alone: () => svc.deviceOwner.noOtherDevice(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0, renamed: (f, name) => svc.renameProject(f, name) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');
