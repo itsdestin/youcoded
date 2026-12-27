@@ -44,6 +44,25 @@ describe('a chat whose computer is off, asked about from another screen', () => 
     expect(takeWanted(rows)).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('a chat whose computer was removed is simply continued here: no question', async () => {
+    const continueHere = vi.fn(async (req: { startedSession?: string }) => (req.startedSession ? { ok: true } : { ok: true, sessionId: 'a2', resume: { projectSlug: 'p', projectPath: '/p', provider: 'native', model: null } }));
+    (window as any).claude = { mesh: { chats: vi.fn(async () => [{ ...fact, needsContinue: 'removed' }]), continueHere }, on: {} };
+    const started = vi.fn((e: Event) => (e as CustomEvent).detail.onResult(true));
+    window.addEventListener('youcoded:resume-here', started);
+    render(<ContinueAsk />);
+    await act(async () => { await openWhereItRuns(fact.chatId, undefined, vi.fn(), vi.fn()); });
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    window.removeEventListener('youcoded:resume-here', started);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('a press that nothing can answer says so instead of doing nothing', async () => {
+    (window as any).claude = { mesh: { chats: vi.fn(async () => []) }, on: {} };
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<ContinueAsk />);
+    await act(async () => { await openWhereItRuns(fact.chatId, async () => ({ ok: false, reason: 'no-such-chat' }), vi.fn()); });
+    expect(spy.mock.calls.flat().join(' ')).toContain("couldn't open this chat");
+    spy.mockRestore();
+  });
   it('a chat that is only on the other computer is said there too, and OK changes nothing', async () => {
     const { showList, leave } = await ask({ contents: 'away' });
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));

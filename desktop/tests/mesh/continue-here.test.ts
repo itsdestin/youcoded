@@ -9,7 +9,7 @@ import { Presses } from '../../src/main/mesh/presses';
 
 afterEach(() => setActiveMeshUi(null));
 const ui = (takeOver: (chat: string, o?: unknown) => Promise<string>, chatOfVersion: (v: string) => string | null = (v) => (v === 'ab12' ? 'claude-code:abc' : null)) =>
-  new MeshDevicesUi({ presses: new Presses(), takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+  new MeshDevicesUi({ presses: new Presses(), takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [], removedIds: () => new Set() } } as never);
 
 describe('MeshDevicesUi.continueHere', () => {
   it('takes over the chat the version belongs to, and says ok once it is done', async () => {
@@ -39,7 +39,7 @@ describe('MeshDevicesUi.continueHere', () => {
     ['the chat is here', async (): Promise<string> => 'entry', 'placed', 1],
   ] as const)('a model picked, and %s: saved %#', async (_n, takeOver, outcome, times) => {
     const chooseModel = vi.fn(async () => {});
-    const svc = { presses: new Presses(), takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } };
+    const svc = { presses: new Presses(), takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [], removedIds: () => new Set() } };
     await new MeshDevicesUi(svc as never).continueHere({ chatId: 'claude-code:abc', model: 'haiku' });
     expect(chooseModel).toHaveBeenCalledTimes(times);
   });
@@ -47,7 +47,7 @@ describe('MeshDevicesUi.continueHere', () => {
     expect(await ui(async () => { throw new Error('already-host'); }).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
   });
   it('a chat whose lines are still arriving is the named "chat-arriving"', async () => {
-    const waiting = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const waiting = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [], removedIds: () => new Set() } } as never);
     expect(await waiting.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
   });
   it('a failure that is not even an Error is plain "error"', async () => {
@@ -60,7 +60,7 @@ describe('Continue here while the other device is on (that device gives the chat
   /** `answer`: what the other device says when asked. `seen`: the chat's facts before the press, then after it. */
   const asked = (answer: unknown, ...seen: unknown[]) => {
     const takeOver = vi.fn(async () => 'e'); const moveChatTo = vi.fn(async () => answer);
-    const t = new MeshDevicesUi({ presses: new Presses(), moveChatTo, takeOver, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const t = new MeshDevicesUi({ presses: new Presses(), moveChatTo, takeOver, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [], removedIds: () => new Set() } } as never);
     let calls = 0;
     (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => seen[Math.min(calls++, seen.length - 1)];
     return { ui: t, takeOver, moveChatTo };
@@ -111,7 +111,7 @@ describe('the mesh:continue-here channel', () => {
 
 describe('a resume our full server blocked says so', () => {
   const press = async (full: boolean, deviceOnline: boolean, said = 'chat-body-on-no-device-that-is-on: Phone') => {
-    const t = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => { throw new Error(said); }, moveChatTo: async () => ({ ok: false, reason: 'chat-unreachable' }), serverFull: () => full, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const t = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => { throw new Error(said); }, moveChatTo: async () => ({ ok: false, reason: 'chat-unreachable' }), serverFull: () => full, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [], removedIds: () => new Set() } } as never);
     (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'Phone', deviceName: 'Phone', isThisDevice: false, deviceOnline, cwd: null }];
     const r = await t.continueHere({ version: 'ab12' });
     return r.ok ? 'ok' : r.failure.reason;

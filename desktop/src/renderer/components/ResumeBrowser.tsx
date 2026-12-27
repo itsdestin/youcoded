@@ -1028,6 +1028,12 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     const f = s.mesh;
     const route = resumeRoute(f);
     if (!f || route === 'normal') return false;
+    // a removed computer runs nothing: the chat is resumed here like any ended chat, with no question first
+    if (route === 'offline' && f.needsContinue === 'removed') {
+      const run = beginOpening(f.chatId);
+      if (run) await handleMeshContinue({ kind: 'offline', fact: f }, s).finally(() => run.done());
+      return true;
+    }
     if (route === 'offline' || route === 'away') { setMeshPrompt({ kind: route, fact: f }); return true; }
     const open = () => (window as any).claude.mesh?.openChat(f.chatId);
     const run = beginOpening(f.chatId);
@@ -1064,13 +1070,14 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
   }, [open, sessions, wantedTick]);
   // the press being waited on; closing its popup stops it
   const meshPress = useRef(stopFlag());
-  const handleMeshContinue = async () => {
+  /** `unasked`: the row of a chat continued without the popup; the popup then appears only to say something. */
+  const handleMeshContinue = async (p: MeshPrompt | null = meshPrompt, unasked?: PastSession) => {
     const mine = meshPress.current = stopFlag();
-    const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
+    const s = unasked ?? (p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null);
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
     if (!s) { setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
-    setMeshPrompt({ ...p, busy: true, failure: undefined });
+    if (!unasked) setMeshPrompt({ ...p, busy: true, failure: undefined });
     // WHY the sign-in stop before taking the chat over (DECISIONS §4; two-computer test: a device with no Claude sign-in took the chat and stalled at Claude's theme chooser). The same question the other "Continue here" asks.
     const why = await refusedHere(p.fact.chatId);
     // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
@@ -1079,7 +1086,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }).catch(() => undefined /* benign: the popup's failure line says it */), {
       flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
-      waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },
+      waiting: () => { if (!mine.stopped) setMeshPrompt((m) => ({ ...(m ?? p), busy: true, waiting: true, failure: undefined })); },
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setMeshPrompt(null); return; }

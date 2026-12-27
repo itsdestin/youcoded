@@ -364,11 +364,13 @@ export class MeshDevicesUi {
   }
 
   // ---------------------------------------------------------------- chats of every paired device, for the Resume list (owner decks "Chats")
-  /** Where each chat runs and whether it is here. Empty (so the list is exactly today's) when this device is not in a set, was removed, or has no second device. Never throws. */
+  /** Where each chat runs and whether it is here. Empty (so the list is exactly today's) when this device is not in a set, was removed, or never had a second device. Never throws. */
   // WHY `only`: the whole list costs time for every chat the person has, on the app's one main thread; a question about one chat reads one.
   async chatFacts(only?: string): Promise<MeshChatFact[] | null> {
     const svc = this.#svc;
-    if (!svc.inSet() || svc.removedHere() || svc.roster.activeDevices().length < 2) return null;
+    // WHY a removed computer still counts: the chats that ran on it are listed and continued from here, also when this is the only one left
+    const alone = svc.roster.activeDevices().length < 2;
+    if (!svc.inSet() || svc.removedHere() || (alone && svc.roster.removedIds().size === 0)) return null;
     const online = new Set(await svc.devicesOnline());
     const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
@@ -390,7 +392,9 @@ export class MeshDevicesUi {
       }
       if (others.length) f.secondVersions = others.map((v) => ({ version: v.version, ...(v.writerName ? { deviceName: v.writerName } : {}) }));
     }
-    return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
+    const all = facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
+    // alone, this computer's ordinary chats keep their ordinary rows (no computer name on them); a question about one chat is always answered
+    return alone && only === undefined ? all.filter((f) => !f.isThisDevice || f.placedAs || f.noFileHere || f.leftovers) : all;
   }
   /**
    * Which stored copy of a chat the Resume preview (and the phone's previous chats) should read, when not this device's own file.
