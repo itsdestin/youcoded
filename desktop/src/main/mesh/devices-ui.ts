@@ -388,6 +388,7 @@ export class MeshDevicesUi {
    */
   /** Lines [from, to) of one stored copy, for that preview. */
   readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
+  readonly backupChats = () => this.#svc.chats();
   async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
     const svc = this.#svc;
     if (!svc.inSet()) return null;
