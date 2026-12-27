@@ -131,6 +131,22 @@ describe('quitting does not wait on anything it need not', () => {
     await until('the copy is under way', () => copying);
     await quit(who === 'the computer copying' ? B : A, `project copy under way, ${who}`, AT_ONCE_MS);
   });
+  for (const what of ['arrives', 'cannot leave'] as const) it(`a project file saved just before quitting ${what}`, async () => {
+    const { A, B, folder } = await pair({ files: true });
+    fs.writeFileSync(path.join(folder, 'notes.txt'), 'first words');
+    await A.svc.shareFolder(folder);
+    await until('the answer', async () => (await B.svc.fetchProjectFacts(CHAT)).ok);
+    let done = false; B.svc.onFetchEvent((e) => { if (e.type === 'done') done = true; });
+    expect((await B.svc.fetchProject(CHAT)).ok).toBe(true);
+    await until('B has the project', () => done);
+    await until('A is quiet', () => A.svc.quitPort().waiting() === 0);
+    if (what === 'cannot leave') { A.carrier.hold = () => new Promise(() => undefined); A.carrier.passFilter = () => 'drop'; }
+    fs.writeFileSync(path.join(folder, 'last-words.txt'), 'saved just now');
+    await new Promise((r) => setTimeout(r, 800));   // (the folder watch has heard of it)
+    expect(await waitForSent(A.svc.quitPort(), 10_000)).toBe(what === 'arrives');
+    // (the copy landed in the test run's home, where the next test's copy goes too)
+    if (os.homedir().includes('youcoded-vitest-home')) fs.rmSync(path.join(os.homedir(), 'proj'), { recursive: true, force: true });
+  }, 200_000);
   it('the relay allowance used up, idle', async () => { const { A } = await pair(); allowanceUsedUp(); await quit(A, 'allowance used up, idle', AT_ONCE_MS); });
   it('the relay allowance used up, a reply just finished', async () => {
     const { A, say } = await pair(); allowanceUsedUp(); say('second'); await quit(A, 'allowance used up, reply just finished', WAITED_MS);
