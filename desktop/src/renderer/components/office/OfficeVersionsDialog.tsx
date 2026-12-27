@@ -15,6 +15,7 @@ const REASON: Record<OfficeVersion['reason'], string> = {
   autosave: 'Saved while you worked',
   'before-restore': 'Kept before a restore',
   assistant: 'Before the assistant changed it',
+  'other-device': 'Before a change from another device',
 };
 
 const RESTORE_FAILED = "Office couldn't restore this version.";

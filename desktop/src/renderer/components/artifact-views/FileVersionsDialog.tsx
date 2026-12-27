@@ -13,6 +13,7 @@ const RESTORE_FAILED = "YouCoded couldn't restore this version.";
 
 function why(v: FileVersion): string {
   if (v.reason === 'before-restore') return 'Kept before a restore';
+  if (v.reason === 'other-device') return 'Before a change from another device';
   if (v.reason === 'deleted') return v.chatName ? `Before the chat “${v.chatName}” ran a delete command` : 'Before a delete command';
   return v.chatName ? `Before the chat “${v.chatName}” changed it` : 'Before the assistant changed it';
 }
@@ -77,7 +78,8 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
         onReportBug={failed.message === RESTORE_FAILED ? () => setReporting(true) : undefined} />}
       <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
         <p className="text-xs text-fg-muted">
-          When YouCoded's assistant changes a file, the old copy is kept on this {deviceNoun()} for 30 days. Changes made by
+          When YouCoded's assistant changes a file, or a change arrives from another of your devices, the old copy is kept on
+          this {deviceNoun()} for 30 days. Changes made by
           Claude Code or other apps aren't kept, and from a command only the files it deletes. Restoring keeps your current
           version too.
         </p>
