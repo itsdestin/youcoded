@@ -32,18 +32,7 @@ object PairedDeviceStore {
         encrypted?.let { return it }
         val app = context.applicationContext
         return try {
-            synchronized(this) {
-                encrypted ?: EncryptedSharedPreferences.create(
-                    ENCRYPTED_PREFS,
-                    MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
-                    app,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                ).also { built ->
-                    replayPending(app, built)
-                    encrypted = built
-                }
-            }
+            encryptedOrThrow(app)
         } catch (e: Exception) {
             android.util.Log.w("PairedDeviceStore", "EncryptedSharedPreferences unavailable, using fallback: ${e.message}")
             app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
@@ -57,6 +46,34 @@ object PairedDeviceStore {
     /** Whether [store] is the encrypted one, not the stand-in used while the keystore is down. */
     fun isEncrypted(store: SharedPreferences): Boolean = store === encrypted
 
+    /**
+     * The encrypted store, or an exception: NO fallback. WHY (2026-12-04 review B1): the secret migration must tell "the old store
+     * holds no secret" apart from "the old store could not be opened", which prefs() hides by quietly returning the plain file.
+     */
+    fun encryptedOrThrow(context: Context): SharedPreferences {
+        encrypted?.let { return it }
+        val app = context.applicationContext
+        return synchronized(this) {
+            encrypted ?: EncryptedSharedPreferences.create(
+                ENCRYPTED_PREFS,
+                MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                app,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            ).also { built ->
+                // WHY (merge of master's fallback log): changes saved while the keystore was down are folded in
+                // the moment the encrypted store first opens, whichever caller (prefs() or the secret migration) opens it.
+                replayPending(app, built)
+                encrypted = built
+            }
+        }
+    }
+
+    /**
+     * Save or remove a computer. `listJson` is the full new list; `op` describes the change.
+     * WHY: with the keystore down the change goes to the plain store, and the op is logged so it can be
+     * replayed into the encrypted list later (saves and removes alike) instead of being lost or undone.
+     */
     fun write(context: Context, listJson: String, op: JSONObject) {
         val p = prefs(context)
         if (p === encrypted) {

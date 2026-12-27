@@ -22,9 +22,6 @@
   "main/artifacts/project-file-discovery.ts": {
     "walk": 1
   },
-  "main/artifacts/project-manager.ts": {
-    "applyGitTreatment": 1
-  },
   "main/artifacts/project-watcher.ts": {
     "pumpRepoProbes": 1,
     "done": 1,
@@ -768,7 +765,6 @@
     "codeMovedSince": 1,
     "setPinned": 1,
     "foldJsonCopies": 1,
-    "foldHtmlCopies": 1,
     "conflictCopies": 1
   },
   "main/pages/plaid.ts": {
