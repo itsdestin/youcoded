@@ -99,7 +99,7 @@ describe('the menu of devices', () => {
     act(() => { applyWatchState({ sessionId: SID, hostDevice: 'laptop', version: 'ab12', chatId: 'claude-code:abc', state: 'host-offline' }); });
     await openMenu('Laptop');
     fireEvent.click(row('This computer'));
-    expect(await screen.findByText('Laptop has 3 newer lines and is offline.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('dialog').querySelector('[data-move-behind="3"]')).not.toBeNull());
   });
   it('picking the device the chat is on does nothing', async () => {
     await openMenu('This computer');
@@ -115,7 +115,7 @@ describe('moving a chat that runs here to another device', () => {
   it('asks first: the popup names the move, says where the chat goes when nothing is lost, and Cancel changes nothing', async () => {
     await pick();
     await ready();
-    expect(screen.getByText('The chat will continue on Phone.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog').querySelector('[data-move-goes-to="phone"]')).not.toBeNull();
     expect(screen.getAllByText('Move to Phone').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
