@@ -420,7 +420,10 @@ export class DirectCarrier implements Carrier {
       if (this.now() - r.at > FORGET_MS) { this.#last.delete(hex); this.#o.remembered?.save([...this.#last]); continue; }
       const local = sameNetworkPair(this.hostsQuiet(), r.where.hosts, this.#o.allowLoopback === true)?.local;
       const here = local ? networkMark(local) : null;
-      if (here && sameNetworkMark(r.net, here)) this.call(hex, r.where, r.mine);
+      if (this.hasPeer(hex)) continue;
+      const same = !!here && sameNetworkMark(r.net, here);
+      this.log('direct-recall', { why: same ? 'calling' : here ? 'other-network' : 'network-unknown' });
+      if (same) this.call(hex, r.where, r.mine);
     }
   }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
@@ -451,8 +454,10 @@ export class DirectCarrier implements Carrier {
     this.#punching.add(peerHex);
     const lower = this.#o.identity.deviceId.compare(Buffer.from(peerHex, 'hex')) < 0;
     const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine });
-    const done = (): void => { this.#punching.delete(peerHex); };
-    sock.once('close', done);
+    // WHY every outcome logged: a missed call leaves no other trace, and the two computers' lines together say which side did not call.
+    let end = 'no-answer'; sock.on('error', (e) => { end = (e as NodeJS.ErrnoException).code ?? 'error'; });
+    sock.once('connect', () => { end = 'connected'; });
+    sock.once('close', () => { this.#punching.delete(peerHex); this.log('direct-punch-end', { why: end }); });
     // WHY long enough for several of the system's own re-sends (1 s, 3 s, 7 s): the first call of whichever side is earlier is dropped by the other's firewall
     const give = setTimeout(() => { if (sock.connecting) sock.destroy(); }, PUNCH_MS);
     give.unref?.();
