@@ -50,7 +50,7 @@ describe('a change reaches a device that was asleep', () => {
     t.sleep('B');
     t.write('A', 'a.txt', 'edited on the laptop\n');
     const at = await t.P.A.head();
-    await storedBy(t, 'A', async () => (await t.P.A.head()) !== at && t.isStored('A') && t.stored() === 2, 'the change and its note are stored');
+    await storedBy(t, 'A', async () => (await t.P.A.head()) !== at && (await t.isStored('A')) && t.stored() === 2, 'the change and its note are stored');
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'edited on the laptop\n'; }, 'the desktop has it', 120_000);
     // (the real server also lets it go when the reader confirms it; here the writer removes it once it hears)

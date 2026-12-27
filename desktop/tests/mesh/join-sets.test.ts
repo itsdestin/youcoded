@@ -18,7 +18,7 @@ describe('two sets of one join', () => {
   it('counts this device\'s own project folders for the combine question (not Home, not a folder that is gone)', async () => {
     W = await new JoinWorld().init();
     const folders: string[] = [];
-    await W.boot('A', { listedFolders: () => folders });
+    await W.boot('A', { listedFolders: () => folders, homeFolder: os.homedir() });
     const here = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-proj-'));
     folders.push(os.homedir(), here, path.join(here, 'gone'));
     await W.get('A').createSet();
