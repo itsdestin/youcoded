@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
-import { waitForSent } from '../../src/main/mesh/quit-sync';
+import { waitForSent, warnAtQuit } from '../../src/main/mesh/quit-sync';
 import { SendBudget } from '../../src/main/mesh/send-budget';
 import { disk, resetDisk } from './support/slow-disk';
 import { serviceWorld, type SDev } from './service-world';
@@ -143,7 +143,7 @@ describe('quitting does not wait on anything it need not', () => {
     if (what === 'cannot leave') { A.carrier.hold = () => new Promise(() => undefined); A.carrier.passFilter = () => 'drop'; }
     fs.writeFileSync(path.join(folder, 'last-words.txt'), 'saved just now');
     await new Promise((r) => setTimeout(r, 800));   // (the folder watch has heard of it)
-    expect(await waitForSent(A.svc.quitPort(), 10_000)).toBe(what === 'arrives');
+    expect(await warnAtQuit(A.svc.quitPort(), 10_000)).toBe(what === 'arrives' ? false : 'files');
     // (the copy landed in the test run's home, where the next test's copy goes too)
     if (os.homedir().includes('youcoded-vitest-home')) fs.rmSync(path.join(os.homedir(), 'proj'), { recursive: true, force: true });
   }, 200_000);

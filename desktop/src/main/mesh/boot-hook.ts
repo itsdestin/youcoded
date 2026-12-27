@@ -79,7 +79,7 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
 }
 
 /** Wait briefly for chat lines on their way; with `ask`, true when the close window should say some did not sync. Never throws, never blocks a quit. */
-export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
+export async function sentBeforeQuit(ask: boolean): Promise<boolean | 'files'> {
   const svc = runningSvc; if (!svc) return false;
   try {
     const q = await import('./quit-sync');

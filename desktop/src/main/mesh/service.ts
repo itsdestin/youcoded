@@ -300,7 +300,7 @@ export class MeshService {
   /** What quitting looks at before it goes (quit-sync.ts). */
   quitPort(): import('./quit-sync').QuitSyncPort {
     const carrier = (): Carrier | null => this.deviceOwner.pathCarrier ?? this.deviceOwner.base;
-    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), connected: () => carrier()?.connected === true,
+    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), filesLeft: () => this.projectOwner.filesUnsent() > 0, connected: () => carrier()?.connected === true,
       nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
   }
   /** Are this chat's newest lines still only on this computer? WHY not at once: a line just written is always on its way for a moment. */
