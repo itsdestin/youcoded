@@ -8,6 +8,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { readSettings } from './claude-settings';
 
 /** The events the app's relay listens to (same list as scripts/install-hooks.js FIRE_AND_FORGET_EVENTS; a test pins that they match). PermissionRequest is left out: a chat with no tools never asks. */
 export const TALK_ONLY_RELAY_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Notification', 'SubagentStart', 'SubagentStop'] as const;
@@ -31,9 +32,8 @@ let signInEnv: Record<string, string> = {};
 /** The sign-in variables the last prepare read; the session start (synchronous) takes them from here. */
 export const talkOnlySignInEnv = (): Record<string, string> => signInEnv;
 
-async function readSignIn(home: string): Promise<Record<string, string>> {
-  const settings: any = await fs.promises.readFile(path.join(home, '.claude', 'settings.json'), 'utf8').then(JSON.parse)
-    .catch(() => ({})); // benign: no readable settings file = nothing to pass; the error text could quote the file, so it is not logged
+async function readSignIn(): Promise<Record<string, string>> {
+  const settings: any = await readSettings();   // {} when missing or unreadable
   const env = settings?.env ?? {};
   signInEnv = Object.fromEntries(SIGN_IN_ENV.filter((k) => typeof env[k] === 'string').map((k) => [k, env[k] as string]));
   return Object.fromEntries(SIGN_IN_COMMANDS.filter((k) => typeof settings?.[k] === 'string').map((k) => [k, settings[k] as string]));
@@ -43,7 +43,7 @@ async function readSignIn(home: string): Promise<Record<string, string>> {
 export async function prepareTalkOnlySettings(userData: string, home: string = os.homedir()): Promise<string> {
   const relay = path.join(home, '.claude', 'youcoded-hooks', 'relay.js');
   if (!(await fs.promises.stat(relay).then((s) => s.isFile(), () => false /* benign: no relay installed = refuse the start, below */))) throw new Error('talk-only-relay-missing');
-  const signIn = await readSignIn(home);
+  const signIn = await readSignIn();
   const command = `node ${JSON.stringify(relay)}`;
   const hooks = Object.fromEntries(TALK_ONLY_RELAY_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command, timeout: 10 }] }]]));
   await fs.promises.mkdir(userData, { recursive: true });

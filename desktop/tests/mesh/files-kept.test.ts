@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { HoldRefused } from '../../src/main/mesh/link';
-import { KEEP_MAX_BYTES, KEEP_QUIET_MS, keepGapMs } from '../../src/main/mesh/files/keep';
+import { KEEP_MAX_BYTES, keepGapMs, keepQuietMs } from '../../src/main/mesh/files/keep';
 import { serviceWorld, type SDev } from './service-world';
 import { tmp } from './helpers';
 
@@ -57,6 +57,7 @@ describe('a change reaches a device that was asleep', () => {
     t.wake('A');
     await storedBy(t, 'A', () => t.stored() === 0, 'nothing is left at the server');
     expect(await t.P.B.newerElsewhere()).toEqual([]);
+    await vi.waitFor(() => expect(t.D.A.svc.quitPort().filesLeft!()).toBe(false), { timeout: 120_000, interval: 200 });
   }, 400_000);
 
   it('the desktop was closed, not asleep: it gets the change at its next start', async () => {
@@ -68,6 +69,13 @@ describe('a change reaches a device that was asleep', () => {
     const B = await W.boot('B'); const pb = await B.svc.registerProject(t.S.B, 'p1');
     await W.until(async () => { await pb.pump(); return t.read('B', 'a.txt') === 'edited while the other app was closed\n'; }, 'the change is applied after the start', 120_000, 500);
   }, 400_000);
+
+  it('the quiet time is 15 s for small changes and grows to a minute near the cap', () => {
+    const MB = 1024 * 1024;
+    expect([0, 2 * MB].map(keepQuietMs)).toEqual([15_000, 15_000]);
+    expect(Math.round(keepQuietMs(3 * MB) / 1000)).toBe(24);
+    expect(keepQuietMs(KEEP_MAX_BYTES)).toBe(60_000);
+  });
 
   it('saving again and again leaves one stored change, the newest', async () => {
     const t = await world(['A', 'B']);
@@ -109,7 +117,7 @@ describe('a change reaches a device that was asleep', () => {
     const first = await t.P.A.head();
     t.write('A', 'a.txt', 'second\n');
     await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
-    await W.elapse(KEEP_QUIET_MS, 5_000);
+    await W.elapse(keepQuietMs(0), 5_000);
     await storedBy(t, 'A', async () => (await t.isStored('A')) && t.stored() === 2, 'quiet: stored long before the wait is over');
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'second\n'; }, 'the second arrives', 120_000);
@@ -135,6 +143,7 @@ describe('a change reaches a device that was asleep', () => {
     const each = 9 * 1024 * 1024;
     for (let i = 0; i < Math.ceil(KEEP_MAX_BYTES / each) + 1; i++) t.write('A', `big${i}.bin`, randomBytes(each));
     await storedBy(t, 'A', () => t.stored() === 1, 'the note alone');
+    expect(t.D.A.svc.quitPort().filesLeft!(), 'quitting now would leave the files behind').toBe(true);
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return (await t.P.B.newerElsewhere()).length === 1; }, 'the desktop knows something newer exists', 120_000);
     expect(t.read('B', 'big0.bin')).toBeNull();
@@ -154,6 +163,7 @@ describe('a change reaches a device that was asleep', () => {
     t.write('A', 'a.txt', 'small edit beside it\n');
     for (let i = 0; i < 4; i++) await t.round('A');
     expect(t.stored()).toBe(0);
+    await vi.waitFor(() => expect(t.D.A.svc.quitPort().filesLeft!()).toBe(true), { timeout: 60_000, interval: 200 });
     // another stored message of the same device still gets through
     const before = W.hub.stored.length;
     await t.D.A.svc.link!.sendDurable({ group: 'roster', kind: 'note', body: 'still sending' });

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 
 describe('mesh:state clockSkew', () => {
-  const ui = (skew: { peer: string; seconds: number } | null) => new MeshDevicesUi({ directClockSkew: () => skew } as never) as unknown as { skewView: (rows: Array<{ id: string; name: string }>) => unknown };
+  const ui = (skew: { peer: string; seconds: number } | null) => new MeshDevicesUi({ directClockSkew: () => skew, deviceOwner: { serverTime: () => null } } as never) as unknown as { skewView: (rows: Array<{ id: string; name: string }>) => unknown };
   it('names the device and carries the seconds', () => {
     expect(ui({ peer: 'ab', seconds: 300 }).skewView([{ id: 'ab', name: 'Laptop' }])).toEqual({ clockSkew: { peer: 'ab', peerName: 'Laptop', seconds: 300 } });
   });

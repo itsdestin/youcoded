@@ -23,7 +23,7 @@ function Gate({ title, detail, below, buddy, children }: { title: string; detail
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       {buddy && <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />}
       <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
-      {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
+      {detail && <p data-testid="gate-detail" className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
       <div className="flex flex-wrap justify-center gap-3">{children}</div>
       {below}
     </div>
@@ -32,7 +32,10 @@ function Gate({ title, detail, below, buddy, children }: { title: string; detail
 
 export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
   return (
-    <Gate title={`This session was taken over on ${device ?? 'another device'}.`}>
+    <Gate
+      title={`This session was taken over on ${device ?? 'another device'}.`}
+      detail="This chat stopped here when it moved. You can resume it on this device, or close it out."
+    >
       <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
         Exit session
       </Button>

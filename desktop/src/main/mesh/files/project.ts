@@ -38,6 +38,7 @@ import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
+import { commentsToSave } from './comments';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
@@ -291,7 +292,7 @@ export class MeshProject {
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
@@ -1532,8 +1533,12 @@ export class MeshProject {
     for (const [key, u] of [...this.unheldTips]) {
       const cur = this.state.peerHeads[u.sender];
       if (cur && cur !== u.tip) { this.unheldTips.delete(key); continue; }   // superseded: the newer one is waited for on its own
-      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries
-      if (this.o.online && !this.o.online(u.sender)) continue;
+      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries. Nor is anything wrong: a "never arrived" said
+      // just before it was seen to be off is taken back (the quiet "has newer files and is offline" says it), and counted again when it returns.
+      if (this.o.online && !this.o.online(u.sender)) {
+        if (u.told) { u.told = false; u.asked = 0; this.clearAttention('update-never-arrived', u.sender.slice(0, 8)); }
+        continue;
+      }
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip)) || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
@@ -1856,7 +1861,11 @@ export class MeshProject {
       if (/^0+$/.test(tip)) continue;
       if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
     }
-    this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); this.clearAttention('history-rebuilt');
+    // WHY also waited for: a device this one has agreed with before and not heard from since it rebuilt. Two that rebuilt together and joined each other would otherwise call that device's history a
+    // stranger for good. Nothing is shown for the wait: what can be joined has been.
+    const unheard = (await this.agreed.peers()).some((p) => this.o.peers().includes(p) && !this.state.peerHeads[p]);
+    if (!unheard) { this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); }
+    this.clearAttention('history-rebuilt');
   }
   /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
@@ -2028,6 +2037,8 @@ export class MeshProject {
     catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.helloOnce(); }
   }
   /** Is an update still on its way to a device that is connected? */
+  /** Changes here that off devices lack and nothing is holding for them: what a quit leaves behind. */
+  get leftBehind(): boolean { return this.keeping.left; }
   get sending(): boolean { return this.keeping.busy || (this.keeping.unstored && this.now() < this.hurryUntil) || [...this.out].some(([peer, t]) => !t.stopped && (!this.o.online || this.o.online(peer))); }
   private helloOnce(): Promise<void> {
     return this.serial(async () => {
@@ -2520,6 +2531,8 @@ export class MeshProject {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
     if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
+    if ((await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true })).code === 128) return true;
     const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
     if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
@@ -2597,7 +2610,8 @@ export class MeshProject {
       const r = await this.inner.repair(this.o.space);
       this.resetCaches();
       await this.loadState();
-      if (!(await this.head()) && Object.keys(this.state.peerHeads).length > 0) {
+      // (a second repair before any device was heard from again has forgotten them: the lists, or the unfinished rejoin, still say the project is shared)
+      if (!(await this.head()) && (this.state.rejoin || Object.keys(this.state.peerHeads).length > 0 || (await this.agreed.peers()).length > 0)) {
         await this.rejoinNow();
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
       }

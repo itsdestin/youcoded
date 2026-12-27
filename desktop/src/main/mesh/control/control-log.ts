@@ -26,7 +26,8 @@ import { encodeEntry, type SignedEntry } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
 import { FrameReject, failureCode } from '../link';
-import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
+import { ControlRefused, makeEntry, openEntry, readStored, summaryOf, summaryValue, toStoreEntry, type NewEntry } from './entries';
+import { SETTING_FIELDS, cleanedSetting, fieldFits } from './settings';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
 import { decide, type DecideRoster, type Decision, type DecisionTools } from './decide';
 
@@ -36,7 +37,7 @@ const KIND_CTL_HAVE = 'ctl.have';
 const URGENT_ENTRIES: ReadonlySet<string> = new Set(['takeover', 'relation', 'talk-only', 'deleted', 'restored']);
 export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIND_CTL_SUM, KIND_CTL_HAVE]);
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
-const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
+export const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
 
 // WHY answers cover many chats at once: the relay takes about five stored messages a second from a device, so one message per chat kept a person with a thousand chats waiting for many minutes
 const MAX_ENTRIES_PER_FRAME = 128;
@@ -44,6 +45,8 @@ const MAX_ENTRY_BYTES_PER_FRAME = 256 * 1024;
 const MAX_CHATS_PER_SUM = 200;
 const MAX_IDS_PER_HAVE = 20000;
 const MAX_CHAT = 256;
+/** The name a chat's summary is kept under beside the log. */
+const SUMMARY = 'summary';
 const bad = (what: string): never => { throw new RangeError(what); };
 
 /** The part of the store this service uses (a real ChatStore satisfies it, and so does a test double). */
@@ -71,12 +74,19 @@ export interface ControlLogOptions {
    * does not know records must never see them as chats. Its own group name keeps its frames apart; `owns` says which keys belong to it, and the other log refuses and hides the rest.
    */
   scope?: { name: string; owns: (key: string) => boolean };
+  /** Where the values that only the newest of counts are kept (summaries, read state). Absent: they are entries like the rest. */
+  beside?: Beside;
   /** Display time only (never used to decide anything). */
   now?: () => number;
   /** Called with the chat id whenever its row may have changed (an entry made here or taken from a peer). */
   onChange?: (chat: string) => void;
   /** Said by name when something is refused or a send failed; never carries entry content. */
   log?: (event: string, fields?: Record<string, string | number | boolean>) => void;
+}
+
+export interface Beside {
+  set(key: string, name: string, value: string): Promise<SignedEntry>;
+  all(key: string): Array<{ name: string; value: string; at: number }>;
 }
 
 interface Cached { n: number; parsed: ParsedEntry[]; chat: ChatControl; digest: string }
@@ -92,7 +102,30 @@ export class ControlLog {
   constructor(o: ControlLogOptions) { this.#o = o; this.#group = controlGroup(o.setId, o.scope?.name); }
   /** Does this key belong to this log? (The chat log owns every key that is not a record's.) */
   /** When this chat last had a line, as far as entries already read say (0 = not known). */
-  lastLineAt(chat: string): number { return this.#cache.get(chat)?.chat.summary?.lastLineAt ?? 0; }
+  lastLineAt(chat: string): number { const c = this.#cache.get(chat)?.chat; return c ? this.withBeside(chat, c).summary?.lastLineAt ?? 0 : 0; }
+
+  /** A row with the values kept beside the log: for each, the latest written (read-up-to: the furthest). */
+  private withBeside(chat: string, row: ChatControl): ChatControl {
+    const all = this.#o.beside?.all(chat);
+    if (!all?.length) return row;
+    const nowMs = (this.#o.now ?? Date.now)();
+    const out = { ...row, settings: { ...row.settings }, settingsAt: { ...row.settingsAt } };
+    for (const v of [...all].filter((x) => plausibleAt(x.at, nowMs)).sort((a, b) => a.at - b.at)) {
+      if (v.name === SUMMARY) {
+        let s: ReturnType<typeof summaryOf> = null;
+        try { s = summaryOf(JSON.parse(v.value)); } catch { /* benign: not a summary this build reads */ }
+        if (!s) continue;
+        const { kind: _kind, ...summary } = s;
+        out.summary = summary;
+        if (row.titleSource !== 'renamed') { out.title = s.title; out.titleSource = s.title ? 'summary' : null; }
+      } else if (SETTING_FIELDS[v.name]?.beside && fieldFits(v.name, chat)) {
+        const value = cleanedSetting(v.name, v.value);
+        if (value === null || (SETTING_FIELDS[v.name].merge === 'highest' && Number(value) < Number(out.settings[v.name] ?? 0))) continue;
+        out.settings[v.name] = value; out.settingsAt[v.name] = v.at;
+      }
+    }
+    return out;
+  }
   private owns(key: string): boolean { return this.#o.scope ? this.#o.scope.owns(key) : true; }
   private async ownedChats(): Promise<string[]> { return (await this.#o.store.controlChats()).filter((c) => this.owns(c)); }
 
@@ -113,6 +146,7 @@ export class ControlLog {
     return this.make(chat, { kind: 'claim', host: this.#o.identity.deviceId, ranHere: a.ranHere ? this.#o.identity.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) });
   }
   summary(chat: string, a: { title?: string | null; projectId?: string | null; projectDir?: string; projectRel?: string; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }): Promise<SignedEntry> {
+    if (this.#o.beside) return this.#o.beside.set(chat, SUMMARY, JSON.stringify(summaryValue({ kind: 'summary', ...a })));
     return this.make(chat, { kind: 'summary', ...a });
   }
   rename(chat: string, title: string, at?: number): Promise<SignedEntry> { return this.make(chat, { kind: 'renamed', title }, at, at !== undefined); }
@@ -129,14 +163,17 @@ export class ControlLog {
   relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
   /** Set one named value (settings.ts). `at` is the time the value was really set, when that is older than now (an imported record keeps its own time, so a re-import or a second device's import says the same thing); never lower than the hybrid clock allows. */
-  setting(chat: string, field: string, value: string | boolean, at?: number, keepAt = false): Promise<SignedEntry> { return this.make(chat, { kind: 'setting', field, value }, at, keepAt); }
+  setting(chat: string, field: string, value: string | boolean, at?: number, keepAt = false): Promise<SignedEntry> {
+    if (this.#o.beside && SETTING_FIELDS[field]?.beside && typeof value === 'string') return this.#o.beside.set(chat, field, value);
+    return this.make(chat, { kind: 'setting', field, value }, at, keepAt);
+  }
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
 
   /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */
   decision(chat: string, roster: DecideRoster): Promise<Decision & DecisionTools> {
-    return this.serial(async () => decide(chat, (await this.load(chat)).parsed, roster));
+    return this.serial(async () => { const d = decide(chat, (await this.load(chat)).parsed, roster); d.control = this.withBeside(chat, d.control); return d; });
   }
   /** Every chat that has control entries. */
   chats(): Promise<string[]> { return this.serial(() => this.ownedChats()); }
@@ -163,10 +200,10 @@ export class ControlLog {
 
   // ---------------------------------------------------------------- reading
   /** The chat-list fields of one chat (design 6.5), folded from every entry held. */
-  row(chat: string): Promise<ChatControl> { return this.serial(async () => (await this.load(chat)).chat); }
+  row(chat: string): Promise<ChatControl> { return this.serial(async () => this.withBeside(chat, (await this.load(chat)).chat)); }
   /** Every chat that has control entries, with its row. */
   rows(): Promise<ChatControl[]> {
-    return this.serial(async () => { const out: ChatControl[] = []; for (const c of await this.ownedChats()) out.push((await this.load(c)).chat); return out; });
+    return this.serial(async () => { const out: ChatControl[] = []; for (const c of await this.ownedChats()) out.push(this.withBeside(c, (await this.load(c)).chat)); return out; });
   }
 
   /** Cached by the number of entries the store holds; re-read only when it changed. The store is the only copy. */

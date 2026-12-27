@@ -6,7 +6,6 @@ import { execFile } from 'child_process';
 import { SuperHostBackground, clearQuietRestart, desktopExecQuote, linuxLoginItem, markQuietRestart, startsHidden, TRAY_WORDS, BACKGROUND_FLAG } from './super-host-background';
 import { fileNightState, quietRestartAnswer, startQuietUpdate, type Plan } from './super-host-update';
 import { onSuperHostRole, superHostRoleOn } from './mesh/super-host-role';
-import { readSuperHostSetting } from './mesh/config';
 import { createRestartToUpdate, type RestartDeps } from './update-restart';
 import { log } from './logger';
 
@@ -26,7 +25,7 @@ export const runsWithoutWindow = (): boolean => !!bg?.holdOnClose();
 let startedHidden = false;
 export async function superHostStartsHidden(): Promise<boolean> {
   const userData = app.getPath('userData');
-  startedHidden = await startsHidden({ argv: process.argv, userData, roleOn: await readSuperHostSetting(userData), now: Date.now() });
+  startedHidden = await startsHidden({ argv: process.argv, userData, roleOn: await (await import('./mesh/config')).readSuperHostSetting(userData), now: Date.now() });
   return startedHidden;
 }
 

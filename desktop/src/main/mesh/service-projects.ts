@@ -151,7 +151,7 @@ export class MeshProjects {
   #filesOffReason: string | null = null;
   filesOffReason(): string | null { return this.#filesOffReason; }
   /** Project changes written here that have not gone: folders with a save no round has taken, and updates on their way to a connected device. */
-  filesUnsent(): number { return [...this.#projectWatchers.values()].filter((w) => w.busy).length + [...this.#sharedProjects.values()].filter((h) => h.project.sending).length; }
+  filesUnsent(): number { return [...this.#projectWatchers.values()].filter((w) => w.busy).length + [...this.#sharedProjects.values()].filter((h) => h.project.sending || h.project.leftBehind).length; }
   flushFiles(): void { for (const h of this.#sharedProjects.values()) h.project.keepNow(); for (const w of this.#projectWatchers.values()) w.flush(); }
   /** Devices that are off and hold newer files of the project at `folder` than this one has (their names): for the screens, and for a chat before the assistant works there. */
   async newerFilesElsewhere(folder: string): Promise<string[]> {
@@ -219,6 +219,7 @@ export class MeshProjects {
     if (!at) return null;
     await this.#files!.large.refresh(at.o.projectId);
     const rows = this.#files!.large.rows(at.o.projectId);
+    this.lookAtProjects();   // the project's chip may have to change with what was just found
     return Promise.all(rows.map(async (r) => {
       const from = r.state === 'cant-now' && !r.refused ? await this.#offHolder(at, r.path) : null;
       return from ? { ...r, from } : r;
@@ -811,11 +812,19 @@ export class MeshProjects {
     const knows = who === 'known';
     // WHY an empty name: with no answer about who is on, or with that device on the same wifi, nothing may call it off. The screens then say only "Waiting".
     const named = (d: string): string => (!knows || this.mesh.direct?.peerIds().includes(d) ? '' : this.mesh.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device');
-    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) })));
+    // WHY a large file too: the project's chip must not read "Synced" while one of its files is known to be missing here
+    const missing = (id: string): boolean => !!this.#files?.large.rows(id).some((r) => r.state !== 'not-here');
+    const only = this.mesh.roster.activeDevices().filter((d) => !d.deviceId.equals(this.mesh.id.deviceId));
+    const on = only.length === 1 ? this.mesh.deviceOwner.onNow() : null;
+    const holder = only.length === 1 && on && !on.includes(toHex(only[0].deviceId)) ? only[0].name : '';   // only one it can be, and it is off
+    return [...this.#sharedProjects.values()].flatMap((h) => {
+      const joining = h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: named(d) }));
+      return joining.length || !missing(h.id) ? joining : [{ folder: h.folder, device: holder }];
+    });
   }
   async retryProject(folder: string): Promise<void> {
     // (a folder that is gone is the round's to say)
-    await this.heldAt(path.resolve(folder))?.project.tryAgain().catch(() => undefined);
+    await this.heldAt(path.resolve(folder))?.project.tryAgain().catch((cause) => reportFailure({ what: 'try a project again', cause, where: 'mesh.files' }));
     await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow();
   }
   /** Is a folder watched for local saves right now? */

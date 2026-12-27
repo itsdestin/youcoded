@@ -3,6 +3,7 @@
 // WHY one shared store and not a read per row: a Resume list can hold a thousand rows, and each would otherwise ask (review rule: data several surfaces read is one store).
 import { useSyncExternalStore } from 'react';
 import type { MeshSyncProblemProject } from '../../shared/mesh-devices-types';
+import { QUIET_PROBLEMS } from '../components/mesh/mesh-words';
 
 // `folders` (normalised full locations) is built once per answer (not per render) so a thousand rows share one Set
 interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; folders: ReadonlySet<string>; /** chats (exact ids) that belong to a project with a problem */ chatIds: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
@@ -48,7 +49,9 @@ export async function refreshSyncProblems(isRetry = false): Promise<void> {
     }
     if (mine < applied) return;
     applied = mine;
-    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(r.projects.map((p) => pathKey(p.folder))), chatIds: new Set(r.projects.flatMap((p) => p.chatIds ?? [])), deviceNames });
+    // WHY quiet ones get no mark: "Sync problem" is for what a person must act on; a device that is merely off is said on the project's own label
+    const act = r.projects.filter((p) => p.items.some((i) => !QUIET_PROBLEMS.has(i.reason)));
+    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(act.map((p) => pathKey(p.folder))), chatIds: new Set(act.flatMap((p) => p.chatIds ?? [])), deviceNames });
   } catch (cause) { console.warn('[sync-problems] could not read the list; keeping the last one', cause); failedRead(); }
 }
 

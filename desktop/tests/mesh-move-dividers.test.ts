@@ -56,4 +56,18 @@ describe('the dividers of a chat that moved there and back', () => {
     const onScreen = load(fresh(), parse(BEFORE.slice(0, 2)));
     expect(shown(load(onScreen, withMoveMarks(parse(BEFORE.slice(0, 2)), marks, S)))).toEqual(['ALPHA?', 'ALPHA', '— Moved to Desktop', '— Moved to Laptop']);
   });
+
+  it('on the device that takes the chat: its own first read lands before the watched view is carried onto the new tab', () => {
+    const watched = load(new Map([['watched', createSessionChatState()]]), []);
+    const viewed = chatReducer(watched, { type: 'HISTORY_PAGE_LOADED', sessionId: 'watched', events: parse(BEFORE).map((e) => ({ ...e, sessionId: 'watched' })), hasMore: false, cursor: null } as any) as State;
+    const read = load(viewed, withMoveMarks(parse(BEFORE), [there, back], S));
+    const taken = chatReducer(read, { type: 'SESSION_STATE_MOVE', from: 'watched', to: S, keep: true } as any) as State;
+    expect(shown(taken)).toEqual(EXPECTED.slice(0, 6));
+  });
+
+  it('a new tab with nothing read yet shows the watched view at once', () => {
+    const viewed = load(fresh(), parse(BEFORE));
+    const taken = chatReducer(viewed, { type: 'SESSION_STATE_MOVE', from: S, to: 'new', keep: true } as any) as State;
+    expect(taken.get('new')).toBe(taken.get(S));
+  });
 });

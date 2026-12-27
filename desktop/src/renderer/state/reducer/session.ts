@@ -55,6 +55,9 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
     case 'SESSION_STATE_MOVE': {
       const moving = next.get(action.from);
       if (!moving) return state;
+      // A tab that takes the place of a watched one may have read its own history first, and that one is this device's own:
+      // it holds what the watched view never got, like the divider saying the chat moved here.
+      if (action.keep && next.get(action.to)?.timeline.length) return state;
       if (!action.keep) next.delete(action.from);
       next.set(action.to, moving);
       return next;

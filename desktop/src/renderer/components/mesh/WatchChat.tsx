@@ -4,7 +4,6 @@
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
 //     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
-import { isRemoteMode } from '../../platform';
 import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore, useRef } from 'react';
@@ -19,6 +18,7 @@ import type { MeshChatFact, MeshContinueResult, MeshDeviceRow } from '../../../s
 import { MonitorIcon } from './MonitorIcon';
 import { watchWords as T, moveWords as M, deviceLabel, failureWords, problemWords } from './mesh-words';
 import { MoveDialog, SignInHere } from './MoveChat';
+import { useWatchedFact } from './watched-fact';
 import { SIGN_IN_STOP_EVENT, TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
@@ -121,26 +121,6 @@ function useDelayed(on: boolean, ms: number): boolean {
   return on && shown;
 }
 
-
-/** What the Mesh's list says about the watched chat. Undefined until answered; null when the list has no such chat. */
-// WHY only this chat is asked for: it is asked again at every change, and reading every chat the person has each time froze the app's main process.
-// A tab whose chat id is not known reads the whole list and is matched by the version a start-failed record names.
-function useWatchedFact(chatId: string | undefined, version: string | undefined): MeshChatFact | null | undefined {
-  const [seen, setSeen] = useState<{ of: string; fact: MeshChatFact | null }>();
-  const of = chatId ?? version;
-  useEffect(() => {
-    const b = bridge();
-    if (!b?.chats || !of) return undefined;
-    // WHY a visiting browser reads through its own call: the list is closed to it, and it gets only an open chat's failure record
-    const read = (): Promise<MeshChatFact[]> => (isRemoteMode() ? (chatId && b.visitRecord ? b.visitRecord(chatId).then((f) => (f ? [f as MeshChatFact] : [])) : Promise.resolve([])) : b.chats(chatId));
-    let live = true;
-    const ask = (): void => { void read().then((facts) => { if (live) setSeen({ of, fact: facts.find((f) => (chatId ? f.chatId === chatId : f.startFailed?.version === version)) ?? null }); }, () => undefined /* benign: asked again at the next change */); };
-    ask();
-    const off = b.onNoticesChanged?.(ask);
-    return () => { live = false; off?.(); };
-  }, [chatId, version, of]);
-  return seen && seen.of === of ? seen.fact : undefined;
-}
 
 /** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
 function useStartFailed(sessionId: string | null, version: string | undefined, fact: MeshChatFact | null | undefined): void {
@@ -249,7 +229,7 @@ function WatchStripBody({ sessionId, watch, behindBy }: { sessionId: string; wat
   // photo-only: the offer, opened by its name
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
-  const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} behindBy={behindBy} onClose={() => setMoving(false)} />}</>;
+  const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
   // no button at all where this device cannot run the chat: the strip then only says what happened
   const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
