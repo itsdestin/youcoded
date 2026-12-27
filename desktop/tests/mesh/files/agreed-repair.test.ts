@@ -79,6 +79,27 @@ describe('a history lost to damage', () => {
     expect(w.devs.get('A')!.project.notGettingAcross).toBe(false);
   }, 180_000);
 
+  // never written on this computer, so never "deleted" by it: the other computer keeps each of these
+  const NEVER_HERE: Record<string, { b: Record<string, unknown>; both?: Record<string, unknown>; files: string[] }> = {
+    'a name Windows cannot write': { b: { windowsNames: true }, files: ['time 10:30.txt'] },
+    'a secret': { b: {}, files: ['.env'] },
+    'a large file never fetched': { b: {}, both: { largeFileBytes: 4000 }, files: ['large.bin'] },
+    'a second copy that stays hidden': { b: {}, files: ['notes.txt', 'notes (from Laptop, 2026-07-03).txt'] },
+  };
+  for (const [name, c] of Object.entries(NEVER_HERE)) {
+    it(`${name} is not taken for deleted`, async () => {
+      const w = new FilesWorld(['A', 'B'], { autoLarge: false, extra: c.both });
+      await w.device('A'); await w.device('B', c.b);
+      w.write('A', 'seed.txt', 's\n'); expect(await w.quiesce()).not.toBeNull();
+      for (const f of c.files) w.write('A', f, `same words ${'z'.repeat(f === 'large.bin' ? 9000 : 10)}\n`);
+      expect(await w.quiesce({ cap: 200 })).not.toBeNull();
+      const before = w.files('A');
+      DAMAGE['objects removed'](w);
+      await w.devs.get('B')!.project.pump(); expect(await w.quiesce({ cap: 200 })).not.toBeNull();
+      expect(w.files('A')).toEqual(before);
+    }, 180_000);
+  }
+
   it('both damages one after the other', async () => {
     const w = await seeded(['A', 'B']); since(w); DAMAGE['garbled packs'](w);
     await w.devs.get('B')!.project.pump(); await healed(w);

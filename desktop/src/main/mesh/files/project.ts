@@ -168,6 +168,8 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** Versions named by the lists of what both devices held (agreed.ts) that belonged to a history since replaced. */
+  older?: string[];
   /** The last few updates taken in ("<sender>:<transfer>"), newest last: a "done" answer that was lost is said again (onChunk). */
   took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
@@ -1775,12 +1777,19 @@ export class MeshProject {
   /** A replaced history takes the other device's version of every file not changed here since both last agreed; with no such list, the empty base: it can only add. */
   private async joinAgreed(sender: string, head: string, tip: string): Promise<string> {
     const record = await this.agreed.read(sender);
-    if (!record) return tip;
+    // WHY the folder is named in it: a list that travelled with a copied folder says nothing about what this computer ever had
+    if (!record || record.folder !== await this.here.identity()) return tip;
     const mine = await this.hist.treeEntries(head);
     const base = new Map<string, { mode: string; oid: string }>();
+    const never = await this.notHere(tip);
+    // WHY asked: a history that does not hold what was agreed was rebuilt (or slipped back) too, from its own folder. What it lacks may simply never have been on that computer, so its lack removes
+    // nothing here; its own deletions are its own join's to say.
+    const theirs = (await this.hist.has(record.commit)) && (await this.hist.covered(record.commit, tip)) ? null : await this.hist.treeEntries(tip);
     for (const [p, e] of record.files) {
-      // WHY only a file that is really gone counts as deleted here: one that is on disk but left out of the history (too big, unreadable, its disk away) must not be deleted on the other device
-      const gone = mine.has(p) || (!(await this.here.away(p)) && await fs.promises.lstat(path.join(this.root, p)).then(() => false, (x: NodeJS.ErrnoException) => x.code === 'ENOENT' || x.code === 'ENOTDIR'));
+      // WHY in doubt it stays out: a file left out of the list comes back, one wrongly counted as deleted is removed from the other device
+      if (never.has(p) || this.neverHere(p) || (theirs && !theirs.has(p))) continue;
+      // WHY only a file that is really gone counts as deleted here: one that is on disk but left out of the history (too big, unreadable) must not be deleted on the other device
+      const gone = mine.has(p) || (!(await this.blocked(p)) && await fs.promises.lstat(path.join(this.root, p)).then(() => false, (x: NodeJS.ErrnoException) => x.code === 'ENOENT'));
       if (gone) base.set(p, e);
     }
     const joined = await this.hist.joinOn(head, tip, base);
@@ -1791,22 +1800,32 @@ export class MeshProject {
   private async noteAgreed(peer: string, tip: string): Promise<void> {
     const head = await this.head();
     if (!head || !SHA.test(tip) || this.agreedAt.get(peer) === tip || !(await this.hist.has(tip)) || !(await this.hist.isAnc(tip, head))) return;
-    const last = this.agreedAt.get(peer) ?? (await this.agreed.read(peer))?.commit;
+    const before = await this.agreed.read(peer); const folder = await this.here.identity();
+    const last = this.agreedAt.get(peer) ?? before?.commit;
     // WHY never back: an old message arriving late must not put an older list over a newer one
     if (last && last !== tip && await this.hist.isAnc(tip, last)) return;
     try {
-      const files = await this.hist.treeEntries(tip);
-      // (not on this disk yet, so their absence from it says nothing)
-      for (const p of [...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {}), ...(this.state.aside ?? [])]) files.delete(p);
-      await this.agreed.write(peer, tip, files); this.agreedAt.set(peer, tip);
+      const never = await this.notHere(tip);
+      const files = new Map<string, { mode: string; oid: string }>();
+      // WHY looked for on the disk, one by one: only a file that was really written HERE may later count as deleted here. A name this computer cannot write, a secret, a large file not fetched, a first copy
+      // half done: each is in the history and was never on this disk
+      // (one the last list already had was written here; missing now, it has been deleted and the other device has not heard yet)
+      const had = before?.folder === folder ? before.files : null;
+      for (const [p, e] of await this.hist.treeEntries(tip)) if (!never.has(p) && !this.neverHere(p) && (had?.has(p) || (await this.lstatOrNull(path.join(this.root, p)))?.isFile())) files.set(p, e);
+      await this.agreed.write(peer, { folder, commit: tip, files }); this.agreedAt.set(peer, tip);
     }
     catch (e) { this.log(`the list of what both devices hold could not be written: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+  /** What `commit` holds that this device does not keep as a file of that name: never written, waiting to be written, or waiting to go. */
+  private async notHere(commit: string): Promise<Set<string>> {
+    return new Set([...await this.notOnDisk(commit), ...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {}), ...(this.state.aside ?? []), ...(this.state.asideWas ?? [])]);
   }
   /** Does this history still contain everything another device was seen to share with it? */
   private async holdsAgreed(head: string): Promise<boolean> {
     for (const peer of await this.agreed.peers()) {
       const r = await this.agreed.read(peer);
-      if (r && !(await this.hist.has(r.commit) && await this.hist.isAnc(r.commit, head))) return false;
+      // (`covered`, not ancestry: taking the other device's merge of the same work is not going back)
+      if (r && !this.state.older?.includes(r.commit) && !(await this.hist.has(r.commit) && await this.hist.covered(r.commit, head))) return false;
     }
     return true;
   }
@@ -1823,7 +1842,10 @@ export class MeshProject {
   }
   /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
-  private async rejoinNow(): Promise<void> { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
+  private async rejoinNow(): Promise<void> { await this.loadState();
+    // the lists name versions of the history that is gone: they still say what was held, but nothing is "slipped back" for lacking them
+    this.state.older = (await Promise.all((await this.agreed.peers()).map((p) => this.agreed.read(p)))).flatMap((r) => (r ? [r.commit] : []));
+    this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
     this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.clearAttention('diverged'); this.noteAttention('history-rebuilt'); }
   /** After rejoinWithoutBase(): has another device's history been taken in yet? */
@@ -2334,6 +2356,7 @@ export class MeshProject {
       await this.rootOurs();   // before anything runs git inside the folder: a folder that is gone is named as such, not as a program failure
       await this.loadState();
       await this.recoverLocked();
+      await this.lookForSlip();
       await this.leftoverBundles();
       await this.askForMissing();
       const snap = await this.snapshot();
@@ -2500,6 +2523,10 @@ export class MeshProject {
     return this.serial(async () => {
       // WHY a running gathering of packs finishes first: a repair replaces the history's store
       await this.storeIdle();
+      return this.replaceHistory();
+    });
+  }
+  private async replaceHistory(): Promise<RepairOutcome | void> {
       const r = await this.inner.repair(this.o.space);
       this.resetCaches();
       await this.loadState();
@@ -2508,8 +2535,20 @@ export class MeshProject {
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
       }
       return r;
-    });
   }
+  /** A history that has slipped back (a power cut, an old copy put back into the hidden folder) reads fine and fails nothing: its next save would write every file deleted since back into the
+   *  folder. It no longer holds what another device was seen to share with it, so it is replaced and joined again. Asked once a start: nothing else moves a history backwards. */
+  private async lookForSlip(): Promise<void> {
+    if (this.slipLooked) return;
+    const head = await this.head();
+    if (head && !(await this.holdsAgreed(head))) {
+      this.log('the hidden history is older than what was shared with another device: it is joined again');
+      await this.storeIdle();
+      await this.replaceHistory();
+    }
+    this.slipLooked = true;
+  }
+  private slipLooked = false;
 
   /** Forget remembered answers (after the hidden history was repaired). */
   resetCaches(): void { this.hist.reset(); this.agreedAt.clear(); this.scanCache.clear(); this.ownScan.clear(); this.emptyTreeMade = false; this.storeSig = ''; }
