@@ -61,6 +61,10 @@ export function meshChatsPast(variant: string): PastSession[] {
     row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),
     row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }),
   ];
+  const patch = (id: string, o: Partial<MeshChatFact>) => rows.map((r) => (r.sessionId === id && r.mesh ? { ...r, mesh: { ...r.mesh, ...o } } : r));
+  if (variant === 'chats-trouble') return patch('wb-mc-0', { syncStopped: true }).map((r) => (r.sessionId === 'wb-mc-1' && r.mesh ? { ...r, mesh: { ...r.mesh, unreadable: ['older'] } } : r));
+  if (variant === 'chats-unsettled') return patch('wb-mc-3', { needsContinue: 'unsettled' });
+  if (variant === 'chats-removed') return patch('wb-mc-3', { needsContinue: 'removed' });
   if (variant !== 'chats-project') return rows;
   const off = row('wb-mc-6', 'plan the release notes', 'youcoded', 10 * 60_000, { chatId: 'native:wb-mc-6', runtime: 'native', device: 'phone', deviceName: 'Phone', deviceOnline: false }, { provider: 'native', lastUsedModel: undefined });
   return [off, ...rows].map((r) => (neverAnswers() && r.mesh && !r.mesh.isThisDevice ? { ...r, mesh: { ...r.mesh, deviceOnline: true } } : r)).map((r) => ({ ...r, projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded', mesh: r.mesh && { ...r.mesh, cwd: '/home/destin/youcoded-dev/youcoded' } }));

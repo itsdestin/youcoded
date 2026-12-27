@@ -82,11 +82,16 @@ export function createSyncMocks(ctx: MockContext) {
     },
     leaseForce: async () => { lease.released = true; return { ok: true }; },
     // Without this the Devices tab says "No devices yet" under "All synced".
-    listDevices: async () => [
-      { schemaVersion: 1, id: 'machine-z13', name: 'Z13 Laptop', platform: 'linux', lastSeen: SYNC_NOW - 30_000, updatedAt: SYNC_NOW - 30_000, self: true },
-      { schemaVersion: 1, id: 'machine-pixel', name: 'Pixel 9', platform: 'android', lastSeen: SYNC_NOW - 5_400_000, updatedAt: SYNC_NOW - 5_400_000, self: false },
-      { schemaVersion: 1, id: 'machine-mbp', name: 'MacBook Pro', platform: 'darwin', lastSeen: SYNC_NOW - 86_400_000, updatedAt: SYNC_NOW - 86_400_000, self: false },
-    ],
+    // WHY only itself on a Mesh screen: the once-only "update your other devices" notice would sit on every one (`?updateOthers=1` asks for it)
+    listDevices: async () => {
+      const all = [
+        { schemaVersion: 1, id: 'machine-z13', name: 'Z13 Laptop', platform: 'linux', lastSeen: SYNC_NOW - 30_000, updatedAt: SYNC_NOW - 30_000, self: true },
+        { schemaVersion: 1, id: 'machine-pixel', name: 'Pixel 9', platform: 'android', lastSeen: SYNC_NOW - 5_400_000, updatedAt: SYNC_NOW - 5_400_000, self: false },
+        { schemaVersion: 1, id: 'machine-mbp', name: 'MacBook Pro', platform: 'darwin', lastSeen: SYNC_NOW - 86_400_000, updatedAt: SYNC_NOW - 86_400_000, self: false },
+      ];
+      const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+      return q.has('mesh') && !q.has('updateOthers') ? all.filter((d) => d.self) : all;
+    },
     renameDevice: async () => ({ ok: true }),
     removeDevice: async () => ({ ok: true }),
   };

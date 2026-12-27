@@ -39,6 +39,9 @@ const LIST: readonly ScreenEntry[] = [
   T('chat/resume/mesh-offline#nonet', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
   T('chat/resume/mesh-offline#nonet-phone', { viewport: PHONE, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
   T('chat/resume/mesh-offline#noserver', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown' } }),
+  T('chat/resume#mesh-trouble', { viewport: DESK, params: params('chats-trouble'), waitMs: 800 }),
+  T('chat/resume/mesh-offline#unsettled', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: params('chats-unsettled') }),
+  T('chat/resume/mesh-offline#removed', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: params('chats-removed') }),
   T('chat/resume/mesh-away', { viewport: DESK }),
   T('chat/resume/mesh-away#phone', { viewport: PHONE, mark: 'chat/resume/mesh-away' }),
   // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers

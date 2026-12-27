@@ -120,7 +120,8 @@ export function useAppScreens(s: AppScreenSetters): void {
   useScreenOpen('library', () => s.setActiveView('library'));
   // The quit confirmation, faked; `?quitReason=update` gives the Restart-to-update words.
   useScreenOpen('chat/quit-sessions', () => s.setQuitPrompt({ requestId: 'shoot-quit', sessions: 2,
-    ...(new URLSearchParams(location.search).get('quitReason') === 'update' ? { reason: 'update' as const } : {}) }));
+    ...(new URLSearchParams(location.search).get('quitReason') === 'update' ? { reason: 'update' as const } : {}),
+    ...(new URLSearchParams(location.search).has('unsynced') ? { unsynced: 'files' as const } : {}) }));
   // Each first-run warning.
   useScreenOpen('chat/first-time-warning', (kind) => {
     if (kind === 'skip-permissions') s.gateSkip(() => {});

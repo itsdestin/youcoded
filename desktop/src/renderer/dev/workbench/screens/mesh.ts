@@ -107,9 +107,6 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes(`${MOVE}#continue-busy`, { watch: 'busy', mark: MOVE, steps: ['Continue here'] }),
   ...menuScenes(`${MOVE}#continue-failed`, { watch: 'failed', mark: MOVE, steps: ['Continue here'] }),
   ...watchChat('connecting', 2200),
-  // the terminal view of a chat whose device is off keeps the same bar and its button
-  { name: 'chat#mesh-watch-offline-terminal', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
-  { name: 'chat#mesh-watch-offline-terminal-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
   // messages that did not go before the chat left: "Not sent"
   // this device cannot tell who is on (`-nonet` = no network, `-noserver` = server not answering): the strip, the device menu, the popup, the Devices list and New chat's "Runs on"
   ...menuScenes('chat#mesh-watch-nonet', { watch: 'offline', more: { reach: 'unknown', network: 'offline' }, steps: [] }),
@@ -132,6 +129,12 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('start-failed', params('start-failed')),
   { name: 'settings/devices/about', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
   { name: 'settings/devices/about#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices/about', ...params('list') },
+  ...dlg('nosafe', params('start-failed-nosafe')),
+  ...dlg('sh-catching', params('sh-catching')),
+  { name: 'settings/appearance#theme-sync', tags: ['settings', 'dialog', 'mesh'], ...params('list'), mark: 'settings/appearance' },
+  { name: 'projects#newer-elsewhere', tags: ['view', 'mesh'], params: { mesh: 'list', problems: 'behind' }, waitMs: 1200, mark: 'projects' },
+  { name: 'projects/switcher#newer-elsewhere', tags: ['dialog', 'mesh'], params: { mesh: 'list', problems: 'behind' }, waitMs: 1200, mark: 'projects/switcher' },
+  ...menuScenes(`${MOVE}#continue-full`, { watch: 'full', mark: MOVE, steps: ['Continue here'] }),
   // design-2 S-1: the one-time popup after pairing a phone
   { name: 'settings/devices-battery', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
   { name: 'settings/devices-battery#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-battery', ...params('list') },
@@ -178,7 +181,7 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('join-connecting', params('join-connecting')),
   // B-5: what each side holds, on both devices
   ...dlg('ask-counts', { ...params('asking-combine'), open: ['Pair'] }),
-  ...dlg('join-counts', { ...params('join-combine'), open: ['Pair'] }),
+  ...dlg('join-counts', { ...params('join-combine'), open: ['Pair'] }).map((e) => ({ ...e, sameAs: { name: e.name.replace('#join-counts', '#ask-counts'), why: 'both sides are asked the same question with the same numbers' } })),
   ...dlg('join-counts-one-side', { ...params('join-combine-one'), open: ['Pair'] }),
   // the new device's own yes, and the adding device while it waits for that yes (the number stays up)
   ...dlg('join-confirm', params('join-confirm')),
