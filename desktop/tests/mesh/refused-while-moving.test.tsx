@@ -134,8 +134,9 @@ for (const kind of ['claude', 'native'] as const) {
       await type(WORDS);
       await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
       await type('a new draft');
+      // settle: the refusal must have come back before the swap, and must not overwrite the draft
       await wait(600);
-      shareDraft('run-1', 'new'); x.swap('new');
+      await act(async () => { shareDraft('run-1', 'new'); x.swap('new'); });
       const all = `${box().value}\n${document.body.textContent}`;
       expect(all).toContain('a new draft');
       expect(box().value).toContain('second line');

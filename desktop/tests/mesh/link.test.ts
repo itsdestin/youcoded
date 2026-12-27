@@ -843,9 +843,11 @@ describe('link: a read the relay answers with "not now"', () => {
     for (let i = 0; i < 20; i++) devs.B.link.follow(`h${i}`);
     await devs.B.link.syncAll(); await settle();
     const before = relay.asked;
+    // settle: long enough for a second read, which must not happen
     await new Promise((r) => setTimeout(r, 2_500));
     expect(relay.asked - before).toBe(1);
     await devs.B.link.stop();
+    // settle: nothing more after the stop
     await new Promise((r) => setTimeout(r, 4_500));
     expect(relay.asked - before).toBe(1);
     await devs.A.link.stop();
