@@ -154,7 +154,6 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      }
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
     }
-    // (saved again on a resend: the time its number may be reused runs from the last try)
     saveUnconfirmedSend({sessionId:o.sessionId,sendId:request.payload.sendId,sent:request.payload.originalText,box:request.payload.originalText,paths:request.payload.attachments,request});
     rememberMySend(request.payload.sendId,request.payload.originalText,request.payload.attachments); // a Stop may hand these words back
     saved=true; keptSendId=request.payload.sendId;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// A send whose answer was lost keeps its number so that pressing Send again does not run it twice. The number is let go once the chat shows that line, on Discard, and after REUSE_MS:
-// otherwise the same words typed later as a NEW message would report "sent" and never reach the assistant.
+// A send whose answer was lost keeps its number so that pressing Send again does not run it twice. The number is let go once the chat shows that line or on Discard, never by the clock:
+// after those, the same words typed later as a NEW message would report "sent" and never reach the assistant.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queueBrowserStorage } from '../helpers/queue-browser-storage';
 
@@ -72,18 +72,11 @@ for (const kind of ['claude', 'native'] as const) {
       const { c, w } = await lost(); w.discard(c.ids[0]); await w.send();
       expect(c.ran).toEqual(['continue', 'continue']);
     });
-    it('some minutes later, the same words are a new message', async () => {
-      const { c, w } = await lost(); later(6 * 60_000); await w.send();
-      expect(c.ran).toEqual(['continue', 'continue']);
-    });
-    it('a restart keeps the number for the same few minutes, no longer', async () => {
-      const { c } = await lost();
-      const again = await screen(kind); later(60_000); await again.send();
-      expect(c.ran).toEqual(['continue']);
-      const c2 = computer(); window.localStorage.clear(); const w = await screen(kind); c2.losing = true; await w.send(); c2.losing = false;
-      vi.restoreAllMocks(); later(6 * 60_000);
+    it('with nothing known about the first try, the same words keep its number however long after, a restart included', async () => {
+      const { c } = await lost(); later(60 * 60_000);
       await (await screen(kind)).send();
-      expect(c2.ran).toEqual(['continue', 'continue']);
+      expect(c.ran).toEqual(['continue']);
+      expect(c.ids[1]).toBe(c.ids[0]);
     });
   });
 }
