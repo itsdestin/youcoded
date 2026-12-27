@@ -26,6 +26,8 @@ import { HandOver, ensureRunning, withOnDemandStart, type Asker, type StartAnswe
 import { randomBytes } from 'crypto';
 import { Presses } from './presses';
 import type { CopyStep } from './move-chat';
+import { HOME_PROJECT_ID } from '../../shared/no-folder';
+import { mayLookAt } from '../peer-folder';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost, type StartRefusal } from './move-bridge';
@@ -920,6 +922,7 @@ export class MeshChats {
         let facts = (await moveHost()?.freshFacts?.(chat)) ?? this.#fresh.get(chat) ?? null;
         // WHY: nothing is written yet, so this is the only word on the folder, and No folder travels as "none", never as this device's path
         if (facts?.cwd && this.mesh.projectOwner.isNoFolder(facts.cwd)) facts = { ...facts, cwd: null };
+        if (facts?.cwd && this.mesh.projectOwner.isHomeFolder(facts.cwd)) facts = { ...facts, home: true };
         if (facts) this.#fresh.set(chat, facts);
         return facts;
       },
@@ -961,7 +964,7 @@ export class MeshChats {
         return JSON.stringify(offer);
       },
       ready: async (chat, fin, wish) => {
-        if (wish.fresh) this.#fresh.set(chat, wish.fresh);   // before the row is read: it is what gives an empty chat its folder and model here
+        if (wish.fresh) this.#keepFresh(chat, wish.fresh);   // before the row is read: it is what gives an empty chat its folder and model here
         const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.mesh.projectOwner.copyStep(chat, wish.copy)); return 'project-missing'; }
@@ -1000,7 +1003,7 @@ export class MeshChats {
       },
       // WHY apart from `ready`: the owner holds the chat while `ready` is asked, and a fetch can take minutes
       prepare: async (chat, wish) => {
-        if (wish.fresh) this.#fresh.set(chat, wish.fresh);
+        if (wish.fresh) this.#keepFresh(chat, wish.fresh);
         const why = await port.ready(chat, null, wish);
         if (why) return why;
         const done = await this.sideFilesAhead(chat, wish.press);
@@ -1014,7 +1017,7 @@ export class MeshChats {
         // WHY timed step by step: how long an arrival takes, and where, can only be read on two real computers
         let at = this.mesh.now(); const took: Record<string, number> = {};
         const step = (name: string): void => { took[name] = this.mesh.now() - at; at = this.mesh.now(); };
-        if (wish.fresh) this.#fresh.set(chat, wish.fresh);
+        if (wish.fresh) this.#keepFresh(chat, wish.fresh);
         await this.#side?.owe(chat, from);
         for (const until = this.mesh.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
           if (this.mesh.now() >= until) return { ok: false, reason: 'chat-checking' };
@@ -1056,7 +1059,7 @@ export class MeshChats {
         }
       },
       take: async (chat, wish) => {
-        if (wish.fresh) this.#fresh.set(chat, wish.fresh);
+        if (wish.fresh) this.#keepFresh(chat, wish.fresh);
         const ran = (await this.mesh.chats(chat)).find((r) => r.chatId === chat)?.hostDevice;
         if (ran) await this.#side?.owe(chat, ran);
         try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(wish.press ? { press: wish.press } : {}) }); } catch (e) {
@@ -1196,7 +1199,8 @@ export class MeshChats {
   async moveNote(chat: string): Promise<string | null> {
     const n = await this.movesNow(chat); const m = n?.moves.at(-1);
     if (!n || !m || m.to !== toHex(this.mesh.id.deviceId) || noteGone(n.runtime, await n.lines(m.atLines))) return null;
-    return noteWords(m, n.name(m.to), n.name(m.from));
+    const project = (await this.mesh.chats(chat)).find((r) => r.chatId === chat)?.project;
+    return noteWords(m, n.name(m.to), n.name(m.from), !!project && this.mesh.projectOwner.isHomeFolder(project));
   }
   /** Where the chat moved, for its history. */
   async moveMarks(chat: string): Promise<MoveMark[]> {
@@ -1241,9 +1245,16 @@ export class MeshChats {
   }
 
   /** The model a move would start the chat on here: what the request picked, else what was picked for it on this device, else the chat's own (with the giving device's provider). */
+  /** The other device's word on a chat with nothing said in it, which no summary speaks for yet. */
+  #keepFresh(chat: string, fresh: FreshChat): void {
+    this.#fresh.set(chat, fresh);
+    if (fresh.home && fresh.cwd) this.mesh.projectOwner.projectRefs.add(fresh.cwd, HOME_PROJECT_ID, '');
+  }
+
   /** Is the chat's project folder here? `named`: the folder of a chat with nothing said in it, which rests on another device's word, so it must also be saved here (as mesh-move-host.ts asks). */
   async #folderCounts(recorded: string, named: string | null): Promise<boolean> {
-    if (named && moveHost()?.offersProject?.(named) === false) return false;
+    // (this computer's own home and No folder are never "saved" and always its own)
+    if (named && !this.mesh.projectOwner.isHomeFolder(named) && !this.mesh.projectOwner.isNoFolder(named) && moveHost()?.offersProject?.(named) === false) return false;
     return (this.mesh.o.projectIsHere ?? ((x: string) => this.mesh.projectIsHereFor(x)))(recorded);
   }
 
@@ -1443,7 +1454,8 @@ export class MeshChats {
     // the wait is cut short of a phone's time limit for one answer; the screen asks again
     const copy = await this.#side?.attachment(recorded, { at, chats: o.chats, waitMs: 10_000 }); if (!copy) return null;
     if (copy === 'arriving') return { arriving: true };
-    if (o.lookAtPath === false) return { copy, use: true };
+    // (the recorded path can be another device's word: see peer-folder.ts)
+    if (o.lookAtPath === false || !mayLookAt(recorded)) return { copy, use: true };
     const there = await fs.promises.stat(recorded).then(() => true, () => false /* benign: not here: that is the point */);
     return { copy, use: !there || (at !== undefined && !(await holdsSame(recorded, copy))) };
   }

@@ -24,6 +24,8 @@ export interface MoveHostDeps {
   startingFor?(conversationId: string): boolean;
   /** This computer's Skip permissions switch in Assistant settings. */
   skipAllowed?(): Promise<boolean>;
+  /** This computer's own folders that need no saving: its home and No folder. */
+  ownFolders?: string[];
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
   busyWhy?(sessionId: string): string;
@@ -110,7 +112,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   };
   const saved = (folder: string): boolean => (d.projects?.() ?? []).some((f) => pathKey(f.path) === pathKey(folder));
   /** A chat with nothing said in it names its folder on the other device's word alone: only a folder saved here is used. */
-  const unsavedFolder = (a: { fresh?: unknown; talkOnly?: boolean; cwd: string | null }): boolean => !!a.fresh && !a.talkOnly && !!a.cwd && !saved(a.cwd);
+  const unsavedFolder = (a: { fresh?: unknown; talkOnly?: boolean; cwd: string | null }): boolean => !!a.fresh && !a.talkOnly && !!a.cwd && !saved(a.cwd) && !(d.ownFolders ?? []).some((f) => pathKey(f) === pathKey(a.cwd!));
   const offerNewChat = async (): Promise<MeshNewChatOffer> => {
     const native = await d.modelsFor('native'); const agy = await d.modelsFor('antigravity');
     const kinds: MeshNewChatOffer['kinds'] = [];
