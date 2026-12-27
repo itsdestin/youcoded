@@ -21,7 +21,7 @@ import { PastedTextDialog } from './composer/PastedTextDialog';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 import { rememberPastedText, inlinePastedText } from '../state/pasted-text-store';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
-import { MeshCopyStripGate, MeshWatchStripGate } from './mesh/mesh-gate';
+import { MeshCopyStripGate, MeshUpdateOthersGate, MeshWatchStripGate } from './mesh/mesh-gate';
 // Reference tokens ride INSIDE the draft as invisible markers, with a pill drawn over each by the mirror layer
 // below (why: compose-ref.ts header).
 import { makeDraftToken, splitDraftTokens, draftTokenRanges, expandDraftTokens, draftRef, dispatchRefHover, jumpToRef, type ComposeRef } from './context-menu/compose-ref';
@@ -1507,6 +1507,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {/* the terminal view shows the bar too while the other device is off: there is no terminal to work in, and Continue here must be reachable */}
       {view !== 'terminal' && <MeshWatchStripGate sessionId={sessionId} />}
       {view !== 'terminal' && <MeshCopyStripGate sessionId={sessionId} />}
+      {view !== 'terminal' && <MeshUpdateOthersGate />}
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />

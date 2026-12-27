@@ -18,6 +18,7 @@ import { DirectAskBody, AddDeviceBody, type DeviceCog, FailureNotice, JoinScanBo
 import { ENGINE_STAGES, hostingScreen, joiningScreen, listScreen, type Screen } from './DevicesScreens';
 import { BatteryAsk } from './BatteryAsk';
 import { directWords, W } from './mesh-words';
+import { useStillToUpdate } from './update-others';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobText } from '../ui';
 
@@ -172,6 +173,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const [report, setReport] = useState(false);
   const [about, setAbout] = useState(false);
   useScreenOpen('settings/devices/about', () => setAbout(true)); // photo-only build
+  const still = useStillToUpdate(s);
   const b = bridge();
   const { directBusy, directAsk, setDirectAsk, setDirect, toggleDirect } = useDirectSwitch(s, refresh);
 
@@ -307,7 +309,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   } else {
     onList = true;
     screen = listScreen({
-      s, now, busy, note, failure, cog, directBusy, onReport: report_, bridge: b, run,
+      s, now, busy, note, still, failure, cog, directBusy, onReport: report_, bridge: b, run,
       onToggleDirect: () => void toggleDirect(), onRemove: (id) => void startRemove(id), onAdd: () => void openAdd(), onJoin: openJoin,
     });
   }
