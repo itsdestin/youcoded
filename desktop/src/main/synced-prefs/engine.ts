@@ -115,7 +115,9 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     if (!s.ran) return;
     const switchKey = keyOf(THEME_SWITCH_ROW, '_');
     const wasOn = (s.pending[switchKey]?.raw ?? s.seen[switchKey]) === 'true';
-    for (const row of prefRows()) {
+    // the switch first, as in a pass: a look changed while theme sync is off is this device's own, and must not be timed as news for the others
+    for (const row of [...prefRows()].sort((a, b) => Number(b.name === THEME_SWITCH_ROW) - Number(a.name === THEME_SWITCH_ROW))) {
+      if (row.gate === 'theme' && (s.pending[switchKey]?.raw ?? s.seen[switchKey]) !== 'true') continue;
       const mine = await localOf(row);
       if (!mine) continue;
       for (const [key, raw] of mine) {
@@ -175,14 +177,17 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     if (replaced.length > 0) await keep(replaced);
     if (applied.size === 0) return;
     await row.apply(changes);
-    arrived.push(row.name);
-    // WHY read back: what the row could not hold (a full list, a value it refuses) must not later read as removed here.
+    // WHY read back: what the row could not hold (a full list, a theme whose files are not here yet) must not later read as removed or changed here.
     const after = await row.read();
+    let took = false;
     for (const [key, theirs] of applied) {
       const got = after?.[key.slice(prefix.length)];
       if (got === undefined) { if (theirs === '') s.seen[key] = ''; else delete s.seen[key]; }
-      else s.seen[key] = theirs;
+      // nothing was taken (the old value is still here): remember THAT, else it reads as the person's newest change and goes to every device
+      else s.seen[key] = canonical(got) === mine.get(key) ? mine.get(key)! : theirs;
+      if ((got === undefined ? '' : canonical(got)) !== (mine.get(key) ?? '')) took = true;
     }
+    if (took) arrived.push(row.name);
   }
 
   async function keep(list: Array<{ key: string; value: string }>): Promise<void> {

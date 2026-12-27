@@ -17,7 +17,7 @@ describe('two devices and one comments file', () => {
   it('keeps both replies, even when both numbered theirs the same', () => {
     const reply = (text: string, at: number) => ({ id: 'x-r1', author: { kind: 'user' }, text, createdAt: at });
     const out = merged(file(c('x', 1)), file(c('x', 1, { replies: [reply('mine', 2)] })), file(c('x', 1, { replies: [reply('yours', 3)] })));
-    expect(out[0].replies.map((r) => [r.id, r.text])).toEqual([['x-r1', 'mine'], ['x-r2', 'yours']]);
+    expect(out[0].replies.map((r: { id: string; text: string }) => [r.id, r.text])).toEqual([['x-r1', 'mine'], ['x-r2', 'yours']]);
   });
   it('a delete stands against an untouched copy, and gives way to a changed one', () => {
     const base = file(c('x', 1), c('y', 2));

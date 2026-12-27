@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerPrefRows, resetPrefRowsForTests, type PrefRow } from '../src/main/synced-prefs/bus';
+import { registerPrefRows, resetPrefRowsForTests, notePrefsChanged, type PrefRow } from '../src/main/synced-prefs/bus';
 import { startPrefsSync, type PrefsMesh, type PrefsSync } from '../src/main/synced-prefs/engine';
 import { skillRows, appearanceRows, defaultModelRow } from '../src/main/synced-prefs/rows';
 import type { UserSkillConfig } from '../src/shared/types';
@@ -132,5 +132,43 @@ describe('everyday settings sync', () => {
     await go(b, 'b'); await go(a, 'a'); await go(b, 'b');
     expect(a.start.startModel).toEqual(pick);
     expect(b.start.startModel).toBeNull();
+  });
+});
+
+describe('theme sync as a whole', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-')); });
+
+  it('a theme whose files are still on their way is applied when they arrive, and the old one is never sent back', async () => {
+    const mesh = fakeMesh();
+    const here = new Set(['light', 'midnight']);
+    const make = (first: boolean) => {
+      const appearance: Record<string, unknown> = { theme: first ? 'light' : 'midnight' };
+      const rows = appearanceRows({ read: async () => ({ ...appearance }), write: async (p) => { Object.assign(appearance, p); } }, async (slug) => first || here.has(slug));
+      return { appearance, rows };
+    };
+    const a = make(true); const b = make(false);
+    const told: string[][] = [];
+    const turn = async (d: typeof a, name: 'a' | 'b') => {
+      resetPrefRowsForTests(); registerPrefRows(...d.rows);
+      const sync = startPrefsSync(mesh.device(name === 'a'), { stateFile: path.join(dir, `${name}.json`), replacedFile: path.join(dir, `${name}-r.json`), quietMs: 60_000, onArrived: (r) => told.push(r) });
+      // as a change in the themes folder or a setting does: note it, then pass
+      notePrefsChanged();
+      await sync.now();
+      sync.stop();
+    };
+    await turn(a, 'a'); await turn(b, 'b');
+    a.appearance.themeSync = true;
+    a.appearance.theme = 'my-own';
+    await turn(a, 'a');
+    told.length = 0;
+    await turn(b, 'b'); await turn(b, 'b'); await turn(a, 'a');
+    expect([a.appearance.theme, b.appearance.theme]).toEqual(['my-own', 'midnight']);
+    expect(told.flat()).toContain('themeSync');
+    expect(told.flat()).not.toContain('theme');
+    here.add('my-own');
+    await turn(b, 'b'); await turn(a, 'a');
+    expect([a.appearance.theme, b.appearance.theme]).toEqual(['my-own', 'my-own']);
+    expect(told.flat()).toContain('theme');
   });
 });
