@@ -651,6 +651,8 @@ export interface MeshBridge {
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onStateChanged(cb: (state: MeshState) => void): () => void;
   onNoticesChanged(cb: () => void): () => void;
+  /** Settings from another device were written here: the rows (absent for a screen that is only poked). */
+  onSettingsArrived?(cb: (rows?: string[] | null) => void): () => void;
 }
 
 /** What a start was missing that a button here can supply. */

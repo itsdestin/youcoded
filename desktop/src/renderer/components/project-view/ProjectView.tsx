@@ -79,6 +79,7 @@ import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
 import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
+import { onSharedSetting } from '../../state/shared-settings';
 import { featureWorks } from '../../feature-gate';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
@@ -218,6 +219,8 @@ export function ProjectView(props: ProjectViewProps) {
   useEffect(() => { storeShowHidden(showHidden); }, [showHidden]);
   // Grid or list, remembered app-wide (not per project). Storage can throw on some WebViews.
   const [fileView, setFileView] = useState<FileViewMode>(readStoredFileView);
+  useEffect(() => onSharedSetting(FILE_VIEW_KEY, () => setFileView(readStoredFileView())), []);
+  useEffect(() => onSharedSetting('youcoded.projectView.showHidden', () => setShowHidden(readStoredShowHidden())), []);
   useEffect(() => {
     try { localStorage.setItem(FILE_VIEW_KEY, fileView); } catch { /* storage blocked */ }
   }, [fileView]);

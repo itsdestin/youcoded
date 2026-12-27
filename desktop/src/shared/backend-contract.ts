@@ -609,6 +609,7 @@ export const IPC = {
   MESH_NOTE_SWITCHED: 'mesh:note-switched',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
+  MESH_SETTINGS_ARRIVED: 'mesh:settings-arrived',
   // Everything `mesh:state` answers, pushed whole, so a screen never polls for it.
   MESH_STATE_CHANGED: 'mesh:state-changed',
   MESH_PROJECT_FILES: 'mesh:project-files',

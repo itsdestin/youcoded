@@ -960,7 +960,7 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
   'specialists:event', 'agy:side-update', 'social:presence-event',
   // A poke with no payload: the Mesh may have a notice for this device; the page then asks for it.
-  'mesh:notices-changed', 'mesh:state-changed',
+  'mesh:notices-changed', 'mesh:settings-arrived', 'mesh:state-changed',
   // The phone's own backend runs this device's setup.
   'first-run:state',
   // A chat another device runs: how its connection is doing, and "fill it again".
@@ -2523,6 +2523,7 @@ export function installShim(): void {
       onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },
       onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
       onStateChanged: (cb: (state: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:state-changed', handler); return () => removeListener('mesh:state-changed', handler); },
+      onSettingsArrived: (cb: (rows?: string[] | null) => void) => { const handler = (rows?: string[] | null) => cb(rows); addListener('mesh:settings-arrived', handler); return () => removeListener('mesh:settings-arrived', handler); },
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     search: shared.search,

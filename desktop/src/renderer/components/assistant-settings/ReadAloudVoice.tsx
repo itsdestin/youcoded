@@ -1,3 +1,4 @@
+import { useSettingsArrived } from '../../state/settings-arrived';
 // The Read-aloud voice card: tabs "Built-in voices" (one list grouped by family, with
 // Download or sample buttons) and "Cloud voices". A line shows below only when there is state
 // to report. Speed shows only for a voice that can change it. Saved `mode` is
@@ -79,6 +80,14 @@ export default function ReadAloudVoice() {
       .catch(() => { if (mounted.current) setDevice({ available: false, reason: 'This device has no voice the app can use.', voices: [] }); });
   };
   useEffect(load, []);
+  // only the speed travels between devices; the voice on screen is this device's own
+  useSettingsArrived(['readAloudSpeed'], () => {
+    void readAloudPrefs.get().then((p) => {
+      if (!mounted.current) return;
+      savedRef.current = p;
+      setSettings((cur) => (cur ? { ...cur, speed: p.speed } : cur));
+    }).catch(() => { /* benign: what is shown stays */ });
+  });
   // A download this card did not start (or started before it was closed) still moves its bar.
   useEffect(() => window.claude.tts?.onEvent?.((e) => {
     if (e.type !== 'readiness') return;

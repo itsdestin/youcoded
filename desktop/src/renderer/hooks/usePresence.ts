@@ -1,3 +1,4 @@
+import { useSettingsArrived } from '../state/settings-arrived';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useGameDispatch } from '../state/game-context';
 import { useAccount } from '../state/account-context';
@@ -67,6 +68,9 @@ export function usePresence(isLeader: boolean = true) {
   useOnRemoteReconnect(() => {
     const p = window.claude?.getIncognito?.();
     p?.then((val: boolean) => { setIncognitoState(val ?? false); setIncognitoLoaded(true); }).catch(() => {});
+  });
+  useSettingsArrived(['appearOffline'], () => {
+    void window.claude?.getIncognito?.()?.then((val: boolean) => { setIncognitoState(val ?? false); setIncognitoLoaded(true); }).catch(() => {}); // benign: the choice held stays
   });
   // A switch in another window or phone must reach the window holding the connection. It
   // rides the appearance relay (ThemeProvider ignores unknown keys).

@@ -60,6 +60,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   maxWaitMs?: number;
   /** Told at a start with theme sync on, and at each switch after. Resolves false when it could not be done: told again at the next pass. */
   onThemeSwitch?: (on: boolean) => Promise<boolean>;
+  /** THE one notice that values from another device were written here, with the rows that took them. */
+  onArrived?: (rows: string[]) => void;
 }): PrefsSync {
   const now = o.now ?? Date.now;
   const quiet = o.quietMs ?? QUIET_MS;
@@ -130,7 +132,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     await save();
   }
 
-  async function reconcileRow(row: PrefRow, inMesh: Set<string>): Promise<void> {
+  async function reconcileRow(row: PrefRow, inMesh: Set<string>, arrived: string[]): Promise<void> {
     const s = load();
     const mine = await localOf(row);
     if (!mine) return;
@@ -173,6 +175,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     if (replaced.length > 0) await keep(replaced);
     if (applied.size === 0) return;
     await row.apply(changes);
+    arrived.push(row.name);
     // WHY read back: what the row could not hold (a full list, a value it refuses) must not later read as removed here.
     const after = await row.read();
     for (const [key, theirs] of applied) {
@@ -193,10 +196,14 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     const inMesh = new Set((await mesh.recordSettings()).map((r) => r.key).filter((k) => k.startsWith(PREFIX)));
     // the theme switch first: it decides which rows travel
     const all = prefRows().sort((a, b) => Number(b.name === THEME_SWITCH_ROW) - Number(a.name === THEME_SWITCH_ROW));
-    for (const row of all) {
-      if (row.gate === 'theme' && !(await themeOn())) continue;
-      await reconcileRow(row, inMesh);
-    }
+    const arrived: string[] = [];
+    try {
+      for (const row of all) {
+        if (row.gate === 'theme' && !(await themeOn())) continue;
+        await reconcileRow(row, inMesh, arrived);
+      }
+      // WHY even when a later row failed: what was written must still show
+    } finally { if (arrived.length > 0) o.onArrived?.(arrived); }
     load().ran = true;
     await save();
     const on = await themeOn();
