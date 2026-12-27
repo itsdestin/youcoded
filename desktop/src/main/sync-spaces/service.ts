@@ -23,7 +23,7 @@ import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshM
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 import { backupRunning, backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { copyHeldChats } from './held-chats';
-import { activeMeshUi } from '../mesh/active';
+import { activeMeshUi, meshSettled } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
@@ -31,6 +31,8 @@ let manager: SpaceManager | null = null;
 let engine: SpaceSyncEngine | null = null;
 let backup: DailyBackup | null = null;
 let backupTimer: ReturnType<typeof setInterval> | null = null;
+let firstBackup: ReturnType<typeof setTimeout> | null = null;
+const FIRST_BACKUP_AFTER_SWITCH_MS = 2 * 60_000;
 let recentEvents: SpaceSyncEvent[] = [];
 // Projects removed from every device's lists. In memory because readers are on click paths;
 // refreshed at startup, on every discovery pass, and on a local remove.
@@ -332,7 +334,10 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
   };
   backupTimer = setInterval(() => { void runBackup(); }, 60 * 60 * 1000);
   (backupTimer as any).unref?.();
-  void runBackup();
+  // After the switch the first check waits: it would close today's backup before the Mesh, which holds other devices'
+  // chats, has started.
+  if (!oldPullOff) void runBackup();
+  else { firstBackup = setTimeout(() => { void runBackup(); }, FIRST_BACKUP_AFTER_SWITCH_MS); (firstBackup as any).unref?.(); }
 }
 
 /**
@@ -351,6 +356,7 @@ let bringing: Promise<void> = Promise.resolve();
 function bringHeldChats(): Promise<void> {
   bringing = bringing.then(async () => {
     const root = roots?.personalRoot;
+    await meshSettled(60_000); // a Mesh still loading its chats
     if (!root || !activeMeshUi()) return;
     const mesh = await (await import('../mesh/boot-hook')).runningMeshForImport();
     if (mesh) await copyHeldChats(mesh.svc, path.join(root, 'Conversations'));
@@ -558,6 +564,7 @@ function teardownHub(): void {
 
 export async function stopSyncSpaces(): Promise<void> {
   if (backupTimer) clearInterval(backupTimer);
+  if (firstBackup) clearTimeout(firstBackup);
   stopBackupSweep();
   teardownHub();
   try {
