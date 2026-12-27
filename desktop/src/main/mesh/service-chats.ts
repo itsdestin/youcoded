@@ -143,6 +143,7 @@ export class MeshChats {
   #summaryOwed = new Set<string>();
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
+  fetchingChats(): boolean { return this.#rep?.fetching() ?? false; }
   #repStore: import('./store').ChatStore | null = null;
   #feed: ChatFeed | null = null;
   /** The control log (claim, summary, renamed, ...): who hosts a chat and what it is called. Created with the replicator, same fence. */

@@ -1385,6 +1385,12 @@ export class RemoteServer {
     }
   }
 
+  /** To this device's own screen only, never a visiting browser. */
+  tellOwnPage(msg: { type: string; payload: unknown }): void {
+    const data = JSON.stringify(msg);
+    for (const c of this.clients) if (c.owner && c.ws.readyState === WebSocket.OPEN) c.ws.send(data);
+  }
+
   // --- Rate limiting ---
 
   /** Slow, never refuse, during a burst of failures. */
