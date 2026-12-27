@@ -134,10 +134,6 @@ export function reservedMatch(
   return stripped ? { reason: stripped, viaNegation: true } : null;
 }
 
-export function isReservedKey(canonicalKey: string): boolean {
-  return reservedReason(canonicalKey) !== null;
-}
-
 /** Does `[id]` read back as the SAME id? Ids are filenames. `]` or a newline breaks the file;
  *  leading whitespace is eaten (ghost row); `*` would reset the global section. */
 export function isWritableSectionName(id: string): boolean {

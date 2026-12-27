@@ -179,9 +179,17 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
     let live = true;
     const b = bridge();
     if (!b) { setStep({ kind: 'ask', facts: null }); return undefined; }
-    void b.moveFacts(req(target.id)).then((r) => { if (live) setStep({ kind: 'ask', facts: r.ok ? r.facts : null }); }, () => { if (live) setStep({ kind: 'ask', facts: null }); });
+    // (an answer that comes after the press changes nothing)
+    const answer = (facts: MeshMoveFacts | null): void => { if (live) setStep((cur) => (cur.kind === 'checking' || cur.kind === 'ask' ? { kind: 'ask', facts } : cur)); };
+    void b.moveFacts(req(target.id)).then((r) => answer(r.ok ? r.facts : null), () => answer(null));
     return () => { live = false; };
   }, [req, target.id]);
+  // WHY: with the other device off, "Continue here" must work (DECISIONS), so the facts are waited for only briefly
+  useEffect(() => {
+    if (!fromOff) return undefined;
+    const t = setTimeout(() => setStep((cur) => (cur.kind === 'checking' ? { kind: 'ask', facts: null } : cur)), FACTS_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [fromOff]);
 
   if (step.kind === 'ask') lastAsk.current = step;
   const situation: MoveSituation = {
@@ -323,7 +331,7 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
     confirm();
   };
 
-  const title = fromOff && reach === 'known' ? (behindBy ? watchWords.behindOffline(fromName, behindBy) : `${fromName} is offline`) : toHere ? M.here : M.to(target.name);
+  const title = fromOff && reach === 'known' ? `${fromName} is offline` : toHere ? M.here : M.to(target.name);
   const asked = step.kind === 'ask' && step.facts?.targetRefuses && !NOT_YET.includes(step.facts.targetRefuses) ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
@@ -410,10 +418,15 @@ export function MoveDialog({ sessionId, watch, devices, target, behindBy, onClos
           <OneJobText><FailureLine failure={{ reason: refuses }} deviceName={toHere ? undefined : target.name} /></OneJobText>
         ) : step.kind === 'arriving' ? (
           <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
+        ) : fromOff ? (
+          // WHY before the check: with the device off there is nothing to wait for before saying what continuing does
+          <OneJobText>
+            {/* (in the body, not the title: a title is cut short at a phone's width) */}
+            {behindBy && reach === 'known' ? <p>{watchWords.behindOffline(fromName, behindBy)}.</p> : null}
+            <p>{watchWords.continueOffline(fromName)}</p>
+          </OneJobText>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
-        ) : fromOff ? (
-          <OneJobText><p>{watchWords.continueOffline(fromName)}</p></OneJobText>
         ) : lines.length === 0 ? null : (
           <OneJobText>
             <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
@@ -454,6 +467,8 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
     </Dialog>
   );
 }
+
+const FACTS_WAIT_MS = 2000;
 
 /** Answers that are asked again by themselves while the popup is open. */
 const NOT_YET: readonly string[] = ['chat-checking', 'target-busy'];

@@ -127,19 +127,21 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const [outcome, setOutcome] = useState<TryOutcome>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const read = useCallback(() => {
+  const retry = useRef(true); // one more try if the first read fails; after that the push
+  const read = useCallback((): Promise<void> => {
     const m = bridge();
     if (!m) return Promise.resolve();
     // WHY a failed read keeps what is shown: the status is a fact the engine last told us; a missed poll proves nothing
-    return m.state().then((s) => { if (alive.current) { setState(s); setNow(Date.now()); } }, (cause) => console.warn('[backup-status] could not read the backup state', cause));
+    return m.state().then((s) => { if (alive.current) { setState(s); setNow(Date.now()); } }, (cause) => { console.warn('[backup-status] could not read the backup state', cause); if (retry.current) { retry.current = false; setTimeout(() => { if (alive.current) void read(); }, 5_000); } });
   }, []);
   useEffect(() => {
     void read();
-    // WHY nothing is asked while the window is hidden (a minimised app should do no work), and one read as soon as it is shown again so the status is never stale on return
-    const t = setInterval(() => { if (!document.hidden) void read(); }, 20_000);
-    const onShow = (): void => { if (!document.hidden) void read(); };
+    const off = bridge()?.onStateChanged?.((s) => { if (alive.current) { setState(s); setNow(Date.now()); } });
+    // Only the clock behind "how long ago": nothing is asked, and nothing ticks while the window is hidden.
+    const t = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 20_000);
+    const onShow = (): void => { if (!document.hidden) setNow(Date.now()); };
     document.addEventListener('visibilitychange', onShow);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
+    return () => { off?.(); clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
   }, [read]);
   const restore = useCallback((p: Provider) => {
     const m = bridge(); if (!m) return;

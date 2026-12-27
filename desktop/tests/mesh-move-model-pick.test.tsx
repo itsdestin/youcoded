@@ -10,6 +10,7 @@ import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
 import ContinueAsk from '../src/renderer/components/mesh/ContinueAsk';
 import { MeshPromptDialog } from '../src/renderer/components/MeshChatBits';
 import { continueHereAsking } from '../src/renderer/components/mesh/model-ask';
+import { watchWords } from '../src/renderer/components/mesh/mesh-words';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 const DESK = { id: 'bb', name: 'Desktop', isThis: false, online: true } as never;
@@ -40,6 +41,34 @@ async function pickHaiku(): Promise<void> {
   fireEvent.click(screen.getByText('Choose a model…')); await settle();
   fireEvent.click(screen.getByText('Haiku')); await settle();
 }
+
+describe('continuing a chat whose computer is off', () => {
+  it('says what continuing does at once, while the facts are still being fetched', async () => {
+    mesh.moveFacts.mockImplementation(() => new Promise(() => {}));
+    open({ version: 'ab12', hostDevice: 'bb', state: 'host-offline' }, HERE); await settle();
+    expect(screen.getByText(watchWords.continueOffline('Desktop'))).toBeInTheDocument();
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
+
+  it('Continue here works after two seconds even if the facts never arrive', async () => {
+    mesh.moveFacts.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      open({ version: 'ab12', hostDevice: 'bb', state: 'host-offline' }, HERE);
+      expect(screen.getByRole('button', { name: /^continue here$/i })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      expect(screen.getByRole('button', { name: /^continue here$/i })).toBeEnabled();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^continue here$/i })); await vi.advanceTimersByTimeAsync(10); });
+      expect(mesh.continueHere).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a failed question about the facts leaves Continue here usable', async () => {
+    mesh.moveFacts.mockImplementation(async () => { throw new Error('nope'); });
+    open({ version: 'ab12', hostDevice: 'bb', state: 'host-offline' }, HERE); await settle();
+    expect(screen.getByRole('button', { name: /^continue here$/i })).toBeEnabled();
+  });
+});
 
 describe('moving a Claude Code chat whose model the other computer cannot run', () => {
   it('moves it on the model picked', async () => {

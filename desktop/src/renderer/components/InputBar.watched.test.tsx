@@ -10,6 +10,7 @@ import InputBar from './InputBar';
 import { queueBrowserStorage } from '../../../tests/helpers/queue-browser-storage';
 import { applyWatchState, resetWatchStates } from '../state/watch-state';
 import { LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
+import { notFromRemote } from '../../shared/watch-limits';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 beforeEach(() => { Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true }); sessionStorage.clear(); });
@@ -64,7 +65,7 @@ describe('InputBar on a chat another device runs', () => {
     await waitFor(() => expect((window as any).claude.native.send).toHaveBeenCalled());
     const args = (window as any).claude.native.send.mock.calls[0];
     expect(args[2]).toEqual(['/tmp/claude-desktop-uploads/1-clip.png']);   // the other device's path, never this device's
-    expect(document.body.textContent).not.toMatch(/not (currently )?supported from a remote client/i);
+    expect(document.body.textContent).not.toContain(notFromRemote('').trim());
   });
 
   it('a failed upload shows its reason on the chip with Try again; Send stays blocked; Try again succeeds', async () => {

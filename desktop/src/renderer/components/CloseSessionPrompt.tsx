@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { shareSetting } from '../state/shared-settings';
 import { memoWhileClosed } from './memo-while-closed';
 import { triggerTip } from './guide/tips';
 import { useTagRegistry } from '../hooks/useTagRegistry';
@@ -141,7 +142,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
   const confirm = async () => {
     if (saving) return; // a second Enter / click while writing
     // Persist suppression first.
-    if (dontShowAgain) localStorage.setItem(SUPPRESS_KEY, '1');
+    if (dontShowAgain) { localStorage.setItem(SUPPRESS_KEY, '1'); shareSetting(SUPPRESS_KEY); }
     setSaving(true);
     try {
       const failed = await onConfirm(buildResult());

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
+import { shareSetting } from '../../state/shared-settings';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { unavailableReason, useAvailabilityData, type AvailabilityData } from '../model/availability';
 import { startingModel } from '../NewSessionForm';
@@ -263,6 +264,7 @@ function GeneralPage(ctx: PageContext) {
                 setClosePromptDisabled(next);
                 if (next) localStorage.setItem(CLOSE_PROMPT_SUPPRESS_KEY, '1');
                 else localStorage.removeItem(CLOSE_PROMPT_SUPPRESS_KEY);
+                shareSetting('youcoded-close-prompt-disabled');
               }}
               aria-label="Close-session prompt"
             />

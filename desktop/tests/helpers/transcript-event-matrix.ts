@@ -85,6 +85,8 @@ export const MATRIX: MatrixCase[] = [
   { name: 'model-switch native model id', event: ev('model-switch', { model: 'deepseek/deepseek-v4-flash' }) },
   { name: 'model-switch subagent-stamped', event: ev('model-switch', { model: 'haiku', ...stamp }) },
 
+  { name: 'chat-moved', event: ev('chat-moved', { words: 'Moved to Laptop' }) },
+
   { name: 'compact-summary pending, harness figures', event: ev('compact-summary', { summary: 'sum', contextUsedAfter: 100, contextUsedBefore: 900, usage }), ctx: { compactionPending: true, statuslineContextTokens: 777 } },
   { name: 'compact-summary pending, statusline fallback', event: ev('compact-summary', { summary: 'sum' }), ctx: { compactionPending: true, statuslineContextTokens: 777 } },
   { name: 'compact-summary pending, nothing known', event: ev('compact-summary', {}), ctx: { compactionPending: true } },

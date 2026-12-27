@@ -81,7 +81,7 @@ const syncedAppearance: AppearanceFile = {
 };
 
 /** A built-in, or an installed theme with every file its manifest names. */
-export async function themeIsHere(slug: string): Promise<boolean> {
+async function themeIsHere(slug: string): Promise<boolean> {
   if (DEFAULT_THEME_FAVORITES.includes(slug)) return true;
   if (!SAFE_SLUG_RE.test(slug)) return false;
   try {

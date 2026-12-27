@@ -161,6 +161,7 @@ export class MeshDevices {
   /** The group state as saved (keystore.ts); set by load(). */
   get #k(): MeshKeys { return this.mesh.keys.current as MeshKeys; }
   #relay: RelayClient | null = null;
+  serverFull(): boolean { return this.#relay?.full ?? false; }
   #host: PairingHost | null = null;
   #joiner: { j: PairingJoiner; identity: DeviceIdentity } | null = null;
   /** The meeting this device opened as host, and the guest connection (relay `gen`) the host is currently talking to. */
@@ -1006,7 +1007,8 @@ export class MeshDevices {
   async refreshHoldings(): Promise<void> {
     try {
       // (Home is on every device's list without anyone having made it a project)
-      const mine = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()) && fs.existsSync(f));
+      const listed = this.mesh.o.listedFolders?.().filter((f) => path.resolve(f) !== path.resolve(os.homedir()));
+      const mine = listed && (await Promise.all(listed.map((f) => fs.promises.access(f).then(() => [f], () => [] as string[] /* benign: the folder is gone, so it is not counted */)))).flat();
       this.#holdings = this.mesh.o.holdings ? await this.mesh.o.holdings() : { chats: this.mesh.chatOwner.repNow ? (await this.mesh.chats()).length : 0, projects: mine?.length ?? null };
     } catch (cause) { reportFailure({ what: 'count what this device holds for the join screen (the counts are left out)', cause, where: 'mesh.service' }); this.#holdings = null; }
   }
@@ -1065,7 +1067,13 @@ export class MeshDevices {
         } catch (cause) { reportFailure({ what: 'handle a pairing message from the meeting (the pairing will not complete; the person can start it again)', cause, where: 'mesh.pairing' }); }
       })();
     });
-    client.on('closed', () => { if (this.#hostMeeting?.client === client) this.closeHostMeeting(); });
+    // (closed by the other end or the relay: our own closing clears #hostMeeting first)
+    client.on('closed', () => {
+      const hm = this.#hostMeeting;
+      if (hm?.client !== client) return;
+      host.dropConnection(`g${hm.gen}`);
+      this.closeHostMeeting();
+    });
     await client.connect();
     return { code: newTypedCode(inv.code, meetingPart).display, meeting: id };
   }
@@ -1244,7 +1252,11 @@ export class MeshDevices {
       });
     });
     // The host ending the meeting before we finished means the pairing did not happen.
-    const gone = (): void => { void chain.then(() => { if (!this.#joinState.done && !this.#joinState.failed && this.#joinState.stage !== 'merging') this.#joinState = { ...this.#joinState, failed: 'meeting-ended' }; }); };
+    const gone = (): void => { void chain.then(() => {
+      if (this.#joinMeeting !== client || this.#joinState.done || this.#joinState.failed || this.#joinState.stage === 'merging') return;
+      this.#joinState = { ...this.#joinState, failed: 'meeting-ended' };
+      this.#joiner = null; this.#merging = false;
+    }); };
     client.on('ended', gone);
     client.on('closed', gone);
     await client.connect();

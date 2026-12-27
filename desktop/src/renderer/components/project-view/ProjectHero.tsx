@@ -296,6 +296,7 @@ export function ProjectHero({
           onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
         },
       }
+    : problems?.behind && !failedBox ? { short: problems.behind, tone: 'text-fg-2', box: { kind: 'note', text: problems.behind } }
     : plainPill;
   // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
   const notices = problems && !onlyThere && syncPill === plainPill ? problems.lines : [];

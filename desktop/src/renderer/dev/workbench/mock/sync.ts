@@ -99,6 +99,23 @@ export function createSyncMocks(ctx: MockContext) {
     (syncSpaces as { status: () => Promise<unknown> }).status = async () => {
       const st = await base();
       const events = st.recentEvents.filter((e: { type: string }) => e.type !== 'error');
+      // `off`: the sync switch in Settings; `nocause`: a project that fails with no reason given
+      if (syncSwitch === 'off') return { ...st, enabled: false, recentEvents: events };
+      if (syncSwitch === 'nocause') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'project:youcoded', at: SYNC_NOW - 30_000 }] };
+      // `mesh`: kept in step between paired devices, with GitHub sync off
+      if (syncSwitch === 'mesh') {
+        const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
+        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x !== held && x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }] };
+      }
+      // `waiting`: the other device is off and this one is waiting for it to join
+      if (syncSwitch === 'waiting') {
+        const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
+        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }], waiting: [{ folder: held!.root, device: new URLSearchParams(location.search).get('reach') === 'unknown' ? '' : 'Laptop' }] };
+      }
+      // one project's other states, on the project shown first
+      if (syncSwitch === 'notsynced') return { ...st, spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), recentEvents: events };
+      if (syncSwitch === 'stopped') return { ...st, spaces: st.spaces.map((x: { id: string; state: string }) => (x.id === 'project:youcoded' ? { ...x, state: 'stopped' } : x)), recentEvents: events };
+      if (syncSwitch === 'failed') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'project:youcoded', at: SYNC_NOW - 30_000, message: 'GitHub rejected the push: remote contains work you do not have locally.' }] };
       if (syncSwitch === 'auth-error') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, errorCode: 'github-auth', message: 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings' }] };
       // The security pauses, with the words main sends (github-client.ts, sync-spaces/repo-visibility.ts, repo-trust.ts),
       // copied because the renderer cannot import main-process files.
@@ -110,6 +127,12 @@ export function createSyncMocks(ctx: MockContext) {
       if (syncSwitch === 'oversize') return { ...st, recentEvents: events, oversize: [{ spaceId: 'personal', files: ['Conversations/claude/transcripts/youcoded-dev/84ee31a9.jsonl', 'Conversations/claude/transcripts/youcoded-dev/b4c2255f.jsonl'] }], oversizeLimitMb: 50 };
       return { ...st, recentEvents: events };
     };
+  }
+  // `&turnon=fail`: Enable sync on a stopped project fails to turn sync back on.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('turnon') === 'fail') {
+    const answer = syncSpaces.status;
+    syncSpaces.status = async (q?: { sourcePath?: string }) => ({ ...(await answer()), staysPut: !!q?.sourcePath });
+    (syncSpaces as { importProject?: unknown }).importProject = async (sourcePath: string) => ({ ok: false, error: 'Unable to turn on sync.', path: sourcePath });
   }
   // The legacy rclone half. Hand-written because the catch-all's `[]` is truthy and `status.syncedCategories.length`
   // then crashes the whole app.

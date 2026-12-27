@@ -11,7 +11,7 @@ import { clockWords, nothingToCombine, W } from './mesh-words';
 export interface Screen { title: string; size: 'panel' | 'prompt'; body: ReactNode; destructive?: boolean; onBack?: () => void; footer?: ReactNode }
 
 /** The hosting stages the engine drives: they win over wherever the person was. */
-export const ENGINE_STAGES: ReadonlyArray<MeshHosting['stage']> = ['asking', 'waiting-agree', 'added', 'declined'];
+export const ENGINE_STAGES: ReadonlyArray<MeshHosting['stage']> = ['asking', 'waiting-agree', 'added', 'declined', 'ended'];
 
 /** This device is joining another set. */
 export function joiningScreen(p: {
@@ -40,7 +40,7 @@ export function joiningScreen(p: {
 /** A device typed this device's code. */
 export function hostingScreen(p: {
   hosting: MeshHosting; step: 'number' | 'counts'; busy: boolean;
-  onReport: () => void; onCounts: () => void; onYes: () => void; onNo: () => void; onDone: () => void;
+  onReport: () => void; onCounts: () => void; onYes: () => void; onNo: () => void; onDone: () => void; onRetry: () => void;
 }): Screen {
   const { hosting, busy } = p;
   const who = hosting.who?.name ?? 'The new device';
@@ -55,6 +55,7 @@ export function hostingScreen(p: {
   // WHY the same window while waiting: the person at the new device is comparing against it right now
   if (hosting.stage === 'waiting-agree') return { title: W.askTitle, size: 'prompt', body: <NumberAskBody name={who} number={hosting.number ?? ''} network={hosting.network} waiting /> };
   if (hosting.stage === 'added') return { title: W.addTitle, size: 'prompt', body: <OneJobCard actions={<Button onClick={p.onDone}>{W.done}</Button>}><OneJobText><p>{W.addedNote(who)}</p></OneJobText></OneJobCard> };
+  if (hosting.stage === 'ended') return { title: W.addTitle, size: 'prompt', body: <FailureNotice failure={{ reason: 'meeting-ended' }} onReport={p.onReport} onRetry={p.onRetry} /> };
   return { title: W.addTitle, size: 'prompt', body: <FailureNotice failure={{ reason: 'declined-here' }} onReport={p.onReport} onRetry={p.onDone} /> };
 }
 
@@ -68,7 +69,7 @@ export function listScreen(p: {
   // WHY Join is a real outlined button under the filled Add (the pair Backup & sync uses), not a link-looking ghost.
   const footer = s.inSet
     ? <div className="space-y-2"><Button className="w-full" onClick={p.onAdd}>{W.addDevice}</Button><Button variant="secondary" className="w-full" onClick={p.onJoin}>{W.joinOther}</Button></div>
-    : <Button className="w-full" onClick={p.onJoin}>{W.listJoin}</Button>;
+    : s.needsRepair ? undefined : <Button className="w-full" onClick={p.onJoin}>{W.listJoin}</Button>;
   const old = s.inSet && s.keepOldChats !== undefined && deviceNoun() !== 'phone' && b?.setKeepOldChats
     ? <SwitchRow kind="old" enabled={s.keepOldChats} bytes={s.keepOldChatsBytes} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> : null;
   const cache = s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching
@@ -82,9 +83,10 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
       {s.listBroken && <FailureNotice failure={{ reason: 'error' }} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} catchingUp={!!s.superHostCatchingUp} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
       {/* every switch sits under the device lists, in one group; only warning boxes go above them */}
       {(direct || old || cache || phone) && <div className="space-y-2" data-devices-switches="">{direct}{old}{cache}{phone}</div>}
+      <p className="text-xs text-fg-muted">{W.trustLine}</p>
     </div>
   );
   return { title: W.listTitle, size: 'panel', body, footer };

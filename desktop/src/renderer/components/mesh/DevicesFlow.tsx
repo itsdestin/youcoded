@@ -1,9 +1,10 @@
 // The Devices screens as the app shows them: the Settings row and the popup that walks the list, adding, joining, removing and the 30-day offer.
 //
 // WHY this is the only file here that calls window.claude.mesh: every screen below is DevicesViews.tsx handed a snapshot (`MeshState`);
-// the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
+// the engine's pairing is a conversation that moves on its own, so this draws whatever stage the pushed snapshot reports, instead
 // of keeping a second copy of the stages. With the Mesh switch off the first answer is `{ on: false }` and the row never appears.
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
+import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
 import DevicesStartFailed from './DevicesStartFailed';
@@ -20,12 +21,11 @@ import { directWords, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobText } from '../ui';
 
-const POLL_MS = 1500;
 const ok: MeshAck = { ok: true };
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
 /** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet.
- *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up polls nor overwrite a newer one. */
+ *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up reads nor overwrite a newer one. */
 function useMeshState(active: boolean): { state: MeshState | null; refresh: () => Promise<MeshState | null> } {
   const [state, setState] = useState<MeshState | null>(null);
   const alive = useRef(true);
@@ -33,14 +33,15 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
   const shown = useRef(0);
   const open = useRef<Promise<MeshState | null> | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const refresh = useCallback(() => {
+  const retry = useRef(true); // one more try if the first read fails; after that the push
+  const refresh = useCallback((): Promise<MeshState | null> => {
     // A call made while another is open gets that one's answer, plus one more afterwards so a change made just now is not missed.
     const b = bridge();
     if (!b) return Promise.resolve(null);
     const go = (): Promise<MeshState | null> => {
       const mine = ++started.current;
       // WHY a failed read is "off": a host that cannot answer has nothing to show, and inventing a state would be worse than hiding the row.
-      const p = b.state().catch(() => ({ on: false }) as MeshState).then((s) => {
+      const p = b.state().catch(() => { if (retry.current) { retry.current = false; setTimeout(() => { if (alive.current) void refresh(); }, 5_000); } return { on: false } as MeshState; }).then((s) => {
         if (alive.current && mine > shown.current) { shown.current = mine; setState(s); }
         return s;
       });
@@ -52,14 +53,11 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
     void p.finally(() => { if (open.current === p) open.current = null; });
     return p;
   }, []);
-  const ticking = useRef(false);
   useEffect(() => {
     if (!active) return;
     void refresh();
-    // WHY: skip the re-read while the window is hidden, so nothing ticks when nobody is looking
-    // (tests/visible-intervals.test.ts); the next visible tick catches up.
-    const t = setInterval(() => { if (document.hidden || ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
-    return () => clearInterval(t);
+    // (a pushed state is newer than any read still open)
+    return bridge()?.onStateChanged?.((s) => { shown.current = ++started.current; setState(s); });
   }, [active, refresh]);
   return { state, refresh };
 }
@@ -76,7 +74,7 @@ export function MeshDevicesRow() {
   const [startJoin, setStartJoin] = useState(false);
   const { state, refresh } = useMeshState(false);
   useEffect(() => { void refresh(); }, [refresh]);
-  // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup already re-reads every 1.5 s).
+  // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup is pushed the state too).
   useEffect(() => bridge()?.onNoticesChanged?.(() => { void refresh(); }), [refresh]);
   // "Manage devices…" in a chat's device menu: open this popup (open-devices.ts). Checked once on arrival (Settings was not drawn when the request went out) and then live.
   useEffect(() => {
@@ -149,6 +147,16 @@ function useCodeRenewal({ showing, expired, state, run }: { showing: boolean; ex
   }, [expiredHere, state]);
 }
 
+/** Redraws while `active` so "Codes reset in 5m" and "Last on 2 minutes ago" keep moving: a push only says what changed. Asks the engine nothing. */
+function useRedrawWhile(active: boolean): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => { if (!document.hidden) setTick((n) => n + 1); }, 10_000);
+    return () => clearInterval(t);
+  }, [active]);
+}
+
 /** This device's cog. WHY it is there even for one device: Rename works alone; "Make super-host" is offered once there are two and this one can hold the role (a phone cannot). */
 function deviceCog(s: MeshState | null, on: { rename: (current: string) => void; make: () => void; stop: () => void }): DeviceCog | undefined {
   const me = s?.devices?.find((d) => d.isThis);
@@ -172,6 +180,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const [note, setNote] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [report, setReport] = useState(false);
+  const [about, setAbout] = useState(false);
+  useScreenOpen('settings/devices/about', () => setAbout(true)); // photo-only build
   const b = bridge();
   const { directBusy, directAsk, setDirectAsk, setDirect, toggleDirect } = useDirectSwitch(s, refresh);
 
@@ -187,7 +197,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   // Closing the popup also closes anything open on the engine's side (a code that is showing, a join in progress).
   const close = () => {
     if (s?.hosting) void b?.addClose();
-    if (s?.joining) void b?.joinCancel();
+    // WHY not while "Finishing": the other device may already have added this one, so a cancel would drop only our half
+    if (s?.joining && s.joining.stage !== 'adding') void b?.joinCancel();
     setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
@@ -258,6 +269,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
   useCodeRenewal({ showing: open && view === 'add', expired: hosting?.stage === 'closed' && !failure && !busy, state: s, run });
+  useRedrawWhile(open);
   const now = Date.now();
   const reportBox = <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />;
 
@@ -265,6 +277,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const report_ = () => setReport(true);
   const toPlace = () => { setFailure(null); setView('list'); };
   let screen: Screen;
+  let onList = false;
   if (!s) {
     screen = { title: W.listTitle, size: 'panel', body: <OneJobText><p>Loading {W.loading}…</p></OneJobText> };
   } else if (joining) {
@@ -280,7 +293,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   } else if (hosting && ENGINE_STAGES.includes(hosting.stage)) {
     screen = hostingScreen({
       hosting, step: hostStep, busy, onReport: report_, onCounts: () => setHostStep('counts'),
-      onYes: () => void doAdd(), onNo: () => void run(() => b!.addDecide(false)), onDone: () => void toList(),
+      onYes: () => void doAdd(), onNo: () => void run(() => b!.addDecide(false)), onDone: () => void toList(), onRetry: () => void openAdd(),
     });
   } else if (view === 'remove' && preview) {
     screen = { title: W.removeTitle(preview.device.name), size: 'panel', destructive: true, body: <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={report_}
@@ -304,6 +317,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     screen = { title: W.joinTypeTitle, size: 'panel', onBack: () => setView(cameraOk ? 'join-scan' : 'list'),
       body: <JoinTypeBody value={typed} onChange={setTyped} busy={busy} failure={failure} onReport={report_} onJoin={() => void join(codeFromScan(typed))} /> };
   } else {
+    onList = true;
     screen = listScreen({
       s, now, busy, note, failure, cog, directBusy, onReport: report_, bridge: b, run,
       onToggleDirect: () => void toggleDirect(), onRemove: (id) => void startRemove(id), onAdd: () => void openAdd(), onJoin: openJoin,
@@ -317,11 +331,13 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   // WHY: a refused rename or role move is said on its own window, where the person pressed it.
   if (s && failure && (view === 'rename' || view === 'super-confirm')) body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   const engineDriven = !!joining || (!!hosting && ENGINE_STAGES.includes(hosting.stage));
-  if (s && failure && engineDriven && joining?.stage !== 'failed') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
+  if (s && failure && engineDriven && joining?.stage !== 'failed' && hosting?.stage !== 'ended') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
+  const showAbout = about && onList;
   return (
     <>
-      <Dialog screen="settings/devices" open={open} onClose={close} title={title} size={size} destructive={destructive} onBack={onBack} footer={footer}>
-        {body}
+      <Dialog screen={showAbout ? 'settings/devices/about' : 'settings/devices'} open={open} onClose={() => { setAbout(false); close(); }} title={showAbout ? W.aboutTitle : title} size={size} destructive={destructive}
+        onBack={showAbout ? () => setAbout(false) : onBack} footer={showAbout ? undefined : footer} headerActions={onList && !about ? <InfoIconButton onClick={() => setAbout(true)} /> : undefined}>
+        {showAbout ? <SettingsExplainer intro={W.aboutIntro} sections={[{ heading: W.aboutHeading, paragraphs: [...W.aboutBody] }]} /> : body}
       </Dialog>
       {/* design-2 S-1: right after a pairing succeeds here (this device joined, or added one), a phone is asked once about running in the background */}
       <BatteryAsk trigger={joining?.stage === 'done' || hosting?.stage === 'added'} />

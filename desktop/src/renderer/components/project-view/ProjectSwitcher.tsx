@@ -273,7 +273,8 @@ export function ProjectSwitcher({
             const plain = p.missing ? null : syncPillFor(p.path, syncStatus ?? null);
             // the same label the project's page shows: red when its own list says the person must act
             const trouble = plain && plain.short !== 'Sync paused' ? projectProblems(troubled, p.path, deviceNames) : null;
-            const sync = trouble?.red ? { tone: 'danger' as const, short: 'Sync problem', detail: trouble.lines.join(' ') } : plain;
+            const sync = trouble?.red ? { tone: 'danger' as const, short: 'Sync problem', detail: trouble.lines.join(' ') }
+              : trouble?.behind ? { tone: 'neutral' as const, short: trouble.behind, detail: trouble.behind } : plain;
             const missingWords = there ? `Only on ${awayDevice(there)}` : 'Folder missing';
             const files = p.fileCount ?? p.stats.artifactCount;
             const imported = p.importedChatCount;

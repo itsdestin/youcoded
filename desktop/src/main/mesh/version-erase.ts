@@ -12,7 +12,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
 import { analyseLine } from './store/classify';
-import { extractCcUserTurns, extractNativeUserTurns } from '../chatsearch-index/index-core';
+import { extractCcReplies, extractCcUserTurns, extractNativeReplies, extractNativeUserTurns } from '../chatsearch-index/index-core';
 import type { RuntimeKind } from './store/chain';
 import { countsForCombine } from './control/combine-chain';
 import { writeFileDurable, readFileIfExists } from './fs-durable';
@@ -264,7 +264,7 @@ export class Eraser {
     const refs = new Refs(idsAt(false), idsAt(true));
     // what chat search may hold of the deleted lines, less anything a line that stays also says
     const said = { gone: new Set<string>(), kept: new Set<string>() };
-    const heard = (l: Buffer | Uint8Array, isGone: boolean): void => { for (const t of typed(runtime, l)) said[isGone ? 'gone' : 'kept'].add(t); };
+    const heard = (l: Buffer | Uint8Array, isGone: boolean): void => { for (const t of wordsOf(runtime, l)) said[isGone ? 'gone' : 'kept'].add(t); };
     for (const [wire, local] of locals) {
       const marks = copies.get(wire)!.marks; let i = 0;
       for await (const l of copyLines(d.store, local)) { const m = marks[i++]; const isGone = m !== null && m !== undefined && gone.has(m); refs.feed(l, isGone); heard(l, isGone); await turn(); }
@@ -427,10 +427,11 @@ export class Eraser {
 }
 
 /** A person's message on this line, as chat search would index it. */
-function typed(runtime: RuntimeKind, line: Uint8Array): string[] {
+function wordsOf(runtime: RuntimeKind, line: Uint8Array): string[] {
   const text = `${Buffer.from(line).toString('utf8').replace(/\n$/, '')}\n`;
-  const read = runtime === 'claude-code' ? extractCcUserTurns(text, '', 1) : extractNativeUserTurns(text, '', 1, false);
-  return read.turns.map((t) => t.text);
+  // what was typed and what was answered: the search keeps each in a file of its own
+  const read = runtime === 'claude-code' ? [extractCcUserTurns(text, '', 1), extractCcReplies(text, '', 1)] : [extractNativeUserTurns(text, '', 1, false), extractNativeReplies(text, '', 1, false)];
+  return read.flatMap((r) => r.turns.map((t) => t.text));
 }
 function isObject(line: Buffer): boolean {
   try { const o: unknown = JSON.parse(line.toString('utf8')); return !!o && typeof o === 'object'; } catch { return false; /* benign: not known: the file is left */ }

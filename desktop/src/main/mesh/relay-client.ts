@@ -122,6 +122,8 @@ export class RelayClient extends EventEmitter {
   lastAuthResult = '';
   /** The relay's per-set holding switch as last told (sign-in answer, a `holding-changed` push, our own change or a refused hold). null until the relay has said. */
   holding: boolean | null = null;
+  /** The relay's last word on how full this set's space is. */
+  full = false;
   #stable: NodeJS.Timeout | null = null;
   constructor(o: RelayClientOptions) {
     super();
@@ -259,6 +261,7 @@ export class RelayClient extends EventEmitter {
     if (h.op === 'auth-result') {
       this.lastAuthResult = h.r;
       if (typeof h.usage?.holding === 'boolean') this.setHoldingKnown(h.usage.holding);
+      if (h.usage) this.full = h.usage.fill === 'full';
       if (h.r === 'ok') {
         // WHY not `this.#attempt = 0` here (review 15): a relay that says "ok" and hangs up reset the delay every time, so the device
         // redialled about once a second. The delay starts over only after the connection has stayed healthy for a while.
@@ -340,7 +343,8 @@ export class RelayClient extends EventEmitter {
   async hold(a: HoldArgs): Promise<HoldResult> {
     const r = await this.request({ op: 'hold', g: a.group, from: this.#o.identity.deviceId.toString('hex'), session: a.session, n: a.n, ...(a.line ? { line: true } : {}) }, a.frame);
     const h = r.header;
-    if (h.op === 'stored') return { op: 'stored', seq: h.seq as number, fill: String(h.fill) };
+    if (h.op === 'stored') { this.full = h.fill === 'full'; return { op: 'stored', seq: h.seq as number, fill: String(h.fill) }; }
+    if (h.op === 'over-limit' && h.why === 'set') this.full = true;
     if (h.op === 'duplicate') return { op: 'duplicate' };
     if (h.op === 'over-limit') return { op: 'over-limit', why: String(h.why) };
     if (h.reason === 'relay-off') this.setHoldingKnown(false);

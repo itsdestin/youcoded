@@ -47,7 +47,7 @@ describe('youcoded:resume-here', () => {
     const judged = new Promise((r) => { answer = r; });
     (window as any).claude.mesh = { ...(window as any).claude.mesh, state: async () => null, continueHere: vi.fn(() => judged) };
     let done!: Promise<boolean>;
-    await act(async () => { done = resumeHere(two, tab); await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { done = resumeHere(two, tab); await vi.waitFor(() => expect(tabs().length).toBe(2)); });
     const inStrip = () => [...document.querySelectorAll('[data-session-id]')].map((e) => e.getAttribute('data-session-id'));
     const made = tabs().find((t) => t !== tab)!;
     expect(made).toBeTruthy();

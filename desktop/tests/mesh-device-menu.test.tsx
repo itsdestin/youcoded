@@ -16,6 +16,10 @@ import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-s
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { MeshDeviceRow, MeshMoveFacts, MeshMoveFactsResult, MeshMoveResult, MeshState } from '../src/shared/mesh-devices-types';
+import { copyWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
+
+/** The named reason's sentence, from the screens' own table. */
+const said = (reason: string, device?: string): string => (failureWords({ reason } as never, device) as { message: string }).message;
 
 const dev = (id: string, name: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform: 'linux', isThis: false, online: true, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
 const DESKTOP = dev('desktop', 'Desktop', { isThis: true, online: false });
@@ -68,14 +72,18 @@ describe('the menu of devices', () => {
   });
   it('the chosen row is filled like the model picker\'s chosen model, with the same box as every other row', async () => {
     await openMenu('This computer');
+    // styling-hook: the fill is the only mark that this row is the chosen one
     expect(row('This computer').className).toContain('bg-accent/15');
+    // styling-hook: the fill is the only mark that this row is the chosen one
     expect(row('Phone').className).not.toContain('bg-accent/15');
     // one shape: the same corners and padding on the chosen row and the others
     for (const c of ['rounded-md', 'px-2', 'py-1.5']) { expect(row('This computer').className).toContain(c); expect(row('Phone').className).toContain(c); }
   });
   it('opens above the chip, and Escape closes it', async () => {
     await openMenu('This computer');
-    expect(screen.getByRole('menu').className).toContain('bottom-full');
+    // drawn in the page body and placed from the bottom edge, so the sideways row cannot clip it
+    expect(screen.getByRole('menu').parentElement).toBe(document.body);
+    expect(screen.getByRole('menu').style.bottom).not.toBe('');
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
@@ -138,7 +146,7 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Enable sync/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Enable sync/ }));
     // the computer in hand has the files, and the sentence says "this device" for it
-    expect(await screen.findByText(/are stored only on this device\. Enable sync to access project files on Phone\./)).toBeInTheDocument();
+    expect(await screen.findByText(copyWords.missing('thesis', ['this device'], 'Phone'))).toBeInTheDocument();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.click(screen.getByRole('button', { name: 'Enable sync and download' }));
     await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' }));
@@ -295,7 +303,7 @@ describe('the other device lacks the chat\'s model', () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing' }));
     await openMenu('This computer');
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
-    expect(await screen.findByText(/does not have this chat's model/)).toBeInTheDocument();
+    expect(await screen.findByText(said('model-missing'), { exact: false })).toBeInTheDocument();
     const picker = screen.getByRole('button', { name: 'Choose a model…' });
     expect(picker).toHaveAttribute('data-native', 'false');
     expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeDisabled();
@@ -307,7 +315,7 @@ describe('the other device lacks the chat\'s model', () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native' }));
     await openMenu('This computer');
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
-    expect(await screen.findByText(/does not have this chat's model/)).toBeInTheDocument();
+    expect(await screen.findByText(said('model-missing'), { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Choose a model…' })).toBeNull();
     expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument();
   });
@@ -316,7 +324,7 @@ describe('the other device lacks the chat\'s model', () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native', targetModels }));
     await openMenu('This computer');
     fireEvent.click(row('Phone'));
-    expect(await screen.findByText('Choose a model to resume with')).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /model/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(moveChat).not.toHaveBeenCalled();
   });

@@ -1076,7 +1076,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
     if (why === 'signed-out' || why === 'claude-missing') { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
     if (why) { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why as never }, 'ResumeBrowser.meshContinue'); return; }
-    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }).catch(() => undefined /* the popup's failure line says it */), {
+    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }).catch(() => undefined /* benign: the popup's failure line says it */), {
       flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
       waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },

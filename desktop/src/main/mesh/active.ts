@@ -32,12 +32,18 @@ export const MESH_LOAD_LIMIT_MS = 10_000;
  *  until the load ends after all. A Mesh that is off has settled by the time anything asks. */
 export const meshLoaded = async (): Promise<void> => {
   let done = false;
-  const settled = starting.then(() => { done = true; slow = false; });
+  const settled = starting.then(() => { done = true; setSlow(false); });
   await meshSettled(MESH_LOAD_LIMIT_MS);
-  if (!done) slow = true;
+  if (!done) setSlow(true);
   void settled;
 };
 let slow = false;
+// `mesh:state` answers differently while slow, so the screens are told. WHY imported late: state-push imports this file.
+function setSlow(v: boolean): void {
+  if (slow === v) return;
+  slow = v;
+  void import('./state-push').then((m) => m.meshStateChanged()).catch(() => undefined /* benign: a screen reads the state when it next asks */);
+}
 /** The load ran past its limit and has not ended. */
 export const meshStillLoading = (): boolean => slow;
 

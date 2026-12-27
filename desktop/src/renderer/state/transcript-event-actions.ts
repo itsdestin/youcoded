@@ -349,6 +349,11 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       return out;
     }
 
+    // a move between computers: the same thin divider, with the computer's own words
+    case 'chat-moved':
+      // (AGY_NOTE is the plain note line: a model marker would replace the one before it, and two moves show two lines)
+      return [{ type: 'AGY_NOTE', sessionId, markerId: `chat-moved-${uuid}`, timestamp, label: ev.data.words }];
+
     default: {
       // A new TranscriptEventType without a case fails the build here.
       const unhandled: never = ev;

@@ -24,6 +24,8 @@ export function projectProblems(all: readonly MeshSyncProblemProject[], folder: 
     setUp: project.items.some((i) => i.reason === STOPPED),
     diverged: project.items.some((i) => i.reason === DIVERGED),
     missing: project.items.every((i) => i.reason === 'project-root-gone:missing'),
+    // newer files sit on a device that is off: the project's own label says so, in place of "Synced"
+    behind: project.items.filter((i) => i.reason === 'newer-files-elsewhere').map((i) => problemLine(i.reason, i.device ? deviceNames.get(i.device) : undefined))[0],
     unknown: project.items.some((i) => problemLine(i.reason, undefined, i) === W.general),
   };
 }

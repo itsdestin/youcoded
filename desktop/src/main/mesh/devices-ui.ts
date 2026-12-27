@@ -23,6 +23,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
+import type { MoveMark } from './move-mark';
 import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
@@ -196,6 +197,11 @@ export class MeshDevicesUi {
     };
   }
 
+  pairingOpen(): boolean {
+    const j = this.#joinStarted ? this.#svc.joinStatus() : null;
+    return this.#hosting !== null || (j !== null && !j.done && !j.failed);
+  }
+
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
@@ -229,10 +235,10 @@ export class MeshDevicesUi {
     };
   }
 
-  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting'>> {
+  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting' | 'superHostCatchingUp'>> {
     const s = await this.#svc.superHostStatus();
     if (!s) return {};
-    return { ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
+    return { ...(s.catchingUp ? { superHostCatchingUp: true as const } : {}), ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
@@ -274,6 +280,7 @@ export class MeshDevicesUi {
     else if (h.decided === 'no' || last === 'joiner-declined') stage = 'declined';
     else if (last === 'welcome-sent') stage = 'added';
     else if (last === 'offer-sent') stage = 'waiting-agree';
+    else if (last === 'guest-gone') stage = 'ended';
     else if (this.#now() >= h.expiresAtMs) stage = 'closed';
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
@@ -559,9 +566,17 @@ export class MeshDevicesUi {
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
     const steps: Record<string, number> = {}; const began = Date.now();
-    const r = await this.continueHereNow(req, (step) => { steps[step] = Date.now() - began; });
+    let r = await this.continueHereNow(req, (step) => { steps[step] = Date.now() - began; });
+    if (!r.ok && await this.blockedByFullServer(req, r.failure.reason)) r = fail('server-full');
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }), ms: Date.now() - began, ...steps });
     return r;
+  }
+  /** WHY so narrow: the cause is only named when it is known: the chat could not be brought from a device that is off, so only the server could have held it, and the server says it is full. */
+  private async blockedByFullServer(req: MeshContinueRequest, reason: MeshFailure['reason']): Promise<boolean> {
+    if ((reason !== 'chat-arriving' && reason !== 'chat-unreachable') || !this.#svc.serverFull?.()) return false;
+    const chatId = req.chatId ?? this.#svc.chatOfVersion(req.version ?? '') ?? undefined;
+    const chat = chatId ? (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId) : undefined;
+    return chat !== undefined && !chat.deviceOnline && !chat.isThisDevice;
   }
   private async moveEmptyHere(req: MeshContinueRequest, chatId: string, model: string | undefined, provider: string | undefined): Promise<MeshContinueResult> {
     if (req.talkOnly === true) await this.#svc.noteProjectAnswered(chatId);
@@ -925,6 +940,7 @@ export class MeshDevicesUi {
    */
   async addDecide(approve: boolean, question?: { id: string; number: string }): Promise<MeshAck> {
     const prompt = this.#svc.pairingPrompt();
+    if (this.#hosting && this.#svc.pairingState().events.at(-1) === 'guest-gone') return fail('meeting-ended');
     if (!prompt || !this.#hosting) return fail('error');
     if (approve && (question?.id !== prompt.conn || question.number !== prompt.sas)) return fail('question-changed');
     this.#hosting.decided = approve ? 'yes' : 'no';
@@ -958,6 +974,8 @@ export class MeshDevicesUi {
    */
   joinDecide(approve: boolean, number?: string): MeshAck {
     const q = this.#svc.joinPrompt();
+    const over = this.#svc.joinStatus().failed;
+    if (approve && over) return { ok: false, failure: failureFromJoin(over) };
     if (approve && !q) return fail('error');
     if (approve && q && (q.sas ?? '') !== number) return fail('question-changed');
     this.#svc.joinDecide(approve);
@@ -1022,6 +1040,12 @@ export class MeshDevicesUi {
     void this.#svc.fetchAttached(this.chatKeyFor(kind, conversationId)).catch((cause) => reportFailure({ what: 'fetch the files attached in a saved chat (they cannot be opened yet)', cause, where: 'mesh.attachments' }));
   }
   /** For a chat that starts here with files attached on another device (the chat names them by that device's path): what the assistant is told, and the folder it may read. */
+  async moveNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    return this.#svc.inSet() ? (await this.#svc.moveNote(this.chatKeyFor(kind, conversationId))) ?? undefined : undefined;
+  }
+  async moveMarks(kind: MeshChatKind, conversationId: string): Promise<MoveMark[]> {
+    return this.#svc.inSet() ? this.#svc.moveMarks(this.chatKeyFor(kind, conversationId)) : [];
+  }
   async attachedNote(kind: MeshChatKind, conversationId: string): Promise<{ note: string; dir: string | null } | undefined> {
     const chat = this.chatKeyFor(kind, conversationId);
     const files = await this.#svc.attachedElsewhere(chat);

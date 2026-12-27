@@ -5,7 +5,7 @@
 // so every chat-content call site must say which chat it came from. These helpers REQUIRE a session id, and
 // tests/chat-shell-origin.test.ts fails if a chat-content component calls the raw bridge (shell.openPath / showItemInFolder) itself.
 // Settings, projects, downloads and logs have no chat origin and keep calling the bridge directly: they are never refused.
-import { createContext, useContext } from 'react';
+import { createContext } from 'react';
 import { getWatchState } from '../state/watch-state';
 import { announce } from './announce';
 
@@ -54,20 +54,7 @@ export function revealFromChat(sessionId: string, filePath: string): void {
 const chatOriginOf = (el: Element): string | undefined => el.closest('[data-chat-session-id]')?.getAttribute('data-chat-session-id') || undefined;
 
 /** For a menu built from a clicked element: the origin is read from the element, so a menu cannot forget it. An element outside any chat has no origin. */
-export function openPathFromElement(el: Element, filePath: string): Promise<string> {
-  const id = chatOriginOf(el);
-  return id ? openPathFromChat(id, filePath) : Promise.resolve(bridge()?.openPath?.(filePath)).then((r) => (typeof r === 'string' ? r : ''));
-}
 export function revealFromElement(el: Element, filePath: string): void {
   const id = chatOriginOf(el);
   if (id) revealFromChat(id, filePath); else void bridge()?.showItemInFolder?.(filePath);
-}
-
-/** For the artifact viewers: opens/reveals with the origin of the ActiveArtifactView they sit in. */
-export function useChatShell(): { open: (p: string) => Promise<string>; reveal: (p: string) => void } {
-  const id = useContext(ChatOriginContext);
-  return {
-    open: (p) => (id ? openPathFromChat(id, p) : Promise.resolve(bridge()?.openPath?.(p)).then((r) => (typeof r === 'string' ? r : ''))),
-    reveal: (p) => { if (id) revealFromChat(id, p); else void bridge()?.showItemInFolder?.(p); },
-  };
 }
