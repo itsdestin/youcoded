@@ -106,7 +106,9 @@ interface ChipEditorProps {
   onClose: () => void;
 }
 
-type View = { kind: 'list' } | { kind: 'edit'; idx: number } | { kind: 'add' };
+// WHY `id` beside the place: the list can change under an open editor (a chip arriving from another device), and Save must still change the chip that was opened.
+type View = { kind: 'list' } | { kind: 'edit'; idx: number; id: string } | { kind: 'add' };
+const chipKey = (c: ChipConfig): string => c.skillId ?? c.label;
 
 const MAX_CHIPS = 10;
 
@@ -137,7 +139,7 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
     if (!chip) return;
     setLabel(chip.label); setPrompt(chip.prompt); setShown(!chip.hidden);
     setTried(false); setConfirmRemove(false); setFailed(null);
-    setView({ kind: 'edit', idx });
+    setView({ kind: 'edit', idx, id: chipKey(chip) });
   }, [chips]);
   // `name` carries what was typed in "Add a chip".
   const beginAdd = useCallback((name = '') => {
@@ -153,7 +155,11 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
     const fields = { label: label.trim(), prompt: prompt.trim(), hidden: shown ? undefined : true };
     if (view.kind === 'edit') {
       // Spread keeps skillId: uninstall cascade matches on it.
-      void commit(chips.map((c, i) => (i === view.idx ? clean({ ...c, ...fields }) : c)), true);
+      const at = chips.findIndex((c) => chipKey(c) === view.id);
+      // gone meanwhile (removed on another device): what the person wrote is kept as a chip, if there is room
+      if (at >= 0) void commit(chips.map((c, i) => (i === at ? clean({ ...c, ...fields }) : c)), true);
+      else if (chips.length < MAX_CHIPS) void commit([...chips, clean(fields)], true);
+      else toList();
     } else if (view.kind === 'add' && chips.length < MAX_CHIPS) {
       void commit([...chips, clean(fields)], true);
     } else toList();
@@ -192,10 +198,10 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
   );
 
   if (view.kind !== 'list') {
-    const editing = view.kind === 'edit' ? chips[view.idx] : null;
+    const editing = view.kind === 'edit' ? chips.find((c) => chipKey(c) === view.id) ?? null : null;
     return createPortal(
       <Dialog screen={view.kind === 'edit' ? 'chat/quick-chips/edit' : 'chat/quick-chips/add'} open onClose={onClose}
-        onBack={toList} title={editing ? `Edit “${editing.label}”` : 'Add a chip'} size="panel">
+        onBack={toList} title={editing ? `Edit “${editing.label}”` : view.kind === 'edit' ? 'Edit chip' : 'Add a chip'} size="panel">
         {/* One card: titled fields, switch, buttons. */}
         <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
           <div className="space-y-1.5">
@@ -218,7 +224,7 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
             <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-fg-2">Remove “{editing?.label}” from your quick chips?</span>
               <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(false)}>Keep it</Button>
-              <Button variant="danger" size="sm" onClick={() => remove(view.idx)}>Remove</Button>
+              <Button variant="danger" size="sm" onClick={() => remove(chips.findIndex((c) => chipKey(c) === view.id))}>Remove</Button>
             </div>
           ) : (
             <div className="flex items-center gap-2">

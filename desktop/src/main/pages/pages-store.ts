@@ -566,6 +566,8 @@ export class PagesStore {
 
   // ── Pins (per device) ────────────────────────────────────────────────────
 
+  get pinsFile(): string { return this.pinsPath(); }
+
   private pinsPath(): string {
     const personal = this.deps.personalRoot();
     const device = this.deps.deviceId();

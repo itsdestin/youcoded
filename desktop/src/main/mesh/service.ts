@@ -139,6 +139,8 @@ export interface MeshServiceOptions {
   listProject?: (folder: string) => Promise<(() => void) | null>;
   /** The folders on this device's project list. */
   listedFolders?: () => string[];
+  /** The folders inside YouCoded/Projects, synced or not: each is listed on the other devices. */
+  managedProjects?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
   folderUsedAt?: (folder: string) => number | undefined;
   /** The name this device's project list shows for a folder, and the way to change it. */
@@ -154,6 +156,8 @@ export interface MeshServiceOptions {
   canRunPrograms?: boolean;
   /** Tells this service when the network may have changed (the computer woke from sleep). boot-hook.ts passes the app's power monitor; returns the way to stop listening. Used only while the same-wifi path runs. */
   networkEvents?: (cb: () => void) => () => void;
+  /** Tells this service the computer is about to sleep: what a device that is off lacks of a project is stored now (never holding the sleep up). Returns the way to stop listening. */
+  sleepEvents?: (cb: () => void) => () => void;
   /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (as every device does; no device lets a chat's lines go), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
   keeper?: boolean;
@@ -351,7 +355,12 @@ export class MeshService {
     if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { this.requireMember(f); await this.chatOwner.watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
-    if (MeshFilesTransport.handles(f.header.kind)) { this.requireMember(f); await this.projectOwner.files?.handleFrame(f); return; }
+    if (MeshFilesTransport.handles(f.header.kind)) {
+      this.requireMember(f);
+      // (a stored change read before project files start waits for them)
+      if (!this.projectOwner.files && f.seq && this.o.files) throw new Error('project files are not running yet');
+      await this.projectOwner.files?.handleFrame(f); return;
+    }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
     if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { this.requireMember(f); await this.projectOwner.onFrameFetch(f); this.chatOwner.side?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
@@ -364,6 +373,7 @@ export class MeshService {
   // ---------------------------------------------------------------- projects: what the app and the tests reach on the service
   superHostWaitingProjects(...a: Parameters<MeshProjects['superHostWaitingProjects']>) { return this.projectOwner.superHostWaitingProjects(...a); }
   superHostStatus(...a: Parameters<MeshProjects['superHostStatus']>) { return this.projectOwner.superHostStatus(...a); }
+  newerFilesElsewhere(...a: Parameters<MeshProjects['newerFilesElsewhere']>) { return this.projectOwner.newerFilesElsewhere(...a); }
   filesOffReason(...a: Parameters<MeshProjects['filesOffReason']>) { return this.projectOwner.filesOffReason(...a); }
   largeFiles(...a: Parameters<MeshProjects['largeFiles']>) { return this.projectOwner.largeFiles(...a); }
   missingAt(...a: Parameters<MeshProjects['missingAt']>) { return this.projectOwner.missingAt(...a); }

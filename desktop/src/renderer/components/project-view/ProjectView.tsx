@@ -39,7 +39,7 @@ import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
+import { ONLY_HERE, syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
 import { useReach } from '../mesh/reach';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
@@ -80,6 +80,7 @@ import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
 import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
+import { onSharedSetting } from '../../state/shared-settings';
 import { featureWorks } from '../../feature-gate';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
@@ -219,6 +220,8 @@ export function ProjectView(props: ProjectViewProps) {
   useEffect(() => { storeShowHidden(showHidden); }, [showHidden]);
   // Grid or list, remembered app-wide (not per project). Storage can throw on some WebViews.
   const [fileView, setFileView] = useState<FileViewMode>(readStoredFileView);
+  useEffect(() => onSharedSetting(FILE_VIEW_KEY, () => setFileView(readStoredFileView())), []);
+  useEffect(() => onSharedSetting('youcoded.projectView.showHidden', () => setShowHidden(readStoredShowHidden())), []);
   useEffect(() => {
     try { localStorage.setItem(FILE_VIEW_KEY, fileView); } catch { /* storage blocked */ }
   }, [fileView]);
@@ -789,7 +792,8 @@ export function ProjectView(props: ProjectViewProps) {
   const heroSync = heroDot
     ? {
         dot: heroDot,
-        spaceId: heroSpace?.id ?? (failingSave(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
+        // no id = the box offers Enable sync
+        spaceId: (syncStatus?.devicesSync && heroDot.label === ONLY_HERE ? null : heroSpace?.id) ?? (failingSave(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
         lastSynced: heroSpace ? lastSyncedLabel(heroSpace.id, syncStatus) : null,
         errorMessage: heroDot.color === 'red' && !failingSave(activeProject!.path, syncStatus)
           ? [...(syncStatus?.recentEvents ?? [])].reverse()

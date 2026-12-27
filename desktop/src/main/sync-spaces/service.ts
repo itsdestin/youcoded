@@ -586,7 +586,9 @@ export function isSyncSpacesEnabled(): boolean {
 // ---- IPC-facing functions (also used by remote-server cases) ----
 /** Enable sync on this folder under this name moves nothing: a stopped project already where a synced one lives. One rule for the window's words and for the act. */
 async function staysPut(sourcePath: string, name: string): Promise<boolean> {
-  return !!roots && path.resolve(sourcePath) === path.resolve(path.join(roots.projectsRoot, name)) && (await deviceSync?.stopped?.(sourcePath)) === true;
+  if (!roots || path.resolve(sourcePath) !== path.resolve(path.join(roots.projectsRoot, name))) return false;
+  // (also a folder put there by hand, once the devices keep projects in step: there is nowhere to move it)
+  return oldPullOff || (await deviceSync?.stopped?.(sourcePath)) === true;
 }
 
 /** `asked`: the enable-sync window also asks whether its press would move the folder. */
@@ -596,6 +598,8 @@ export async function syncSpacesStatus(asked?: { sourcePath: string; name: strin
   return {
     ...(asked?.sourcePath ? { staysPut: await staysPut(asked.sourcePath, asked.name) } : {}),
     enabled: manager?.isEnabled() ?? false,
+    // the devices keep projects in step themselves: a project is synced only by being switched on for that
+    devicesSync: oldPullOff,
     spaces: roots?.spaces().map((s) => {
       const name = s.id.startsWith('project:') ? s.id.slice('project:'.length) : '';
       const rec = byName.get(name);
@@ -953,7 +957,8 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
   };
   // already where a synced project lives: nothing to move
   if (inPlace) {
-    if (!(await onAgain(sourcePath))) return { ok: false as const, error: TURN_ON_ERROR, path: sourcePath };
+    if (!stopped) { registerProject(name, sourcePath); await turnOnAfterSwitch(sourcePath); }
+    else if (!(await onAgain(sourcePath))) return { ok: false as const, error: TURN_ON_ERROR, path: sourcePath };
     broadcast({ type: 'projects-changed', spaceId: 'projects' });
     return { ok: true as const, path: sourcePath, warnings: [] as string[] };
   }

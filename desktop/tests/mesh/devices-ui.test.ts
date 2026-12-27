@@ -767,3 +767,18 @@ describe('the other device quits in the middle of pairing', () => {
     expect(B.ui.joinDecide(true, number)).toEqual({ ok: false, failure: { reason: 'meeting-ended' } });
   });
 });
+
+describe('"Finishing" when the other device quits', () => {
+  it.each([['a device on its own', false], ['two sets joining', true]])('ends by itself (%s)', async (_name, ownSet) => {
+    const A = await first();
+    const B = await mk('Bravo');
+    if (ownSet) await B.svc.createSet();
+    await A.ui.addOpen();
+    expect((await B.ui.join((await A.ui.state()).hosting!.code)).ok).toBe(true);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'the question on the host');
+    await yes(A);
+    await confirmOnNew(B);
+    await A.svc.stop();
+    await until(async () => ['failed', 'done'].includes((await B.ui.state()).joining?.stage ?? ''), 'Finishing ends', 15_000);
+  });
+});

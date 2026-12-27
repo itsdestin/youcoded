@@ -19,6 +19,7 @@
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { answerRelayChallenge, relayCreateHeader } from './crypto/relay-auth';
+import { isTrialRelay } from './relay-url';
 import type { DeviceIdentity } from './crypto/identity';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
@@ -34,11 +35,12 @@ const MAX_FETCH_BYTES = FETCH_PAGE_BYTES + MAX_FRAME_BYTES; // one page, plus th
 /** A connection that stays ready this long counts as healthy: only then does the reconnect delay start over (review 15). */
 const STABLE_READY_MS = 10_000;
 
-/** ws:// is allowed only to this machine. WHY: a plain link lets anyone on the path read the relay's public metadata and inject frames. */
+/** ws:// is allowed only to this machine (and to a trial build's relay, relay-url.ts). WHY: a plain link lets anyone on the path read the relay's public metadata and inject frames. */
 export function assertSafeRelayUrl(url: string): void {
   const u = new URL(url);
   if (u.protocol === 'wss:') return;
   if (u.protocol === 'ws:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]' || u.hostname === '::1')) return;
+  if (isTrialRelay(url)) return;
   throw new Error('insecure-relay-url');
 }
 
@@ -76,7 +78,7 @@ export interface RelayClientOptions {
   protocolVersion?: number;
 }
 
-export interface HoldArgs { group: string; session: string; n: number; frame: Uint8Array; line?: boolean }
+export interface HoldArgs { group: string; session: string; n: number; frame: Uint8Array; line?: boolean; /** a stored project change (the server's files class) */ files?: boolean }
 export type HoldResult = { op: 'stored'; seq: number; fill: string } | { op: 'duplicate' } | { op: 'over-limit'; why: string } | { op: 'refused'; reason: string };
 /** `writer`: the device the RELAY says wrote the frame (stamped from the writer's authenticated connection), or null (old relay / old row). Never taken from the frame itself. */
 export interface FetchedFrame { seq: number; bytes: Buffer; writer?: string | null }
@@ -169,6 +171,8 @@ export class RelayClient extends EventEmitter {
     if (this.#stable) clearTimeout(this.#stable);
     this.#timer = this.#keepalive = this.#stable = null;
   }
+  /** How far the server's clock is ahead of this one; null until it has said. */
+  serverAheadMs: number | null = null;
   private failAll(e: Error): void {
     for (const p of this.#pending.values()) { clearTimeout(p.timer); p.reject(e); }
     this.#pending.clear();
@@ -183,6 +187,8 @@ export class RelayClient extends EventEmitter {
     });
     this.#ws = ws;
     this.#lastRx = Date.now();
+    // the server's own time, from the answer that opens the connection (whole seconds)
+    ws.on('upgrade', (res) => { const at = Date.parse(res.headers.date ?? ''); if (!Number.isNaN(at)) this.serverAheadMs = at - Date.now(); });
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (this.#ws !== ws) return;
@@ -341,7 +347,7 @@ export class RelayClient extends EventEmitter {
 
   /** Store a sealed frame. `stored` means the relay holds it; the relay's own `duplicate` means "already had it". */
   async hold(a: HoldArgs): Promise<HoldResult> {
-    const r = await this.request({ op: 'hold', g: a.group, from: this.#o.identity.deviceId.toString('hex'), session: a.session, n: a.n, ...(a.line ? { line: true } : {}) }, a.frame);
+    const r = await this.request({ op: 'hold', g: a.group, from: this.#o.identity.deviceId.toString('hex'), session: a.session, n: a.n, ...(a.line ? { line: true } : {}), ...(a.files ? { files: true } : {}) }, a.frame);
     const h = r.header;
     if (h.op === 'stored') { this.full = h.fill === 'full'; return { op: 'stored', seq: h.seq as number, fill: String(h.fill) }; }
     if (h.op === 'over-limit' && h.why === 'set') this.full = true;
@@ -356,6 +362,10 @@ export class RelayClient extends EventEmitter {
     if (r.header.op !== 'ok') return String(r.header.reason ?? r.header.op);
     this.setHoldingKnown(on);
     return 'ok';
+  }
+  async drop(group: string, before: number): Promise<void> {
+    const r = await this.request({ op: 'drop', g: group, before });
+    if (r.header.op !== 'ok') throw new Error(`drop refused: ${String(r.header.reason ?? r.header.op)}`);
   }
   async fetchAfter(group: string, seq: number, max?: number): Promise<FetchResult> {
     const r = await this.request({ op: 'fetch-after', g: group, seq, ...(max ? { max } : {}) }, undefined, true);

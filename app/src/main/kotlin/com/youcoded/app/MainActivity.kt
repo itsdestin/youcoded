@@ -67,6 +67,7 @@ import kotlinx.coroutines.launch
 import com.youcoded.app.bridge.HostJsBridge
 import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
+import com.youcoded.app.runtime.MeshTrial
 import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.runtime.SetupState
 import com.youcoded.app.runtime.openSystemScreen
@@ -455,7 +456,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     }
 
     override fun onStart() { super.onStart(); visible = true; nudgeShared() }
-    override fun onStop() { visible = false; super.onStop() }
+    override fun onStop() { visible = false; MeshTrial.saveLog(applicationContext, filesDir); super.onStop() }
 
     override fun onDestroy() {
         if (current === this) current = null

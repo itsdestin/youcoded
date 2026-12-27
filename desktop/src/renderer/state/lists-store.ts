@@ -1,6 +1,7 @@
 // The person's own named lists, shared by the detail page and the Library.
 import { useEffect, useSyncExternalStore } from 'react';
 import { announceFailed } from '../utils/announce';
+import { onSettingsArrived } from './settings-arrived';
 
 export type Lists = Record<string, string[]>;
 // null = not read yet, or this computer cannot keep lists: the controls stay away.
@@ -23,7 +24,7 @@ export async function setList(name: string, ids: string[] | null): Promise<void>
 }
 
 export function useLists(): Lists | null {
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); return onSettingsArrived(['ownLists'], () => { void load(); }); }, []);
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => lists);
 }
 

@@ -9,6 +9,7 @@ import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
 import { isClaudeModelAlias } from '../../../shared/claude-models';
+import { terminalKeyBytes } from '../../../shared/terminal-keys';
 import type { MeshNewChatWish } from '../../../shared/mesh-devices-types';
 
 // ---------------------------------------------------------------- 1. what a peer may call
@@ -239,6 +240,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   'mode:cycle': emptyCall,
   // /fast and /effort of a Claude Code chat: a closed pair (which setting, one of its fixed values). The running device types the command itself, the way its own screen does.
   'mode:set': (p) => (plain(p) && onlyKeys(p, ['setting', 'value']) && ((p.setting === 'fast' && (p.value === 'on' || p.value === 'off')) || (p.setting === 'effort' && typeof p.value === 'string' && ['low', 'medium', 'high', 'max', 'auto'].includes(p.value))) ? { ok: true, payload: { setting: p.setting, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  // One key in the terminal of a watched chat, by name, from a closed list. The running device alone decides what may be pressed right now (main/ipc/peer-actions.ts).
+  'session:terminal-key': (p) => (plain(p) && onlyKeys(p, ['key']) && terminalKeyBytes(p.key) !== null ? { ok: true, payload: { key: p.key } } : { ok: false, refusal: 'bad-request' }),
   'native:clear': emptyCall,
   'native:compact': (p) => (plain(p) && onlyKeys(p, ['focus']) && (p.focus === undefined || (text(p.focus) && p.focus.length <= 8192)) ? { ok: true, payload: p.focus === undefined ? {} : { focus: p.focus } } : { ok: false, refusal: 'bad-request' }),
   'native:invoke-skill': (p) => (plain(p) && onlyKeys(p, ['skill', 'args']) && shortText(p.skill, 128) && (p.args === undefined || (text(p.args) && p.args.length <= 8192)) ? { ok: true, payload: { skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) } } : { ok: false, refusal: 'bad-request' }),

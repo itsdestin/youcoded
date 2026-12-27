@@ -2,7 +2,7 @@
 //
 // main.ts builds it once and gives the SAME result to the window door and the phone door. Plain Node
 // only: host-OS abilities arrive through `platform`. Pinned by tests/create-runtime.test.ts.
-import { registerPrefRows } from './synced-prefs/bus';
+import { registerPrefRows, keptIn } from './synced-prefs/bus';
 import { namingRow } from './synced-prefs/rows';
 import { ownConversation } from './mesh/active';
 import type { ToolServices } from './harness/tools/types';
@@ -412,7 +412,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   // Session naming for both lanes: Off, Basic (quote the opening request) or AI (see session-namer.ts).
   const namingSettings = new NamingSettings(nativeHome);
-  registerPrefRows(namingRow(namingSettings));
+  registerPrefRows(...keptIn(() => namingSettings.file, namingRow(namingSettings)));
 
   /**
    * One-word mode file read by the Auto-Title hook (which cannot ask the app). It lives under userData

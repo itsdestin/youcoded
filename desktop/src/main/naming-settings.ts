@@ -3,6 +3,7 @@
 // The session-naming mode and the AI naming model, in ~/.youcoded/config.json `naming`. Written through
 // NativeHome.mutateJson because the dev and installed apps share the file. The model is deliberately
 // per-machine (providerId is device-local), so it must not sync.
+import path from 'node:path';
 import { NativeHome } from './native-home';
 import { notePrefsChanged } from './synced-prefs/bus';
 import type { ModelBinding } from '../shared/provider-types';
@@ -38,6 +39,8 @@ function normalizeBinding(value: unknown): ModelBinding | null {
 
 export class NamingSettings {
   constructor(private readonly home: NativeHome) {}
+
+  get file(): string { return path.join(this.home.root, CONFIG_FILE); }
 
   read(): NamingPreferences {
     const config = this.home.readJson(CONFIG_FILE);

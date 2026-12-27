@@ -53,8 +53,10 @@ export class PathCarrier implements Carrier {
     return this.o.members ? !this.o.members().every((m) => this.hasDirect(m)) : true;
   }
 
-  async hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'> {
+  async hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean, files?: (seq: number) => void): Promise<'stored' | 'duplicate'> {
     const { relay, direct, keeper } = this.o;
+    // a stored project change is for devices that are off: only the server can keep it
+    if (files) { if (!relay?.connected) throw new Error('offline'); return relay.hold(group, session, n, frame, line, files); }
     // DEVICE-LIST FRAMES ARE ALWAYS HELD BY THE RELAY (owner's decision, review F4): they are small, the relay already keeps them under its own long rule, and a removal must reach a device that
     // sleeps through it even when the remover and the super-host are both gone. So they ignore the holding switch (the relay accepts them while it is off) and the keeper shortcut below,
     // and go to the relay whenever it is reachable. Only when the relay cannot be reached do they fall through to the direct and offer paths.
@@ -112,6 +114,8 @@ export class PathCarrier implements Carrier {
     if (!everyoneDirect && relay) sent = relay.pass(group, 'all', frame) || sent;
     return sent;
   }
+
+  async dropKept(group: string, before: number): Promise<void> { await this.o.relay?.dropKept?.(group, before); }
 
   fetchAfter(group: string, seq: number, max?: number): ReturnType<Carrier['fetchAfter']> {
     return this.o.relay ? this.o.relay.fetchAfter(group, seq, max) : Promise.resolve({ frames: [], more: false });
