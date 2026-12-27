@@ -50,8 +50,8 @@
     {"file": "plugin-home.ts", "fn": "moveMarketplace", "call": "fs.rmdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"}
   ],
   "user-rare": [
-    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "existsSync", "count": 1, "reason": "restoring a missing chat file: the last look and the rename are one step, so a program starting meanwhile is never written over"},
-    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "renameSync", "count": 1, "reason": "see the existsSync above"},
+    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow.size", "call": "statSync", "count": 1, "reason": "restoring a chat file: the last look and the rename are one step, so a program starting meanwhile is never written over"},
+    {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "renameSync", "count": 1, "reason": "see the statSync above"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.lstatSync", "count": 1, "reason": "placing a file from another device: nothing may start between the last check and the rename"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.renameSync", "count": 1, "reason": "see the lstatSync above"},
     {"file": "session-manager.ts", "fn": "writeStartNote", "call": "fs.mkdtempSync", "count": 1, "reason": "only a chat that starts with a note (moved or talk-only); one tiny file, needed before the program starts"},

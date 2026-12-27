@@ -99,7 +99,7 @@ export class Keeping {
       p.log(`a change was not stored for the devices that are off: ${String((refused as PromiseRejectedResult).reason?.message ?? '').slice(0, 80)}`);
       await p.link.dropKept!(p.group, ALL);
       base = null; bytes = 0;
-      first = await p.link.keep!({ group: p.group, ...note }).catch(() => null);
+      first = await p.link.keep!({ group: p.group, ...note }).catch(() => null);   // benign: the refusal is logged above; the next change stores again
     } else if (first !== null) await p.link.dropKept!(p.group, first);
     await p.serial(() => p.set({ head, base, at: p.now(), bytes, ...(first !== null ? { first } : {}) }));
   }

@@ -815,7 +815,7 @@ export class MeshProjects {
   }
   async retryProject(folder: string): Promise<void> {
     // (a folder that is gone is the round's to say)
-    await this.heldAt(path.resolve(folder))?.project.tryAgain().catch(() => undefined);
+    await this.heldAt(path.resolve(folder))?.project.tryAgain().catch((cause) => reportFailure({ what: 'try a project again', cause, where: 'mesh.files' }));
     await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow();
   }
   /** Is a folder watched for local saves right now? */
