@@ -82,6 +82,8 @@ describe('host changes, through real services', () => {
     const helpers = path.join(path.dirname(fileOf(A)), SESSION, 'subagents'); fs.mkdirSync(helpers, { recursive: true });
     fs.writeFileSync(path.join(helpers, 'agent-1.jsonl'), `${JSON.stringify({ sessionId: SESSION, text: 'the helper did this' })}\n`);
     await A.svc.renameChat(CHAT, 'Garden plan'); await A.svc.flagChat(CHAT, 'priority', true); await A.svc.setSetting(CHAT, 'permissionMode', 'plan');
+    // the original has a reply nobody has read and shows red
+    await A.svc.setSetting(CHAT, 'unread', JSON.stringify({ kind: 'reply', at: 1000 })); await A.svc.setSetting(CHAT, 'waits', 'needs-you');
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     A.carrier.setOnline(true);
@@ -100,6 +102,10 @@ describe('host changes, through real services', () => {
     for (const d of [A, B, C]) await W.until(async () => { const r = (await d.svc.chats()).find((x) => x.chatId === chat); return r?.title === 'Garden plan (version 2)' && r.lines >= 3; }, 'every device has the new chat', 90_000, 500);
     expect((await C.svc.chats()).find((x) => x.chatId === chat)?.flags.priority).toBe(true);
     expect((await C.svc.settingsOf(chat)).permissionMode).toBe('plan');
+    // the new chat starts read and not red
+    const made2 = (await A.svc.chats()).find((x) => x.chatId === chat)!;
+    expect([made2.unread, made2.waits]).toEqual([undefined, undefined]);
+    expect((await A.svc.chats()).find((x) => x.chatId === CHAT)?.unread).toBeDefined();
     for (const d of [A, B, C]) await W.until(async () => !(await other(d)), 'no longer listed', 60_000, 250);
     // the same press from a card on another device that is a moment behind opens the same chat, not a second one
     expect(await B.svc.resumeVersion(CHAT, version)).toMatchObject({ ok: true, chat });

@@ -74,6 +74,7 @@ export class MeshProjects {
   #files: MeshFilesTransport | null = null;
   /** "Copy this chat's project to this device" (files/fetch.ts, files/fetcher.ts): the folder-to-id registry, the answering side, the asking side and the job. All null unless project files run. */
   #projectIds: ProjectIds | null = null;
+  #offNames: (() => void) | null = null;
   #fetchHolder: FetchHolder | null = null;
   #fetcher: ProjectFetcher | null = null;
   /** A super-host's own copying of the other devices' projects (super-host-projects.ts). */
@@ -145,6 +146,7 @@ export class MeshProjects {
     for (const folder of this.#sharedFolders) setMeshRoot(folder, false);
   }
   reset(): void {
+    this.#offNames?.(); this.#offNames = null;
     this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null;
     this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#sharedFolders.clear();
   }
@@ -228,6 +230,13 @@ export class MeshProjects {
       online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true,
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
+    });
+    // a project's name from another device (renameProject)
+    this.#offNames?.();
+    const named = stopKey('');
+    this.#offNames = this.mesh.onRecordChange((key) => {
+      if (!key.startsWith(named)) return;
+      for (const s of this.#sharedProjects.values()) if (s.id === key.slice(named.length)) this.mesh.bg('show the new name of a project (it is shown at the next start)', this.showProjectName(s.id, s.folder));
     });
     // "copy this chat's project": its live group is followed, and the three parts are built here (they only do something when a frame or a call reaches them)
     link.follow(GROUP_FETCH);
@@ -551,6 +560,7 @@ export class MeshProjects {
     if (!INTERNAL_PROJECT_IDS.has(projectId)) {
       const undo = await this.mesh.o.listProject?.(space.root); if (undo) this.#unlist.set(this.foldKey(space.root), undo);
       setMeshStopped(space.root, false);
+      await this.showProjectName(projectId, space.root);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
     const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
@@ -1059,6 +1069,20 @@ export class MeshProjects {
     }
     await ids.adopt(id, real);
     return id;
+  }
+  /** A person renamed a synced project that lies outside YouCoded Projects (those have their own record, by folder name): the name only, on every device. */
+  async renameProject(folder: string, name: string): Promise<void> {
+    const real = await realOrResolved(folder);
+    for (const s of this.#sharedProjects.values()) {
+      if (projectNameOf(s.folder) === undefined && (await realOrResolved(s.folder)) === real) await this.mesh.setSetting(stopKey(s.id), 'displayName', name);
+    }
+  }
+  /** Show the name the person's devices agree on; where there is none yet, a name given here before the project synced becomes it. */
+  private async showProjectName(id: string, folder: string): Promise<void> {
+    const list = this.mesh.o.projectNickname; if (!list || projectNameOf(folder) !== undefined) return;
+    const agreed = (await this.mesh.settingsOf(stopKey(id))).displayName; const here = list.get(folder);
+    if (typeof agreed === 'string') { if (here !== agreed) list.set(folder, agreed); }
+    else if (here && here !== path.basename(folder)) await this.mesh.setSetting(stopKey(id), 'displayName', here);
   }
   async shareFolder(folder: string, opt: { chosen?: boolean } = {}): Promise<MeshProject> {
     const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
