@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { LimitResume, limitResumeFile, type LimitEngine, type UsageWindows } from './limit-resume';
+import { LimitResume, limitResumeFile, type LimitEngine, type LimitResumeDeps, type UsageWindows } from './limit-resume';
 import { messageBoxText } from '../shared/cc-input-focus';
 import { IPC } from '../shared/backend-contract';
 import { isClaudeCode } from '../shared/session-capabilities';
@@ -64,6 +64,7 @@ export interface LimitResumeWiring {
   claudeQueue?: ConversationQueueBridge['action'];
   nativeContinue(sessionId: string): boolean;
   chatgptStatus(): ChatGptAccountStatus | null;
+  share?: LimitResumeDeps['share'];
 }
 
 /** Claude Code's plan numbers, as its status line saved them (hook-scripts/statusline.sh). */
@@ -104,6 +105,7 @@ export function wireLimitResume(w: LimitResumeWiring): LimitResume {
   return new LimitResume({
     engine,
     working,
+    share: w.share,
     store: limitResumeFile(path.join(w.userData, 'limit-resume.json')),
     publish: (id, limit) => w.publish(id, IPC.SESSION_LIVE, { sessionId: id, kind: 'limit-resume', limit }),
     liveChats: () => w.sessions.listSessions().flatMap((s) => {

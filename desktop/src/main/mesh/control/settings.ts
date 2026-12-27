@@ -25,8 +25,8 @@ export interface SettingSpec {
   oneOf?: readonly string[];
   /** A choice this build does not know is kept as UNREADABLE instead of being ignored: ignoring it would let an earlier, looser value apply. */
   keepUnreadable?: boolean;
-  /** 'union': a set of one-word tokens, only ever added to (each entry carries the new ones). 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
-  merge: 'newest' | 'sticky' | 'union';
+  /** 'union': a set of one-word tokens, only ever added to (each entry carries the new ones). 'highest': a whole number that only rises (the largest written wins). 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
+  merge: 'newest' | 'sticky' | 'union' | 'highest';
 }
 
 /** Claude Code's effort levels (the same list the picker offers). */
@@ -40,6 +40,10 @@ export const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'pl
 export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   // a chat's note (conversations/store-core.ts note + noteUpdatedAt: newest wins on its own clock)
   note: { scope: 'chat', type: 'text', max: 8000, allowEmpty: true, multiline: true, merge: 'newest' },
+  // read / unread and the red dot (read-state.ts). `unread` and `waits` come from the device running the chat; `readTo` from whoever reads it
+  unread: { scope: 'chat', type: 'text', max: 400, merge: 'newest' },
+  readTo: { scope: 'chat', type: 'text', max: 20, merge: 'highest' },
+  waits: { scope: 'chat', type: 'text', max: 10, oneOf: ['', 'needs-you', 'error'], allowEmpty: true, merge: 'newest' },
   // a tag's definition (conversations/tag-registry-core.ts: label, colour and archived merge per field, newest wins; a delete must propagate, never resurrect)
   label: { scope: 'tag-def', type: 'text', max: 120, merge: 'newest' },
   color: { scope: 'tag-def', type: 'text', max: 40, merge: 'newest' },

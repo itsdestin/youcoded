@@ -92,6 +92,8 @@ export interface LimitResumeDeps {
   /** Send "continue" through the guarded path. False = it was not sent. */
   send(sessionId: string): Promise<boolean>;
   store: { load(): Promise<Record<string, number>>; save(chats: Record<string, number>): Promise<void> };
+  /** The wait changed: told to the chat, so it moves with the chat to another device. null = no wait. */
+  share?(key: string, resetsAt: number | null): void;
   now?(): number;
 }
 
@@ -172,6 +174,26 @@ export class LimitResume {
     if (this.quitting) return; // the app is closing: nothing to tell anyone
     if (this.stops.delete(sessionId)) { this.publish(sessionId); this.schedule(); }
     this.shown.delete(sessionId);
+  }
+
+  /** The chat came from another device with its wait armed: it goes on here. A wait this computer saved itself is
+   *  restore()'s (offered again, never re-armed). */
+  async carry(sessionId: string, resetsAt: number): Promise<void> {
+    await this.ready;
+    const key = this.deps.liveChats().find((c) => c.sessionId === sessionId)?.key;
+    const engine = this.deps.engine(sessionId);
+    if (!key || !engine || this.saved.has(key) || this.stops.has(sessionId) || resetsAt + SAVED_KEPT_MS <= this.now()) return;
+    const stop: Stop = { key, engine, resetsAt, since: this.now(), uuid: '', words: '', giveUpAt: 0 };
+    this.stops.set(sessionId, stop);
+    this.set(sessionId, stop, this.now() < resetsAt ? 'waiting' : 'missed');
+  }
+
+  /** The chat now runs on another device, which carries the wait: nothing is kept or sent here. */
+  movedAway(sessionId: string): void {
+    const key = this.stops.get(sessionId)?.key ?? this.deps.liveChats().find((c) => c.sessionId === sessionId)?.key;
+    if (key && this.saved.delete(key)) void this.deps.store.save(Object.fromEntries(this.saved))
+      .catch((e) => { reportFailure({ where: 'LimitResume', what: 'save the wait', cause: e }); });
+    this.forget(sessionId);
   }
 
   /** A card opened or closed: the offer hides behind Claude Code's own limit menu. */
@@ -286,6 +308,7 @@ export class LimitResume {
   private remember(key: string | null, resetsAt: number | null): void {
     if (!key || this.saved.get(key) === (resetsAt ?? undefined)) return;
     if (resetsAt === null) this.saved.delete(key); else this.saved.set(key, resetsAt);
+    this.deps.share?.(key, resetsAt);
     void this.deps.store.save(Object.fromEntries(this.saved))
       .catch((e) => { reportFailure({ where: 'LimitResume', what: 'save the wait', cause: e }); });
   }

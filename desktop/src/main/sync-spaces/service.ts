@@ -21,7 +21,9 @@ import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
-import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { backupRunning, backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { copyHeldChats } from './held-chats';
+import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
@@ -282,6 +284,7 @@ export async function backupNow(): Promise<BackupNowResult> {
   await started;
   const eng = engine;
   if (!eng || !backupMode) return { ok: false, failure: { reason: 'off' } };
+  await bringHeldChats();
   await syncBackupSpacesNow().catch(() => { /* benign: a space that cannot be added shows up below as its own failure */ });
   const live = new Set(eng.liveSpaceIds());
   const spaces = (await activeSpaces()).filter((sp) => live.has(sp.id));
@@ -320,7 +323,11 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
   backup = new DailyBackup();
   // runIfDue never throws, but resolving targets can; guard the timer.
   const runBackup = async () => {
-    try { await backup!.runIfDue(await activeSpaces(), await getBackupTargets(), logFn); }
+    try {
+      const targets = await getBackupTargets();
+      if (targets.length || backupRunning()) await bringHeldChats();
+      await backup!.runIfDue(await activeSpaces(), targets, logFn);
+    }
     catch (e: any) { logFn(`sync-spaces: daily backup check failed: ${String(e?.message ?? e)}`); }
   };
   backupTimer = setInterval(() => { void runBackup(); }, 60 * 60 * 1000);
@@ -334,8 +341,21 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
  */
 export async function syncSpacesBackupNow(targets: BackupTarget[]): Promise<BackupRunResult> {
   if (!backup) return { ok: false, failures: targets.map((target) => ({ target, message: 'The backup service is still starting up.' })) };
+  await bringHeldChats();
   try { return await backup.runNow(await activeSpaces(), targets, logFn); }
   catch (e: any) { return { ok: false, failures: targets.map((target) => ({ target, message: String(e?.message ?? e) })) }; }
+}
+
+// Both backups copy the Personal folder; chats that only ran on another device are written into it first.
+let bringing: Promise<void> = Promise.resolve();
+function bringHeldChats(): Promise<void> {
+  bringing = bringing.then(async () => {
+    const root = roots?.personalRoot;
+    if (!root || !activeMeshUi()) return;
+    const mesh = await (await import('../mesh/boot-hook')).runningMeshForImport();
+    if (mesh) await copyHeldChats(mesh.svc, path.join(root, 'Conversations'));
+  }).catch((cause) => { reportFailure({ what: "add other devices' chats to the backup", cause, where: 'sync-spaces.backup' }); });
+  return bringing;
 }
 
 // The single place stopped projects are excluded from what the engine runs.
@@ -724,21 +744,24 @@ export async function syncSpacesStopProject(name: string) {
   return { ok: true as const };
 }
 
-/** The error an enable gets while the old pull is off. WHY an empty message: the Settings panel prints `plainMessage(err)` of a rejected enable, which for an empty message is its own existing "Something went wrong." line, so no new sentence is added; `code` is for code and tests. */
+/** The error an enable gets while the old pull is off and no backup may run either. The empty message makes Settings print
+ *  its own "Something went wrong." line. */
 export class OldSyncPausedError extends Error { readonly code = 'old-sync-paused'; constructor() { super(''); this.name = 'OldSyncPausedError'; } }
 
 export async function syncSpacesEnable(enabled: boolean) {
-  // WHY refused BEFORE anything is saved (review): with the pull off, "on" would be persisted and shown while nothing syncs, and a person would believe chats are backed up. Turning it off stays allowed.
-  if (enabled && oldPullOff) throw new OldSyncPausedError();
+  // After the switch, "on" means the upload-only backup. Refused only where not even that can run: saved "on" with nothing
+  // uploading would look backed up.
+  if (enabled && oldPullOff && !backupMode) throw new OldSyncPausedError();
   if (!manager) throw new Error('Sync is still starting up — try again in a moment');
   manager.setEnabled(enabled);
   // Chained (see `transition`); the .catch keeps one failure from poisoning later toggles.
   const run = transition.catch(() => { /* previous transition already surfaced its error */ }).then(async () => {
-    if (enabled && !engine && !oldPullOff) await startEngine(logFn);
+    if (enabled && !engine && (!oldPullOff || backupMode)) await startEngine(logFn, backupMode);
     if (!enabled && engine) {
       // Null BEFORE stopping so an in-flight boot start sees it was superseded.
       const current = engine;
       engine = null;
+      setBackupRunning(false); stopBackupSweep();
       teardownHub(); // stop cross-device signalling too — the engine is going away
       await current.stop();
       // Refetch status, or stale error dots stay after sync is off.

@@ -146,7 +146,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   async function applyChatModesOf(chat: string): Promise<void> {
     const p = chatParts(chat); if (!p || p.provider !== 'claude') return;
     const s = await mesh.settingsOf(chat);
-    const effort = typeof s.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(s.effort) ? s.effort : undefined;
+    const effort = typeof s.effort === 'string' && EFFORT_VALUES.includes(s.effort) ? s.effort : undefined;
     await (d.chatModes?.apply ?? applyChatModes)(p.id, { effort, fast: asBool(s.fast) });
     await shareChatModes(chat, p.id);
   }

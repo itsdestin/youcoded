@@ -1,4 +1,5 @@
 // chats: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { READ_STATE_FIELDS } from './read-state';
 import { derivedId, versionName, writeResumedChat } from './version-resume';
 import { doneFlag, doneLines, stillListed } from './version-done';
 import { StoreError } from './store/errors';
@@ -1832,7 +1833,7 @@ export class MeshChats {
     });
     await this.chatFeedPoke();
     // the resumed chat keeps the original's settings, tags, model and provider
-    for (const [field, value] of Object.entries(await this.settingsOf(chat))) await this.setSetting(newChat, field, value);
+    for (const [field, value] of Object.entries(await this.settingsOf(chat))) if (!READ_STATE_FIELDS.includes(field)) await this.setSetting(newChat, field, value);
     for (const [name, on] of Object.entries(row.flags)) if (on && (name === 'priority' || name === 'complete' || name.startsWith('tag:'))) await this.flagChat(newChat, name, true);
     const model = pick?.modelId ?? (await this.#modelChoices.get(chat)) ?? row.model; const provider = pick?.providerId ?? await this.#providers.get(chat);
     if (model) await this.#modelChoices.set(newChat, model);
