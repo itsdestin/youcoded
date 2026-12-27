@@ -2,9 +2,11 @@
 // Events are forwarded at once and appended behind, on one chain per chat: the UI never waits for disk, and two writes
 // to one chat never interleave.
 import type { Allowance } from '../../shared/work-limit';
+import { HeldQueueStore, type HeldMessage } from './held-queue';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
+import * as os from 'os';
 import { stampSubagent } from '../../shared/types';
 import type { TranscriptEvent, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, SessionContext, SessionContextText } from '../../shared/types';
 import { HostedShells } from './hosted-shells';
@@ -18,7 +20,7 @@ import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts } from './harness-session';
 import { withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
-import { userMessageData, type ModelAttachment } from './busy-message-boundary';
+import { type ModelAttachment } from './busy-message-boundary';
 import { SessionStore, type NativeSessionHeader, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker, type AskDecision, type AskRequest } from './permission-broker';
 import { AdminPasswordService, type AdminPasswordServiceLike } from './admin-password-service';
@@ -97,7 +99,7 @@ const NOOP_REMEMBERED_STORE: RememberedRuleStore = {
 };
 
 /** One unit of work for the turn drain. */
-type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[] };
+type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; sendId?: string };
 
 
 const SEND_QUEUE_LIMIT = 10;
@@ -167,6 +169,8 @@ export interface LiveEntry {
   toolStartup?: SessionToolsStartup;
   // Set by quiesce() until destroy or endQuiesce(); send() refuses meanwhile.
   quiescing?: boolean;
+  /** A message's turn is claimed and has not begun (startTurns). */
+  unstarted?: boolean;
   // Last pushed, so a model swap can re-push it with the new window.
   sessionContext?: SessionContext;
   projectInstructionFiles?: readonly ProjectInstructionFile[];
@@ -184,7 +188,7 @@ export interface LiveEntry {
   handoffChildDrains?: Set<Promise<void>>;
   // Messages sent while a turn ran, oldest first; dropped with the entry. `modelAttachments` are the resized copies
   // the model reads: dropping them would resend the oversized original.
-  queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number }[];
+  queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number; /** not sent: the chat could take no message. Only "Send now" sends it. */ held?: boolean }[];
   /** The last reply failed, so waiting messages stay in the strip: sent now they would fail the same way. Lifted by
    *  a reply that finishes, or by the person (Try again, a new message, Send now). */
   queueHeld?: boolean;
@@ -217,6 +221,9 @@ const IDLE_PASS = async (): Promise<void> => {};
 function skillLabel(id: string): string {
   return id.includes(':') ? id.slice(id.lastIndexOf(':') + 1) : id;
 }
+
+/** Messages a person is still waiting on; held ones do not keep the chat busy. */
+const hasUnheld = (entry: { queue: ReadonlyArray<{ held?: boolean }> }): boolean => entry.queue.some((q) => !q.held);
 
 export class NativeSessionHost extends EventEmitter {
   private live = new Map<string, LiveEntry>();
@@ -379,16 +386,85 @@ export class NativeSessionHost extends EventEmitter {
 
   /** What the queued strip draws on every screen. `content` has attachment paths in front of the words, so
    *  `attachments` lets Edit give back words and chips. */
-  queuedMessagesFor(sessionId: string): { queueId: string; content: string; timestamp: number; attachments?: string[] }[] {
-    const item = (q: { id: string; text: string; attachments: string[]; at?: number }) => ({ queueId: q.id, content: q.text, timestamp: q.at ?? 0, ...(q.attachments.length ? { attachments: [...q.attachments] } : {}) });
+  queuedMessagesFor(sessionId: string): { queueId: string; content: string; timestamp: number; attachments?: string[]; paused?: boolean }[] {
+    const item = (q: { id: string; text: string; attachments: string[]; at?: number; held?: boolean }) => ({ queueId: q.id, content: q.text, timestamp: q.at ?? 0, ...(q.attachments.length ? { attachments: [...q.attachments] } : {}), ...(q.held ? { paused: true } : {}) });
     return (this.live.get(sessionId)?.queue ?? []).map(item);
+  }
+
+  /** May this session take no message now (a chat moved away, or waiting for "Continue here")? Set by create-runtime.
+   *  A waiting message then stays in the queue, not sent. */
+  holdsDelivery: (sessionId: string) => boolean = () => false;
+
+  /** The next queued message that may be sent, taken off the queue. An unready head blocks; its readiness restarts the pass. A held one is passed over. */
+  private nextQueued(sessionId: string, entry: LiveEntry): LiveEntry['queue'][number] | undefined {
+    if (entry.quiescing || entry.queueHeld) return undefined;
+    if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return undefined; }
+    const i = entry.queue.findIndex((q) => !q.held);
+    if (i < 0 || entry.queue[i].ready === false) return undefined;
+    const [item] = entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    return item;
+  }
+
+  /** Where held messages are kept across a restart of the chat or the app. Null in tests without a native home. */
+  private heldStore: HeldQueueStore | null = null;
+  /** Kept messages of a chat that has no session here. */
+  async unsentOf(sessionId: string): Promise<HeldMessage[]> { return this.live.has(sessionId) ? [] : (await this.heldStore?.load(sessionId)) ?? []; }
+  async dropUnsent(sessionId: string, id: string): Promise<void> {
+    const entry = this.live.get(sessionId);
+    if (!entry) { await this.heldStore?.save(sessionId, (await this.unsentOf(sessionId)).filter((q) => q.id !== id)); return; }
+    const i = entry.queue.findIndex((q) => q.id === id);
+    if (i < 0) return;
+    entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+  }
+  readonly #takenIn = new Set<string>();
+  /** A send that names a message kept here from another computer: the copy waiting here gives way to it. True: it was already sent or deleted here, so nothing is to be sent. */
+  claimTakenIn(sessionId: string, id: string): boolean {
+    const entry = this.live.get(sessionId);
+    const i = entry?.queue.findIndex((q) => q.id === id) ?? -1;
+    if (!entry || i < 0) return this.#takenIn.has(`${sessionId}\0${id}`);
+    entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+    return false;
+  }
+  /** Messages typed on another computer for a chat that now runs here (mesh/waiting-words.ts): kept, never sent by themselves. */
+  async takeInWaiting(sessionId: string, rows: HeldMessage[]): Promise<void> {
+    for (const r of rows) this.#takenIn.add(`${sessionId}\0${r.id}`);
+    const kept = (await this.heldStore?.load(sessionId)) ?? [];
+    const fresh = rows.filter((r) => !kept.some((q) => q.id === r.id));
+    if (!this.live.has(sessionId)) { await this.heldStore?.save(sessionId, [...kept, ...fresh]); return; }
+    const entry = this.live.get(sessionId)!;
+    const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
+    if (!back.length) return;
+    entry.queue.push(...back);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+  }
+  // WHY every waiting message and not only the held ones: an app that is killed loses whatever is only in memory
+  private saveHeld(sessionId: string, entry: LiveEntry): void { if (!entry.parentSessionId) void this.heldStore?.save(sessionId, entry.queue); }
+  private holdWaiting(sessionId: string, entry: LiveEntry): void {
+    if (!entry.queue.some((q) => !q.held)) return;
+    for (const q of entry.queue) q.held = true;
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+  }
+  private restoreHeld(sessionId: string, entry: LiveEntry): void {
+    void this.heldStore?.load(sessionId).then((rows) => {
+      const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
+      if (this.live.get(sessionId) !== entry || !back.length) return;
+      entry.queue.unshift(...back);
+      this.announceQueue(sessionId);
+    });
   }
 
   /** Many paths change the queue; only a real change is published. */
   private lastQueueAnnounced = new Map<string, string>();
   private announceQueue(sessionId: string): void {
     const items = this.queuedMessagesFor(sessionId);
-    const key = items.map((q) => q.queueId).join(',');
+    const key = items.map((q) => (q.paused ? `${q.queueId}*` : q.queueId)).join(',');
     if ((this.lastQueueAnnounced.get(sessionId) ?? '') === key) return;
     if (key) this.lastQueueAnnounced.set(sessionId, key); else this.lastQueueAnnounced.delete(sessionId);
     this.emit('queue-changed', { sessionId, queue: items });
@@ -465,6 +541,7 @@ export class NativeSessionHost extends EventEmitter {
     private readAutoCheck: () => boolean = () => false,
   ) {
     super();
+    if (nativeHome) this.heldStore = new HeldQueueStore(path.join(nativeHome.root, 'held-queue'));
     this.broker.on('hook-event', (event) => this.emit('hook-event', event));
     // The one place a ledger write becomes a screen push: every ledger method goes through it, and `changed` holds
     // only the records it touched.
@@ -621,6 +698,12 @@ export class NativeSessionHost extends EventEmitter {
     return [...(this.modelRefs.get(modelId) ?? [])];
   }
 
+  /** The provider id a live session is bound to right now (null if not live): a move starts the chat on this same provider on the other device, never on another one that serves the same model id. */
+  providerForSession(sessionId: string): string | null {
+    return this.live.get(sessionId)?.session.binding.providerId ?? null;
+  }
+
+  /** The model a live session is bound to right now (null if not live). */
   modelForSession(sessionId: string): string | null {
     return this.live.get(sessionId)?.session.binding.modelId ?? null;
   }
@@ -673,6 +756,20 @@ export class NativeSessionHost extends EventEmitter {
     this.planReturn.used(sessionId, back);
     this.applyMode(sessionId, back);
     return back;
+  }
+
+  /**
+   * Before a chat that moved in from another device resumes here: set the mode it resumes in (saved like a chip choice), or, with null, forget any older mode this device held for it so the preset's own default applies.
+   * WHY (carried-start.ts): the saved mode is per device, so one left over from when the chat last lived here could be looser than the mode the chat has now.
+   */
+  async setStartMode(sessionId: string, mode: NativePermissionMode | null): Promise<void> {
+    // WHY the in-memory copy too: it is kept after a chat closes and outranks the saved file at the next resume (seedMode), so a chat reopened in the same run would ignore the mode set here.
+    const working = mode === 'ask' || mode === 'auto-edit' || mode === 'full-auto' ? mode : null;
+    if (mode !== null && !working) return;
+    if (working) this.modeFor.set(sessionId, working); else this.modeFor.delete(sessionId);
+    if (!this.modeStore) return;
+    if (working) await this.modeStore.set(sessionId, () => working);
+    else await this.modeStore.clear(sessionId);
   }
 
   /** A choice already made wins. Pushed because the chip's pull can run before the mode exists. */
@@ -836,7 +933,7 @@ export class NativeSessionHost extends EventEmitter {
       : this.skillCatalog ?? createSkillCatalog(undefined, cwd));
   }
 
-  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'blockedTools' | 'noConnectedServices' | 'decide' | 'askUser' | 'plan' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
+  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog, contextNote?: string): Pick<HarnessSessionOpts, 'tools' | 'blockedTools' | 'noConnectedServices' | 'decide' | 'askUser' | 'plan' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
     return {
       // Root chats only: buildSpecialistSession does not use this.
       spendPause: () => this.readSpendPause(),
@@ -904,7 +1001,9 @@ export class NativeSessionHost extends EventEmitter {
       // what the model got.
       ...(() => {
         const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified' && !preset.blockedTools.has('make_picture'), pageNote: this.pageNotes.get(sessionId) });
-        return { promptParts, systemPrompt: promptParts.map((p) => p.text).join('\n\n') };
+        // WHY one more part at the END: the note is part of the instructions only, never of the chat.
+        const parts = contextNote ? [...promptParts, { id: 'steering' as const, label: 'Where this chat runs', text: contextNote }] : promptParts;
+        return { promptParts: parts, systemPrompt: parts.map((p) => p.text).join('\n\n') };
       })(),
     };
   }
@@ -986,9 +1085,10 @@ export class NativeSessionHost extends EventEmitter {
   private starts = new SessionStartRegistry<SessionToolsStartup>(tools => {
     if (tools.isAttached) tools.cancel(); else void tools.dispose();
   });
-  private beginStartup(sessionId: string): SessionStartTicket<SessionToolsStartup> {
+  private beginStartup(sessionId: string, noToolServers = false): SessionStartTicket<SessionToolsStartup> {
     const tools = new SessionToolsStartup({
-      acquire: retry => timeSessionSetup('native-mcp', async () => retry ? this.mcpManager?.acquire(sessionId, { retryFailed: true }) : this.mcpManager?.acquire(sessionId)),
+      // WHY (talk-only engine): a chat without its project can use no tool, so none of the person's tool servers is started for it (no process, no connection); the lease is simply "none".
+      acquire: noToolServers ? async () => undefined : retry => timeSessionSetup('native-mcp', async () => retry ? this.mcpManager?.acquire(sessionId, { retryFailed: true }) : this.mcpManager?.acquire(sessionId)),
       changed: state => this.emit('startup-state', { sessionId, state }),
       reportError: error => log('WARN', 'NativeSessionHost', 'session tool initialization failed', { sessionId, errorType: error instanceof Error ? error.name : 'unknown' }),
     });
@@ -1017,6 +1117,7 @@ export class NativeSessionHost extends EventEmitter {
   private wire(sessionId: string, cwd: string, session: HarnessSession, toolStartup: SessionToolsStartup, projectInstructionFiles: readonly ProjectInstructionFile[] = []): LiveEntry {
     const entry: LiveEntry = { session, cwd, appendChain: Promise.resolve(), compactionGeneration: this.history.restoredGeneration(session) ?? 0, queue: [], inFlight: false, toolStartup, projectInstructionFiles };
     this.live.set(sessionId, entry);
+    this.restoreHeld(sessionId, entry);
     // Waiting reports and notices are delivered at the driver's safe gaps, mid-turn.
     session.setDeliveryBoundary(async () => {
       if (this.live.get(sessionId) !== entry || entry.holdDeliveries || entry.quiescing) return;
@@ -1487,13 +1588,15 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Rebuilds a chat from disk; false = no native file. `bindingOverride` must apply here, not by a later setBinding,
    *  or the eager model load reads the stored model. The header is never rewritten. */
-  async resume(sessionId: string, cwd: string, bindingOverride?: ModelBinding): Promise<boolean> {
-    const start = this.beginStartup(sessionId);
-    try { return await this.resumeInner(sessionId, cwd, bindingOverride, start); }
+  /** `talk`: set by the Mesh's start only. `talkOnly` = the chat's project is on another device: NO tools at all for this run (the assistant can only talk), and `cwd` is the key the chat's file is
+   *  stored under, not a folder that exists here. `note` = text added to the assistant's instructions for this start (mesh/talk-only-words.ts); nothing is written into the chat. */
+  async resume(sessionId: string, cwd: string, bindingOverride?: ModelBinding, talk?: { talkOnly: boolean; note?: string }): Promise<boolean> {
+    const start = this.beginStartup(sessionId, talk?.talkOnly === true);
+    try { return await this.resumeInner(sessionId, cwd, bindingOverride, start, talk); }
     finally { this.finishStartup(start); }
   }
 
-  private async resumeInner(sessionId: string, cwd: string, bindingOverride: ModelBinding | undefined, start: SessionStartTicket<SessionToolsStartup>): Promise<boolean> {
+  private async resumeInner(sessionId: string, cwd: string, bindingOverride: ModelBinding | undefined, start: SessionStartTicket<SessionToolsStartup>, talk?: { talkOnly: boolean; note?: string }): Promise<boolean> {
     // Destroy a live session under this id first: its listener would keep appending, two writers on one file.
     if (this.live.has(sessionId)) {
       log('WARN', 'NativeSessionHost', 'resume found a live session under the same id — destroying the orphan first', { sessionId });
@@ -1519,7 +1622,10 @@ export class NativeSessionHost extends EventEmitter {
     await this.settings.savesSettled();
     this.assertStartup(start);
     const savedMode = this.settings.savedContextMode(sessionId);
-    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
+    const resolved = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
+    const { contextLength, pricing, free, slotsUnknown, contextMode } = resolved;
+    // WHY (talk-only engine): the profile of a talk-only run says "this model has no tools", which is how the session already runs a plain-chat model: no tool is attached, the prompt drops its tool guidance.
+    const profile = talk?.talkOnly ? { ...resolved.profile, supportsTools: false } : resolved.profile;
     this.settings.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // The saved mode wins over the preset's, so "Ask first" survives a resume.
@@ -1528,9 +1634,13 @@ export class NativeSessionHost extends EventEmitter {
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
     await this.linkedAgents?.load();
     this.assertStartup(start);
-    const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
+    // WHY a talk-only run reads nothing from the folder (it is not on this device): no git line, no project rules, no project instructions.
+    const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = talk?.talkOnly
+      ? ['', { match: () => [] } as TriggerIndex, [] as ProjectInstructionFile[], await this.prepareSkillCatalog(os.tmpdir())]
+      : await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
     this.assertStartup(start);
-    const mcpServers = start.value.lease?.servers;
+    // WHY no tool servers in a talk-only run: the session lists no tools anyway (above), and handing it none keeps it that way even when the person's tool servers finish connecting later.
+    const mcpServers = talk?.talkOnly ? undefined : start.value.lease?.servers;
     const harness = header.stepGuard === undefined
       ? preset.manifest
       : { ...preset.manifest, limits: { ...preset.manifest.limits, maxSteps: header.stepGuard } };
@@ -1539,12 +1649,13 @@ export class NativeSessionHost extends EventEmitter {
       // A failed rebuild releases its connections.
       session = new HarnessSession(
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
+          ...(talk?.talkOnly ? { talkOnly: true } : {}),
           reasoning: this.settings.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.history.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),
-          ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog) },
+          ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog, talk?.note) },
         this.modelFactory,
       );
       await this.history.seed(sessionId, cwd, session, () => this.starts.isCurrent(start));
@@ -1578,7 +1689,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Synchronous and never throws; the result describes the call, not the turn. 'sent' = dispatched, 'queued' = behind
    *  the running turn, 'failed' = refused. Turn failures arrive as session-error events. */
-  send(sessionId: string, text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): NativeSendResult {
+  send(sessionId: string, text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[], sendId?: string): NativeSendResult {
     // `modelAttachments` rides every path: dropping it would resend an over-limit original.
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: this.starts.has(sessionId) ? 'initializing' : 'not-live' };
@@ -1593,9 +1704,10 @@ export class NativeSessionHost extends EventEmitter {
       if (entry.queue.length >= SEND_QUEUE_LIMIT) return { status: 'failed', reason: 'queue-full' };
       const queueId = randomUUID();
       // The head stays unready until the IPC reply has had a macrotask to flush.
-      const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
+      const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ...(sendId ? { sendId } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
       if (!entry.inFlight) entry.queueHeld = false;
+      this.saveHeld(sessionId, entry);
       this.announceQueue(sessionId); // every screen shows it, not only the sender's
       setImmediate(() => {
         queued.ready = true;
@@ -1604,7 +1716,7 @@ export class NativeSessionHost extends EventEmitter {
       });
       return { status: 'queued', queueId };
     }
-    this.startTurns(sessionId, entry, { text, attachments, modelAttachments });
+    this.startTurns(sessionId, entry, { text, attachments, modelAttachments, ...(sendId ? { sendId } : {}) });
     return { status: 'sent' };
   }
 
@@ -1629,6 +1741,7 @@ export class NativeSessionHost extends EventEmitter {
     const idx = entry.queue.findIndex((q) => q.id === queueId);
     if (idx === -1) return false;
     entry.queue.splice(idx, 1);
+    this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
     return true;
   }
@@ -1641,39 +1754,43 @@ export class NativeSessionHost extends EventEmitter {
     if (idx === -1) return false;
     const [item] = entry.queue.splice(idx, 1);
     item.ready = true; // its IPC ack flushed long before a button could be pressed
+    delete item.held;
     entry.queue.unshift(item);
+    this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId); // "send now" moves it to the front
     entry.queueHeld = false;
-    this.interrupt(sessionId);
-    this.kickReadyQueue(sessionId, entry); // idle when the queue was held: no running turn will drain it
+    if (entry.inFlight) this.interrupt(sessionId);
+    else this.kickReadyQueue(sessionId, entry); // (an idle chat has no stop to drain after)
     return true;
   }
 
   /** No await between these checks and the shift. */
   private takeReadyBusyMessage(sessionId: string, session: HarnessSession):
-    { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
+    { id: string; sendId?: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
-        entry.quiescing || entry.compacting || entry.queueHeld || entry.queue[0]?.ready === false) return;
-    const item = entry.queue.shift();
+        entry.compacting) return;
+    const item = this.nextQueued(sessionId, entry);
     if (!item) return;
     this.announceQueue(sessionId);
     return { ...item, restore: () => {
-      if (this.live.get(sessionId) === entry && !entry.quiescing) { entry.queue.unshift(item); this.announceQueue(sessionId); }
+      if (this.live.get(sessionId) === entry && !entry.quiescing) { entry.queue.unshift(item); this.saveHeld(sessionId, entry); this.announceQueue(sessionId); }
       else log('ERROR', 'NativeSessionHost', 'claimed message could not be restored after delivery failure', { sessionId, queueId: item.id });
     } };
   }
 
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || !entry.queue[0] || entry.queue[0].ready === false) return;
+    const head = entry.queue.find((q) => !q.held);
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || !head || head.ready === false) return;
+    if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return; }
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
   /** The only way a turn starts. `inFlight` is claimed at once, so a send in the same tick queues. Dispatch waits one
-   *  macrotask so the IPC reply beats the turn's first event (else a duplicate bubble); a Stop in that gap is lost. */
+   *  macrotask so the IPC reply beats the turn's first event (else a duplicate bubble); a Stop in that gap is kept. */
   private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
-    if (first !== IDLE_PASS) entry.queueHeld = false;
+    if (first !== IDLE_PASS) { entry.queueHeld = false; entry.unstarted = true; }
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
       setImmediate(() => { void this.runTurns(sessionId, entry, first).then(resolve, resolve); });
@@ -1703,8 +1820,9 @@ export class NativeSessionHost extends EventEmitter {
             if (this.ledger) this.delegations.pushUndeliveredReports(sessionId, this.ledger.listFor(entry.cwd, sessionId));
           }
           try {
+            entry.unstarted = false;
             if (typeof next === 'function') await next();
-            else await entry.session.send(next.text, next.attachments, next.modelAttachments);
+            else await entry.session.send(next.text, next.attachments, next.modelAttachments, next.sendId);
           } catch (err) {
             log('ERROR', 'NativeSessionHost', 'send failed', { sessionId, error: String(err) });
           }
@@ -1714,8 +1832,7 @@ export class NativeSessionHost extends EventEmitter {
             await this.refreshLocalSlots(sessionId, entry);
             if (this.live.get(sessionId) !== entry) return;
           }
-          // An unready head blocks; its readiness restarts the pass.
-          next = entry.quiescing || entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+          next = this.nextQueued(sessionId, entry);
           if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
@@ -1724,7 +1841,7 @@ export class NativeSessionHost extends EventEmitter {
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // Revisit only for new arrivals, so a failing report cannot spin.
         if (!entry.holdDeliveries && entry.deliveryVersion !== drainedVersion) continue;
-        next = entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+        next = this.nextQueued(sessionId, entry);
         if (next === undefined) break;
         this.announceQueue(sessionId);
       }
@@ -1800,7 +1917,7 @@ export class NativeSessionHost extends EventEmitter {
     // Refuse rather than queue: the instructions would land after work started without them.
     const busy = () => (entry.inFlight || entry.compacting ? 'turn-in-flight'
       // Held after a failed reply: nothing is running, so there is no reply to wait for or stop.
-      : entry.queue.length > 0 ? (entry.queueHeld ? 'messages-waiting' : 'turn-in-flight') : null);
+      : hasUnheld(entry) ? (entry.queueHeld ? 'messages-waiting' : 'turn-in-flight') : null);
     const before = busy();
     if (before) return { ok: false, reason: before };
 
@@ -1860,10 +1977,13 @@ export class NativeSessionHost extends EventEmitter {
       this.interrupt(childId);
     }
     const entry = this.live.get(sessionId);
+    // Temporary evidence for a first Stop that did nothing on a chat started from another device.
+    log('INFO', 'NativeSessionHost', 'stop asked', { sessionId, known: !!entry, running: entry?.session.turnRunning ?? false });
     // Cancel asks first so a paused loop unwinds. A background helper's ask survives, like the helper.
     this.broker.cancelSession(sessionId, { ownOnly: true });
     if (entry) entry.compactionGeneration++; // cancels a candidate BEFORE append starts
     entry?.session.interrupt();
+    if (entry?.unstarted) entry.session.stopNextTurn();
     // Stop means quiet until the user speaks. Root chats only.
     if (entry && !entry.parentSessionId) this.holdReports(sessionId, entry, records);
     return !!entry;
@@ -1891,6 +2011,8 @@ export class NativeSessionHost extends EventEmitter {
     // Refuses sends until destroyed: a send during any await below would run a turn after the handoff began.
     // endQuiesce() lifts it.
     entry.quiescing = true;
+    // what was still waiting is kept, marked not sent, for when the chat is next opened here
+    for (const q of entry.queue) q.held = true;
     this.saveHeld(sessionId, entry);
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
@@ -1903,20 +2025,12 @@ export class NativeSessionHost extends EventEmitter {
     await this.drain(sessionId);                    // (5) flush already-enqueued appends
   }
 
-  /** Messages held after a failed reply live only in memory, and they can wait a long time: a close or quit saves
-   *  their words in the chat rather than dropping them. */
-  private saveHeld(sessionId: string, entry: LiveEntry): void {
-    if (!entry.queueHeld) return;
-    for (const item of entry.queue.splice(0)) {
-      this.history.persist(sessionId, entry.cwd, entry, { type: 'user-message', sessionId, uuid: randomUUID(), timestamp: Date.now(),
-        data: userMessageData(item.text, item.attachments, item.modelAttachments) }, 'could not save a waiting message');
-    }
-  }
-
   /** Only for a takeover that did not finish. */
   endQuiesce(sessionId: string): void {
     const entry = this.live.get(sessionId);
-    if (entry) entry.quiescing = false;
+    if (!entry) return;
+    entry.quiescing = false;
+    this.restoreHeld(sessionId, entry);
   }
 
   private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
@@ -2079,6 +2193,13 @@ export class NativeSessionHost extends EventEmitter {
     return mergeChildEvents(sessionId, parentEvents, children);
   }
 
+  /** The steps of helpers whose files arrived after the chat was opened; every helper when the list naming them arrived. */
+  async helperEventsAsync(sessionId: string, childIds: ReadonlySet<string> | null): Promise<TranscriptEvent[]> {
+    const records = this.historyPlan(sessionId)?.records.filter((r) => !childIds || childIds.has(r.childId)) ?? [];
+    const children = await Promise.all(records.map(async (record) => ({ record, events: await this.store.readEventsAsync(record.childId, record.workDir) })));
+    return children.flatMap(({ record, events }) => events.filter(isSubagentDisplayEvent).map((e) => ({ ...stampSubagent(e, record.parentToolCallId, record.childId), sessionId })));
+  }
+
   /** Null = not live. A ledger that cannot be read degrades to the parent's events alone. */
   private historyPlan(sessionId: string): { cwd: string; records: DelegationRecord[] } | null {
     const entry = this.live.get(sessionId);
@@ -2103,7 +2224,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Messages that will go out by themselves; held ones will not. */
   private aboutToSend(entry: LiveEntry): boolean {
-    return entry.queue.length > 0 && !entry.queueHeld;
+    return hasUnheld(entry) && !entry.queueHeld;
   }
 
   /** Waits for pending appends. */
@@ -2190,12 +2311,13 @@ export class NativeSessionHost extends EventEmitter {
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
+    // WHY whatever the reason it closes: a waiting message lives only in this entry, so closing without keeping it loses it
+    this.holdWaiting(sessionId, entry);
     if (entry.parentSessionId) this.childrenOf.get(entry.parentSessionId)?.delete(sessionId);
     this.specialistMetaByChildId.delete(sessionId);
     // Cancel pending asks before the stream goes.
     this.broker.cancelSession(sessionId);
     const modelId = entry.session.binding.modelId; // capture before teardown
-    this.saveHeld(sessionId, entry);
     entry.session.destroy();             // abort stream + remove our listener → no new appends
     await entry.appendChain;             // drain already-enqueued appends
     // Only after the appends, so a late publish cannot refill it.
