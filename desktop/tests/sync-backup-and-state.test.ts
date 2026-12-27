@@ -23,11 +23,13 @@ describe('what never leaves a device, and how clashes are named', () => {
     const skipped = [
       'node_modules/x/i.js', 'node_modules', 'dist/bundle.js', 'sub/__pycache__/mod.pyc', '.env', 'sub/dir/.env', '.DS_Store',
       'secrets/server.pem', 'id_rsa', 'id_rsa.pub', '.env.local', 'app/gcp.credentials.json',
-      'Leases/8f3a-1234.json', 'Personal/Leases/8f3a-1234.json', // heartbeat files once drowned a real repo in commits
+      'Leases/0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b0001.json', // heartbeat files once drowned a real repo in commits
       'Pages/money/.swap-a1b2c3/run.mjs', 'Pages/money/.swap-a1b2c3',
       '.youcoded-import-1234-5678-budget.xlsx.part', 'docs/.youcoded-import-1-2-notes.md.part',
     ];
-    const kept = ['docs/notes.md', 'src/main.ts', '.environment', 'Leases.md', 'docs/Leases-2026.xlsx', 'chapter.part', 'docs/thesis.part', 'Pages/money/swap-notes.md', ''];
+    const kept = ['docs/notes.md', 'src/main.ts', '.environment', 'Leases.md', 'docs/Leases-2026.xlsx',
+      // a person's own "Leases" folder (rental papers) syncs; only the app's own heartbeat files are skipped
+      'Leases/flat 2.pdf', 'Recipes/Leases/0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b0001.json', 'Leases', 'chapter.part', 'docs/thesis.part', 'Pages/money/swap-notes.md', ''];
     for (const p of skipped) expect(isIgnoredPath(p), p).toBe(true);
     for (const p of kept) expect(isIgnoredPath(p), p).toBe(false);
     // A folder-only pattern ignores a folder of that name (and what is inside it) but not a plain file with the same name.

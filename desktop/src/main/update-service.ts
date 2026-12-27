@@ -24,6 +24,11 @@ import { UPDATE_SIGNING_PUBLIC_KEY_PEM } from './update-signing-key';
 import { NativeHome } from './native-home';
 import { createUpdateLog } from './update-log';
 
+/** Is this a real installed copy that may update itself? Electron's own answer, plus ONE other case: the windowless super-host (superhost-main.ts sets the flag), which runs the
+ *  app's extracted AppImage as plain Node under a stand-in `app` that says "not packaged". WHY a flag read here and not the stand-in's isPackaged: flipping that would change
+ *  secret storage, asset paths and more for the whole headless backend; this is only the question "may this copy replace itself", asked only in this file. */
+const updatesPackaged = (): boolean => app.isPackaged || process.env.YOUCODED_SUPERHOST_UPDATES === '1';
+
 function createUpdateService() {
   // --- Release check ---
   // The cached status carries the signed manifest + signature URLs and the FULL tag (`v1.3.0`) the
@@ -131,7 +136,7 @@ function createUpdateService() {
     const status = cachedUpdateStatus || currentOnlyStatus();
 
     // Dev only (unpackaged): YOUCODED_DEV_FAKE_UPDATE=1 fakes a release one patch ahead.
-    if (!app.isPackaged && process.env.YOUCODED_DEV_FAKE_UPDATE === '1') {
+    if (!updatesPackaged() && process.env.YOUCODED_DEV_FAKE_UPDATE === '1') {
       const currentVersion = app.getVersion();
       const parts = currentVersion.split('.').map(n => parseInt(n, 10));
       const maj = parts[0] || 0;
@@ -199,7 +204,7 @@ function createUpdateService() {
   });
 
   // Dev only (never packaged): download/launch use a bundled dummy installer.
-  const devFakeUpdate = !app.isPackaged && process.env.YOUCODED_DEV_FAKE_UPDATE === '1';
+  const devFakeUpdate = !updatesPackaged() && process.env.YOUCODED_DEV_FAKE_UPDATE === '1';
 
   // Small HTTPS fetch (manifest, signature): host re-checked on each redirect, byte-capped.
   function fetchUrlToBuffer(url: string, maxBytes: number): Promise<Buffer> {
@@ -260,7 +265,7 @@ function createUpdateService() {
     try {
       const running = app.getVersion();
       // Only a packaged final release raises the bar; a dev or beta number would block real updates.
-      if (app.isPackaged === false || /-/.test(running)) return;
+      if (!updatesPackaged() || /-/.test(running)) return;
       const stored = await readHighestInstalled();
       if (stored && compareVersions(stored, running) >= 0) return;
       await fs.promises.mkdir(updateCacheDir, { recursive: true });
@@ -308,7 +313,7 @@ function createUpdateService() {
   // --- "Install updates automatically" ---
   // Unsupported (row hidden) for headless (Android) and unpackaged builds: nothing to install.
   const autoInstallSupported = !process.env.YOUCODED_HEADLESS_PORT
-    && (app.isPackaged || process.env.YOUCODED_DEV_FAKE_UPDATE === '1');
+    && (updatesPackaged() || process.env.YOUCODED_DEV_FAKE_UPDATE === '1');
   // Cached: check and quit paths never read config.json synchronously. Default on, matching "absent".
   let autoInstallCache = true;
   // A counter: a read that started before a save must not overwrite it; later re-reads still apply.
@@ -589,7 +594,7 @@ function createUpdateService() {
       try { await primeLinuxInstallKind(); } catch { /* falls back to 'unknown' */ }
       try {
         facts = await computeInstallFacts({
-          platform: process.platform, isPackaged: app.isPackaged, execPath: process.execPath, env: process.env,
+          platform: process.platform, isPackaged: updatesPackaged(), execPath: process.execPath, env: process.env,
           linuxKind: linuxInstallKind(),
           canWrite: (p) => fs.promises.access(p, fs.constants.W_OK).then(() => true, () => false),
           // A real create-and-remove: permission bits lie on some mounts.
@@ -676,7 +681,7 @@ function createUpdateService() {
     const gen = channelGen;
     if (devFakeUpdate) return fakeDownload();
     // An unpackaged build has nothing to install; do not download for a dev checkout.
-    if (!app.isPackaged) throw new UpdateInstallError('unsupported-platform', 'updates are not downloaded by an unpackaged build');
+    if (!updatesPackaged()) throw new UpdateInstallError('unsupported-platform', 'updates are not downloaded by an unpackaged build');
     // Also refuse here: the UI hides "Update now" only once `facts` is known.
     if (facts?.managedByOtherPackage) throw new UpdateInstallError('unsupported-platform', 'this copy of YouCoded is managed by another package (for example the AUR); update it with your package manager');
     const target = latestTarget();
@@ -775,7 +780,7 @@ function createUpdateService() {
     try {
       await initDone;
       if (!autoInstallEnabled()) return;                       // switch off => nothing downloads
-      if (!devFakeUpdate && !app.isPackaged) return;           // nothing to install
+      if (!devFakeUpdate && !updatesPackaged()) return;           // nothing to install
       if (reason !== 'switch-on' && (!backgroundArmed || suppressed)) return;
       if (facts?.noBackgroundDownload) return;                 // read-only AppImage folder: nowhere to stage
       const status = devFakeUpdate ? getUpdateStatus() : cachedUpdateStatus;
@@ -901,7 +906,7 @@ function createUpdateService() {
 
   /** Which instant exit step this machine uses for the pending update, or null when none fits. */
   function exitInstallKind(p: Pending): 'win' | 'appimage' | 'mac-user' | 'mac-root' | null {
-    if (!facts || facts.installRefused || !app.isPackaged) return null;
+    if (!facts || facts.installRefused || !updatesPackaged()) return null;
     if (process.platform === 'win32') return facts.needsPassword ? null : 'win'; // per-machine = interactive installer
     if (process.platform === 'darwin') return p.stagedName ? (facts.needsPassword ? 'mac-root' : 'mac-user') : null;
     if (process.platform === 'linux') return process.env.APPIMAGE && p.stagedName ? 'appimage' : null;
@@ -950,7 +955,7 @@ function createUpdateService() {
   /** Background refresh of the brake answer. */
   function refreshBrake(): void {
     const p = pending;
-    if (!p || !pendingFileOk || devFakeUpdate || !app.isPackaged) return;
+    if (!p || !pendingFileOk || devFakeUpdate || !updatesPackaged()) return;
     void runBrake(p).catch(() => {});
   }
 
@@ -1084,7 +1089,7 @@ function createUpdateService() {
   async function planRestart(): Promise<RestartKind> {
     await initDone;
     const p = pending;
-    if (devFakeUpdate || !p || !pendingFileOk || !app.isPackaged) return { kind: 'interactive' };
+    if (devFakeUpdate || !p || !pendingFileOk || !updatesPackaged()) return { kind: 'interactive' };
     // Fresh check so an older release is not installed. Slow or failed does not block (the brake does).
     lastReleaseCheck = 0;
     await Promise.race([fetchLatestRelease(), new Promise<void>((r) => { const t = setTimeout(r, 4_000); t.unref?.(); })]);

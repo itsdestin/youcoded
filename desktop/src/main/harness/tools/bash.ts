@@ -22,6 +22,7 @@ import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
 import { ADMIN_WORK_GUIDANCE } from '../prompts/admin-work-guidance';
 import { adminRefusedModelLine } from '../../../shared/admin-password-copy';
+import { scrubAppOnlyEnv } from '../../child-env';
 // Re-exported: callers import stripAnsi from here.
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -399,6 +400,7 @@ export const BashTool = defineTool({
     // ELECTRON_RUN_AS_NODE would turn any Electron app the command starts into plain node.
     // NODE_OPTIONS / NODE_REPL_EXTERNAL_MODULE are the user's own settings and are KEPT.
     delete spawnEnv.ELECTRON_RUN_AS_NODE;
+    scrubAppOnlyEnv(spawnEnv); // WHY: super-host-only settings (APPIMAGE, YOUCODED_SUPERHOST_*, YOUCODED_USER_DATA) are not the person's shell's business (child-env.ts)
     // Must be '' not deleted: under coverage, Node re-adds this variable when it is absent.
     spawnEnv.NODE_V8_COVERAGE = '';
     // Applied AFTER shellEnvIn so a persisted value can never point askpass elsewhere. A command
