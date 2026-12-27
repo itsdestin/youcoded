@@ -4,6 +4,7 @@
 // the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
 // of keeping a second copy of the stages. With the Mesh switch off the first answer is `{ on: false }` and the row never appears.
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
+import { followMeshState } from './mesh-state';
 import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
@@ -21,11 +22,10 @@ import { directWords, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobText } from '../ui';
 
-const POLL_MS = 1500;
 const ok: MeshAck = { ok: true };
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
-/** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet.
+/** One snapshot of the engine's state, followed while `active`. `null` = not asked yet.
  *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up polls nor overwrite a newer one. */
 function useMeshState(active: boolean): { state: MeshState | null; refresh: () => Promise<MeshState | null> } {
   const [state, setState] = useState<MeshState | null>(null);
@@ -53,15 +53,11 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
     void p.finally(() => { if (open.current === p) open.current = null; });
     return p;
   }, []);
-  const ticking = useRef(false);
+  // Asked once, then told of each change; a pushed state outranks any answer still on its way.
   useEffect(() => {
-    if (!active) return;
-    void refresh();
-    // WHY: skip the re-read while the window is hidden, so nothing ticks when nobody is looking
-    // (tests/visible-intervals.test.ts); the next visible tick catches up.
-    const t = setInterval(() => { if (document.hidden || ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
-    return () => clearInterval(t);
-  }, [active, refresh]);
+    if (!active) return undefined;
+    return followMeshState((next) => { shown.current = ++started.current; setState(next ?? ({ on: false } as MeshState)); });
+  }, [active]);
   return { state, refresh };
 }
 

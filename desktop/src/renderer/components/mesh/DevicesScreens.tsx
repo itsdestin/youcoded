@@ -83,7 +83,7 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
       {s.listBroken && <FailureNotice failure={{ reason: 'error' }} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} catchingUp={!!s.superHostCatchingUp} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
       {/* every switch sits under the device lists, in one group; only warning boxes go above them */}
       {(direct || old || cache || phone) && <div className="space-y-2" data-devices-switches="">{direct}{old}{cache}{phone}</div>}
       <p className="text-xs text-fg-muted">{W.trustLine}</p>

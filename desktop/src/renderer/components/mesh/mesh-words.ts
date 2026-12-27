@@ -78,6 +78,8 @@ export const W = {
   lastOn: (ago: string) => `Last on ${ago}`,
   // Super-host (approved pictures cog-menu, confirm, warn, tag). DRAFT, wording pass later: rename window, first-time lines.
   superHostTag: 'Super-host',
+  // DRAFT: the holder's own line while it is still fetching
+  catchingUp: 'Catching up',
   cogLabel: 'This device settings',
   cogRename: 'Rename',
   cogMake: 'Make super-host',

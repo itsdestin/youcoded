@@ -30,3 +30,13 @@ describe('a computer with no password safe', () => {
     expect(screen.queryByText(W.startFailedExplainer)).toBeNull();
   });
 });
+
+describe('the super-host that is still fetching', () => {
+  const holder = { id: 'aa', name: 'Desktop', platform: 'linux', isThis: false, online: true, superHost: true, lastSeenMs: null } as any;
+  it('says it is catching up on its own row, and stops when it is done', () => {
+    const view = render(<DeviceListBody devices={[holder]} inSet now={0} onRemove={() => {}} catchingUp />);
+    expect(view.container.textContent).toContain(W.catchingUp);
+    view.rerender(<DeviceListBody devices={[holder]} inSet now={0} onRemove={() => {}} />);
+    expect(view.container.textContent).not.toContain(W.catchingUp);
+  });
+});
