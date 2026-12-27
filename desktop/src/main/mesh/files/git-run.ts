@@ -44,9 +44,11 @@ export class CarrierProgramsRefused extends Error {
   constructor() { super('git was not run: this device cannot start programs'); this.name = 'CarrierProgramsRefused'; }
 }
 
-export interface GitResult { code: number; out: string; err: string }
-export interface GitBytesResult { code: number; out: Buffer; err: string }
+export interface GitResult { code: number; out: string; err: string; /** stopped at the caller's own `maxStdout` */ tooBig?: boolean }
+export interface GitBytesResult { code: number; out: Buffer; err: string; tooBig?: boolean }
 export interface RunOpts {
+  /** Stop the program once it has printed this much, and say so (`tooBig`). */
+  maxStdout?: number;
   /** Bytes for stdin. */
   input?: string | Buffer;
   /** Extra environment (author and date for commit-tree, GIT_INDEX_FILE). Never passes through the user's environment otherwise. */
@@ -148,14 +150,14 @@ export class CarrierGit {
       timeoutMs: timeout, killSignal: 'SIGKILL',
       // WHY the pipes are closed too: a program git started (and that outlived it) can hold them open, and the call must still end
       destroyPipes: true,
-      maxStdout: MAX, maxStderr: 64 * 1024, stderrOverflow: 'drop',
+      maxStdout: o.maxStdout ?? MAX, maxStderr: 64 * 1024, stderrOverflow: 'drop',
     }, o.signal);
     if (r.spawnError) throw Object.assign(new Error(r.spawnError.message), { code: r.spawnError.code, errno: r.spawnError.errno });
     // WHY a failure and not an answer: the program's own result is unknown, and a caller that treats a non-zero exit as an answer (`ok`) must not read this as one
     if (r.lost) throw new CarrierGitError(args, 1, 'git was not finished: the helper that runs it stopped');
     const killed = r.killed !== null;
     const stderr = r.stderr.toString('utf8') + (killed ? '\n(stopped: over the time or size limit)' : '');
-    const res = { code: killed ? 124 : (r.code ?? 1), out: r.stdout, err: stderr };
+    const res = { code: killed ? 124 : (r.code ?? 1), out: r.stdout, err: stderr, ...(o.maxStdout !== undefined && r.killed === 'size' ? { tooBig: true } : {}) };
     if (res.code !== 0 && !o.ok) throw new CarrierGitError(args, res.code, stderr);
     return res;
   }
@@ -163,7 +165,7 @@ export class CarrierGit {
   /** Run git; output as text. */
   async run(args: string[], o: RunOpts = {}): Promise<GitResult> {
     const r = await this.bytes(args, o);
-    return { code: r.code, out: r.out.toString('utf8'), err: r.err };
+    return { code: r.code, out: r.out.toString('utf8'), err: r.err, tooBig: r.tooBig };
   }
   /** Trimmed stdout of a call that must succeed. */
   async out(args: string[], o: RunOpts = {}): Promise<string> { return (await this.run(args, o)).out.trim(); }

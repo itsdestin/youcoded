@@ -16,7 +16,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   for (const [hostile, bound] of [[4, 150], [14, 300]] as Array<[number, number]>) it(`${hostile} never-acknowledging devices asking continuously do not keep a late honest device from being served (${hostile === 4 ? 'all 30 chats within 150 virtual seconds' : 'at least 4 of 30 chats within 300 virtual seconds'}), and it says why while it waits`, async () => {
     const hn = Array.from({ length: hostile }, (_, i) => `X${i}`); w = await repWorld(['A', 'B', ...hn], { discoveryMs: 60_000 }); const world = w; const K = 30;
     world.devs.B.carrier.setOnline(false);
-    const vs: Buffer[] = []; for (let i = 0; i < K; i++) { const V = wireId(`late${i}`); await world.create('A', V, { chatId: `synthetic:late-${i}` }); await world.append('A', V, lineSet(3 + (i % 4), `l${i}`)); vs.push(V); }
+    const vs: Buffer[] = []; for (let i = 0; i < K; i++) { const V = wireId(`late${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-late-${i}` }); await world.append('A', V, lineSet(3 + (i % 4), `l${i}`)); vs.push(V); }
     for (let k = 0; k < 40; k++) { await world.clock.advance(3000); await world.settle(300_000, 15, 3); }
     for (const h of hn) world.devs[h].rep.stop();
     const zh = await Promise.all(vs.map(async (V) => Buffer.from((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string, 'hex'))); const aId = world.ids.A.deviceId;

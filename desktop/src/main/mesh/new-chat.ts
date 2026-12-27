@@ -8,6 +8,7 @@ import { asMap, asText, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { Link, LinkFrame } from './link';
 import { newChatWish } from './watch/policy';
+import { splitChatId } from './transcript-place';
 import type { NewChatStart } from './move-bridge';
 import type { MeshNewChatFailure, MeshNewChatOffer, MeshNewChatWish } from '../../shared/mesh-devices-types';
 
@@ -124,7 +125,7 @@ export class NewChats {
     if (!a.ok) return { ok: false, reason: (a.reason ?? 'cannot-start') as MeshNewChatFailure, ...(a.detail ? { detail: a.detail } : {}) };
     try {
       const d = JSON.parse(a.data ?? '') as { chat?: unknown; version?: unknown };
-      if (typeof d.chat === 'string' && /^(claude-code|native|antigravity):[A-Za-z0-9._-]{1,160}$/.test(d.chat) && typeof d.version === 'string' && /^[0-9a-f]{2,128}$/.test(d.version)) return { ok: true, chatId: d.chat, version: d.version };
+      if (typeof d.chat === 'string' && splitChatId(d.chat) && typeof d.version === 'string' && /^[0-9a-f]{2,128}$/.test(d.version)) return { ok: true, chatId: d.chat, version: d.version };
     } catch { /* benign: falls through to the refusal below */ }
     return { ok: false, reason: 'unknown-result' };
   }

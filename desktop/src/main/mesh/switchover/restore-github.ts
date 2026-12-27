@@ -67,7 +67,9 @@ export async function restoreFromGithubNow(o: { cloudSync?: boolean } = {}): Pro
   const { runningMeshForImport } = await import('../boot-hook');
   const m = await runningMeshForImport();
   if (!m) return { ok: false, failure: { reason: 'off' } };
-  if (!m.svc.inSet()) return { ok: false, failure: { reason: 'not-paired' } };
+  // A device that was never paired (not one that was removed, or lost its key) can restore too: it gets its set of one, once GitHub has answered.
+  const never = !m.svc.inSet() && m.svc.status().rosterCount === 0 && !(await import('../active')).needsRepairNow();
+  if (!m.svc.inSet() && !never) return { ok: false, failure: { reason: 'not-paired' } };
   try {
     const { getGithubClient } = await import('../../github-client');
     const client = getGithubClient();
@@ -77,6 +79,7 @@ export async function restoreFromGithubNow(o: { cloudSync?: boolean } = {}): Pro
     if (!login) return { ok: false, failure: { reason: 'no-github' } };
     const { repoNameForSpace } = await import('../../sync-spaces/space-manager');
     const remoteUrl = `https://github.com/${login}/${repoNameForSpace({ id: 'personal', kind: 'personal', root: '' })}.git`;
+    if (never) await m.svc.createSet();
     const pcs = m.svc.switchoverPieces();
     const os = await import('node:os');
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'youcoded-restore-'));

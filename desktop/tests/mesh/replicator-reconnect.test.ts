@@ -12,7 +12,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   // clock, not the product (the one failure seen under a load of 8 to 13 did not repeat alone); more looks make it far less likely.
   it('a reconnect of all sixteen devices at once, each following forty chats, closes nobody and refuses nothing', async () => {
     const names = 'ABCDEFGHIJKLMNOP'.split(''); w = await repWorld(names, { discoveryMs: 600_000 }); const world = w;
-    const vs: Buffer[] = []; for (let i = 0; i < 40; i++) { const V = wireId(`rc${i}`); await world.create('A', V, { chatId: `synthetic:rc-${i}` }); await world.append('A', V, lineSet(3, `r${i}`)); vs.push(V); }
+    const vs: Buffer[] = []; for (let i = 0; i < 40; i++) { const V = wireId(`rc${i}`); await world.create('A', V, { chatId: `claude-code:synthetic-rc-${i}` }); await world.append('A', V, lineSet(3, `r${i}`)); vs.push(V); }
     for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 8); let all = true; for (const n of names) for (const V of vs) { if ((await world.heads(n, V)).lines !== 3) { all = false; break; } if (!all) break; } if (all) break; }
     const base = world.relayStats();
     for (const n of names) world.devs[n].carrier.setOnline(false);

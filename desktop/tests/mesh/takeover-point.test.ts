@@ -40,6 +40,16 @@ describe('the takeover point', () => {
     [u1, a1, u2].forEach((l, i) => { const s = replyEndStep('claude-code', rs, analyseLine('claude-code', l), i); rs = s.rs; ends.push(...s.confirmed); });
     expect(ends).toEqual([1]); // the first answer is line index 1 = the second line
   });
+  it('a chat whose last reply was an error moves on from the message, not the error', async () => {
+    const err = Buffer.from(JSON.stringify({ type: 'assistant', uuid: 'e-1', isApiErrorMessage: true, message: { id: 'me', model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error' }] } }) + '\n');
+    const turnTime = Buffer.from(JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: 'td-2' }) + '\n');
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, err, turnTime]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    const take = [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number };
+    expect(take.atLines).toBe(3); // the question is there once, and nothing after it
+  });
   // WHY (run 19c): the point is right after the reply, so the copy the new host resumes from holds no line that CONFIRMS that reply. What it was handed as finished still counts when the chat moves on without a new message.
   it('a chat moved on again before any new message keeps the last reply it was handed', async () => {
     const turnTime = Buffer.from(JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: 'td-1' }) + '\n');
