@@ -10,8 +10,8 @@ const meshPresent = fs.existsSync(path.join(MAIN, 'mesh', 'boot-hook.ts'));
 describe.skipIf(!meshPresent)('the Mesh can start on an iPhone', () => {
   it('the phone backend tells the Mesh which phone it is, not always "android"', () => {
     const boot = fs.readFileSync(path.join(MAIN, 'headless', 'headless-boot.ts'), 'utf8');
-    // Wanted: `platform: hostOs() ?? 'android'` in the startMeshIfEnabled call.
-    expect(boot).not.toMatch(/startMeshIfEnabled\(\{[^}]*platform: 'android'/);
+    // Wanted: `platform: hostOs() ?? 'android'` in the startMeshIfWanted call.
+    expect(boot).not.toMatch(/startMeshIfWanted\(\{[^}]*platform: 'android'/);
   });
 
   it("the iPhone's Keychain counts as a real secret store (the Swift app sends keyStore: 'ios_keychain')", async () => {

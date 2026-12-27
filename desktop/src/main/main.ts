@@ -70,6 +70,7 @@ import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate, type RestartDeps } from './update-restart';
 import { moveHost } from './mesh/move-bridge';
+import { startMeshIfWanted } from './mesh-late';
 import { meshMoveInProgress } from './mesh/super-host-role';
 import { holdOnAllWindowsClosed, runsWithoutWindow, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
 import { bindUpdateRestart } from './ipc/update';
@@ -794,7 +795,7 @@ void app.whenReady().then(async () => {
 
   // Mesh, SWITCHED OFF by default: one guarded call (see mesh/boot-hook.ts).
   // WHY Electron's own safeStorage, not getSecretStorage(): the mesh key sealer is synchronous and the Linux helper storage is async; only reached when the mesh switch is on.
-  void Promise.all([import('./mesh/boot-hook'), import('electron')]).then(([m, e]) => m.startMeshIfEnabled({ userData: app.getPath('userData'), safeStorage: e.safeStorage, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' })));
+  void import('electron').then((e) => startMeshIfWanted({ userData: app.getPath('userData'), safeStorage: e.safeStorage, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' })));
   perfMark('main:post-window:done');
 }).catch((err) => {
   log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });

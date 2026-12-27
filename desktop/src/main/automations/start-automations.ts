@@ -17,7 +17,7 @@ import { listProjectsIndex } from '../artifacts/projects-index';
 import { claudeEngine } from './claude-engine';
 import { initAutomationsService, type AutomationsService } from './automations-service';
 import { nativeEngine, type NativeEngineDeps } from './native-engine';
-import { lateAutomationMesh } from './late-mesh';
+import { lateAutomationMesh } from '../mesh-late';
 import { cannotRunHere } from './cannot-run';
 
 let noteProposal: (event: TranscriptEvent) => void = () => {};
