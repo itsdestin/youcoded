@@ -98,6 +98,17 @@ describe('AgyHost start and a streamed turn', () => {
     expect(r.events.find((e) => e.type === 'user-message')!.data).toEqual({ text: 'hello', sendId: 'send-1', attachments: ['/tmp/up/shot.png'] });
   });
 
+  it('a note for one message goes to agy beside it and is never shown as typed', async () => {
+    const r = rig([S1], { modelId: MODEL });
+    await r.host.start();
+    r.host.noteForNextMessage('This chat has moved to Laptop.');
+    await r.host.send('hello');
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    const prompt = r.sent().find((m) => m.method === 'session/prompt')!;
+    expect(prompt.params.prompt).toEqual([{ type: 'text', text: 'This chat has moved to Laptop.' }, { type: 'text', text: 'hello' }]);
+    expect(r.events.find((e) => e.type === 'user-message')!.data).toMatchObject({ text: 'hello' });
+  });
+
   it('routes the title and usage to the side callback, not the timeline', async () => {
     const r = rig([S1], { modelId: MODEL }); // the recording gates on set_model
     await r.host.start();

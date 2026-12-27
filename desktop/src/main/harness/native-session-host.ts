@@ -1586,6 +1586,8 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
+  noteForNextMessage(sessionId: string, note: string): void { this.live.get(sessionId)?.session.noteForNextMessage(note); }
+
   /** Rebuilds a chat from disk; false = no native file. `bindingOverride` must apply here, not by a later setBinding,
    *  or the eager model load reads the stored model. The header is never rewritten. */
   /** `talk`: set by the Mesh's start only. `talkOnly` = the chat's project is on another device: NO tools at all for this run (the assistant can only talk), and `cwd` is the key the chat's file is

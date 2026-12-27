@@ -467,6 +467,8 @@ process.on('message', (msg) => {
             CLAUDE_DESKTOP_SESSION_ID: msg.sessionId || '',
             // Pass the unique pipe name so relay.js connects to the right instance
             CLAUDE_DESKTOP_PIPE: msg.pipeName || '',
+            // always set, so one this app inherited never reaches a chat; relay.js removes the file as it reads it
+            YOUCODED_START_NOTE: msg.startNoteFile || '',
           },
         });
       } catch (err) {
