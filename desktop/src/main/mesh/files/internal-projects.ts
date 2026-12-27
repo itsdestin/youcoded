@@ -14,12 +14,19 @@ export const INTERNAL_PROJECT_IDS: ReadonlySet<string> = new Set([PERSONAL_PAGES
 
 const THEME_MAX_BYTES = 50 * 1024 * 1024;
 /** What stays on this device in the themes folder: previews, sources and any theme over 50 MB. Looked at when the folder starts being carried. */
-export function themeExcludeLines(root: string): string[] {
-  const bytes = (dir: string): number => fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => {
-    const at = path.join(dir, e.name); return n + (e.isDirectory() ? bytes(at) : e.isFile() ? fs.statSync(at).size : 0);
-  }, 0);
-  let big: string[] = [];
-  try { big = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== '.youcoded' && bytes(path.join(root, e.name)) > THEME_MAX_BYTES).map((e) => `/${e.name.replace(/[*?\[\\]/g, '\\$&')}/`); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+export async function themeExcludeLines(root: string): Promise<string[]> {
+  const bytes = async (dir: string): Promise<number> => {
+    let n = 0;
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      const at = path.join(dir, e.name); n += e.isDirectory() ? await bytes(at) : e.isFile() ? (await fs.promises.stat(at)).size : 0;
+    }
+    return n;
+  };
+  const big: string[] = [];
+  try {
+    for (const e of await fs.promises.readdir(root, { withFileTypes: true })) {
+      if (e.isDirectory() && e.name !== '.youcoded' && await bytes(path.join(root, e.name)) > THEME_MAX_BYTES) big.push(`/${e.name.replace(/[*?\[\\]/g, '\\$&')}/`);
+    }
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   return ['/_preview/', '/_sources/', ...big];
 }
