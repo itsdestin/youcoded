@@ -264,6 +264,8 @@ export function ProjectView(props: ProjectViewProps) {
   // Stable callbacks: FilesTab and ConversationsTab are memoised; an inline closure redraws them.
   // Try again for a failed conversations / context list, and the recount after files change on disk.
   const retryProjectLists = useCallback(() => setCountsKey((k) => k + 1), []);
+  const [rootListed, setRootListed] = useState<{ id: string; entries: number } | null>(null);
+  const onRootListed = useCallback((id: string, entries: number) => setRootListed({ id, entries }), []);
   const showFilesTab = useCallback(() => setTab('files'), []);
   const onFilesClearSearch = useCallback(() => setArtifactSearch(''), []);
     // ProjectView is the ONE reader of the artifact state here; FilesTab gets only its value, so
@@ -567,6 +569,15 @@ export function ProjectView(props: ProjectViewProps) {
     return () => { cancelled = true; };
         // refreshKey and countsKey keep the counts live; conversations and context stay cached.
   }, [activeProject?.id, activeProject?.path, activeProject?.missing, refreshKey, countsKey]);
+
+  // WHY the list is the witness: a folder can be back before its files are, so a count read then says "0 files" beside a list that has them.
+  // Read again once per reading of the list, so a list of empty folders (an honest 0) does not repeat it.
+  const recounted = useRef<object | null>(null);
+  useEffect(() => {
+    if (!rootListed || rootListed.id !== activeProject?.id || rootListed.entries === 0 || heroStats.files !== 0 || recounted.current === rootListed) return;
+    recounted.current = rootListed;
+    setCountsKey((k) => k + 1);
+  }, [rootListed, heroStats.files, activeProject?.id]);
 
   // Per-project sync state. catch → null: no sync handlers means no sync affordances.
   useEffect(() => {
@@ -1011,7 +1022,7 @@ export function ProjectView(props: ProjectViewProps) {
             {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
                 froze the app. It also keeps your folder and open file. */}
             {activeProject && (
-              <FilesTab hidden={tabShown !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={chooseFileView} refreshKey={refreshKey} onFilesReread={retryProjectLists} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
+              <FilesTab hidden={tabShown !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={chooseFileView} refreshKey={refreshKey} onFilesReread={retryProjectLists} onRootListed={onRootListed} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}
             {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tabShown === 'conversations' && (
