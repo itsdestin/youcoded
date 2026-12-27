@@ -309,7 +309,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       // the practice workspace's own project, for its label in Projects
       const here = v === 'here' ? { reason: 'update-never-arrived', device: 'phone', at } : v === 'windows' ? { reason: 'windows-name', path: 'What? notes.md', to: 'What notes.md', at } : v === 'notice' ? { reason: 'trash-failed', path: 'old-notes.txt', at } : null;
       // several files at once: the names from the approved picture
-      const many = v === 'windows-many' ? ([['What? notes.md', 'What notes.md'], ['Budget: draft.xlsx', 'Budget- draft.xlsx'], ['Who is "Sam".txt', "Who is 'Sam'.txt"], ['Q3: plan.docx', 'Q3- plan.docx'], ['Why <this>.md', 'Why this.md'], ['A|B test.csv', 'AB test.csv'], ['aux.txt', '_aux.txt'], ['Ideas*.md', 'Ideas.md'], ['Notes: Monday.md', 'Notes- Monday.md'], ['Really?.png', 'Really.png'], ['9:00 call.md', '9-00 call.md'], ['Plan?.md', 'Plan.md']] as const).map(([path, to]) => ({ reason: 'windows-name', path, to, at })) : null;
+      const many = v === 'windows-many' || v === 'windows-left' ? ([['What? notes.md', 'What notes.md'], ['Budget: draft.xlsx', 'Budget- draft.xlsx'], ['Who is "Sam".txt', "Who is 'Sam'.txt"], ['Q3: plan.docx', 'Q3- plan.docx'], ['Why <this>.md', 'Why this.md'], ['A|B test.csv', 'AB test.csv'], ['aux.txt', '_aux.txt'], ['Ideas*.md', 'Ideas.md'], ['Notes: Monday.md', 'Notes- Monday.md'], ['Really?.png', 'Really.png'], ['9:00 call.md', '9-00 call.md'], ['Plan?.md', 'Plan.md']] as const).map(([path, to]) => ({ reason: 'windows-name', path, to, at })) : null;
       const items = many ?? (here ? [here] : null);
       if (items) return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items, chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
@@ -320,7 +320,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       ] };
     },
     resetupProject: async () => ({ ok: true as const }),
-    renameForWindows: async () => ({ ok: true as const, renamed: 12, left: [] }),
+    // `?problems=windows-left`: one was open, so it is left out
+    renameForWindows: async () => { const left = new URLSearchParams(location.search).get('problems') === 'windows-left' ? ['Budget: draft.xlsx'] : []; return { ok: true as const, renamed: 12 - left.length, left }; },
     onSyncProblemsChanged: () => () => undefined,
     noteSwitched: async () => ({ ok: true }),
     cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },

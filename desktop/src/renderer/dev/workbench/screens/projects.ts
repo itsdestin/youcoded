@@ -26,6 +26,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects#sync-windows-many', 'view'), params: { sync: 'mesh', problems: 'windows-many' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-window', 'dialog'), params: { sync: 'mesh', problems: 'windows-many' }, open: ['Sync status: Sync problem', 'Rename all'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-window-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'windows-many' }, open: ['Sync status: Sync problem', 'Rename all'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-windows-left', 'dialog'), params: { sync: 'mesh', problems: 'windows-left' }, open: ['Sync status: Sync problem', 'Rename all', 'Rename 12 files'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#home-folder', 'view'), params: { sync: 'mesh', home: '/home/destin/youcoded-dev/youcoded' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-notice', 'view'), params: { sync: 'mesh', problems: 'notice' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-notice-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'notice' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 800 },
   // a project whose folder is gone here and is still on another device: one row in the list

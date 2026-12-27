@@ -263,7 +263,8 @@ export function ProjectHero({
   // A missing folder another device still has is not a problem to act on: the label says where the files are.
   const onlyThere = problems?.missing && elsewhere ? elsewhere : null;
   // A missing folder outranks sync state, as in the project switcher.
-  const plainPill: { short: string; tone: string; box: SyncBoxState } | null = !sync || project.missing ? null
+  const plainPill: { short: string; tone: string; /** null: the chip is a fact, not a button */ box: SyncBoxState | null } | null = !sync || project.missing ? null
+    : sync.dot.home ? { short: ONLY_HERE, tone: 'text-fg-2', box: null }
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
       ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
@@ -287,7 +288,7 @@ export function ProjectHero({
       // The global switch lives in Settings, also for a folder already in YouCoded Projects that never left this device.
       : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
   const red = !!problems?.red && !onlyThere;
-  const failedBox = plainPill?.box.kind === 'failed';
+  const failedBox = plainPill?.box?.kind === 'failed';
   const syncPill: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
     : red && !failedBox ? {
         short: 'Sync problem', tone: 'text-fg-2',
@@ -483,13 +484,14 @@ export function ProjectHero({
                 type="button"
                 ref={syncMenu.anchorRef}
                 onClick={syncMenu.toggle}
+                disabled={!syncPill.box}
                 aria-expanded={syncMenu.open}
                 aria-label={`Sync status: ${syncPill.short}`}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
                   // Unfilled at rest; transparent → bg-inset is the hover that shows in every theme.
                   syncMenu.open
                     ? 'border-edge bg-well'
-                    : 'border-edge-dim hover:bg-inset hover:border-edge'
+                    : syncPill.box ? 'border-edge-dim hover:bg-inset hover:border-edge' : 'border-edge-dim'
                 }`}
               >
                 {/* Plain dot, as in ProjectSwitcher. */}
@@ -566,7 +568,7 @@ export function ProjectHero({
 
       {/* Sync popover, at every width: the only place for the real error and "Enable sync". On <body>,
           so the project card never cuts it off. */}
-      {syncPill && syncMenu.open && syncMenu.pos && createPortal(
+      {syncPill?.box && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
