@@ -87,7 +87,7 @@ export type FilesEvent =
 export interface ProjectOptions {
   space: SyncSpace;
   projectId: string;
-  /** Claude Code's folder of per-project folders (~/.claude/projects): with it, Claude's notes about this project travel with it. */
+  /** Claude Code's folder of per-project folders (the chat root): with it, Claude's notes about this project travel with it. */
   claudeProjects?: string;
   /**
    * Start this project's history from a root commit that is the SAME on every device (an empty folder, a fixed author and date), when it has no history yet. WHY: a project that every device creates for itself (the personal Pages folder) would otherwise start with
