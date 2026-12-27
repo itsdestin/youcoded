@@ -171,6 +171,8 @@ interface SessionEntry {
   id: string;
   name: string;
   cwd: string;
+  /** SessionInfo.projectNotHere, shown as "(Not Available)" by the session menu. */
+  projectNotHere?: string;
   permissionMode: string;
   /** Runtime backend — mirrors SessionInfo.provider. */
   provider?: SessionProvider;

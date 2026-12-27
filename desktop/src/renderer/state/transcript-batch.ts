@@ -6,6 +6,8 @@ import { getCapabilities } from '../platform';
 import type { TranscriptEvent } from '../../shared/types';
 import type { SessionLive } from '../../shared/session-live-types';
 import { setMediaJobs } from './media-jobs-store';
+import { takeBackStopped } from './take-back';
+import { forgetUnconfirmedSend, messageArrived } from './unconfirmed-sends';
 
 // One call per frame, so the store notifies once.
 type DispatchBatch = (actions: ChatAction[]) => void;
@@ -49,6 +51,11 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
       deps.batcher.push({ type: 'DIRECT_STOP_CONFIRMED', sessionId, uuid: `direct-stop-${live.id}`, userUuid: live.userUuid, timestamp: live.at });
       return;
     case 'queue':
+      takeBackStopped(sessionId, live.queue);
+      // a Claude Code line carries no send number: the running computer's queue says which sends are now lines, or rows on screen
+      for (const b of live.bound ?? []) messageArrived(b.sendId);
+      // (a row a Stop took back never reached the program: its words are meant to return to the box, under a new number)
+      for (const row of live.queue) if (row.sendId) (row.takenBack ? forgetUnconfirmedSend : messageArrived)(row.sendId);
       deps.batcher.push({ type: 'QUEUE_SYNCED', sessionId, queue: live.queue, ...(live.bound ? { bound: live.bound } : {}), ...(live.sending ? { sending: live.sending, at: now() } : {}) });
       return;
     case 'model':
@@ -75,7 +82,7 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
     case 'prompt-show':
       deps.batcher.push({
         type: 'SHOW_PROMPT', sessionId, promptId: live.promptId, title: live.title, description: live.description,
-        buttons: live.buttons as never, defaultIndex: live.defaultIndex,
+        buttons: live.buttons as never, defaultIndex: live.defaultIndex, instance: live.instance,
       });
       return;
     case 'prompt-dismiss':
@@ -139,11 +146,20 @@ const QUIET_GAP_MS = 40;
 // Keep watching frames after the last words: a callback armed only by a word would learn a
 // multiple of the period.
 const WATCH_AFTER_WORDS_MS = 100;
+// WHY (Mesh test rig, chat view froze while Claude's answers kept arriving): a window that is not being painted (covered, on another
+// desktop, a Wayland surface the compositor stopped asking for frames) can stop running animation frames while `visibilityState`
+// still says "visible", so the frame that flushes the queue never came, nothing flushed, and every later push saw "a frame is already
+// armed" and stood down: the screen stayed on its old lines, and a message just sent showed "Not sure this was sent" although it had
+// been delivered. A plain timer does not depend on painting, so it is armed beside the frame as a safety net: when frames run it never
+// fires (a frame flush clears it), when they do not it applies the queue at most this long after the first push.
+const FRAME_STALL_FALLBACK_MS = 100;
 
 export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBatcher {
   const pending: ChatAction[] = [];
   let rafId: number | null = null;
   let timerId: ReturnType<typeof setTimeout> | null = null;
+  // The frame-stall safety net (FRAME_STALL_FALLBACK_MS): separate from timerId, which means "the window is hidden, flush on a timer".
+  let stallTimerId: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   // Null until the first, so the first update after a quiet spell is never delayed.
   let lastFrameFlushAt: number | null = null;
@@ -174,6 +190,7 @@ export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBat
   function clearScheduled() {
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
     if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+    if (stallTimerId !== null) { clearTimeout(stallTimerId); stallTimerId = null; }
   }
 
   function flush() {
@@ -187,6 +204,11 @@ export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBat
     // A push after dispose must not arm a frame.
     if (disposed) return;
     pending.push(action);
+    // The safety net is armed on EVERY push that finds none armed, even when a frame is already waiting (that waiting frame is exactly
+    // what may never come).
+    if (stallTimerId === null && !document.hidden) {
+      stallTimerId = setTimeout(() => { stallTimerId = null; if (!disposed && pending.length > 0) flush(); }, FRAME_STALL_FALLBACK_MS);
+    }
     if (rafId !== null || timerId !== null) return;
     // Electron suspends rAF while hidden, which froze state while timers ran (the submit retry
     // then typed a stray \r into the PTY), so hidden windows batch on a timeout.

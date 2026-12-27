@@ -33,7 +33,8 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
   // A chat that crashed while its close question was up has nothing left to destroy.
   const closeNow = useCallback((id: string, name?: string) => (registry.get().ended.has(id) ? removeSessionLocally(id) : closeSession({
     id, name,
-    destroy: () => window.claude.session.destroy(id),
+    // WHY userClose: this is the person's own close, the only kind that closes the chat on their other devices too.
+    destroy: () => window.claude.session.destroy(id, { userClose: true }),
     list: () => window.claude.session.list(),
     leave: () => {
       // Move off a closing chat; undo restores the selection unless the person chose another.

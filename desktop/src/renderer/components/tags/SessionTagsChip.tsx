@@ -1,6 +1,6 @@
 // The StatusBar's Tags & note element and popup: pin, stacked tag icons and note icon as they
 // apply, else "Add tags".
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { useSessionMeta } from '../../hooks/useSessionMeta';
 import type { TagRecord } from '../../../shared/tags';
@@ -23,8 +23,15 @@ export function SessionTagsChip({ sessionId, sessionName }: { sessionId: string 
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   useScreenOpen('chat/tags', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  const registry = useTagRegistry();
+  const ownRegistry = useTagRegistry();
   const meta = useSessionMeta(sessionId);
+  // WHY: a chat this device only WATCHES carries tags from the other device's list. The answer brings each
+  // one's name and colour; they are shown from there and are NOT added to this device's own tag list.
+  const registry = useMemo(() => {
+    const extra = meta.tagDefs.filter((t) => !ownRegistry.byId.has(t.id));
+    if (extra.length === 0) return ownRegistry;
+    return { ...ownRegistry, tags: [...ownRegistry.tags, ...extra], byId: new Map([...ownRegistry.byId, ...extra.map((t) => [t.id, t] as const)]) };
+  }, [ownRegistry, meta.tagDefs]);
 
   const appliedTags = [...meta.tags]
     .map((id) => registry.byId.get(id))

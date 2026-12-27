@@ -14,7 +14,8 @@ import type { TagRecord } from '../../../shared/tags';
 import { dragCarriesSession, readSessionDrag, writeSessionDrag } from '../../session-drag-model';
 import { namingApi } from '../assistant-settings/naming-api';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions } from '../header/phone-session-card';
-import { DragGrip, SessionName, StatusPill, type SessionEntry, type WindowDirectory } from '../header/session-marks';
+import { NOT_AVAILABLE } from '../../utils/project-availability';
+import { DragGrip, SessionName, StatusPill, projectFolderName, type SessionEntry, type WindowDirectory } from '../header/session-marks';
 import { SessionRowBody, RowCloseButton } from '../header/session-menu-row';
 
 /** An open chat as a phone-menu card (header/phone-session-card.tsx). Reads its pin, tags and note from the shared
@@ -27,7 +28,7 @@ const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current,
   const model = {
     id: s.id,
     name: s.name,
-    folder: s.cwd.replace(/\\/g, '/').split('/').pop() ?? '',
+    folder: s.projectNotHere ? `${projectFolderName(s)} ${NOT_AVAILABLE}` : projectFolderName(s),
     model: rt.text.split(' · ').pop(),
     modelIcon: rt.icon,
     modelColor: rt.color,
