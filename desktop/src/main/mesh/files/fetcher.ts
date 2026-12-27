@@ -81,6 +81,8 @@ export interface FetcherPort {
   syncedFolders(): string[];
   /** Stop counting a project whose folder is gone as synced here, before looking where a copy goes. */
   releaseGone?(): Promise<void>;
+  /** The folder this device has that project on record at, when that folder is gone (null: none). */
+  goneAt?(project: string): Promise<string | null>;
   /** The one folder on this device's project list that carries this project's mark (null: none, or more than one). */
   markedFolder?(project: string): Promise<string | null>;
   /** Put a reason code on the project's list of sync problems (the folder is the finished copy). */
@@ -167,7 +169,9 @@ export class ProjectFetcher {
     // WHY the mark is looked for first: a folder the person moved would otherwise get a second copy at the old place, and edits in the moved one would stay there
     // (not with nobody at the screen: an old hand-made copy, combined unasked, would bring deleted files back everywhere)
     const moved = present || beside ? null : await this.#o.port.markedFolder?.(info.project!) ?? null;
-    const wanted = moved ?? (present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
+    // WHY before the place the other device suggests: "Restore" puts a project whose folder is gone back where it was on THIS device
+    const gone = moved || beside ? null : await this.#o.port.goneAt?.(info.project!) ?? null;
+    const wanted = moved ?? gone ?? (present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
     let destination = wanted;
     // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
     if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }

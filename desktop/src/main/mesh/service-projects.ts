@@ -18,11 +18,13 @@ import { writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
 import { LARGE_FILE_BYTES } from './files/large';
 import type { LargeRow } from './files/large-fetch';
+import type { MeshLocateResult as LocateResult } from '../../shared/mesh-devices-types';
 import { within } from './files/missing-words';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
 import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
+import { overlapsProject } from './files/fetch-place';
 import { GROUP_FETCH } from './files/fetch-wire';
 import { OtherProjects } from './other-projects';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
@@ -390,6 +392,7 @@ export class MeshProjects {
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
         releaseGone: () => this.releaseGone(),
+        goneAt: (project) => this.goneFolder(project),
         // WHY claimed first: refused while the project's old folder still works; a moved or deleted one gives up the record
         joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
         markedFolder: (project) => this.markedFolder(project),
@@ -407,10 +410,7 @@ export class MeshProjects {
       members: () => this.mesh.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
       online: () => this.mesh.devicesOnline(),
       list: (h) => client.list(h),
-      goneFrom: async (id) => {
-        const at = this.#listedProjects().find((h) => h.id === id)?.folder ?? (await ids.folderOf(id));
-        return at !== null && !(await projectFolderIsHere(at)) ? at : null;
-      },
+      goneFrom: (id) => this.goneFolder(id),
       size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
       hidden: async (p) => {
         // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
@@ -534,6 +534,42 @@ export class MeshProjects {
   private async releaseGone(): Promise<void> {
     await this.recheckAbsent();
     for (const a of [...this.#absent.values()]) if (a.told === 'missing' && this.heldAt(a.folder)) await this.unshareFolder(a.folder);
+  }
+  private async goneFolder(id: string): Promise<string | null> {
+    const at = this.#listedProjects().find((h) => h.id === id)?.folder ?? (await this.#projectIds?.folderOf(id)) ?? null;
+    return at !== null && !(await projectFolderIsHere(at)) ? at : null;
+  }
+  /** "Locate folder": the person chose where a project whose folder is gone now is. A folder carrying its mark is taken up; one without is joined only after a yes (`confirmed`); nothing is written before that.
+   *  An empty folder is never joined: its missing files must not read as deletions. */
+  async locateProject(id: string, chosen: string, confirmed = false): Promise<LocateResult> {
+    const ids = this.#projectIds; const no = (reason: 'other-project' | 'unrelated' | 'empty' | 'failed'): LocateResult => ({ ok: false, reason });
+    if (!ids || !this.#files || this.fetchActive().some((e) => e.chat === `${PROJECT_REF}${id}`)) return no('failed');
+    try {
+      await this.releaseGone();
+      const old = await this.goneFolder(id);
+      const real = await realOrResolved(chosen);
+      const home = this.mesh.o.homeFolder;
+      if (!old || !(await projectFolderIsHere(real)) || (home && placeInside(real, await realOrResolved(home)) !== null)) return no('failed');
+      const mark = await readMeshMarkerId(real);
+      if ((mark && mark !== id) || overlapsProject(real, [...this.#sharedProjects.keys()].filter((f) => f !== old && f !== real))) return no('other-project');
+      if (!mark) {
+        if ((await fs.promises.readdir(real)).every((n) => n === '.youcoded')) return no('empty');
+        if (!confirmed) return no('unrelated');
+      }
+      const nickname = this.mesh.o.projectNickname?.get(old);
+      await this.claimId(ids, id, real);
+      if (mark && (await meshFolderIdentity(real, id)) === 'ok') await this.registerProject({ id: `project:${id}`, kind: 'project', root: real }, id, { chosen: true });
+      else await this.joinExisting(id, real);
+      this.#absent.delete(id); this.#tellAttention();
+      if (path.resolve(old) !== path.resolve(real)) {
+        this.mesh.o.unlistProject?.(old);
+        if (nickname && nickname !== path.basename(old)) this.mesh.o.projectNickname?.set(real, nickname);
+      }
+      return { ok: true, folder: real };
+    } catch (cause) {
+      reportFailure({ what: 'take up a synced project in the folder the person chose for it', cause, where: 'mesh.service', scope: id });
+      return no('failed');
+    }
   }
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }

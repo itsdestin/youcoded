@@ -174,6 +174,16 @@ const AWAY_PROJECTS = [
   { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, files: 48, chats: 3, available: true, usedAt: Date.now() - 2 * 86_400_000 },
   { chatId: 'project:photos', name: 'Photo book', devices: [{ name: 'Living room Mac mini', online: false }], bytes: null, available: false, usedAt: null },
 ];
+/** `?away=gone&gone=…`: the page of a project whose folder is gone here: `on`, `off` (the other device is off), `run`, `wait` (it went off part way), `noroom`, `failed`, and what Locate folder finds: `unrelated`, `other`, `empty`. */
+const goneParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('gone'));
+const GONE_ROW = () => ({ ...AWAY_PROJECTS[0], chatId: 'project:thesis', name: 'Thesis (old copy)', here: '/home/destin/Documents/thesis-old', available: goneParam() !== 'off', devices: [{ name: 'Laptop', online: goneParam() !== 'off' }] });
+const goneEvent = (): MeshFetchEvent | null => {
+  const v = goneParam(); const base = { job: 'wb-gone', chat: 'project:thesis' };
+  if (v === 'run' || v === 'wait') return { ...base, type: 'progress', phase: v === 'run' ? 'downloading' : 'waiting', bytesDone: 1.2 * GB, bytesTotal: 2.4 * GB, holderName: 'Laptop' };
+  if (v === 'noroom') return { ...base, type: 'failed', failure: { reason: 'not-enough-space', needBytes: 3 * GB, freeBytes: GB } as MeshFetchFailure };
+  if (v === 'failed') return { ...base, type: 'failed', failure: { reason: 'verify-failed' } as MeshFetchFailure };
+  return null;
+};
 const awayEvent = (): MeshFetchEvent | null => {
   const v = awayParam();
   if (v !== 'coming' && v !== 'queued') return null;
@@ -279,7 +289,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
       ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
-      : awayParam() === 'gone' ? [{ ...AWAY_PROJECTS[0], chatId: 'project:thesis', name: 'Thesis (old copy)', here: '/home/destin/Documents/thesis-old' }] : AWAY_PROJECTS),
+      : awayParam() === 'gone' ? [GONE_ROW()] : AWAY_PROJECTS),
+    locateProject: async (req) => (goneParam() === 'unrelated' ? { ok: false, reason: 'unrelated' } : goneParam() === 'other' ? { ok: false, reason: 'other-project' }
+      : goneParam() === 'empty' ? { ok: false, reason: 'empty' } : { ok: true, folder: req.folder }),
     fetchProjectFacts: async (req) => {
       if (req.chatId?.startsWith('project:')) return { ok: true, facts: { ...COPY_FACTS, chat: req.chatId, name: 'Tax return 2026', holderName: 'Laptop', holderNames: ['Laptop'] } };
       const c = copyParam();
@@ -326,7 +338,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     noteSwitched: async () => ({ ok: true }),
     cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },
     onFetchProjectEvent: (cb) => { copyListeners.add(cb); return () => { copyListeners.delete(cb); }; },
-    fetchProjectActive: async () => { const e = awayEvent() ?? copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },
+    fetchProjectActive: async () => { const e = goneEvent() ?? awayEvent() ?? copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },
     continueHere: async (req) => {
       if (watchParam === 'busy') return new Promise<MeshContinueResult>(() => undefined);
       // `?project=missing`: the chat's project is not on this device, so a plain "Continue here" is refused as project-missing (the popup shows), and the popup's own button (talkOnly) starts the chat here
