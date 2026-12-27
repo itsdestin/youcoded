@@ -13,6 +13,7 @@ import { deviceNoun } from '../../platform';
 import { MonitorIcon, PhoneIcon } from './MonitorIcon';
 import { deviceLabel, failureWords, watchWords } from './mesh-words';
 import { useReach } from './reach';
+import { followMeshState } from './mesh-state';
 
 const HERE = '';
 /** How long one press keeps trying while the other device is briefly busy or connecting. */
@@ -84,16 +85,10 @@ async function readOffer(device: string): Promise<OfferState> {
 
 function useOtherDevices(): MeshDeviceRow[] {
   const [rows, setRows] = useState<MeshDeviceRow[]>([]);
-  useEffect(() => {
-    let live = true;
-    const ask = () => {
-      void window.claude?.mesh?.state().then((s) => { if (live) setRows(s?.on && s.inSet ? (s.devices ?? []).filter((d) => !d.isThis && !d.pending) : []); })
-        .catch(() => { /* benign: the box stays hidden or keeps the last list */ });
-    };
-    ask();
-    const again = setInterval(() => { if (!document.hidden) ask(); }, 5_000);
-    return () => { live = false; clearInterval(again); };
-  }, []);
+  useEffect(() => followMeshState(
+    (s) => setRows(s?.on && s.inSet ? (s.devices ?? []).filter((d) => !d.isThis && !d.pending) : []),
+    () => { /* benign: the box stays hidden */ },
+  ), []);
   return rows;
 }
 

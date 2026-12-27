@@ -24,23 +24,15 @@ import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
 import { useReach } from './reach';
+import { followMeshState } from './mesh-state';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
-/** The person's devices, asked once on mount and again whenever `again` changes (a watched chat's state moved). null = not asked yet or the Mesh is not answering. */
+/** The person's devices, asked on mount and again whenever `again` changes (a watched chat's state moved), then as pushed. null = not asked yet or the Mesh is not answering. */
 function useDevices(again: unknown): MeshDeviceRow[] | null {
   const [rows, setRows] = useState<MeshDeviceRow[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    const b = bridge();
-    if (!b) return undefined;
-    // WHY a failed or empty read is "no devices": a host that cannot answer has nothing to name, and the chip would rather hide than guess a name.
-    const ask = (): void => { void b.state().then((s) => { if (live) setRows(s?.on && s.inSet ? (s.devices ?? []) : null); }, () => { if (live) setRows(null); }); };
-    ask();
-    // WHY also on the app's poke (a device added or removed, a chat moved): the chip's list was read once and kept saying the old devices until something else about the chat changed.
-    const off = b.onNoticesChanged?.(ask);
-    return () => { live = false; off?.(); };
-  }, [again]);
+  // WHY a failed or empty read is "no devices": a host that cannot answer has nothing to name, and the chip would rather hide than guess a name.
+  useEffect(() => followMeshState((s) => setRows(s?.on && s.inSet ? (s.devices ?? []) : null), () => setRows(null)), [again]);
   return rows;
 }
 
