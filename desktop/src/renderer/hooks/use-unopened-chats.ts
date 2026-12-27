@@ -11,6 +11,9 @@ import { withReason } from '../utils/ipc-error';
 const PREFIX = 'unopened:';
 const conversationOf = (id: string): string | null => (id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null);
 
+/** A tab with no chat behind it: nothing to read or ask the computer about. */
+export const isUnopenedTab = (id: string): boolean => conversationOf(id) !== null;
+
 /** The person closed such a tab: its chat no longer waits to reopen. */
 export function forgetUnopened(info: EndedInfo | undefined): void {
   if (!info?.failed || !info.resume) return;

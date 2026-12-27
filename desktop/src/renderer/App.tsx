@@ -54,7 +54,7 @@ import { getWatchState, modeToShow, useWatchedNotice, useIsWatchedChat, useWatch
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { syncTabs, moveDraft } from './state/chat-draft';
 import { sayableReason } from './utils/sayable-reason';
-import { forgetUnopened, useUnopenedChats } from './hooks/use-unopened-chats';
+import { forgetUnopened, isUnopenedTab, useUnopenedChats } from './hooks/use-unopened-chats';
 import { keepModelPick } from './components/mesh/model-ask';
 import { useTabReplaced } from './components/mesh/use-tab-replaced';
 import { useResumeHere } from './components/mesh/use-resume-here';
@@ -1039,7 +1039,7 @@ function AppInner() {
   const fillAgain = useCallback((fresh: boolean) => {
     // WHY only the watched ones on a phone: refilling a chat starts watching it. The rest catch up when opened.
     const watched = remoteWatch.watchedIds();
-    const ids = (watched ?? registry.get().sessions.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id));
+    const ids = (watched ?? registry.get().sessions.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id) && !isUnopenedTab(id));
     // Changes whose answer was lost are settled against what the fills put on screen.
     refillRetry.cancel();
     void Promise.all(ids.map((id: string) => firstPages.refill(id, { fresh }))).then((outcomes) => {
@@ -1076,7 +1076,7 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id, s.resumeSessionId ? { resumed: true } : undefined);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && !isUnopenedTab(s.id) && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id, s.resumeSessionId ? { resumed: true } : undefined);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
   // Words saved under an earlier tab of a conversation go into the box of the tab that shows it now: after a quit (main reopens
