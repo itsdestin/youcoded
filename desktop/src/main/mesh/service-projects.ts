@@ -1252,7 +1252,8 @@ export class MeshProjects {
     const home = this.mesh.o.homeFolder;
     if (this.mesh.o.platform !== 'android' && home && pathKey(recorded) === pathKey(home)) return true;
     if (!this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '')) return false;
-    // WHY: another device's mark never turns a project kept here into the home folder
+    // WHY: another device's mark never turns a project kept here into the home folder, at this computer's path or the other one's
+    if (this.#projectIds?.linked(recorded)) return false;
     const kept = [...(this.mesh.o.listedFolders?.() ?? []), ...this.#listedProjects().map((h) => h.folder)];
     return !kept.some((f) => (!home || pathKey(f) !== pathKey(home)) && placeInside(f, recorded) !== null);
   }
