@@ -84,7 +84,8 @@ describe('never twice, never silently', () => {
     await W.elapse(60_000, 1_000);
     const own = [await during(a.e.tick()), await during(b.e.tick())];   // false = the engine runs its own schedule
     expect({ own, a: a.jobs.get('j1')?.enabled, b: b.jobs.get('j1')?.enabled }).toEqual({ own: [false, false], a: true, b: false });
-    expect(missed).toContain('B Turned off here because your other devices still run it.');
+    expect(b.jobs.get('j1')?.offHere).toBe('Turned off here because your other devices still run it.');
+    expect(missed).toEqual([]); // a state of the automation, not a run
   }, 600_000);
   it('the device that is not picked has a clock 10 minutes slow: the run happens or says why', async () => {
     const skew = { A: 0, B: 0 };

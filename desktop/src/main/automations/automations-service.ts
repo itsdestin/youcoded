@@ -150,14 +150,14 @@ export class AutomationsService {
   }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
-    try { await this.store.save(stored(job)); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
+    try { await this.store.save({ ...stored(job), ...(job.enabled ? { offHere: undefined } : {}) }); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]> {
     const job = await this.store.get(id);
     // WHY finally: a failed write still changed the list in memory, which runs follow and screens must show.
-    if (job) { try { await this.store.save({ ...job, enabled }); await this.mesh?.saved(id); } finally { await this.runner.refresh(id); this.changed(); } }
+    if (job) { try { await this.store.save({ ...job, enabled, offHere: undefined }); await this.mesh?.saved(id); } finally { await this.runner.refresh(id); this.changed(); } }
     return this.list();
   }
 

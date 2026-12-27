@@ -176,7 +176,17 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
       </div>
       <div className="text-xs text-fg-2 line-clamp-2">{job.instruction}</div>
       {job.waiting ? (
-        <Callout tone="warning" compact>{job.waiting.action}</Callout>
+        <Callout tone="warning" compact>
+          {job.waiting.action}
+          {/* DRAFT words, not yet approved. */}
+          {job.waiting.on && <span className="block text-2xs text-fg-muted">Waiting on {job.waiting.on}</span>}
+        </Callout>
+      ) : job.offHere ? (
+        // A state of this device, so it takes the place of the last run's badge.
+        <div className="flex items-end gap-2 text-2xs text-fg-muted min-w-0">
+          <span className="flex-1 min-w-0">{job.offHere}</span>
+          {last && <span className="shrink-0">{last.when}</span>}
+        </div>
       ) : last && (
         // The details line: the last run's result (only when it isn't plain Done) and its date at the
         // bottom right (guide "Cards"). What it did is in Runs, so the card doesn't repeat it.

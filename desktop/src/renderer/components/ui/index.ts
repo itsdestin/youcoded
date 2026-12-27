@@ -38,7 +38,7 @@ export { Tooltip } from './Tooltip';
 
 export { Toast } from './Toast';
 
-export { SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon } from './SegmentedTabs';
+export { SegmentedTabs, SegmentedTabLabel, TabCount, PluginIcon, PaletteIcon } from './SegmentedTabs';
 
 export { ProgressBar } from './ProgressBar';
 

@@ -13,7 +13,7 @@ const TURNED_OFF = 'Turned off here because your other devices still run it.';
 function acrossDevices(jobs: AutomationSummary[]): AutomationSummary[] {
   return jobs.map((j) => {
     if (j.id === 'job-email' && j.waiting) return { ...j, waiting: { ...j.waiting, on: 'Laptop' } };
-    if (j.id === 'job-money') return { ...j, enabled: false, next: undefined, lastRun: { id: 'r-off', when: 'Today at 9:00', outcome: 'missed', summary: TURNED_OFF, tokens: 0, seconds: 0 } };
+    if (j.id === 'job-money') return { ...j, enabled: false, next: undefined, offHere: TURNED_OFF };
     return j;
   });
 }
@@ -134,7 +134,6 @@ function seedRuns(job: AutomationSummary): AutomationRun[] {
   const mesh: AutomationRun[] = severalDevices() ? [
     // a result from another device; its "Open conversation" answers that the device can't be reached
     { id: `${job.id}-far`, when: 'Today at 9:05', outcome: 'news', summary: 'Flagged a $214 charge at Best Buy, about four times your usual there.', where: { ranOn: 'Laptop' }, tokens: 9_100, seconds: 22 },
-    { id: `${job.id}-m1`, when: 'Today at 9:00', outcome: 'missed', summary: TURNED_OFF, tokens: 0, seconds: 0 },
     { id: `${job.id}-m2`, when: 'Today at 8:30', outcome: 'missed', summary: 'Not run: the clocks on Desktop and Laptop disagree', tokens: 0, seconds: 0 },
     { id: `${job.id}-m3`, when: 'Today at 8:15', outcome: 'missed', summary: 'Not run: this device’s clock is wrong', tokens: 0, seconds: 0 },
   ] : [];
@@ -150,7 +149,7 @@ export function createAutomationsMock(scenario: string): AutomationsBridge {
     // The workbench keeps no run conversations.
     transcript: async (_id, run) => ({ ok: false as const, error: run.endsWith('-far') ? 'Couldn’t reach Laptop.' : 'This run’s conversation wasn’t kept.' }),
     save: async (job) => { jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [job, ...jobs]; return copy(); },
-    setEnabled: async (id, enabled) => { jobs = jobs.map((j) => (j.id === id ? { ...j, enabled } : j)); return copy(); },
+    setEnabled: async (id, enabled) => { jobs = jobs.map((j) => (j.id === id ? { ...j, enabled, offHere: undefined } : j)); return copy(); },
     runNow: async (id) => {
       jobs = jobs.map((j) => (j.id === id ? { ...j, going: true, lastRun: { id: `${id}-now`, when: 'Just now', outcome: 'running', summary: 'Running…', tokens: 0, seconds: 0 } } : j));
       return copy();
