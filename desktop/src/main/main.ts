@@ -71,7 +71,7 @@ import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate, type RestartDeps } from './update-restart';
 import { moveHost } from './mesh/move-bridge';
 import { meshMoveInProgress } from './mesh/super-host-role';
-import { holdOnAllWindowsClosed, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
+import { holdOnAllWindowsClosed, runsWithoutWindow, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
 import { bindUpdateRestart } from './ipc/update';
 import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
@@ -255,6 +255,7 @@ app.on('second-instance', () => handleSecondLaunch({
   closing: () => !!shuttingDown,
   reopenAfterExit,
   window: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId),
+  openIfRunningWithoutWindow: () => { if (runsWithoutWindow()) mainWindow = createAppWindow({ maximize: true }); },
 }));
 
 // Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears

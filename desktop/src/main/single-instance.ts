@@ -45,6 +45,8 @@ interface SecondLaunchDeps {
   closing(): boolean;
   reopenAfterExit(): void;
   window(): Parameters<typeof bringForward>[0] | null;
+  /** Opens a window when there is none because the app is running without one; does nothing otherwise. */
+  openIfRunningWithoutWindow?(): void;
 }
 
 /** Someone started the app again while this copy runs. */
@@ -52,5 +54,6 @@ export function handleSecondLaunch(d: SecondLaunchDeps): void {
   // Teardown takes seconds; without this the click does nothing and the app is then gone.
   if (d.closing()) { d.reopenAfterExit(); return; }
   const win = d.window();
-  if (win) bringForward(win); // none: still starting, the window is on its way
+  if (win) bringForward(win);
+  else d.openIfRunningWithoutWindow?.(); // else still starting: the window is on its way
 }
