@@ -70,6 +70,8 @@ final class BackendRunner {
             "YOUCODED_HOST_SOCKET": "tcp:\(hostPort)",
             "YOUCODED_HOST_TOKEN": hostToken,
             "YOUCODED_HOST_OS": "ios",
+            // Node here has no Intl, so it cannot ask which zone the phone is in; an automation names its zone.
+            "TZ": TimeZone.current.identifier,
             // The backend shares this app's process: it must never call exit (ios-compat.ts installInProcessGuards).
             "YOUCODED_IN_PROCESS": "1",
             "YOUCODED_DEVICE_NAME": Self.deviceName(),
