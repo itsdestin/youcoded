@@ -1,9 +1,10 @@
-// The terminal of a chat another device runs: LOOK ONLY. It draws the rows the running device sends (shared/watch-screen.ts) as plain text.
-// WHY not xterm: a terminal program answers some output by itself and takes keys and pastes; plain text can send nothing, so nothing here can reach
-// the running device's terminal. The one call made is "I am looking" (and "I stopped"), which carries no typing. Typed words go as a chat message.
+// The terminal of a chat another device runs. It draws the rows the running device sends (shared/watch-screen.ts) as plain text.
+// WHY not xterm: a terminal program answers some output by itself and takes pastes, and none of that may reach the running device. Only a key the person
+// pressed goes there, one at a time, by name (state/type-into-terminal.ts). Typed words go as a chat message.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EmptyState } from '../ui';
 import { useWatchState } from '../../state/watch-state';
+import { terminalDataOfKey, typeIntoTerminal } from '../../state/type-into-terminal';
 import { phoneTerminalLayout } from '../../device';
 import { isWorkbenchMode } from '../../workbench-mode';
 import { ScreenMark } from '../../shoot-mode';
@@ -109,6 +110,15 @@ export default function WatchedTerminal({ sessionId, visible, notice }: { sessio
   // new output keeps the end in view, unless the person has scrolled up to read
   useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [screen, fontSize, visible]);
 
+  // like the terminal of a chat that runs here: it takes the keyboard when shown, unless the person is typing somewhere
+  useEffect(() => { if (visible && !phoneTerminalLayout() && document.activeElement === document.body) box.current?.focus(); }, [visible, unsupported]);
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    const data = terminalDataOfKey(e, !!window.getSelection()?.toString());
+    if (data === null) return;
+    e.preventDefault();
+    typeIntoTerminal(sessionId, data);
+  };
+
   if (!visible) return null;
   return (
     <div className="absolute inset-0 bg-canvas" data-watched-terminal>
@@ -116,6 +126,10 @@ export default function WatchedTerminal({ sessionId, visible, notice }: { sessio
       {unsupported ? <div className="absolute inset-0 flex items-center justify-center"><EmptyState message={notice} /></div> : (
         <div
           ref={box}
+          tabIndex={0}
+          data-keyboard-owner
+          aria-label="Terminal"
+          onKeyDown={onKeyDown}
           onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; }}
           className={`scroll-mask absolute overflow-auto select-text text-fg ${state && state !== 'live' ? 'opacity-50' : ''}`}
           style={{ top: 'var(--terminal-top-inset, 0px)', bottom: 'calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px))', left: 'var(--terminal-side-inset, 0px)', right: 'var(--terminal-side-inset, 0px)' }}

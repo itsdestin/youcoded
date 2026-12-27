@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WatchedTerminal from '../src/renderer/components/mesh/WatchedTerminal';
 import * as device from '../src/renderer/device';
 
+vi.mock('../src/renderer/state/watch-state', async (load) => ({ ...(await load<object>()), isWatchedChat: () => true }));
+
 const calls: Array<[string, unknown[]]> = [];
 const watchTerminal = vi.fn();
 /** Any other use of the app's bridge (typing, resizing, repaint, a terminal) is recorded and fails the test. */
@@ -20,7 +22,9 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const mount = async (visible = true) => { const r = render(<WatchedTerminal sessionId="s1" visible={visible} notice="This lives on Laptop." />); await act(async () => { await vi.advanceTimersByTimeAsync(10); }); return r; };
 
 describe('WatchedTerminal', () => {
-  it('draws the screen, and typing, pasting and clicking into it reach nothing', async () => {
+  it('draws the screen; a key goes to the running device by name, and pasting and clicking reach nothing', async () => {
+    const watchCall = vi.fn(async () => ({ ok: true, result: { status: 'done' } }));
+    (window as any).claude.mesh.watchCall = watchCall;
     const r = await mount();
     expect(r.container.textContent).toContain('$ echo hi');
     const area = r.container.querySelector('[data-watched-terminal]')!.querySelector('div')!;
@@ -28,6 +32,7 @@ describe('WatchedTerminal', () => {
     fireEvent.paste(area, { clipboardData: { getData: () => 'rm -rf /\r' } });
     fireEvent.click(area);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(watchCall.mock.calls).toEqual([['s1', 'session:terminal-key', { key: 'enter' }], ['s1', 'session:terminal-key', { key: 'ctrl-c' }]]);
     expect(calls).toEqual([]);
     for (const [req] of watchTerminal.mock.calls) expect(Object.keys(req).sort()).toEqual(['on', 'sessionId', 'since']);
     expect(r.container.querySelector('textarea, input, .xterm')).toBeNull();

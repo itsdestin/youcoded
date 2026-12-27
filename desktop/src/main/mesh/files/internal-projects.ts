@@ -8,7 +8,7 @@ export const PERSONAL_PAGES_ID = 'personal-pages';
 export const PERSONAL_FILES_ID = 'personal-files';
 /** The helpers the person made (~/.youcoded/specialists). */
 export const SPECIALISTS_ID = 'personal-specialists';
-/** Installed themes (~/.claude/wecoded-themes), carried only while "sync theme across devices" is on. */
+/** Installed themes (the wecoded-themes folder), carried only while "sync theme across devices" is on. */
 export const THEMES_ID = 'personal-themes';
 export const INTERNAL_PROJECT_IDS: ReadonlySet<string> = new Set([PERSONAL_PAGES_ID, PERSONAL_FILES_ID, SPECIALISTS_ID, THEMES_ID]);
 
