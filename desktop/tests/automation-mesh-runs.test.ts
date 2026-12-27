@@ -98,6 +98,7 @@ function world(o: Opts) {
 
   const start = (d: Dev): void => {
     d.engine = new MeshRuns({
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
       mesh: port(d), zone: 'UTC', now: () => now + d.skew,
       store: { list: async () => [job()], get: async () => job(), save: async () => {}, remove: async () => {} },
       start: async () => {
@@ -181,6 +182,7 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
     const unsent = new Set<string>();
     let now = START + 3 * HOUR + 1000;
     const engine = new MeshRuns({
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
       zone: 'UTC', now: () => now,
       mesh: {
         peers: async () => ({ self: 'a', devices: state.blocked ? [] : [{ id: 'a', name: 'a', phone: false }, { id: 'b', name: 'b', phone: false }], superHost: null, online: [], cloudCaching: true, link: state.blocked ? null : state.link }),
@@ -240,6 +242,7 @@ describe('the last runs, on every device', () => {
       const other = self === 'a' ? 'b' : 'a';
       let answers = true;
       const engine = new MeshRuns({
+      counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }),
         mesh: {
           peers: async () => ({ self, devices: [{ id: 'a', name: 'Desktop', phone: false }, { id: 'b', name: 'Laptop', phone: false }], superHost: 'a', online: up.a && up.b ? [other] : [], cloudCaching: true, link: up[self] ? 1 : null }),
           records: async () => ({ caughtUp: up[self], list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),

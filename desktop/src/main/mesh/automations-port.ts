@@ -39,8 +39,8 @@ export interface AutomationMesh {
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: Answerer): void;
-  /** True once after this device left its set, was removed, or had the Mesh switched off while in one. */
-  leftSet(): Promise<boolean>;
+  /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
+  leftSet(): Promise<'left' | 'off' | false>;
 }
 type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
 
@@ -99,10 +99,10 @@ export class AutomationsPort implements AutomationMesh {
     const was = await fs.promises.readFile(inSetFile(this.svc.o.userData), 'utf8').catch(() => null /* benign: never in a set with others */);
     return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && was === this.setName());
   }
-  async leftSet(): Promise<boolean> {
+  async leftSet(): Promise<'left' | false> {
     if (!(await this.wasLeft())) return false;
     await fs.promises.rm(inSetFile(this.svc.o.userData), { force: true });
-    return true;
+    return 'left';
   }
 
   async records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }> {
@@ -192,7 +192,7 @@ export function appAutomationMesh(running: () => MeshService | null, app: Promis
       if (svc) return svc.automations.leftSet();
       if ((await meshSwitch(at)).on) return false;
       // switched off while in a set: the others go on running them
-      return fs.promises.rm(inSetFile(at.userData)).then(() => true, () => false /* benign: never in a set with others */);
+      return fs.promises.rm(inSetFile(at.userData)).then(() => 'off' as const, () => false as const /* benign: never in a set with others */);
     },
   };
 }
