@@ -7,7 +7,7 @@ import path from 'path';
 import { PERMISSION_OVERRIDES_DEFAULT } from '../shared/types';
 import { atomicWrite, atomicWriteSync } from './atomic-write';
 import { notePrefsChanged, registerPrefRows } from './synced-prefs/bus';
-import { gameRows } from './synced-prefs/rows';
+import { gameRows, defaultModelRow } from './synced-prefs/rows';
 import { readStoreFile, readStoreFileAsync } from './store-file';
 
 // ─── Session defaults (~/.claude/youcoded-defaults.json) ─────────────────────
@@ -108,6 +108,7 @@ async function writeDefaultsNow(updates: Record<string, any>, file: string): Pro
     defaultsCache.delete(file);
     writeGen.set(file, genOf(file) + 1);
     syncPermissionOverrides(merged);
+    notePrefsChanged();
     return merged;
   } catch {
     return null;
@@ -149,4 +150,8 @@ export function setIncognito(incognito: unknown, file = gamePrefsFilePath()): bo
   return updateGamePrefs('incognito', incognito, file);
 }
 
+registerPrefRows(defaultModelRow({
+  read: async () => { try { return (await readStoreFileAsync(defaultsFilePath())) ?? {}; } catch { return null; /* benign: unreadable is left alone */ } },
+  write: (patch) => writeDefaults(patch),
+}));
 registerPrefRows(...gameRows({ getFavorites: () => getFavorites(), setFavorites: (v) => setFavorites(v), getIncognito: () => getIncognito(), setIncognito: (v) => setIncognito(v) }));

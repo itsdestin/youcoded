@@ -103,7 +103,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
       const raw = canonical(v);
       if (raw.length <= MAX_VALUE) out.set(keyOf(row.name, item), raw);
     }
-    for (const [k, v] of Object.entries(load().seen)) if (k.startsWith(prefix) && !out.has(k) && v !== '') out.set(k, '');
+    for (const [k, v] of Object.entries(load().seen)) if (!row.noRemoval && k.startsWith(prefix) && !out.has(k) && v !== '') out.set(k, '');
     return out;
   }
 
@@ -153,6 +153,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
         s.seen[key] = raw; delete s.pending[key];
         continue;
       }
+      // this device went without it by itself: it falls back here, and hears of the next change
+      if (row.noRemoval && raw === '' && known === theirs) continue;
       if (theirs === raw) { s.seen[key] = raw; delete s.pending[key]; continue; }
       const theirsAt = (await mesh.settingTimesOf(key)).pref ?? 0;
       const changedHere = pending !== undefined ? pending > theirsAt : known !== undefined && known === theirs;

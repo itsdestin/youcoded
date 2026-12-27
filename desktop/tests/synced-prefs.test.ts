@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registerPrefRows, resetPrefRowsForTests, type PrefRow } from '../src/main/synced-prefs/bus';
 import { startPrefsSync, type PrefsMesh, type PrefsSync } from '../src/main/synced-prefs/engine';
-import { skillRows, appearanceRows } from '../src/main/synced-prefs/rows';
+import { skillRows, appearanceRows, defaultModelRow } from '../src/main/synced-prefs/rows';
 import type { UserSkillConfig } from '../src/shared/types';
 
 /** The Mesh's records as both devices see them: the later time wins, a tie goes to the later write. */
@@ -119,5 +119,18 @@ describe('everyday settings sync', () => {
     a.appearance.themeSync = false; await sync.now();
     sync.stop();
     expect(told).toEqual([true, false]);
+  });
+
+  it('carries the default model, and a device that clears its own keeps the others\' choice', async () => {
+    const file = (start: Record<string, unknown>) => ({ start, row: defaultModelRow({ read: async () => ({ ...start }), write: async (p) => { Object.assign(start, p); } }) });
+    const pick = { runtime: 'native', providerId: 'openrouter', modelId: 'm' };
+    const a = file({ startModel: pick }); const b = file({ model: 'sonnet' });
+    const go = (d: ReturnType<typeof file>, n: 'a' | 'b') => turn({ rows: [d.row] } as unknown as ReturnType<typeof device>, n);
+    await go(a, 'a'); await go(b, 'b');
+    expect(b.start.startModel).toEqual(pick);
+    b.start.startModel = null;
+    await go(b, 'b'); await go(a, 'a'); await go(b, 'b');
+    expect(a.start.startModel).toEqual(pick);
+    expect(b.start.startModel).toBeNull();
   });
 });

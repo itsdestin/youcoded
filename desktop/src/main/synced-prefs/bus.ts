@@ -9,6 +9,8 @@ export interface PrefRow {
   read(): Promise<Record<string, unknown> | null>;
   /** What the app itself puts there before anyone touches it: exactly this, never synced, counts as `{}`. */
   defaults?: Record<string, unknown>;
+  /** An item taken away here stays on the other devices: the app itself clears it on a device that cannot use it. */
+  noRemoval?: true;
   /** Write what arrived from another device; `undefined` removes the item. Anything the value may not be is dropped, never stored. */
   apply(changes: Record<string, unknown>): Promise<void>;
 }
