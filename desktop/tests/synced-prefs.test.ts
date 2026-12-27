@@ -14,7 +14,7 @@ function fakeMesh() {
   let writes = 0;
   const device = (first: boolean): PrefsMesh => ({
     settingsOf: async (k) => (log.has(k) ? { pref: log.get(k)!.value } : {}),
-    settingTimesOf: async (k) => (log.has(k) ? { pref: log.get(k)!.at } : {}),
+    settingTimesOf: async (k): Promise<Record<string, number>> => (log.has(k) ? { pref: log.get(k)!.at } : {}),
     setSetting: async (k, _f, value, at = Date.now()) => {
       const cur = log.get(k);
       if (cur?.value === value) return false;
