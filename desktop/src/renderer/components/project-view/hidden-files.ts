@@ -1,3 +1,4 @@
+import { shareSetting } from '../../state/shared-settings';
 // Dot-named files and folders are hidden in a project's Files tab, as a file browser does; the
 // filter menu's "Show hidden files" brings them back.
 
@@ -14,5 +15,5 @@ export function readStoredShowHidden(): boolean {
 }
 
 export function storeShowHidden(show: boolean): void {
-  try { if (show) localStorage.setItem(SHOW_HIDDEN_KEY, '1'); else localStorage.removeItem(SHOW_HIDDEN_KEY); } catch { /* storage blocked */ }
+  try { if (show) localStorage.setItem(SHOW_HIDDEN_KEY, '1'); else localStorage.removeItem(SHOW_HIDDEN_KEY); shareSetting(SHOW_HIDDEN_KEY); } catch { /* storage blocked */ }
 }
