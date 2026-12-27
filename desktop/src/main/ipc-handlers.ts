@@ -337,6 +337,12 @@ export function registerIpcHandlers(
     claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
     nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
     chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+    // The wait goes with the chat: its key is "<kind>:<conversation>", and the Mesh keeps the chat's own name for it.
+    share: (key, resetsAt) => {
+      const [kind, conversation] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+      const ui = activeMeshUi(); const chat = ui?.chatKeyFor(kind === 'claude' ? 'claude-code' : 'native', conversation);
+      if (ui && chat) void ui.setSetting(chat, 'limitWait', resetsAt === null ? '' : String(resetsAt)).catch((cause) => log('WARN', 'IPC', 'could not tell the other devices about the wait for the limit reset', { error: String(cause) }));
+    },
   });
   runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   onClosedChatInput((sessionId, chatId) => publish(sessionId, IPC.SESSION_LIVE, { sessionId, kind: 'mesh-needs-continue', chatId }));
@@ -597,6 +603,12 @@ export function registerIpcHandlers(
     const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
     if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
+    // A chat that arrives with "Continue when my limit resets" armed goes on waiting here.
+    const ownChat = opts.resumeSessionId && sharesWithDevices(opts.provider) && opts.provider !== 'antigravity' ? activeMeshUi()?.chatKeyFor(meshKindOf(opts.provider), opts.resumeSessionId) : undefined;
+    if (ownChat) void activeMeshUi()?.settingsOf(ownChat).then(async (s) => {
+      const at = Number(s.limitWait || 0);
+      if (at > 0 && sessionManager.getSession(info.id)) await limitResume.carry(info.id, at);
+    }).catch((cause) => log('WARN', 'IPC', 'could not read the chat\'s wait for its limit reset', { error: String(cause) }));
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (isClaudeCode(info.provider)) {
@@ -1900,6 +1912,7 @@ export function registerIpcHandlers(
     destroySession: async (sid, chat) => {
       trustDeclined.started(sid); // ended by the Mesh, not by the person: an unanswered trust question is not a "No" here
       movedAway.set(sid, chat ?? ''); toldMoved.delete(sid);
+      limitResume.movedAway(sid);
       try {
         const info = sessionManager.getSession(sid);
         if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error(WOULD_NOT_END);
