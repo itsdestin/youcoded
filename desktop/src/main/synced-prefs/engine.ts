@@ -58,6 +58,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   now?: () => number;
   quietMs?: number;
   maxWaitMs?: number;
+  /** Told at a start with theme sync on, and at each switch after. Resolves false when it could not be done: told again at the next pass. */
+  onThemeSwitch?: (on: boolean) => Promise<boolean>;
 }): PrefsSync {
   const now = o.now ?? Date.now;
   const quiet = o.quietMs ?? QUIET_MS;
@@ -67,6 +69,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   let queue: Promise<unknown> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let firstWaiting = 0;
+  /** What onThemeSwitch last accepted in this run; off is where a run starts. */
+  let themeTold = false;
 
   const load = (): State => {
     if (state) return state;
@@ -193,6 +197,8 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     }
     load().ran = true;
     await save();
+    const on = await themeOn();
+    if (o.onThemeSwitch && on !== themeTold && await o.onThemeSwitch(on)) themeTold = on;
   }
 
   const run = (): Promise<void> => enqueue('keep your settings the same on your other devices (they stay as they are here; tried again at the next change)', reconcileAll);

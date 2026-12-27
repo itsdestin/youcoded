@@ -109,4 +109,15 @@ describe('everyday settings sync', () => {
     await turn(a, 'a'); await turn(b, 'b');
     expect(b.appearance.theme).toBe('midnight');
   });
+
+  it('says when theme sync is on, once, and again only when it changes', async () => {
+    const a = device(); const told: boolean[] = [];
+    resetPrefRowsForTests(); registerPrefRows(...a.rows);
+    const sync = startPrefsSync(shared.device(true), { stateFile: path.join(dir, 'a.json'), replacedFile: path.join(dir, 'r.json'), quietMs: 60_000, onThemeSwitch: async (on) => { told.push(on); return true; } });
+    await sync.now(); expect(told).toEqual([]);
+    a.appearance.themeSync = true; await sync.now(); await sync.now();
+    a.appearance.themeSync = false; await sync.now();
+    sync.stop();
+    expect(told).toEqual([true, false]);
+  });
 });
