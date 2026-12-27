@@ -1,4 +1,5 @@
 // chats: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
+import { movesOf, noteGone, noteWords, markWords, lastMessageUuid, type Move, type MoveMark } from './move-mark';
 import { READ_STATE_FIELDS } from './read-state';
 import { derivedId, versionName, writeResumedChat } from './version-resume';
 import { doneFlag, doneLines, stillListed } from './version-done';
@@ -7,7 +8,7 @@ import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex } from './crypto/bytes';
 import { initAdapterState } from './store/adapter';
-import { defaultChainSeeds } from './store/chain';
+import { defaultChainSeeds, type RuntimeKind } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
@@ -1161,6 +1162,30 @@ export class MeshChats {
     if (!row) return null;   // a chat the Mesh does not know: an ordinary start, nothing changes
     if (!row.logicalVersions?.some((v) => v.main && v.talkOnly)) return projectHere ? null : { refuse: true };   // WHY: never the home folder with every tool (reviewer round 5); the screens offer "Continue on this device"
     return projectHere ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(chat, false) } : { talkOnly: true, note: talkOnlyNote(null) };
+  }
+  /** The running line's moves, and the lines they are places in. */
+  private async movesNow(chat: string): Promise<{ moves: Move[]; runtime: RuntimeKind; lines: (from: number, to?: number) => Promise<Buffer[]>; name: (d: string) => string } | null> {
+    const ctl = this.#ctl; const row = (await this.mesh.chats(chat)).find((r) => r.chatId === chat); const v = row?.versions[0];
+    if (!ctl || !row || !v) return null;
+    const d = await this.hostChange.decision(chat);
+    return { moves: movesOf(await ctl.entries(chat), d.versions[d.main]?.hostEntry ?? null), runtime: row.runtime,
+      lines: (from, to = v.lines) => this.mesh.chatLines(v.version, Math.min(from, v.lines), Math.min(to, v.lines)), name: (dev) => this.mesh.deviceOwner.deviceName(dev) ?? 'another device' };
+  }
+  /** What to tell the assistant at this start, once: the chat moved here and nothing has been said since. Null: nothing. */
+  async moveNote(chat: string): Promise<string | null> {
+    const n = await this.movesNow(chat); const m = n?.moves.at(-1);
+    if (!n || !m || m.to !== toHex(this.mesh.id.deviceId) || noteGone(n.runtime, await n.lines(m.atLines))) return null;
+    return noteWords(m, n.name(m.to), n.name(m.from));
+  }
+  /** Where the chat moved, for its history. */
+  async moveMarks(chat: string): Promise<MoveMark[]> {
+    const n = await this.movesNow(chat); if (!n) return [];
+    const out: MoveMark[] = [];
+    for (const m of n.moves) {
+      const afterUuid = lastMessageUuid(await n.lines(0, m.atLines));
+      if (afterUuid) out.push({ id: m.id, timestamp: m.at, afterUuid, words: markWords(m, n.name(m.to), n.name(m.from)) });
+    }
+    return out;
   }
   private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }
   /** Write `talk-only on/off` for the chat's running version (named by its stableId, design 5.4 rule 13). */

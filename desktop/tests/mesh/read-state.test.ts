@@ -95,6 +95,21 @@ describe('read and unread', () => {
     expect(await unreadAt('A')).toBe(5001);
   }, 180_000);
 
+  it('a computer whose clock was a year ahead leaves no reply stuck read or unread', async () => {
+    await twoDevices();
+    const year = Date.now() + 365 * 24 * 3600_000;
+    await noteReply(svc('A'), CHAT, { kind: 'reply', at: year });
+    await until(async () => (await unreadAt('B')) === year, 'B has it');
+    await noteRead(svc('B'), CHAT);
+    await until(async () => (await unreadAt('A')) === null, 'read');
+    for (let i = 0; i < 2; i++) {   // replies with a right clock afterwards
+      await noteReply(svc('A'), CHAT, { kind: 'reply', at: Date.now() });
+      await until(async () => (await unreadAt('B')) !== null, 'unread again');
+      await noteRead(svc('B'), CHAT);
+      await until(async () => (await unreadAt('A')) === null && (await unreadAt('B')) === null, 'read again');
+    }
+  }, 180_000);
+
   it("the running computer's red dot shows on the other, and goes when it goes", async () => {
     await twoDevices();
     await noteWaits(svc('A'), CHAT, 'needs-you');

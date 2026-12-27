@@ -37,6 +37,7 @@ import { type Discovery } from './direct/discovery';
 import { FrameReject, Link, type Carrier, type LinkFrame } from './link';
 import { type ChatRoot } from './chat-feed';
 import { GROUP_NEW_CHAT, isNewChatKind } from './new-chat';
+import { AutomationsPort, GROUP_AUTOMATION, isAutomationKind } from './automations-port';
 import { GROUP_MOVE, isMoveKind } from './move-chat';
 import { CONTROL_KINDS } from './control';
 import { type BecomeHostResult, type BesideInfo } from './become-host';
@@ -210,6 +211,8 @@ export class MeshService {
   readonly projectOwner: MeshProjects;
   readonly deviceOwner: MeshDevices;
   readonly chatOwner: MeshChats;
+  /** What the automations engine asks of the Mesh. */
+  readonly automations = new AutomationsPort(this);
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
     this.clock = opts.clock ?? realClock;
@@ -302,7 +305,7 @@ export class MeshService {
   /** What quitting looks at before it goes (quit-sync.ts). */
   quitPort(): import('./quit-sync').QuitSyncPort {
     const carrier = (): Carrier | null => this.deviceOwner.pathCarrier ?? this.deviceOwner.base;
-    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => this.chatFeedPoke(), waiting: () => this.link?.unsentLines() ?? 0, connected: () => carrier()?.connected === true,
+    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), connected: () => carrier()?.connected === true,
       nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
   }
   /** Are this chat's newest lines still only on this computer? WHY not at once: a line just written is always on its way for a moment. */
@@ -342,6 +345,7 @@ export class MeshService {
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
     // "run it there" frames (move-chat.ts): own group, own kinds; ignored when watching is not running like any unknown kind
     if (f.group === GROUP_NEW_CHAT && isNewChatKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.newChats?.onFrame(f); return; }
+    if (f.group === GROUP_AUTOMATION && isAutomationKind(f.header.kind)) { this.requireMember(f); await this.automations.onFrame(f); return; }
     if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { this.requireMember(f); await this.chatOwner.mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { this.requireMember(f); await this.chatOwner.watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
@@ -496,6 +500,8 @@ export class MeshService {
   filesInPlace(...a: Parameters<MeshChats['filesInPlace']>) { return this.chatOwner.filesInPlace(...a); }
   talkOnlyPreflight(...a: Parameters<MeshChats['talkOnlyPreflight']>) { return this.chatOwner.talkOnlyPreflight(...a); }
   windowStartPlan(...a: Parameters<MeshChats['windowStartPlan']>) { return this.chatOwner.windowStartPlan(...a); }
+  moveNote(chat: string) { return this.chatOwner.moveNote(chat); }
+  moveMarks(chat: string) { return this.chatOwner.moveMarks(chat); }
   pickedModel(...a: Parameters<MeshChats['pickedModel']>) { return this.chatOwner.pickedModel(...a); }
   bindingHere(...a: Parameters<MeshChats['bindingHere']>) { return this.chatOwner.bindingHere(...a); }
   claudeModelMissing(...a: Parameters<MeshChats['claudeModelMissing']>) { return this.chatOwner.claudeModelMissing(...a); }

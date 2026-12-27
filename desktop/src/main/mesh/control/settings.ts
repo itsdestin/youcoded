@@ -11,9 +11,10 @@
 import { MeshCryptoError } from '../crypto/errors';
 
 export type SettingValue = string | boolean;
-export type SettingScope = 'chat' | 'tag-def' | 'project' | 'set' | 'pref';
+export type SettingScope = 'chat' | 'tag-def' | 'project' | 'set' | 'pref' | 'automation';
 export interface SettingSpec {
-  scope: SettingScope;
+  /** Which kinds of key take this field. */
+  scope: SettingScope | readonly SettingScope[];
   type: 'text' | 'bool';
   /** Longest text, in characters (after cleaning). */
   max?: number;
@@ -48,7 +49,13 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   label: { scope: 'tag-def', type: 'text', max: 120, merge: 'newest' },
   color: { scope: 'tag-def', type: 'text', max: 40, merge: 'newest' },
   archived: { scope: 'tag-def', type: 'bool', merge: 'newest' },
-  deleted: { scope: 'tag-def', type: 'bool', merge: 'sticky' },
+  deleted: { scope: ['tag-def', 'automation'], type: 'bool', merge: 'sticky' },
+  // an automation (automations-port.ts). `claimed` is the latest due time a device has taken, so it only rises
+  def: { scope: 'automation', type: 'text', max: 32_000, multiline: true, merge: 'newest' },
+  on: { scope: 'automation', type: 'bool', merge: 'newest' },
+  claimed: { scope: 'automation', type: 'text', max: 20, merge: 'highest' },
+  claimedBy: { scope: 'automation', type: 'text', max: 64, merge: 'newest' },
+  cannot: { scope: 'automation', type: 'text', max: 1000, allowEmpty: true, merge: 'newest' },
   // a project (sync-spaces/project-registry.ts: displayName and description each on their own clock; `stopped` dominates; a removal is a marker that is only ever added)
   displayName: { scope: 'project', type: 'text', max: 100, merge: 'newest' },
   description: { scope: 'project', type: 'text', max: 200, allowEmpty: true, multiline: true, merge: 'newest' },
@@ -79,6 +86,7 @@ const RECORD_PREFIX = 'rec:';
 export const isRecordKey = (key: string): boolean => key.startsWith(RECORD_PREFIX);
 export const tagKey = (id: string): string => `${RECORD_PREFIX}tag-def:${id}`;
 export const projectKey = (name: string): string => `${RECORD_PREFIX}project:${name}`;
+export const AUTOMATION_PREFIX = `${RECORD_PREFIX}automation:`;
 /** The record that stops one project by its shared id (a folder outside YouCoded Projects, which has no name record). */
 export const STOP_BY_ID = 'id:';
 export const stopKey = (projectId: string): string => projectKey(`${STOP_BY_ID}${projectId}`);
@@ -97,12 +105,13 @@ export function scopeOfKey(key: string): SettingScope | null {
   if (key.startsWith(RECORD_PREFIX + 'tag-def:') && key.length > RECORD_PREFIX.length + 8) return 'tag-def';
   if (key.startsWith(RECORD_PREFIX + 'project:') && key.length > RECORD_PREFIX.length + 8) return 'project';
   if (key.startsWith(RECORD_PREFIX + 'pref:') && key.length > RECORD_PREFIX.length + 5) return 'pref';
+  if (/^rec:automation:[A-Za-z0-9_-]{1,80}$/.test(key)) return 'automation';
   return null;
 }
 /** The id or name after the record kind (`rec:tag-def:tag_x` -> `tag_x`), or null for a key that is not a record. */
 export const recordIdOf = (key: string): string | null => { const m = /^rec:(?:tag-def|project):(.+)$/s.exec(key); return m ? m[1] : null; };
 /** Does this field apply to this key? A field written under the wrong kind of key is ignored (it cannot mean anything there). */
-export const fieldFits = (field: string, key: string): boolean => { const s = SETTING_FIELDS[field]; return !!s && s.scope === scopeOfKey(key); };
+export const fieldFits = (field: string, key: string): boolean => { const s = SETTING_FIELDS[field]; const scope = scopeOfKey(key); return !!s && !!scope && ([] as SettingScope[]).concat(s.scope).includes(scope); };
 
 // WHY this list (2026-12-19, review: the old one rewrote people's own text): the person's own text must come out of the Mesh exactly as it went in, so only what is dangerous or invisible-by-design is dropped, never
 // what real writing needs. KEPT on purpose: the zero-width joiner and non-joiner (👩‍💻 is a joiner sequence; Persian and Indic scripts need both), variation selectors (emoji vs text style), the left-to-right /
