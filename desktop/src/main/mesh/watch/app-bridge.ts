@@ -35,8 +35,8 @@ export interface MeshHostApp {
   latestOpen?(chatId: string): Promise<string | null>;
   /** While on, what starts for this chat is its latest open and not a new one. */
   restarting?(chatId: string, on: boolean): void;
-  /** This device started the chat again (`keep`): tabs still showing an earlier run of it that crashed go. */
-  dropCrashedTabs?(chatId: string, keep: string | undefined): void;
+  /** Its chat has been started again: a tab still showing this run, if it crashed, goes. */
+  dropCrashedTab?(sessionId: string): void;
   /** The chat moved to another device. */
   forgetOpen?(chatId: string): void;
   /** A person sent this session a message; `by` is the paired device it came from, or 'here'. */

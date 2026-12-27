@@ -906,7 +906,7 @@ export function registerIpcHandlers(
   };
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
-  const crashedChats = new Map<string, string | null>(); // session -> its chat
+  const crashedChats = new Set<string>();
   const dismissCrashed = (sessionId: string): void => {
     if (!crashedChats.delete(sessionId)) return;
     // To every window: the exit already dropped who owned it, so sendForSession would reach only the leader.
@@ -1051,7 +1051,7 @@ export function registerIpcHandlers(
     const conversation = sessionIdMap.get(sessionId);
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
-    if (exitCode !== 0) crashedChats.set(sessionId, meshHost()?.chatIdForSession(sessionId) ?? null);
+    if (exitCode !== 0) crashedChats.add(sessionId);
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     announceEnded(sessionId, exitCode, ...resume);
     if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
@@ -1921,7 +1921,7 @@ export function registerIpcHandlers(
     forgetWelcomeBack: (instance) => welcomeBackStore?.forgetInstance(instance),
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   });
-  bindMeshHost({ ...meshHostApp, dropCrashedTabs: (chat, keep) => { for (const [id, was] of [...crashedChats]) if (was === chat && id !== keep) dismissCrashed(id); } });
+  bindMeshHost({ ...meshHostApp, dropCrashedTab: dismissCrashed });
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },

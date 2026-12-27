@@ -1527,7 +1527,7 @@ export class MeshChats {
       // WHY the followed file first (found by the random-moves simulator): it is where the last session wrote. Then the fresh id a transcript was placed under BESIDE an older file (become-host.ts `beside`), then the chat's own.
       // The other two are what the chat was FIRST resumed from here: starting on one of those forgot every turn since.
       log: (e, f) => this.mesh.o.log(e, f ?? {}),
-      afterStart: (c) => { if (this.#fresh.has(c)) { this.#untouched.add(c); this.watchUntouched(); } const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); meshHost()?.dropCrashedTabs?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
+      afterStart: (c) => { if (this.#fresh.has(c)) { this.#untouched.add(c); this.watchUntouched(); } const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); for (const [run, chat] of this.#chatOfRun) if (chat === c && run !== s) meshHost()?.dropCrashedTab?.(run); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
       sessionIdOf: (c) => { const st = this.hostStatus(c); return this.placedSessionOf(c) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1)); },
     }, chat);
   }
