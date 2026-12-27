@@ -30,7 +30,10 @@ function world(n: number, r: (n: number) => number) {
       const m = queue.splice(r(queue.length), 1)[0]; const d = devs[m.to];
       if (d.off || removed.has(devs[m.from].id.deviceId.toString('hex')) || r(100) < loss) continue;
       if (r(10) === 0) queue.push(m);   // delivered twice
+      const before = ['automation:a', 'automation:b'].flatMap((k) => d.v.all(k).map((x) => ({ k, x })));
       await d.v.onFrame({ group: 'g', header: { kind: m.kind, from: devs[m.from].id.deviceId }, body: m.body } as unknown as LinkFrame);
+      // a message never takes anything back: no value goes to an earlier time
+      for (const { k, x } of before) expect(d.v.all(k).find((y) => y.name === x.name && y.writer === x.writer)?.at ?? Infinity).toBeGreaterThanOrEqual(x.at);
     }
   };
   /** No loss any more: rounds of "this is what I hold" until nothing is sent but the lists. */
