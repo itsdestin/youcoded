@@ -5,6 +5,8 @@ import { reachNow } from './mesh/reach';
 
 export interface SyncStatusData {
   enabled: boolean;
+  /** The person's devices keep projects in step themselves. Older hosts don't send it. */
+  devicesSync?: boolean;
   /** Folders shared with other devices whose saves keep failing here. Older hosts don't send it. */
   failing?: Array<{ folder: string; why: string }>;
   /** Projects waiting for a device that is off. Older hosts don't send it. */
@@ -74,6 +76,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if (off !== null) return { color: 'gray', label: off ? copyWords.waiting(off) : 'Waiting' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
+  // not switched on for the devices, whatever online backup it has
+  if (status.devicesSync) return { color: 'gray', label: ONLY_HERE };
   // with Sync off, a project that never had an online copy is only here; one that did may be on other devices
   if (!status.enabled && space.remote === null) return { color: 'gray', label: ONLY_HERE };
   if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you enable Sync in Settings' };

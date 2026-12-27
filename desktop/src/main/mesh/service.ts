@@ -137,6 +137,8 @@ export interface MeshServiceOptions {
   listProject?: (folder: string) => Promise<(() => void) | null>;
   /** The folders on this device's project list. */
   listedFolders?: () => string[];
+  /** The folders inside YouCoded/Projects, synced or not: each is listed on the other devices. */
+  managedProjects?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
   folderUsedAt?: (folder: string) => number | undefined;
   /** The name this device's project list shows for a folder, and the way to change it. */
