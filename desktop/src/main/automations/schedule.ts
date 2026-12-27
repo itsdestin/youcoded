@@ -18,27 +18,47 @@ function clock(at: string | undefined): { h: number; m: number } {
   return h < 24 && min < 60 ? { h, m: min } : { h: 9, m: 0 };
 }
 
+const clocks = new Map<string, Intl.DateTimeFormat>(); // making one is slow
+
+// The clock a schedule is read on, carried as a Date whose UTC fields are the wall time. `zone` absent = this computer's own.
+// WHY a zone at all: devices in different places must work out the very same instant for one due time.
+function toWall(t: number, zone?: string): Date {
+  if (!zone) { const d = new Date(t); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())); }
+  const p: Record<string, number> = {};
+  let f = clocks.get(zone);
+  if (!f) clocks.set(zone, (f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })));
+  for (const x of f.formatToParts(t)) p[x.type] = Number(x.value);
+  return new Date(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
+}
+function fromWall(w: Date, zone?: string): number {
+  if (!zone) return new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes()).getTime();
+  const off = (t: number): number => toWall(t, zone).getTime() - Math.floor(t / 1000) * 1000;
+  return w.getTime() - off(w.getTime() - off(w.getTime()));
+}
+
 /** The first time strictly after `after` that this schedule is due. */
-export function nextDue(start: Schedule, after: number): number {
-  const from = new Date(after);
+export function nextDue(start: Schedule, after: number, zone?: string): number {
+  const from = toWall(after, zone);
+  const [y, mo, d, hr] = [from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), from.getUTCHours()];
   if (start.every === 'hour') {
-    // WHY on the hour, counted from midnight: "Every 3 hours" then means 0:00, 3:00, 6:00… every day, a time
-    // the person can predict, instead of drifting with whenever the app happened to be opened.
     const step = Math.max(1, Math.floor(start.hours ?? 1));
-    const t = new Date(from.getFullYear(), from.getMonth(), from.getDate(), from.getHours(), 0, 0, 0);
-    do { t.setHours(t.getHours() + 1); } while (t.getHours() % step !== 0 || t.getTime() <= after);
-    return t.getTime();
+    for (let add = 1; add <= 48; add++) {
+      const w = new Date(Date.UTC(y, mo, d, hr + add));
+      const t = fromWall(w, zone);
+      if (w.getUTCHours() % step === 0 && t > after) return t;
+    }
+    return after + 24 * 3600_000;
   }
   const { h, m } = clock(start.at);
   const wantDay = start.every === 'week' ? Math.max(0, DAYS.indexOf(start.day ?? 'Monday')) : -1;
-  // At most eight days ahead covers every case (a weekly run whose time today has just passed).
   for (let add = 0; add <= 8; add++) {
-    const t = new Date(from.getFullYear(), from.getMonth(), from.getDate() + add, h, m, 0, 0);
-    if (t.getTime() <= after) continue;
-    const dow = t.getDay();
+    const w = new Date(Date.UTC(y, mo, d + add, h, m));
+    const t = fromWall(w, zone);
+    if (t <= after) continue;
+    const dow = w.getUTCDay();
     if (start.every === 'weekday' && (dow === 0 || dow === 6)) continue;
     if (start.every === 'week' && dow !== wantDay) continue;
-    return t.getTime();
+    return t;
   }
   return after + 24 * 3600_000; // unreachable; keeps the type honest
 }
@@ -51,12 +71,12 @@ const ON_TIME_MS = 5 * 60_000;
  *  - 'due'    a time came due just now
  *  - 'missed' its time passed a while ago (the app was closed or the computer asleep). Several missed
  *             times count once (plan decision 6); `dueAt` is the most recent one. */
-export function dueSince(start: Schedule, lastChecked: number, now: number): { kind: 'none' } | { kind: 'due' | 'missed'; dueAt: number } {
-  let dueAt = nextDue(start, lastChecked);
+export function dueSince(start: Schedule, lastChecked: number, now: number, zone?: string): { kind: 'none' } | { kind: 'due' | 'missed'; dueAt: number } {
+  let dueAt = nextDue(start, lastChecked, zone);
   if (dueAt > now) return { kind: 'none' };
   // Walk to the latest due time that has already passed. Bounded: an hourly job missed for a month is ~720 steps.
   for (let guard = 0; guard < 5000; guard++) {
-    const later = nextDue(start, dueAt);
+    const later = nextDue(start, dueAt, zone);
     if (later > now) break;
     dueAt = later;
   }

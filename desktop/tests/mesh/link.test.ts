@@ -827,6 +827,17 @@ describe('link: a read the relay answers with "not now"', () => {
     await vi.waitFor(() => expect(devs.B.got).toEqual(['still waiting']), { timeout: 15_000 });
     await devs.A.link.stop(); await devs.B.link.stop();
   }, 30_000);
+  it('a read that keeps failing some other way does not hold back the ones waiting behind it', async () => {
+    const { devs, relay } = await world2();
+    const busy = devs.B.carrier.fetchAfter;
+    devs.B.carrier.fetchAfter = async (...a: Parameters<typeof busy>) => { if (!relay.busy && a[0] === 'bad') throw new Error('timeout'); return busy(...a); };
+    devs.B.link.follow('bad'); await devs.B.link.sync('bad');   // (first in line)
+    await send(devs.A, 'behind it');
+    await settle();
+    relay.busy = false;
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['behind it']), { timeout: 15_000 });
+    await devs.A.link.stop(); await devs.B.link.stop();
+  }, 30_000);
   it('one read waits at a time however many were refused, and a stopped link asks no more', async () => {
     const { devs, relay } = await world2();
     for (let i = 0; i < 20; i++) devs.B.link.follow(`h${i}`);

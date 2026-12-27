@@ -15,6 +15,8 @@ import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../
 import { AutomationStore, type StoredAutomation } from './automation-store';
 import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
+import { MeshRuns, type AutomationMesh } from './mesh-runs';
+import { unsentFile } from './mesh-unsent';
 import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
 import { hideEnding } from './run-brief';
@@ -30,6 +32,9 @@ export interface AutomationsServiceDeps {
   now?: () => number;
   /** `~/.claude/projects`, where Claude Code saves a Claude run's session. Injected so tests never touch the real one. */
   claudeProjectsDir?: () => string;
+  /** The set of devices this one belongs to, and why an automation cannot run here (mesh-runs.ts). */
+  mesh?: AutomationMesh;
+  cannotRun?: (job: StoredAutomation) => Promise<string | null>;
 }
 
 /** How often the schedule is checked (plan decision 6). */
@@ -65,6 +70,7 @@ export class AutomationsService {
   /** The last moment the schedule was checked; times that came due after it have not been acted on. */
   private lastChecked: number;
   private ticking = false;
+  private readonly mesh?: MeshRuns;
 
   constructor(private readonly deps: AutomationsServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -77,6 +83,15 @@ export class AutomationsService {
       claudeJobDropped: (jobId) => removeClaudeJobSessions(projects(), this.workDirFor(jobId)),
     });
     this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now });
+    if (deps.mesh) this.mesh = new MeshRuns({
+      mesh: deps.mesh, store: this.store, now: this.now,
+      start: (id, reason, extra) => this.runner.start(id, reason, extra),
+      noteMissed: (id, dueAt, why) => this.runner.noteMissed(id, dueAt, why),
+      running: (id) => this.runner.isRunning(id),
+      cannotRun: deps.cannotRun ?? (async () => null),
+      unsent: unsentFile(path.join(deps.dir(), 'unsent.json')),
+      changed: async (id) => { await this.runner.refresh(id); this.changed(); },
+    });
   }
 
   /** Where a run keeps its notes and where its conversation is saved. */
@@ -101,20 +116,20 @@ export class AutomationsService {
   runs(id: string): Promise<AutomationRun[]> { return this.runner.runs(id); }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
-    try { await this.store.save(stored(job)); } finally { await this.runner.refresh(job.id); this.changed(); }
+    try { await this.store.save(stored(job)); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]> {
     const job = await this.store.get(id);
     // WHY finally: a failed write still changed the list in memory, which runs follow and screens must show.
-    if (job) { try { await this.store.save({ ...job, enabled }); } finally { await this.runner.refresh(id); this.changed(); } }
+    if (job) { try { await this.store.save({ ...job, enabled }); await this.mesh?.saved(id); } finally { await this.runner.refresh(id); this.changed(); } }
     return this.list();
   }
 
   /** Run now. The answer says why when it did not start (the daily limit, its monthly limit). */
   async runNow(id: string): Promise<{ jobs: AutomationSummary[]; result: StartResult }> {
-    const result = await this.runner.start(id, 'manual');
+    const result = this.mesh ? await this.mesh.press(id, 'manual') : await this.runner.start(id, 'manual');
     return { jobs: await this.list(), result };
   }
 
@@ -163,6 +178,7 @@ export class AutomationsService {
 
   async remove(id: string): Promise<AutomationSummary[]> {
     await this.store.remove(id);
+    await this.mesh?.saved(id);
     await this.runner.refresh(id); // stops a run that was going
     this.changed();
     return this.list();
@@ -179,6 +195,8 @@ export class AutomationsService {
     if (!job) return { started: false, why: 'missing', message: 'This page has no automation by that name.' };
     // WHY one at a time from a page, whatever the automation's own "still running" setting: a page's code
     // can press its button in a loop, and nothing else bounds how many runs that starts.
+    // A button is a press, run on the picked device. An event stays where it happened: a page's event carries no number to share.
+    if (how.kind === 'button' && this.mesh) return this.mesh.press(job.id, 'button');
     return this.runner.start(job.id, how.kind, { oneAtATime: true, ...(how.kind === 'event' && how.data !== undefined ? { eventData: how.data } : {}) });
   }
 
@@ -197,9 +215,9 @@ export class AutomationsService {
   async pageDeleted(pageId: string, deleteAutomations: string[]): Promise<void> {
     // WHY checked here: the list comes from a screen; only automations really linked to this page may go with it.
     const linked = new Set((await this.store.list()).filter((j) => j.links.some((l) => l.kind === 'page' && l.id === pageId)).map((j) => j.id));
-    for (const id of deleteAutomations) { if (!linked.has(id)) continue; await this.store.remove(id); await this.runner.refresh(id); }
+    for (const id of deleteAutomations) { if (!linked.has(id)) continue; await this.store.remove(id); await this.mesh?.saved(id); await this.runner.refresh(id); }
     await this.store.unlinkPage(pageId);
-    for (const job of await this.store.list()) await this.runner.refresh(job.id);
+    for (const job of await this.store.list()) { if (linked.has(job.id)) await this.mesh?.saved(job.id); await this.runner.refresh(job.id); }
     this.changed();
   }
 
@@ -213,7 +231,8 @@ export class AutomationsService {
       const now = this.now();
       const since = this.lastChecked;
       this.lastChecked = now;
-      for (const job of await this.store.list()) {
+      // With other devices, which one runs each due time is decided there (mesh-runs.ts).
+      for (const job of (await this.mesh?.tick()) ? [] : await this.store.list()) {
         if (!job.enabled || job.start.kind !== 'schedule') continue;
         const due = dueSince(job.start, since, now);
         if (due.kind === 'none') continue;
