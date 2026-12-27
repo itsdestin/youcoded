@@ -1,5 +1,5 @@
 // Request/response rows of the session:*, session-naming:* and transcript:* channels; ChannelTypes extends this.
-import type {
+import type { ReopenEntry,
   SessionInfo, SessionCreateResult, SessionMetaResult, PastSession,
   TranscriptPageRequest, TranscriptPageResult,
 } from './types';
@@ -72,6 +72,8 @@ export interface SessionChannelTypes {
   'session:set-flag': { request: { sessionId: string; flag: string; value: boolean }; response: SessionWriteResult };
   'session:set-tag': { request: { sessionId: string; tagId: string; value: boolean }; response: SessionWriteResult };
   'session:set-note': { request: { sessionId: string; note: string }; response: SessionWriteResult };
+  'session:reopen-list': { request: void; response: ReopenEntry[] };
+  'session:forget-reopen': { request: { ids: string[] }; response: { ok: boolean } };
   'session:get-meta': { request: { sessionId: string }; response: SessionMetaResult };
   'session-naming:get': { request: void; response: SessionNamingPreference };
   'session-naming:set': { request: { value: unknown }; response: SessionWriteResult };

@@ -33,6 +33,7 @@ import type { NativeSessionHost } from '../harness/native-session-host';
 import type { WindowRegistry } from '../window-registry';
 import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
+import { unopenedChats } from '../reopen-open-chats';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { detectTerminalPrograms } from '../terminal-programs';
@@ -709,6 +710,28 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
   // A live or past session's applied tags + note (session:browse excludes live sessions, so the in-session
+  // Chats that were open at quit and could not start at this launch.
+  defineChannel({
+    name: IPC.SESSION_REOPEN_LIST, kind: 'handle',
+    handler: async () => {
+      const store = ops().welcomeBackStore;
+      if (!store) return [];
+      const failed = await unopenedChats();
+      const still = new Set(store.offerIds()); // one the person closed since is gone from the list
+      return failed.filter((chat) => still.has(chat.id));
+    },
+  }),
+  defineChannel({
+    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle',
+    handler: async ({ ids }) => {
+      const store = ops().welcomeBackStore;
+      if (!store) return { ok: true };
+      await store.ready;
+      store.forget(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
+      return { ok: true };
+    },
+  }),
+
   // tag chip reads here).
   defineChannel({
     name: IPC.SESSION_GET_META, kind: 'handle', peerAllowed: true, scope: 'session',
