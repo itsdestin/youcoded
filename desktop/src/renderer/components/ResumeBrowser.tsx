@@ -41,6 +41,7 @@ import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
 import { ChatTroubleMark } from './mesh/ChatTrouble';
+import { ChatDot } from './mesh/ChatDot';
 import { failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
@@ -1288,6 +1289,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
           rowActions.current?.select(s);
         }}
       >
+        <ChatDot fact={s.mesh} />
         {namingApi() ? <Button variant="ghost" size="sm"
           // -ml-2 cancels the button's own px-2 so the NAME's first letter lands
           // on the same left edge as the metadata line below it, while the hover
