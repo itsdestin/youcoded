@@ -169,7 +169,7 @@ describe('a stopped project synced again', () => {
     await W.until(async () => { await look(B); return B.svc.projectShared(rb); }, 'B shares it', 60_000, 1000);
     const asked = async () => (await A.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
     await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); await A.svc.sharedProject(ra)?.pump(); return Object.keys((await A.svc.sharedProject(ra)!.status()).peers).length > 0; }, 'A has heard of B', 60_000, 1000);
-    expect(A.svc.waitingProjects()).toEqual([]);   // B is on
+    expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: '' }]);   // B is on and not there yet: not "Synced", and nobody is called off
     let told: unknown[] = [];   // what the screen would read each time it is told to look again
     const listen = (d: Dev) => { d.svc.onFailingSaves = () => { told.push(d.svc.waitingProjects()); }; d.svc.lookAtProjects(); };
     listen(A);

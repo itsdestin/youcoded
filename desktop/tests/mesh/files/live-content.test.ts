@@ -273,7 +273,7 @@ describe('an announced update that never arrives', () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
     w.write('A', 'seed.txt', 'seed'); await settle(w);
     const imp = vi.spyOn(w.devs.get('B')!.project as unknown as { importBundle: (...a: unknown[]) => Promise<boolean> }, 'importBundle');
-    imp.mockResolvedValueOnce(false);                                   // git refused the first one
+    imp.mockImplementationOnce(async (_sender, file) => { fs.rmSync(file as string, { force: true }); return false; });   // git refused the first one (and a refused bundle is removed)
     const acks = acksSeenBy(w, 'A');
     w.write('A', 'x.txt', 'new file');
     await settle(w);
