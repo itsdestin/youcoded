@@ -32,7 +32,10 @@ function Gate({ title, detail, below, buddy, children }: { title: string; detail
 
 export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
   return (
-    <Gate title={`This session was taken over on ${device ?? 'another device'}.`}>
+    <Gate
+      title={`This session was taken over on ${device ?? 'another device'}.`}
+      detail="This chat stopped here when it moved. You can resume it on this device, or close it out."
+    >
       <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
         Exit session
       </Button>
