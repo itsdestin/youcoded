@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerPrefRows, resetPrefRowsForTests, notePrefsChanged, type PrefRow } from '../src/main/synced-prefs/bus';
+import { registerPrefRows, resetPrefRowsForTests, notePrefsChanged, noteStoreReset, keptIn, type PrefRow } from '../src/main/synced-prefs/bus';
 import { startPrefsSync, type PrefsMesh, type PrefsSync } from '../src/main/synced-prefs/engine';
 import { skillRows, appearanceRows, defaultModelRow } from '../src/main/synced-prefs/rows';
 import type { UserSkillConfig } from '../src/shared/types';
@@ -170,5 +170,60 @@ describe('theme sync as a whole', () => {
     await turn(b, 'b'); await turn(a, 'a');
     expect([a.appearance.theme, b.appearance.theme]).toEqual(['my-own', 'my-own']);
     expect(told.flat()).toContain('theme');
+  });
+});
+
+describe('what must never spread or go round for ever', () => {
+  let dir: string;
+  let mesh: ReturnType<typeof fakeMesh>;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spread-')); mesh = fakeMesh(); });
+  async function turn(d: ReturnType<typeof device>, name: 'a' | 'b', rows = d.rows, found?: string): Promise<void> {
+    resetPrefRowsForTests(); registerPrefRows(...rows);
+    if (found) noteStoreReset(found);
+    const sync = startPrefsSync(mesh.device(name === 'a'), { stateFile: path.join(dir, `${name}.json`), replacedFile: path.join(dir, `${name}-r.json`), quietMs: 60_000 });
+    await sync.now(); sync.stop();
+  }
+  const both = async (a: ReturnType<typeof device>, b: ReturnType<typeof device>, rounds: number) => { for (let i = 0; i < rounds; i++) { await turn(a, 'a'); await turn(b, 'b'); } };
+  const chips = (letters: string) => [...letters].map((l) => ({ label: l, prompt: l }));
+  const labels = (d: ReturnType<typeof device>) => d.skills.chips.map((c) => c.label).join('');
+
+  it('two full chip rows that differ settle, with nothing more to send', async () => {
+    const a = device(chips('abcdefghij')); const b = device(chips('abcdefghik'));
+    await both(a, b, 4);
+    const sent = mesh.writes(); const was = [labels(a), labels(b)];
+    await both(a, b, 20);
+    expect([mesh.writes() - sent, labels(a), labels(b)]).toEqual([0, ...was]);
+  });
+
+  it('a device nobody touched does not bring back the defaults another removed', async () => {
+    const a = device(chips('m')); const b = device();
+    a.skills.themeFavorites = ['light'];
+    await both(a, b, 3);
+    for (const d of [a, b]) expect([labels(d), d.skills.themeFavorites]).toEqual(['m', ['light']]);
+  });
+
+  it.each(['reported by the store', 'simply gone'])('a settings file started afresh (%s) takes the others’ values back and removes nothing from them', async (how) => {
+    const a = device(chips('ab')); const b = device();
+    const file = path.join(dir, 'store.json'); fs.writeFileSync(file, '{}');
+    const kept = keptIn(() => file, ...a.rows);
+    a.appearance.statusbarWidgets = ['x']; a.appearance.modelFavorites = ['m1']; a.skills.favorites = ['s1'];
+    await turn(a, 'a', kept); await turn(b, 'b'); await turn(a, 'a', kept);
+    for (const k of Object.keys(a.appearance)) delete a.appearance[k];
+    Object.assign(a.skills, { favorites: [], chips: structuredClone(chipDefaults), themeFavorites: [...themeDefaults] });
+    if (how === 'simply gone') fs.rmSync(file);
+    await turn(a, 'a', kept, how === 'simply gone' ? undefined : file);
+    if (how === 'simply gone') fs.writeFileSync(file, '{}');
+    await turn(b, 'b'); await turn(a, 'a', kept);
+    for (const d of [a, b]) expect([d.appearance.statusbarWidgets, d.appearance.modelFavorites, d.skills.favorites, labels(d)]).toEqual([['x'], ['m1'], ['s1'], 'ab']);
+  });
+
+  it('a theme the other device cannot show yet stays chosen on the device that chose it', async () => {
+    const a = device(); const b = device();
+    const lacking = appearanceRows({ read: async () => ({ ...b.appearance }), write: async (p) => { Object.assign(b.appearance, p); } }, async (slug) => slug !== 'new-one');
+    a.appearance.theme = 'light'; b.appearance.theme = 'light'; a.appearance.themeSync = true;
+    await turn(a, 'a'); await turn(b, 'b', lacking); await turn(a, 'a');
+    a.appearance.theme = 'new-one';
+    for (let i = 0; i < 4; i++) { await turn(a, 'a'); await turn(b, 'b', lacking); }
+    expect([a.appearance.theme, b.appearance.theme]).toEqual(['new-one', 'light']);
   });
 });

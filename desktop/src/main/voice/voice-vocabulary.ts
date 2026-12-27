@@ -35,7 +35,7 @@ function parseSaved(raw: string): string[] {
 
 /** Per-profile, local only. No startup I/O or sync. */
 export class VoiceVocabularyStore {
-  private readonly file: string;
+  readonly file: string;
   constructor(userDataPath: string) { this.file = path.join(userDataPath, 'voice-vocabulary.json'); }
 
   async read(): Promise<string[]> {

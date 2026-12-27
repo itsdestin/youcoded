@@ -3,10 +3,11 @@
 // HOW: each item of each row is one record `rec:pref:<row>:<item>` holding JSON ('' = removed); the newer edit wins per item.
 // `seen` is what this device and the Mesh last agreed on: an item that differs from it was changed here, one the Mesh differs from was
 // changed elsewhere. WHY not timestamps in every store: most stores keep none, and this needs nothing from them.
+import fs from 'node:fs';
 import { reportFailure } from '../report-failure';
 import { atomicWrite } from '../atomic-write';
 import { readStoreFile } from '../store-file';
-import { prefRows, onPrefsChanged, type PrefRow } from './bus';
+import { prefRows, onPrefsChanged, takeStoreResets, type PrefRow } from './bus';
 
 export interface PrefsMesh {
   settingsOf(key: string): Promise<Record<string, unknown>>;
@@ -34,6 +35,8 @@ interface State {
   pending: Record<string, { raw: string; at: number }>;
   /** Sent without knowing when it was set: kept in the replaced file if another device's value takes its place. */
   untimed: Record<string, true>;
+  /** Rows whose store was reset: until the next pass has read them, nothing in them counts as the person's change. */
+  fresh: Record<string, true>;
   /** Has a full pass ever run? Before that nothing is timed: what is here was here before sync. */
   ran: boolean;
 }
@@ -78,7 +81,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     if (state) return state;
     let saved: Partial<State> | null = null;
     try { saved = readStoreFile<State>(o.stateFile) ?? null; } catch { /* benign: unreadable reads as never synced, where the other devices' values win and ours are backed up */ }
-    return (state = { seen: saved?.seen ?? {}, pending: saved?.pending ?? {}, untimed: saved?.untimed ?? {}, ran: saved?.ran === true });
+    return (state = { seen: saved?.seen ?? {}, pending: saved?.pending ?? {}, untimed: saved?.untimed ?? {}, fresh: saved?.fresh ?? {}, ran: saved?.ran === true });
   };
   const save = async (): Promise<void> => { await atomicWrite(o.stateFile, JSON.stringify(load())); };
   const enqueue = (what: string, fn: () => Promise<void>): Promise<void> => {
@@ -88,6 +91,24 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   };
 
   const keyOf = (row: string, item: string): string => `${PREFIX}${row}:${item}`;
+  const intact = (file: string): boolean => {
+    let text: string;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
+    try { JSON.parse(text); return true; } catch { return false; /* benign: empty or damaged, which is what is asked */ }
+  };
+  /** WHY: a store started afresh would otherwise send "everything was removed" to every device. Forgetting what was agreed makes the values come back from them. */
+  function forgetReset(): void {
+    const s = load();
+    const reset = new Set(takeStoreResets());
+    for (const row of prefRows()) {
+      const file = row.file?.();
+      if (!file || (!reset.has(file) && intact(file))) continue;
+      const prefix = keyOf(row.name, '');
+      for (const held of [s.seen, s.pending, s.untimed]) {
+        for (const k of Object.keys(held)) if (k.startsWith(prefix)) { delete held[k]; s.fresh[row.name] = true; }
+      }
+    }
+  }
   async function themeOn(): Promise<boolean> {
     const row = prefRows().find((r) => r.name === THEME_SWITCH_ROW);
     return (await row?.read())?._ === true;
@@ -95,6 +116,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   /** This device's items of a row as keys and texts, `''` for one that was here before and is gone. */
   async function localOf(row: PrefRow): Promise<Map<string, string> | null> {
     let items = await row.read();
+    forgetReset();
     if (!items) return null;
     const prefix = keyOf(row.name, '');
     const synced = Object.keys(load().seen).some((k) => k.startsWith(prefix));
@@ -119,7 +141,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     for (const row of [...prefRows()].sort((a, b) => Number(b.name === THEME_SWITCH_ROW) - Number(a.name === THEME_SWITCH_ROW))) {
       if (row.gate === 'theme' && (s.pending[switchKey]?.raw ?? s.seen[switchKey]) !== 'true') continue;
       const mine = await localOf(row);
-      if (!mine) continue;
+      if (!mine || s.fresh[row.name]) continue;
       for (const [key, raw] of mine) {
         if (raw === (s.seen[key] ?? '')) { delete s.pending[key]; continue; }
         if (s.pending[key]?.raw !== raw) s.pending[key] = { raw, at: now() };
@@ -139,8 +161,14 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
     const mine = await localOf(row);
     if (!mine) return;
     const prefix = keyOf(row.name, '');
-    const keys = new Set([...mine.keys(), ...[...inMesh].filter((k) => k.startsWith(prefix))]);
     const changes: Record<string, unknown> = {};
+    // A device nobody touched here takes what the others have, defaults they removed included: merging would bring those back everywhere.
+    if (row.defaults && mine.size === 0 && !Object.keys(s.seen).some((k) => k.startsWith(prefix)) && [...inMesh].some((k) => k.startsWith(prefix))
+      && canonical(await row.read()) === canonical(row.defaults)) {
+      for (const item of Object.keys(row.defaults)) if (!(await mesh.settingsOf(keyOf(row.name, item))).pref) changes[item] = undefined;
+    }
+    const dropped = Object.keys(changes).length > 0;
+    const keys = new Set([...mine.keys(), ...[...inMesh].filter((k) => k.startsWith(prefix))]);
     const applied = new Map<string, string>();
     const replaced: Array<{ key: string; value: string }> = [];
     // WHY 2 and 1: a value nobody timed (there before sync) loses to any real change, and of two such the device that made the set wins.
@@ -175,16 +203,18 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
       delete s.pending[key]; delete s.untimed[key];
     }
     if (replaced.length > 0) await keep(replaced);
-    if (applied.size === 0) return;
+    delete s.fresh[row.name];
+    if (applied.size === 0 && !dropped) return;
     await row.apply(changes);
     // WHY read back: what the row could not hold (a full list, a theme whose files are not here yet) must not later read as removed or changed here.
     const after = await row.read();
-    let took = false;
+    takeStoreResets(); // a first write finds no file, which is no reset
+    let took = dropped;
     for (const [key, theirs] of applied) {
       const got = after?.[key.slice(prefix.length)];
+      // WHY what is here and not what was sent: a row that keeps its own order or keeps an old value would otherwise look newly changed, and send it, for ever
       if (got === undefined) { if (theirs === '') s.seen[key] = ''; else delete s.seen[key]; }
-      // nothing was taken (the old value is still here): remember THAT, else it reads as the person's newest change and goes to every device
-      else s.seen[key] = canonical(got) === mine.get(key) ? mine.get(key)! : theirs;
+      else s.seen[key] = row.noRemoval ? theirs : canonical(got);
       if ((got === undefined ? '' : canonical(got)) !== (mine.get(key) ?? '')) took = true;
     }
     if (took) arrived.push(row.name);
