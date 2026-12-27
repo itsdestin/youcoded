@@ -16,15 +16,13 @@ export type ScenarioId =
   | 'statusbar-cc' | 'statusbar-local' | 'statusbar-metered' | 'statusbar-unpriced' | 'statusbar-delegated'
   | 'usage-large-change'
   | 'site'
-  // A cold start after a crash: nothing open, four conversations to reopen.
-  | 'welcome-back'
-  // Past conversations, nothing open or to reopen: the welcome page's New + Resume buttons.
+  // Past conversations, nothing open: the welcome page's New + Resume buttons.
   | 'returning';
 
 export const SCENARIO_IDS: readonly ScenarioId[] = [
   'default', 'empty', 'no-providers', 'refused', 'stress',
   'statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated', 'usage-large-change',
-  'site', 'welcome-back', 'returning',
+  'site', 'returning',
 ];
 
 /** Hand-kept copy of ResumeBrowser.tsx's unexported `PastSession`. */
@@ -263,17 +261,6 @@ export function seed(scenario: ScenarioId): MockState {
     case 'statusbar-delegated':
     case 'usage-large-change':
       return { ...base, sessions: base.sessions.filter((s) => s.id === 'wb-2') };
-    case 'welcome-back':
-      // Rows 0–2 and 4: reuse-the-model and model-not-here cases. Row 3 was closed, not crashed. Row 2's local
-      // model is NOT installed: the "pick a model first" case.
-      return {
-        ...base,
-        sessions: [],
-        past: base.past.map((r) =>
-          r.sessionId === 'wb-past-1' ? { ...r, lastUsedModel: { modelId: 'gpt-5.6-sol', providerType: 'chatgpt', providerLabel: 'ChatGPT Plan' } }
-          : r.sessionId === 'wb-past-4' ? { ...r, lastUsedModel: { modelId: 'anthropic/claude-sonnet-4-6', providerType: 'openrouter', providerLabel: 'OpenRouter' } }
-          : r),
-      };
     case 'returning':
       return { ...base, sessions: [] };
     case 'refused':

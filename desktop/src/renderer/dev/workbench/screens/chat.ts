@@ -273,8 +273,6 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/voice/vocabulary#stress', 'dialog', 'stress'), scenario: 'stress', params: { vocabulary: 'stress' } },
   { ...chat('chat/voice/vocabulary#narrow', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   { name: 'welcome', tags: ['view'], scenario: 'empty' },
-  { name: 'welcome/back', tags: ['dialog'], scenario: 'welcome-back', mark: 'chat/resume',
-    escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   // The folder list in a window as small as the buddy's chat (320 wide, short): never wider than the window, and it opens upward when
   // there is no room below the button. No newIn: the folder list exists in v1.3.3 (only its fit changed).
   { name: 'welcome/new-session#folders-small-window', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 320, height: 380 }, open: ['youcoded'] },
