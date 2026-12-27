@@ -688,6 +688,9 @@ mesh.removeSuperHost | invoke mesh:remove-super-host  | = | = | =
 mesh.renameDevice#0 | invoke mesh:rename-device {"name":"<undefined>"} | = | = | =
 mesh.renameDevice#1 | invoke mesh:rename-device {"name":"s0"} | = | = | =
 mesh.renameDevice#2 | invoke mesh:rename-device {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.renameForWindows#0 | invoke mesh:rename-for-windows  | = | = | =
+mesh.renameForWindows#1 | invoke mesh:rename-for-windows "s0" | = | = | =
+mesh.renameForWindows#2 | invoke mesh:rename-for-windows {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.resetupProject#0 | invoke mesh:resetup-project  | = | = | =
 mesh.resetupProject#1 | invoke mesh:resetup-project "s0" | = | = | =
 mesh.resetupProject#2 | invoke mesh:resetup-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

@@ -51,9 +51,11 @@ describe('file names Windows cannot write', () => {
     w.write('A', 'more.md', 'z');
     expect(await w.quiesce({ cap: 40 })).not.toBeNull();
     expect(listed()).toMatchObject([{ path: 'What? notes.md', to: 'What notes 2.md' }]);
-    // two or more: nothing is said yet
-    w.write('A', 'b: c.md', 'y');
+    // several: each is listed, with a name of its own
+    w.write('A', 'b: c.md', 'y'); w.write('A', 'a?.md', '1'); w.write('A', 'a*.md', '2');
     expect(await w.quiesce({ cap: 40 })).not.toBeNull();
-    expect(listed()).toEqual([]);
+    const many = listed() as Array<{ path: string; to: string }>;
+    expect(many.map((a) => a.path).sort()).toEqual(['What? notes.md', 'a*.md', 'a?.md', 'b: c.md']);
+    expect(new Set(many.map((a) => a.to.toLowerCase())).size).toBe(4);
   });
 });

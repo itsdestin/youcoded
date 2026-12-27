@@ -69,6 +69,7 @@ export function bridgeMethods(wire: BridgeWire) {
       noteSwitched: () => call('mesh:note-switched', {}),
       syncProblems: () => call('mesh:sync-problems', {}),
       resetupProject: (req: Req<'mesh:resetup-project'>) => call('mesh:resetup-project', req),
+      renameForWindows: (req: Req<'mesh:rename-for-windows'>) => call('mesh:rename-for-windows', req),
       restoreFromBackup: (req: Req<'mesh:restore-from-backup'>) => call('mesh:restore-from-backup', req),
       backupNow: () => call('mesh:backup-now', {}),
       trashRestore: (ids: string[]) => call('mesh:trash-restore', { ids }),

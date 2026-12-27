@@ -1036,17 +1036,19 @@ export class MeshProject {
     const t = this.now();
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
   }
-  /** Says which one file a Windows device cannot save. WHY only when there is exactly one: the screen for many is not decided. */
+  /** Says which files a Windows device cannot save, each with the name suggested for it. */
   private windowsLook = 0;
   private async noteWindowsName(names: string[]): Promise<void> {
     const look = ++this.windowsLook;
-    const bad = this.windowsNames ? [] : names.filter(windowsCannotWrite);
-    const only = bad.length === 1 && (await this.o.windowsPeer?.()) ? bad[0] : null;
+    const bad = this.windowsNames ? [] : names.filter(windowsCannotWrite).slice(0, 500);
+    const shown = bad.length > 0 && (await this.o.windowsPeer?.()) ? bad : [];
     // a later look has newer names, and speaks instead
     if (look !== this.windowsLook) return;
-    if (only !== null && this.attention.has(`windows-name|${only}`)) return;
-    if ([...this.attention.keys()].some((k) => k.startsWith('windows-name|'))) this.clearAttention('windows-name');
-    if (only !== null) this.noteAttention('windows-name', only, undefined, windowsName(only, names));
+    // no suggestion is a name already there, or one suggested to another
+    const taken = [...names];
+    const want = new Map(shown.map((p) => { const to = windowsName(p, taken); taken.push(to); return [p, to] as const; }));
+    for (const a of [...this.attention.values()]) if (a.reason === 'windows-name' && a.path && want.get(a.path) !== a.to) this.clearAttention('windows-name', a.path);
+    for (const [p, to] of want) this.noteAttention('windows-name', p, undefined, to);
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }

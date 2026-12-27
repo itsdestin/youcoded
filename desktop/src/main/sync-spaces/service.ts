@@ -3,6 +3,7 @@
 // functions IPC and remote-server call.
 import fs from 'fs';
 import { selfDeviceName } from './device-registry';
+import os from 'os';
 import path from 'path';
 import { ManagedRoots } from './managed-roots';
 import { SpaceManager, repoNameForSpace } from './space-manager';
@@ -596,6 +597,7 @@ export async function syncSpacesStatus(asked?: { sourcePath: string; name: strin
   const registry = roots ? await readProjectRegistry(roots.personalRoot) : [];
   const byName = new Map(registry.map((e) => [e.name, e]));
   return {
+    home: os.homedir(),
     ...(asked?.sourcePath ? { staysPut: await staysPut(asked.sourcePath, asked.name) } : {}),
     enabled: manager?.isEnabled() ?? false,
     // the devices keep projects in step themselves: a project is synced only by being switched on for that
@@ -942,6 +944,8 @@ export async function syncSpacesCreateProject(name: string) {
  *  caller so this module needs no SessionManager. */
 export async function syncSpacesImportProject(sourcePath: string, name: string, liveCwds: string[]) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
+  // never synced, and never moved: everything this person owns is in it
+  if (path.resolve(sourcePath) === path.resolve(os.homedir())) return { ok: false as const, error: 'Your home folder stays on each device.' };
   // Enable sync on a project that was stopped: the same button and window; it also lifts the stop, for all the devices that had it
   const stopped = (await deviceSync?.stopped?.(sourcePath)) === true;
   const inPlace = await staysPut(sourcePath, name);
