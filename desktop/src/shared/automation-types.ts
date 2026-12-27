@@ -131,7 +131,7 @@ export type AutomationTranscript =
   | ({ ok: true } & import('./types').TranscriptPageResult)
   | { ok: false; error: string };
 
-interface AutomationWaiting {
+export interface AutomationWaiting {
   runId: string;
   /** What it wants to do, in words: "Send a reply to Sam Lee". */
   action: string;
