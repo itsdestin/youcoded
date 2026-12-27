@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The clock sentence is on screen once: the floating notice waits while the box on Devices says it, and comes back after.
-import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';

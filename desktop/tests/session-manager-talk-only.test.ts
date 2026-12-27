@@ -97,7 +97,7 @@ describe('a talk-only chat cannot start a new Claude Code conversation (reviewer
 
 describe('the app\'s own relay stays on for a talk-only chat (live run: the chat view never became ready without it)', () => {
   // WHY an explicit temp home (reviewer round 5): nothing here may depend on what HOME happens to be during the suite
-  const makeHome = () => { const home = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-home-')); expect(home.startsWith(os.tmpdir())).toBe(true); const dir = path.join(home, '.claude', 'youcoded-hooks'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'relay.js'), '// test'); return { home, relay: path.join(dir, 'relay.js') }; };
+  const makeHome = () => { const home = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-home-')); vi.spyOn(os, 'homedir').mockReturnValue(home); expect(home.startsWith(os.tmpdir())).toBe(true); const dir = path.join(home, '.claude', 'youcoded-hooks'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'relay.js'), '// test'); return { home, relay: path.join(dir, 'relay.js') }; };
   it('createSession only names the settings file (no disk work); the file holds only the relay, SessionStart included, and nothing of the person\'s own hooks', async () => {
     const { home, relay } = makeHome();
     const file = await prepareTalkOnlySettings(tmpDir, home);

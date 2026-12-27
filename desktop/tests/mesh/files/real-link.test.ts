@@ -2,7 +2,7 @@
 // other as encrypted frames, and the relay's stored bytes never contain the files.
 import fs from 'fs';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KIND_TIP, tipBody } from '../../../src/main/mesh/files/wire';
 import { generateIdentity, setIdFor } from '../../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../../src/main/mesh/crypto/roster';
@@ -78,7 +78,6 @@ describe('project files over the real link', () => {
     await out.B.transport.helloAll();
     await until(() => fs.existsSync(path.join(out.B.root, 'later.txt')));
     expect(fs.readFileSync(path.join(out.B.root, 'later.txt'), 'utf8')).toBe('while you were away\n');
-    for (let i = 0; i < 100 && ![...hub.groups].every(([g, list]) => !g.startsWith('project:') || list.length === 0); i++) { await out.A.project.pump(); await new Promise((r) => setTimeout(r, 100)); }
-    expect([...hub.groups].every(([g, list]) => !g.startsWith('project:') || list.length === 0)).toBe(true);
+    await vi.waitFor(async () => { await out.A.project.pump(); expect([...hub.groups].every(([g, list]) => !g.startsWith('project:') || list.length === 0)).toBe(true); }, { timeout: 30_000, interval: 100 });
   }, 180_000);
 });

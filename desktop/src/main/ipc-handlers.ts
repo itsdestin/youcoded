@@ -57,7 +57,6 @@ import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPub
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation } from './mesh/active';
-import { chatFileHere } from './mesh/chat-roots';
 import { reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
@@ -485,7 +484,7 @@ export function registerIpcHandlers(
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
       await activeMeshUi()?.restoreBeforeStart(resumed.kind, resumed.id);   // local disk only, time-limited, never throws; before anything looks for the chat's file
       // Past the limit nothing can put back a swept file, so a chat without its file is not started empty; it starts once the load ends.
-      if (meshStillLoading() && !(await chatFileHere(resumed.kind, resumed.id))) throw new Error('mesh-start-check-failed');
+      if (meshStillLoading() && !(await (await import('./mesh/chat-roots')).chatFileHere(resumed.kind, resumed.id))) throw new Error('mesh-start-check-failed');
       checkWindow();
     }
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && sharesWithDevices(opts.provider) && opts.cwd) {
