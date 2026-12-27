@@ -12,7 +12,5 @@ export function followMeshState(cb: (state: MeshState | undefined) => void, onEr
   ask();
   // the app's poke: a device added or removed, a chat moved
   const offPoke = b.onNoticesChanged?.(ask);
-  // WHY a timer for now: the computer does not push the state yet. It goes when the push does.
-  const again = setInterval(() => { if (!document.hidden) ask(); }, 5_000);
-  return () => { live = false; off?.(); offPoke?.(); clearInterval(again); };
+  return () => { live = false; off?.(); offPoke?.(); };
 }

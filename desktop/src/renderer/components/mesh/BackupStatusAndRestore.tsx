@@ -135,11 +135,12 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   }, []);
   useEffect(() => {
     void read();
-    // WHY nothing is asked while the window is hidden (a minimised app should do no work), and one read as soon as it is shown again so the status is never stale on return
-    const t = setInterval(() => { if (!document.hidden) void read(); }, 20_000);
-    const onShow = (): void => { if (!document.hidden) void read(); };
+    const off = bridge()?.onStateChanged?.((s) => { if (alive.current) { setState(s); setNow(Date.now()); } });
+    // Only the clock behind "how long ago": nothing is asked, and nothing ticks while the window is hidden.
+    const t = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 20_000);
+    const onShow = (): void => { if (!document.hidden) setNow(Date.now()); };
     document.addEventListener('visibilitychange', onShow);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
+    return () => { off?.(); clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
   }, [read]);
   const restore = useCallback((p: Provider) => {
     const m = bridge(); if (!m) return;

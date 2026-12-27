@@ -1,7 +1,7 @@
 // The Devices screens as the app shows them: the Settings row and the popup that walks the list, adding, joining, removing and the 30-day offer.
 //
 // WHY this is the only file here that calls window.claude.mesh: every screen below is DevicesViews.tsx handed a snapshot (`MeshState`);
-// the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
+// the engine's pairing is a conversation that moves on its own, so this draws whatever stage the pushed snapshot reports, instead
 // of keeping a second copy of the stages. With the Mesh switch off the first answer is `{ on: false }` and the row never appears.
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -20,12 +20,11 @@ import { directWords, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobText } from '../ui';
 
-const POLL_MS = 1500;
 const ok: MeshAck = { ok: true };
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
 /** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet.
- *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up polls nor overwrite a newer one. */
+ *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up reads nor overwrite a newer one. */
 function useMeshState(active: boolean): { state: MeshState | null; refresh: () => Promise<MeshState | null> } {
   const [state, setState] = useState<MeshState | null>(null);
   const alive = useRef(true);
@@ -52,14 +51,11 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
     void p.finally(() => { if (open.current === p) open.current = null; });
     return p;
   }, []);
-  const ticking = useRef(false);
   useEffect(() => {
     if (!active) return;
     void refresh();
-    // WHY: skip the re-read while the window is hidden, so nothing ticks when nobody is looking
-    // (tests/visible-intervals.test.ts); the next visible tick catches up.
-    const t = setInterval(() => { if (document.hidden || ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
-    return () => clearInterval(t);
+    // (a pushed state is newer than any read still open)
+    return bridge()?.onStateChanged?.((s) => { shown.current = ++started.current; setState(s); });
   }, [active, refresh]);
   return { state, refresh };
 }
@@ -76,7 +72,7 @@ export function MeshDevicesRow() {
   const [startJoin, setStartJoin] = useState(false);
   const { state, refresh } = useMeshState(false);
   useEffect(() => { void refresh(); }, [refresh]);
-  // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup already re-reads every 1.5 s).
+  // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup is pushed the state too).
   useEffect(() => bridge()?.onNoticesChanged?.(() => { void refresh(); }), [refresh]);
   // "Manage devices…" in a chat's device menu: open this popup (open-devices.ts). Checked once on arrival (Settings was not drawn when the request went out) and then live.
   useEffect(() => {
