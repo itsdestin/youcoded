@@ -667,6 +667,7 @@ export class MeshDevicesUi {
       const off = m.startsWith('already-host') ? null : svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
+        if (m.startsWith('reply-running')) return fail('reply-running');
         if (m.startsWith('no-such-chat')) return fail('chat-not-found');
         if (m.startsWith('checking')) return fail('chat-checking');
         if (m.startsWith('chat-body-on-no-device-that-is-on')) return fail('chat-unreachable');
