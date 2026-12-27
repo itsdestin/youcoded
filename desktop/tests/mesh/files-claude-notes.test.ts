@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
+import { notesKey } from '../../src/main/mesh/claude-notes';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { serviceWorld, type SDev } from './service-world';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
@@ -47,6 +48,8 @@ describe("Claude's notes about a project", () => {
     await t.until('the edit comes back', () => t.note('A', 'one.md') === 'second\n');
     fs.rmSync(path.join(t.notes('A'), 'one.md'));
     await t.until('the removal arrives', () => t.note('B', 'one.md') === null);
+    // no computer goes on storing the removed note's text
+    await t.until('its text is gone from the stored values', () => t.D.A.svc.allNewest(notesKey('p1')).filter((v) => v.value.includes('"one.md"')).every((v) => v.value.includes('"z":""')));
     expect(t.note('B', 'MEMORY.md')).toBe('- one\n');
     expect(t.note('A', 'link.md')).not.toBeNull();
   }, 600_000);
@@ -75,16 +78,22 @@ describe("Claude's notes about a project", () => {
     expect(fs.readFileSync(path.join(notesOf(B, facts.facts.destination), 'MEMORY.md'), 'utf8')).toBe('- one\n');
   }, 600_000);
 
-  it('both computers wrote notes apart: the lists are joined, different files are both kept, and the newer of one file stays', async () => {
+  it('two computers that each had their own notes keep both texts, once, and after that the newer edit wins', async () => {
     const t = await world();
+    t.write('A', 'MEMORY.md', '- [same](same.md) from a\n'); t.write('A', 'a.md', 'a\n'); t.write('A', 'same.md', 'as A has it\n');
+    t.write('B', 'MEMORY.md', '- from b\n- [same](same.md) from b\n'); t.write('B', 'b.md', 'b\n'); t.write('B', 'same.md', 'as B has it\n');
     await t.share();
-    await t.until('the project arrives', () => fs.existsSync(path.join(t.S.B.root, 'start.txt')));
-    t.write('A', 'MEMORY.md', '- from a\n'); t.write('A', 'a.md', 'a\n'); t.write('A', 'same.md', 'as A has it\n');
-    t.write('B', 'MEMORY.md', '- from b\n'); t.write('B', 'b.md', 'b\n'); t.write('B', 'same.md', 'as B has it\n');
-    // (file times are the real clock, the channel's are the test's: B's copy is made the newer one)
-    fs.utimesSync(path.join(t.notes('B'), 'same.md'), new Date(4e12), new Date(4e12));
-    await t.until('both have everything', () => ['A', 'B'].every((n) => t.note(n, 'a.md') === 'a\n' && t.note(n, 'b.md') === 'b\n' && t.note(n, 'same.md') === 'as B has it\n' && (t.note(n, 'MEMORY.md') ?? '').includes('- from a') && (t.note(n, 'MEMORY.md') ?? '').includes('- from b')));
-    expect(fs.readdirSync(t.notes('A')).sort()).toEqual(['MEMORY.md', 'a.md', 'b.md', 'same.md']);
+    const files = ['MEMORY.md', 'a.md', 'b.md', 'same-2.md', 'same.md'];
+    const agreed = (): boolean => fs.existsSync(t.notes('B')) && files.every((f) => t.note('A', f) !== null && t.note('A', f) === t.note('B', f));
+    await t.until('both have everything', agreed);
+    await t.W.elapse(30_000, 5_000);
+    for (const n of ['A', 'B']) expect(fs.readdirSync(t.notes(n)).sort()).toEqual(files);
+    expect([t.note('A', 'same.md'), t.note('A', 'same-2.md')].sort()).toEqual(['as A has it\n', 'as B has it\n']);
+    expect(t.note('A', 'MEMORY.md')).toContain('](same-2.md)');
+    t.write('A', 'same.md', 'edited\n');
+    await t.until('the edit replaces it', () => t.note('B', 'same.md') === 'edited\n');
+    await t.W.elapse(30_000, 5_000);
+    for (const n of ['A', 'B']) expect(fs.readdirSync(t.notes(n)).sort()).toEqual(files);
   }, 600_000);
 
   it('both computers add a line to the list while apart, each after having sent its own: both lines stay on both', async () => {
@@ -142,6 +151,23 @@ describe("Claude's notes about a project", () => {
       expect(execFileSync('git', ['--git-dir', path.join(t.S[n].root, '.youcoded', 'sync.git'), 'log', '--all', '--name-only', '--format=']).toString()).not.toMatch(/notes|MEMORY/);
       expect(t.note(n, 'MEMORY.md')).toBe('- mine\n');
     }
+  }, 600_000);
+
+  it('a mark in a folder that names one of the app\'s own folders does not make it that folder', async () => {
+    const t = await world();
+    const mark = path.join(t.S.B.root, '.youcoded', 'mesh-files'); fs.mkdirSync(mark, { recursive: true });
+    fs.writeFileSync(path.join(mark, 'owner'), 'mesh-files\nproject: personal-files\n');
+    await expect(t.D.B.svc.shareFolder(t.S.B.root)).rejects.toThrow();
+  }, 600_000);
+
+  it('Remove on such a folder never touches the app\'s own folder it names', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const folder = tmp('marked-'); const mark = path.join(folder, '.youcoded', 'mesh-files'); fs.mkdirSync(mark, { recursive: true });
+    fs.writeFileSync(path.join(mark, 'owner'), 'mesh-files\nproject: personal-files\n');
+    const A = await W.boot('A', { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [folder] }) });
+    await A.svc.createSet();
+    await A.svc.reconcileSyncedProjects();
+    expect(fs.existsSync(path.join(W.dirs.A, 'mesh', 'files', 'stopped', 'personal-files'))).toBe(false);
   }, 600_000);
 
   it('a notes folder that two different folders share does not travel', async () => {
