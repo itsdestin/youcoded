@@ -83,7 +83,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
   it('the kept card reads no terminal, types nothing, and still lets the person dismiss it', () => {
     watch();
     const onDismiss = vi.fn();
-    render(<ExpiredApprovalActions sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
+    render(<ExpiredApprovalActions words={{ icon: 'file', title: 'Run a command' }} sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
     expect(screen.getByText(/answer on the device running this chat/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }));
     expect(onDismiss).toHaveBeenCalled();
@@ -103,7 +103,8 @@ describe('surfaces of a watched chat read nothing of this device', () => {
       refreshDelayMs: 0, isWatched: isWatchedChat,
     });
     const ev = (sessionId: string) => ({ type: 'tool-use', sessionId, data: { toolName: 'Write', toolUseId: `t-${sessionId}`, toolInput: { file_path: '/p/a.md' } } }) as never;
-    tracker.handle(ev(W)); tracker.handle(ev(LOCAL));
+    const done = (sessionId: string) => ({ type: 'tool-result', sessionId, data: { toolUseId: `t-${sessionId}` } }) as never;
+    for (const id of [W, LOCAL]) { tracker.handle(ev(id)); tracker.handle(done(id)); }
     // the local chat's record and list read are awaited (the positive half); the watched chat's absence is then judged
     await vi.waitFor(() => { expect(appended).toEqual([LOCAL]); expect(listed).toEqual([LOCAL]); });
     tracker.dispose();

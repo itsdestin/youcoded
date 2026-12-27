@@ -2,6 +2,11 @@
 // time (artifacts:list-folder, any depth or size); search and the type filter use the capped
 // whole-project list (LIST_ALL_FILES). Badge counts stay folder totals. Files outside the project
 // folder belong to the Session Drawer. A deleted file is badged with the plain word "deleted".
+import { fileKind } from '../../../../shared/artifacts/categorization';
+import { FileKindIcon } from '../icons';
+import { bigLine, BigThumb, BigEnd, BigCorner } from '../../mesh/BigFile';
+import { useProjectFiles, useProjectFile } from '../../mesh/project-files';
+import { withAwayFiles, withAwayFolders } from '../../mesh/away-records';
 import { announceFailed } from '../../../utils/announce';
 import { copyText } from '../../context-menu/clipboard';
 import { makeDraftToken, type ComposeRef } from '../../context-menu/compose-ref';
@@ -29,7 +34,7 @@ import {
 // Compact relative time for the meta strip.
 import { formatRelativeTime as relTime } from '../../../utils/format-time';
 import { getCapabilities, isRemoteMode } from '../../../platform';
-import { downloadFile, fileExit } from '../../artifact-views/download-file';
+import { canDownload, canShare, downloadFile, shareFile } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { usePhoneLayout } from '../../../hooks/use-phone-layout';
 import { PhoneFilePage } from '../PhoneFilePage';
@@ -141,6 +146,7 @@ function MiniTypeIcon({ path, size = 12 }: { path: string; size?: number }) {
   const group = fileTypeGroup(path);
   if (group === 'image') return <ImageIcon size={size} />;
   if (group === 'sheet') return <SheetIcon size={size} />;
+  if (fileKind(path) === 'video') return <FileKindIcon kind="video" size={size} />;
   if (group === 'code') return <CodeGlyphIcon size={size} />;
   return <DocIcon size={size} />;
 }
@@ -209,7 +215,7 @@ function FilesTabImpl({
   // '' = project root.
   const [currentDir, setCurrentDir] = useState('');
   // Photo-only: `shoot` opens a fixture folder (Locked needs ?filesLocked=1).
-  useScreenOpen('projects/files/folder', (dir) => { if (dir) setCurrentDir(dir); }, ['docs', 'Locked']);
+  useScreenOpen('projects/files/folder', (dir) => { if (dir) setCurrentDir(dir); }, ['docs', 'Locked', 'media']);
   // Report the folder to ProjectView. Keyed on currentDir only; the callback is a stable setter.
   useEffect(() => {
     onCurrentDirChange?.(currentDir);
@@ -373,10 +379,13 @@ function FilesTabImpl({
     if (types.size > 0 && !types.has(fileTypeGroup(a.path))) return false;
     return true;
   };
+  // Large files that are not on this device are on no disk listing: they are added from the Mesh's list.
+  const meshFiles = useProjectFiles(project.path);
+  const away = (a: ArtifactRecord) => { const f = meshFiles.get(a.path); return f && !f.hasOld ? f : undefined; };
   const filtered = useMemo(
-    () => artifacts.filter(matchesFilters),
+    () => withAwayFiles(artifacts, meshFiles, null).filter(matchesFilters),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [artifacts, search, types, showHidden],
+    [artifacts, meshFiles, search, types, showHidden],
   );
   // Re-read what is on screen.
   const refreshArtifacts = () => {
@@ -488,6 +497,8 @@ function FilesTabImpl({
     setOpenedRecord(a);
     dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId: PV_SESSION, artifactId: a.id });
   };
+  // Photo-only: `shoot` opens one file by name.
+  useScreenOpen('projects/files/open-file', (name) => { if (name) openFile(folderFiles.find((a) => a.path === name) ?? ({ id: name, path: name, kind: 'internal', absolutePath: null, lastModified: '', status: 'active', versions: [], comments: [], tags: [], discovered: true } as ArtifactRecord)); }, ['README.md', 'survey-scans.pdf']);
   const activeArtifact = pvActiveId
     ? (folderFiles.find((a) => a.id === pvActiveId)
       ?? artifacts.find((a) => a.id === pvActiveId)
@@ -521,9 +532,10 @@ function FilesTabImpl({
   // re-sorting would jump to the top. Hidden files are dropped after paging, since the listing's
   // offsets count every entry.
   const folderEntries = useMemo<FolderEntry[]>(() => [
-    ...folderFiles.filter((file) => showHidden || !isHiddenPath(file.path)).map((file) => ({ kind: 'file' as const, file })),
-    ...folderDirs.filter((dir) => showHidden || !isHiddenPath(dir.name)).map((dir) => ({ kind: 'dir' as const, dir })),
-  ], [folderFiles, folderDirs, showHidden]);
+    // Only once the listing has arrived, or they would flash up alone.
+    ...(folderLoading ? folderFiles : withAwayFiles(folderFiles, meshFiles, currentDir)).filter((file) => showHidden || !isHiddenPath(file.path)).map((file) => ({ kind: 'file' as const, file })),
+    ...(folderLoading ? folderDirs : withAwayFolders(folderDirs, meshFiles, currentDir)).filter((dir) => showHidden || !isHiddenPath(dir.name)).map((dir) => ({ kind: 'dir' as const, dir })),
+  ], [folderFiles, folderDirs, showHidden, meshFiles, currentDir, folderLoading]);
   const { visible: folderVisible, hasMore: folderRevealMore, sentinelRef: folderSentinelRef } = useChunkedReveal(folderEntries, {
     resetKey: JSON.stringify(['folder', project.id, currentDir]),
     // List view scrolls inside its box.
@@ -584,11 +596,12 @@ function FilesTabImpl({
           } ${isDeleted ? 'opacity-60' : ''}`}
           onClick={() => openFile(a)}
         >
-          <ArtifactThumbnail
+          {away(a) ? <BigThumb file={away(a)!} /> : <ArtifactThumbnail
             artifact={a}
             projectPath={project.path}
             className={`flex-1 min-h-0 w-full border-b border-edge-dim ${isDeleted ? 'grayscale' : ''}`}
-          />
+          />}
+          {meshFiles.get(a.path)?.hasOld && <div className="relative w-full h-0"><BigCorner file={meshFiles.get(a.path)!} /></div>}
           {isDeleted && (
             <span
               className="absolute top-2 right-2 px-1.5 py-0.5 text-3xs font-semibold bg-canvas/80 border border-edge rounded text-fg-2"
@@ -602,7 +615,7 @@ function FilesTabImpl({
           </span>
           {/* Flat results show the folder; folder view shows the kind. */}
           <span className="px-2.5 pb-2.5 text-3xs text-fg-muted shrink-0 truncate">
-            {flat && a.path.includes('/')
+            {away(a) && bigLine(away(a)!) ? bigLine(away(a)!) : flat && a.path.includes('/')
               ? a.path.slice(0, a.path.lastIndexOf('/'))
               : fileTypeLabel(a.path)}
           </span>
@@ -637,8 +650,9 @@ function FilesTabImpl({
           <span className={`shrink-0 ${isActive ? 'text-accent' : 'text-fg-muted'}`}>
             <MiniTypeIcon path={a.path} size={15} />
           </span>
-          <span className={`flex-1 min-w-0 truncate text-xs font-mono text-fg-2 ${isDeleted ? 'line-through' : ''}`}>
-            {filename}
+          <span className={`flex-1 min-w-0 flex flex-col gap-0.5 ${isDeleted ? 'line-through' : ''}`}>
+            <span className="truncate text-xs font-mono text-fg-2">{filename}</span>
+            {away(a) && bigLine(away(a)!) && <span className="text-3xs text-fg-muted">{bigLine(away(a)!)}</span>}
           </span>
           {isDeleted && (
             <span className="shrink-0 px-1.5 py-0.5 text-3xs font-semibold border border-edge rounded text-fg-muted">
@@ -647,8 +661,10 @@ function FilesTabImpl({
           )}
           <span className="max-sm:hidden shrink-0 w-32 truncate text-3xs text-fg-muted">{secondary}</span>
           <span className="max-sm:hidden shrink-0 w-20 text-right text-3xs text-fg-muted">
-            {relTime(a.lastModified)}
+            {a.lastModified ? relTime(a.lastModified) : ''}
           </span>
+          {/* A fixed slot while anything waits, so the time column stays in line. */}
+          {meshFiles.size > 0 && <span className="shrink-0 sm:w-24 flex justify-end">{meshFiles.get(a.path) && <BigEnd file={meshFiles.get(a.path)!} />}</span>}
         </button>
       </Tooltip>
     );
@@ -1070,6 +1086,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   const office = useOfficeHeaderAction(absPath, dispatch, () => viewRef.current?.cancelEdit());
   // Project and record go along with the path.
   const handleDownload = () => { void downloadFile(absPath, { projectRoot: project.path, artifactId: artifact.id }); };
+  const handleShare = () => { void shareFile(absPath); };
   const narrowViewport = useNarrowViewport();
   const handleCopyPath = () => {
     void copyText(absPath).then((ok) => {
@@ -1079,10 +1096,12 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     });
   };
 
+  const meshFile = useProjectFile(project.path, artifact.path);
+  const missing = !!meshFile && !meshFile.hasOld;
   // Header tools.
   const tools = (
     <>
-      {commentsState?.available && !editState.editing && (
+      {!missing && commentsState?.available && !editState.editing && (
         <button
           type="button"
           // Pressed = Comments mode, held in the hover look.
@@ -1096,7 +1115,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           {commentsState.count > 0 && <span className="text-fg-muted">{commentsState.count}</span>}
         </button>
       )}
-      {editState.isEditable && (editState.editing && editState.autosaves ? (
+      {!missing && editState.isEditable && (editState.editing && editState.autosaves ? (
         // Office files save as you edit: one Done.
         <button type="button" className={TOOL_BTN_ACCENT} onClick={() => viewRef.current?.saveEdit()}>
           <CheckIcon size={13} />
@@ -1127,7 +1146,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         </Tooltip>
       )}
       {/* Desktop only, or the buttons render dead. */}
-      {canOpenInOs && (
+      {!missing && canOpenInOs && (
         <>
           {/* Office files open in Office instead. */}
           {office ? (
@@ -1151,20 +1170,31 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           </button>
         </>
       )}
-      {/* A phone gets Download (a computer's file) or Share (its own) instead of Open and Reveal. */}
-      {fileExit() && (
-        <Tooltip text={fileExit()!}>
-          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label={fileExit()!}>
-            {fileExit() === 'Share' ? <ShareFileIcon size={13} /> : <DownloadIcon size={13} />}
+      {/* A phone gets Download (and, for its own files, Share) instead of Open and Reveal. */}
+      {!missing && canDownload() && (
+        <Tooltip text="Download">
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label="Download">
+            <DownloadIcon size={13} />
             {/* Icon only at phone width, or the file name is crushed. */}
-            {!narrowViewport && fileExit()}
+            {!narrowViewport && 'Download'}
           </button>
         </Tooltip>
       )}
-      <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCopyPath}>
-        <LinkIcon size={13} />
-        {copied ? 'Copied' : 'Copy path'}
-      </button>
+      {!missing && canShare() && (
+        <Tooltip text="Share">
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleShare} aria-label="Share">
+            <ShareFileIcon size={13} />
+            {/* Icon only at phone width, or the file name is crushed. */}
+            {!narrowViewport && 'Share'}
+          </button>
+        </Tooltip>
+      )}
+      {!missing && (
+        <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCopyPath}>
+          <LinkIcon size={13} />
+          {copied ? 'Copied' : 'Copy path'}
+        </button>
+      )}
     </>
   );
 
@@ -1255,10 +1285,11 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
             {editState.versions && (
               <Button variant="ghost" size="icon" aria-label="Earlier versions" onClick={() => viewRef.current?.openVersions()}><HistoryGlyph /></Button>
             )}
-            {fileExit() && (
-              <Button variant="ghost" size="icon" aria-label={fileExit()!} onClick={handleDownload}>
-                {fileExit() === 'Share' ? <ShareFileIcon size={16} /> : <DownloadIcon size={16} />}
-              </Button>
+            {canDownload() && (
+              <Button variant="ghost" size="icon" aria-label="Download" onClick={handleDownload}><DownloadIcon size={16} /></Button>
+            )}
+            {canShare() && (
+              <Button variant="ghost" size="icon" aria-label="Share" onClick={handleShare}><ShareFileIcon size={16} /></Button>
             )}
           </>
         )}
@@ -1289,7 +1320,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   const modifiedAt = relTime(artifact.lastModified);
   // A discovered file has no edit history: the time is the file's modified time.
-  const meta = artifact.discovered ? (
+  const meta = missing ? null : artifact.discovered ? (
     <>
       <span>on disk</span>
       {modifiedAt && (<><span className="text-fg-faint">·</span><span>modified {modifiedAt}</span></>)}
@@ -1304,6 +1335,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   return (
     <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
       {unsavedDialog}
+      <ScreenMark name="projects/files/open-file" />
       {/* The viewer scrolls itself. */}
       <div className="h-full min-h-0">
         {viewer}

@@ -1,4 +1,7 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
+import { BigChipEnd } from './mesh/BigFile';
+import { useProjectFile } from './mesh/project-files';
+import { originalFileName } from '../../shared/upload-name';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { Tooltip } from './ui';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
@@ -13,6 +16,8 @@ interface Props {
   label?: string;
   /** Open a PDF at this page (a citation's `#page=N`). */
   page?: number;
+  /** A message's own attachment chip: the message's time, so the version attached then opens. */
+  attachedAt?: number;
 }
 
 // Inline SVG so the icon inherits currentColor.
@@ -49,18 +54,20 @@ function resolveForMenu(p: string, cwd?: string): string {
   return p;
 }
 
-export function FilepathToken({ path, sessionId, variant = 'pill', label, page }: Props) {
+export function FilepathToken({ path, sessionId, variant = 'pill', label, page, attachedAt }: Props) {
   // Optional: rendered without ArtifactProvider too, where a click is a no-op.
   // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   // Basename inline; the full path is in the tooltip.
-  const name = isPastedTextPath(path) ? PASTED_TEXT_LABEL : path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
+  const name = isPastedTextPath(path) ? PASTED_TEXT_LABEL : originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const menuPath = resolveForMenu(path, sessionCwd);
+  const cwd = sessionCwd;
+  const meshFile = useProjectFile(cwd, path);
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
-  const onClick = () => { void openFile(path, page ? { page } : undefined); };
+  const onClick = () => { void openFile(path, page || attachedAt !== undefined ? { page, at: attachedAt } : undefined); };
 
   if (variant === 'inline') {
     return (
@@ -95,9 +102,10 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label, page }
       data-copy-path={menuPath || undefined}
     >
       <FileGlyph ext={ext} />
-      <span className="font-mono text-[0.85em] text-fg group-hover:underline underline-offset-2 decoration-fg-muted">
+      <span className={`${meshFile ? 'whitespace-nowrap ' : ''}font-mono text-[0.85em] text-fg group-hover:underline underline-offset-2 decoration-fg-muted`}>
         {name}
       </span>
+      {meshFile && <BigChipEnd file={meshFile} />}
     </button>
     </Tooltip>
   );
