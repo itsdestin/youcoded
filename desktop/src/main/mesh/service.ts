@@ -500,6 +500,8 @@ export class MeshService {
   filesInPlace(...a: Parameters<MeshChats['filesInPlace']>) { return this.chatOwner.filesInPlace(...a); }
   talkOnlyPreflight(...a: Parameters<MeshChats['talkOnlyPreflight']>) { return this.chatOwner.talkOnlyPreflight(...a); }
   windowStartPlan(...a: Parameters<MeshChats['windowStartPlan']>) { return this.chatOwner.windowStartPlan(...a); }
+  moveNote(chat: string) { return this.chatOwner.moveNote(chat); }
+  moveMarks(chat: string) { return this.chatOwner.moveMarks(chat); }
   pickedModel(...a: Parameters<MeshChats['pickedModel']>) { return this.chatOwner.pickedModel(...a); }
   bindingHere(...a: Parameters<MeshChats['bindingHere']>) { return this.chatOwner.bindingHere(...a); }
   claudeModelMissing(...a: Parameters<MeshChats['claudeModelMissing']>) { return this.chatOwner.claudeModelMissing(...a); }

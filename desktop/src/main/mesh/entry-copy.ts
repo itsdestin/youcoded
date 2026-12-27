@@ -55,6 +55,9 @@ function leftOver(line: Buffer): boolean {
     return HOUSEKEEPING.has(o.type as string);
   } catch { return false; /* benign: a line that cannot be read counts */ }
 }
+/** Is this a message, a reply or part of one, a tool call or its result (or a line this build does not know)? */
+export const wouldBeMissed = (line: Buffer): boolean => !leftOver(line);
+
 /** How many lines of `x` there are up to its last one that matters. */
 async function toLastThatMatters(store: Store, x: StoredCopy): Promise<number> {
   const byCopy = seen.get(store) ?? (seen.set(store, new Map()), seen.get(store) as Map<string, { at: string; lines: number }>);
