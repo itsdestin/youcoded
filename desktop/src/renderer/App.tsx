@@ -1698,7 +1698,7 @@ function AppInner() {
   // The person is done with a chat that ended by itself: the computer is told too, or Welcome back offers it again.
   const dismissEnded = useCallback((id: string) => {
     // benign: the chat is already gone there; this only drops it from Welcome back.
-    void Promise.resolve(window.claude.session.destroy(id)).catch(() => {});
+    void Promise.resolve(window.claude.session.destroy(id, { userClose: true })).catch(() => {});
     removeSessionLocally(id);
   }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
@@ -1747,7 +1747,7 @@ function AppInner() {
       if (launchInNewWindow) (window as any).claude?.detach?.openDetached?.({ sessionId: info.id });
     },
     // The tab was closed while the session was being made: end that session, as the handoff tab does for an orphaned one.
-    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id); },
+    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id, { userClose: true }); },
   };
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
