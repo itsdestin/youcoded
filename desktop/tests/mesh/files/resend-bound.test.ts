@@ -14,8 +14,9 @@ describe('sending an unanswered update again', () => {
     const transfer = { inflight: new Map(), stopped: false };
     inner.out.set('gone', transfer);                       // a transfer to a device that is not among the peers
     inner.watchSend('gone', transfer);
+    await vi.waitFor(() => expect(again.mock.calls.length).toBeGreaterThan(1), { timeout: 30_000 });
+    // settle: longer than all six re-watches, so a seventh would have happened
     await new Promise((r) => setTimeout(r, 400));
-    expect(again.mock.calls.length).toBeGreaterThan(1);
     expect(again.mock.calls.length, 'first watch and six more').toBeLessThanOrEqual(7);
     inner.out.delete('gone'); again.mockRestore();
   }, 120_000);

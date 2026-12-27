@@ -12,7 +12,7 @@ const keyboardCss = readSource(path.join(__dirname, '..', 'src', 'renderer', 'st
 describe('touch terminal bottom chrome', () => {
   it('App gives the bottom chrome the floating and docked classes in touch terminal view', () => {
     // Floating so it rides up with the keyboard and the terminal runs behind it (globals.css, "Touch terminal view").
-    expect(app).toMatch(/currentViewMode === 'chat' \? ' bottom-float' : isTerminalTouch \? ' bottom-float bottom-docked' : ''/);
+    expect(app).toMatch(/barView === 'chat' \? ' bottom-float' : isTerminalTouch \? ' bottom-float bottom-docked' : ''/);
   });
 
   it('under the phone terminal layout, the terminal grid stops above the floating bar and SLIDES with the keyboard, never shrinks', () => {
