@@ -25,7 +25,7 @@ export class HereRecord {
   constructor(private readonly root: string, private readonly file: string, private readonly device = '', private readonly devOf: DevOf = diskOf, private readonly counter?: string) {}
 
   /** This very folder on this very device: the record travels with a copied or moved folder, and says nothing about the files the copy missed. */
-  private async identity(): Promise<string> {
+  async identity(): Promise<string> {
     const st = await fs.promises.stat(this.root);
     return `${st.ino}:${Math.round(st.birthtimeMs)}:${this.device}`;
   }
