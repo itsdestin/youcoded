@@ -4,6 +4,8 @@ import { copyWords, watchWords } from './mesh/mesh-words';
 import { reachNow } from './mesh/reach';
 
 export interface SyncStatusData {
+  /** The computer's home folder: never synced. */
+  home?: string;
   enabled: boolean;
   /** The person's devices keep projects in step themselves. Older hosts don't send it. */
   devicesSync?: boolean;
@@ -31,7 +33,7 @@ export interface SyncStatusData {
   oversizeLimitMb?: number;
 }
 
-export interface SyncDot { color: 'green' | 'red' | 'gray'; label: string }
+export interface SyncDot { color: 'green' | 'red' | 'gray'; label: string; /** the home folder: the label is a fact, with nothing to press */ home?: true }
 
 const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
@@ -66,6 +68,7 @@ export const ONLY_HERE = 'Only on this device';
 
 export function syncDotFor(folderPath: string, status: SyncStatusData | null): SyncDot | null {
   if (!status) return null; // status() rejected (e.g. Android): no dot
+  if (status.home && norm(folderPath) === norm(status.home)) return { color: 'gray', label: ONLY_HERE, home: true }; // never synced: the chip says so and offers nothing
   const space = findSpaceFor(folderPath, status);
   // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
   if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };

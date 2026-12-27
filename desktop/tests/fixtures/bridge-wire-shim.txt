@@ -655,6 +655,9 @@ mesh.removeSuperHost | mesh:remove-super-host "<undefined>" wait 30000 | = | = |
 mesh.renameDevice#0 | mesh:rename-device {} wait 30000 | = | = | reject unsupported
 mesh.renameDevice#1 | mesh:rename-device {"name":"s0"} wait 30000 | = | = | reject unsupported
 mesh.renameDevice#2 | mesh:rename-device {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.renameForWindows#0 | mesh:rename-for-windows "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.renameForWindows#1 | mesh:rename-for-windows "s0" wait 30000 | = | = | reject unsupported
+mesh.renameForWindows#2 | mesh:rename-for-windows {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 mesh.resetupProject#0 | mesh:resetup-project "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.resetupProject#1 | mesh:resetup-project "s0" wait 30000 | = | = | reject unsupported
 mesh.resetupProject#2 | mesh:resetup-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported

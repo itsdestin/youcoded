@@ -210,7 +210,7 @@ export function useNewSessionForm({ active, warning, installsClaude }: { active:
   };
 
   return {
-    cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
+    cwd, setCwd, dangerous, skipSwitch, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,
     nb, preset, setPreset, modelChoice, applyModelChoice, load, create, createBlocked, gateSkip, gateSmallModel,

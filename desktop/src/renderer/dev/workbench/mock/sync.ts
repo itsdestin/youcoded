@@ -103,6 +103,7 @@ export function createSyncMocks(ctx: MockContext) {
     const base = syncSpaces.status;
     (syncSpaces as { status: () => Promise<unknown> }).status = async () => {
       const st = await base();
+      const home = new URLSearchParams(location.search).get('home'); // `&home=<folder>`: that folder is the computer's home
       const events = st.recentEvents.filter((e: { type: string }) => e.type !== 'error');
       // `off`: the sync switch in Settings; `nocause`: a project that fails with no reason given
       if (syncSwitch === 'off') return { ...st, enabled: false, recentEvents: events };
@@ -110,7 +111,7 @@ export function createSyncMocks(ctx: MockContext) {
       // `mesh`: kept in step between paired devices, with GitHub sync off
       if (syncSwitch === 'mesh') {
         const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
-        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x !== held && x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }] };
+        return { ...st, ...(home ? { home } : {}), enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x !== held && x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }] };
       }
       // `waiting`: the other device is off and this one is waiting for it to join
       if (syncSwitch === 'waiting') {

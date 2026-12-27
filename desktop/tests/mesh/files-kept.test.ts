@@ -150,9 +150,16 @@ describe('a change reaches a device that was asleep', () => {
     expect(await t.D.B.svc.newerFilesElsewhere(t.S.B.root)).toEqual(['A']);
     expect((await t.P.B.status()).attention.map((a) => a.reason)).toContain('newer-files-elsewhere');
     t.wake('A');
-    await W.until(async () => { await t.round('A', 'B'); return fs.existsSync(t.file('B', 'big3.bin')); }, 'the live copy', 1_200_000, 1_000);
+    // WHY "keeps moving" and no time limit: how fast 36 MB crosses here depends on the test machine (answers to pieces wait on real timers, the pace is measured on the pretend clock, so a fast machine crawls at one small piece a second)
+    let most = 0; let still = 0;
+    await W.until(async () => {
+      await t.round('A', 'B');
+      const have = [...(t.P.A as unknown as { out: Map<string, { have: Set<number> }> }).out.values()][0]?.have.size ?? 0;
+      if (have > most) { most = have; still = 0; } else if (++still > 300) throw new Error(`the live copy stopped moving after ${most} parts`);
+      return fs.existsSync(t.file('B', 'big3.bin'));
+    }, 'the live copy', 6_000_000, 1_000);
     expect(await t.P.B.newerElsewhere()).toEqual([]);
-  }, 600_000);
+  }, 900_000);
 
   it('a growing 100 MB file, and a server that will not take project changes, never stop anything else being sent', async () => {
     const t = await world(['A', 'B']);

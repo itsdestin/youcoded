@@ -65,7 +65,7 @@ export interface MoveWish {
   size?: { chat: number; side: number };
 }
 /** A chat with no message yet has nothing in the store to say where and how it runs, so the device running it says so with the move. `cwd` null: "No folder". */
-export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
+export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null; /** `cwd` is the sender's home folder */ home?: true }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
 interface AskBody { act?: number; size?: string; id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; press?: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
@@ -96,7 +96,7 @@ function parseFresh(s: string): FreshChat {
   try { v = JSON.parse(s) as Partial<FreshChat>; } catch { throw new MeshCryptoError('malformed', 'fresh'); }
   const str = (x: unknown): string | null => { if (x !== null && typeof x !== 'string') throw new MeshCryptoError('malformed', 'fresh'); return x; };
   if (!v || typeof v !== 'object' || (v.fast !== null && typeof v.fast !== 'boolean')) throw new MeshCryptoError('malformed', 'fresh');
-  return { cwd: str(v.cwd), model: str(v.model), mode: str(v.mode), effort: str(v.effort), fast: v.fast };
+  return { cwd: str(v.cwd), model: str(v.model), mode: str(v.mode), effort: str(v.effort), fast: v.fast, ...(v.home === true ? { home: true as const } : {}) };
 }
 function freshText(v: unknown): string { const s = asText(v, 'fresh', FRESH_MAX); parseFresh(s); return s; }
 function parseAsk(body: unknown): AskBody {
@@ -137,6 +137,8 @@ export interface MoveTargetPort {
   replyWhy?(chat: string): string;
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
+  /** Mark what is still waiting "not sent", so none of it starts here and it goes with the chat. */
+  holdWaiting?(chat: string): Promise<void>;
   providerOf(chat: string): string | null;
   /** The provider this device last ran the chat on, for a chat not open here. */
   savedProvider?(chat: string): Promise<string | null>;
@@ -415,6 +417,8 @@ export class ChatMover {
       }
       // WHY waited before it is judged: a start under way ends by itself, and refusing it would tell a person the computer is busy
       await this.started(chat);
+      // WHY held at the press, before "is a reply running": a move waits for that reply only. Left waiting, the next message would start here when it ends.
+      if (!check) await p.holdWaiting?.(chat);
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');

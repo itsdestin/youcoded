@@ -27,6 +27,8 @@ export class FakeRelay {
   readonly rooms = new Map<string, { roster: Map<string, { signKey: Buffer; removed: boolean }>; groups: Map<string, Array<{ seq: number; bytes: Buffer; w?: string }>>; lastN: Map<string, number>; entries: Map<string, string[]>; intro: Map<string, string> }>();
   /** Test knob: answer every roster-put with this refusal (null = behave). A transient reason ('roster-rate-limited') is retried by the app. */
   rosterPutRefusal: string | null = null;
+  /** Test knob: refuse every roster-put except a removal, as a server with that allowance used up does. */
+  onlyRemovals = false;
   /** Every roster statement accepted, in order: kind and the (hex) entry id. */
   readonly accepted: Array<{ kind: string; entry: string; seen: string[] }> = [];
   readonly conns = new Set<Conn>();
@@ -244,6 +246,7 @@ export class FakeRelay {
         const st = { kind: h.kind, room: Buffer.from(c.room, 'hex'), signer: Buffer.from(h.signer, 'hex'), target: Buffer.from(h.target, 'hex'), targetKey: h.targetKey ? Buffer.from(h.targetKey, 'hex') : null, entry: Buffer.from(h.entry, 'hex'), seen: (h.seen as string[]).map((x) => Buffer.from(x, 'hex')), at: h.at };
         if (!verifySig(signer.signKey, rosterStatementMessage(st), Buffer.from(h.sig, 'hex'))) return this.send(c, { op: 'refused', ...id, reason: 'bad-signature' });
         if (this.rosterPutRefusal) return this.send(c, { op: 'refused', ...id, reason: this.rosterPutRefusal });
+        if (this.onlyRemovals && h.kind !== 'remove') return this.send(c, { op: 'refused', ...id, reason: 'roster-rate-limited' });
         // The relay's ANCESTRY rule, as the Worker applies it (relay-room.ts rosterPut): the first statement names the creator's genesis
         // entry alone; every later one must reach the signer's own introduction through statements the relay has accepted. This is what a
         // rename the relay never heard of used to break, so the stand-in must enforce it too or the unit tests could not catch that.

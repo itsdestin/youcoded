@@ -309,6 +309,17 @@ export const problemWords = {
   // DRAFT: a file another device deleted could not be moved to the trash, so it stayed
   trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
+  // his picture (Q-79); "Rename" for one file
+  windowsNames: (n: number) => `Windows can’t save ${n} files.`,
+  renameAll: 'Rename all',
+  renameOne: 'Rename',
+  renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
+  renameBody: 'The new names appear on every device. Anything that points to an old name won’t find it.',
+  renameNow: 'Now',
+  renameNew: 'New name',
+  // DRAFT: the ones that were left out
+  renameLeft: (n: number) => `${n === 1 ? 'This file was' : `These ${n} files were`} not renamed: open or changing, or the new name is taken.`,
+  renameFailed: 'The files could not be renamed.',
   general: "This project's sync needs a look.",
   // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
   newerElsewhere: (name?: string) => (name ? `${name} has newer files and is offline` : 'Another device has newer files and is offline'),
@@ -371,7 +382,6 @@ export interface MoveSituation {
   commandsRunning: number;
   helpersRunning: number;
   /** A message is waiting to be sent in the chat (queued behind a card or pop-up). */
-  messageWaiting?: boolean;
 }
 /** The decided sentence (decided-sources 2.1, table "The switch waits for a running reply to end."). */
 export const MOVE_WAITS_LINE = 'The switch waits for a running reply to end.';
@@ -389,7 +399,7 @@ export function moveLines(m: MoveSituation): string[] {
   const out: string[] = [];
   // WHY the move now waits instead of refusing (owner's decision, questions-13 Q-7, decided-sources 2.1: "The switch waits for a running reply to end"): the sentence is the decided one, word for word.
   // A message still waiting to be sent is delivered by the chat's own queue first (nothing is dropped or sent twice), so it is the same wait.
-  if (m.replyRunning || m.messageWaiting) out.push(MOVE_WAITS_LINE);
+  if (m.replyRunning) out.push(MOVE_WAITS_LINE);
   const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
   if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));

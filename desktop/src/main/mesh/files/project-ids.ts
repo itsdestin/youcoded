@@ -106,19 +106,24 @@ export class ProjectIds {
   /** The folder a chat's recorded folder means on THIS device: itself when it is in a project here; else the same place in this device's folder for the project the chat names (project-refs.ts);
    *  else, for a chat recorded before chats named one, the place a copy was made (the alias); else itself. */
   resolve(recorded: string): Promise<string> {
-    return this.serial(async () => {
-      const m = await this.load();
-      for (const folder of m.values()) if (placeInside(folder, recorded) !== null) return recorded;
-      const named = new Set<string>();
-      for (const ref of this.refs?.of(recorded) ?? []) { const here = m.get(ref.id); if (here) named.add(ref.rel ? path.join(here, ...ref.rel.split('/')) : here); }
-      if (named.size === 1) return [...named][0];   // two projects recorded at one path on two computers: not decided here
-      const exact = this.aliases.get(recorded); if (exact) return exact;
-      // a folder inside one that was copied
-      for (const [theirs, mine] of this.aliases) {
-        if (recorded.startsWith(theirs) && /^[\\/]/.test(recorded.slice(theirs.length))) return path.join(mine, ...recorded.slice(theirs.length).split(/[\\/]/).filter(Boolean));
-      }
-      return recorded;
-    });
+    return this.serial(async () => this.meaning(await this.load(), recorded));
+  }
+  private meaning(m: Map<string, string>, recorded: string): string {
+    for (const folder of m.values()) if (placeInside(folder, recorded) !== null) return recorded;
+    const named = new Set<string>();
+    for (const ref of this.refs?.of(recorded) ?? []) { const here = m.get(ref.id); if (here) named.add(ref.rel ? path.join(here, ...ref.rel.split('/')) : here); }
+    if (named.size === 1) return [...named][0];   // two projects recorded at one path on two computers: not decided here
+    const exact = this.aliases.get(recorded); if (exact) return exact;
+    // a folder inside one that was copied
+    for (const [theirs, mine] of this.aliases) {
+      if (recorded.startsWith(theirs) && /^[\\/]/.test(recorded.slice(theirs.length))) return path.join(mine, ...recorded.slice(theirs.length).split(/[\\/]/).filter(Boolean));
+    }
+    return recorded;
+  }
+  /** Does `recorded`, under this or another computer's path, lead to a project kept here? Answered from what is already read (false before that). */
+  linked(recorded: string): boolean {
+    const m = this.map; if (!m) return false;
+    return (this.refs?.of(recorded) ?? []).some((r) => m.has(r.id)) || this.meaning(m, recorded) !== recorded || [...m.values()].some((f) => placeInside(f, recorded) !== null);
   }
   /** The folder this device keeps `id` in, or null. */
   async folderOf(id: string): Promise<string | null> { return this.serial(async () => (await this.load()).get(id) ?? null); }

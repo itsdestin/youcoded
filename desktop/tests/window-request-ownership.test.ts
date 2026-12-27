@@ -66,7 +66,7 @@ vi.mock('../src/main/harness/native-session-host', () => {
   }
   // Everything else registerIpcHandlers could touch (create, destroy, send, compact, ...) is an inert async no-op.
   for (const m of ['create', 'destroy', 'destroyAll', 'clear', 'compact', 'quiesce', 'interrupt', 'send', 'invokeSkill', 'setModelReleasedHandler',
-    'setPermissionMode', 'respondPermission', 'removeQueued', 'setBinding']) (NativeSessionHostStub.prototype as any)[m] = async () => {};
+    'setPermissionMode', 'respondPermission', 'removeQueued', 'setBinding', 'sweepLinkedOrphans', 'listAsync']) (NativeSessionHostStub.prototype as any)[m] = async () => {};
   return { NativeSessionHost: NativeSessionHostStub };
 });
 
@@ -77,6 +77,9 @@ import path from 'node:path';
 import { REPORTER_STATE_FILE } from '../src/main/agy/reporter-plugin';
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
+import { noteMeshStarting } from '../src/main/mesh/active';
+import { WindowRegistry } from '../src/main/window-registry';
+import { createWelcomeBackStore } from '../src/main/welcome-back-store';
 import { IPC } from '../src/shared/types';
 import { NativeHome } from '../src/main/native-home';
 
@@ -152,6 +155,33 @@ describe('a new or resumed chat belongs to the window that opened it', () => {
       await runSessionCreate({ provider: 'claude', cwd: '/tmp' });
       expect(writes.mock.calls.filter(([file]) => file === 'providers.json')).toEqual([]);
     } finally { writes.mockRestore(); }
+  });
+});
+
+// A chat brought back at launch is asked for by no window. Unowned, it is left out of the close warning and the window quits without asking.
+describe('a chat that comes back at launch gets its window like any other', () => {
+  it('after a restart, closing the window counts it', { timeout: 20000 }, async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-back-')), 'welcome-back.json');
+    const before = createWelcomeBackStore(file, fs.promises);
+    await before.startup();
+    before.track('open-before', '11111111-1111-4111-8111-111111111111', 'claude', false, undefined, '/tmp');
+    await before.flush();
+
+    const store = createWelcomeBackStore(file, fs.promises); // the next launch
+    void store.startup();
+    const info = { id: 'back-at-launch', name: 'x', cwd: '/tmp', provider: 'claude' as const, status: 'active' as const, createdAt: 1, permissionMode: 'normal' as const, skipPermissions: false };
+    const manager: any = Object.assign(new EventEmitter(), {
+      createSession: vi.fn(() => { manager.emit('session-created', info); return info; }),
+      destroySession: vi.fn(() => true), listSessions: vi.fn(() => []), getSession: vi.fn(() => info), sendInput: vi.fn(), resizeSession: vi.fn(),
+    });
+    const mainWindow: any = { isDestroyed: () => false, webContents: { send: vi.fn() } };
+    const registry = new WindowRegistry();
+    registry.registerWindow(1, 1, 'main');
+    const skills: any = { configStore: { getPackages: vi.fn(() => ({})) }, install: vi.fn(), installMany: vi.fn(), ensureBundledPluginsInstalled: vi.fn(), ensureMigrated: vi.fn() };
+    noteMeshStarting(Promise.resolve());
+    registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager, mainWindow, skills, undefined, undefined, undefined, undefined, registry, undefined, undefined, store);
+    // what the close warning counts
+    await vi.waitFor(() => expect(registry.sessionsForWindow(1)).toEqual(['back-at-launch']), { timeout: 8000 });
   });
 });
 

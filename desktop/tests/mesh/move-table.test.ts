@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
+import { HOME_PROJECT_ID } from '../../src/shared/no-folder';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
 import { createResumeAdmission } from '../../src/main/conversations/resume-admission';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -58,6 +59,7 @@ let W: ReturnType<typeof serviceWorld>;
 /** Recorded folder (A's) -> B's own place for it, and whether the two are kept in step. */
 const places = new Map<string, { b: string; synced: boolean }>();
 const facts: Record<string, { cwd: string; model: string | null }> = {};
+const unsaved = { on: false };
 const offered: Record<string, Array<{ path: string; nickname: string }>> = {};
 
 function appOn(d: string): App {
@@ -79,7 +81,9 @@ function appOn(d: string): App {
       ...(rt === 'claude-code' ? { claudeOwn: { any: false, names: [MODELS['claude-code'].own], allowed: null } } : {}),
       native: rt === 'native' ? [{ providerId: 'p', modelId: 'm-1', label: 'One' }, { providerId: 'q', modelId: 'm-2', label: 'Two' }] : [],
     }),
-    projects: () => offered[d] ?? [], deviceModes: async () => ({ effort: 'medium', fast: false }),
+    // (a folder this computer has is in its saved list, unless a test says it never was)
+    projects: () => [...(offered[d] ?? []), ...(d === 'B' ? [...places.values()].filter((p) => !unsaved.on && fs.existsSync(p.b)).map((p) => ({ path: p.b, nickname: 'P' })) : [])], deviceModes: async () => ({ effort: 'medium', fast: false }),
+    get ownFolders() { return [dev[d].svc.o.homeFolder ?? '']; },
     createNewSession: async (opts) => {
       const id = randomUUID(); const kind = opts.provider === 'claude' ? 'claude-code' : opts.provider;
       const chat = `${kind}:${id}`; facts[chat] = { cwd: opts.cwd, model: null }; starts.push({ chat, opts: opts as never }); live.set(chat, id); return { id };
@@ -136,11 +140,12 @@ async function on<T>(d: string, p: () => Promise<T>): Promise<T> {
 }
 
 /** A chat running on A, in its own project folder. */
-async function chatOnA(c: Case): Promise<{ chat: string; id: string; folderA: string; folderB: string }> {
+async function chatOnA(c: Case, homes?: { a: string; b: string }): Promise<{ chat: string; id: string; folderA: string; folderB: string }> {
   const id = randomUUID(); const chat = `${c.kind}:${id}`; const model = modelOf(c);
-  const folderA = path.join(dev.A.dir, 'p', id); const folderB = path.join(dev.B.dir, 'p', id); fs.mkdirSync(folderA, { recursive: true });
+  const folderA = homes?.a ?? path.join(dev.A.dir, 'p', id); const folderB = homes?.b ?? path.join(dev.B.dir, 'p', id); fs.mkdirSync(folderA, { recursive: true });
   if (c.project === 'here' || c.project.startsWith('unsynced')) fs.mkdirSync(folderB, { recursive: true });
-  places.set(folderA, { b: folderB, synced: c.project === 'here' });
+  if (homes) fs.mkdirSync(folderB, { recursive: true });
+  else places.set(folderA, { b: folderB, synced: c.project === 'here' });
   facts[chat] = { cwd: folderA, model };
   const root = c.kind === 'claude-code' ? dev.A.claudeDir : c.kind === 'native' ? dev.A.nativeDir : (dev.A as unknown as { agyDir: string }).agyDir;
   const dir = path.join(root, (c.kind === 'claude-code' ? ccProjectSlug : nativeStoreSlug)(folderA)); const file = path.join(dir, `${id}.jsonl`);
@@ -230,6 +235,16 @@ async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcom
 }
 
 describe('a chat moved between two computers, with more than one thing to sort out', () => {
+  it('nothing said, and the folder is here but was never saved: it is treated as not here', async () => {
+    unsaved.on = true;
+    try {
+      const c: Case = { action: 'move to', kind: 'claude-code', model: 'here', project: 'unsynced, without', said: false };
+      await world();
+      const { chat, folderA } = await chatOnA(c);
+      expect(await moveAway(c, chat, folderA)).toMatchObject({ asked: ['project'] });
+      expect(apps.B.starts.map((s) => [!!s.opts.talkOnly, s.opts.cwd === places.get(folderA)!.b])).toEqual([[true, false]]);
+    } finally { unsaved.on = false; }
+  });
   it.each(CASES)('$action · $kind · model $model · project $project · said $said', async (c) => {
     await world();
     const { chat, id, folderA, folderB } = await chatOnA(c);
@@ -682,4 +697,62 @@ describe('closed while it moved, and word of the close comes late', () => {
     await W.elapse(90_000, 2_000); await W.inSync(60_000);
     expect([apps.A.live.has(chat), apps.B.live.has(chat)]).toEqual([false, false]);
   }, 600_000);
+});
+
+// Q-81: a chat in the home folder runs in the home folder of whichever computer it moves to; nothing is asked, whatever the two paths are.
+describe('a chat in the home folder', () => {
+  async function homeWorld(c: Case) {
+    await world();
+    const a = path.join(dev.A.dir, 'Users', 'sam'); const b = path.join(dev.B.dir, 'home', 'destin');
+    dev.A.svc.o.homeFolder = a; dev.B.svc.o.homeFolder = b;
+    // the app's own answers, not the world's stand-ins, so the home folder is judged by the real rules
+    vi.mocked(dev.B.svc.projectOwner.localProjectFolder).mockRestore();
+    for (const d of ['A', 'B']) vi.mocked(dev[d].svc.projectNeedsSync).mockRestore();
+    const made = await chatOnA(c, { a, b });
+    return { ...made, a, b };
+  }
+  it.each((['move to', 'continue here', 'resume'] as const).flatMap((action) => [true, false].map((said) => ({ action, said }))).filter((c) => c.said || c.action !== 'resume'))(   // (nothing said cannot be resumed with the other computer off)
+    '$action, something said: $said', async ({ action, said }) => {
+    const c: Case = { action, kind: 'claude-code', model: 'here', project: 'here', said };
+    const { chat, a, b } = await homeWorld(c);
+    if (action === 'resume') { apps.A.live.delete(chat); dev.A.carrier.setOnline(false); await W.elapse(60_000, 1_000); }
+    const out = action === 'move to' ? await moveAway(c, chat, a) : await bringHere(c, chat, a);
+    expect(out).toEqual({ asked: [] });
+    expect(apps.B.starts.map((s) => [s.opts.cwd, !!s.opts.talkOnly])).toEqual([[b, false]]);
+    if (said) expect(await dev.B.svc.moveNote(chat)).toContain('home folder');
+  });
+  it('a Windows path marked as a home folder means this computer\'s own, and an unmarked one stays itself', async () => {
+    await world();
+    dev.B.svc.o.homeFolder = path.join(dev.B.dir, 'home');
+    const owner = dev.B.svc.projectOwner; vi.mocked(owner.localProjectFolder).mockRestore();
+    owner.projectRefs.add('C:\\Users\\Sam', HOME_PROJECT_ID, '');
+    expect(await owner.localProjectFolder('C:\\Users\\Sam')).toBe(dev.B.svc.o.homeFolder);
+    expect(await owner.localProjectFolder('C:\\Users\\Sam\\code')).toBe('C:\\Users\\Sam\\code');
+  });
+  it('a mark from another device never turns a project kept here, or a folder inside one, into the home folder', async () => {
+    await world();
+    const home = path.join(dev.B.dir, 'home'); const project = path.join(home, 'work');
+    dev.B.svc.o.homeFolder = home; dev.B.svc.o.listedFolders = () => [home, project];
+    const owner = dev.B.svc.projectOwner; vi.mocked(owner.localProjectFolder).mockRestore();
+    for (const dir of [project, path.join(project, 'part')]) {
+      owner.projectRefs.add(dir, HOME_PROJECT_ID, '');
+      expect(await owner.localProjectFolder(dir)).toBe(dir);
+    }
+    // a project not on this computer yet: it is asked about, not started in home
+    owner.projectRefs.add('/Users/sam/later', 'not-here-yet', ''); owner.projectRefs.add('/Users/sam/later', HOME_PROJECT_ID, '');
+    expect(await owner.localProjectFolder('/Users/sam/later')).toBe('/Users/sam/later');
+  });
+});
+
+describe('a file attached under a network address', () => {
+  it('is read from the copy held here, without looking at the address', async () => {
+    const { chat } = await (async () => { await world(); return chatOnA({ action: 'move to', kind: 'claude-code', model: 'here', project: 'here', said: true }); })();
+    const file = path.join(dev.A.dir, 'picture.png'); fs.writeFileSync(file, 'picture');
+    const address = `/${file}`;   // two slashes: written as a network address is, and still this file
+    await on('A', () => dev.A.svc.chatOwner.keepAttachments(chat, [address]));
+    await W.until(async () => !!(await dev.A.svc.attachmentCopy(address, { chats: [chat] }))?.copy, 'a copy is held', 60_000);
+    const stat = vi.spyOn(fs.promises, 'stat');
+    expect(await dev.A.svc.attachmentCopy(address, { chats: [chat] })).toMatchObject({ use: true });
+    expect(stat.mock.calls.map((c) => c[0])).not.toContain(address);
+  });
 });

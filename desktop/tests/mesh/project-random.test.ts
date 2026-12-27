@@ -136,6 +136,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   }
   /** Every line ever typed, and every line a person themselves removed: the rest must survive. */
   const written = new Set<string>(resumed?.written); const removed = new Set<string>(resumed?.removed); let tok = resumed?.tok ?? 0;
+  // who pressed Stop for every computer, and whether that press could be sent at once
+  let stopper: { n: N; sent: boolean } | null = null;
   const chats: Array<{ chat: string; on: N }> = resumed?.chats ?? [];
   const strays: string[] = resumed?.strays ?? [];   // folders no longer used that may still hold a person's lines
   let at = 0;
@@ -312,7 +314,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
           x.stopped = x.folder; x.presses++; save();
           await keepingFiles(n, 'stop', async () => { await setProjectStopped(personal(n), path.basename(x.folder!), 'r'); await reconcile(n); });
         } else if (shared(n)) {
-          x.stopped = x.folder; stoppedAll = true; for (const m of NAMES) s[m].presses++; save();
+          x.stopped = x.folder; stoppedAll = true; stopper = { n, sent: x.online }; for (const m of NAMES) s[m].presses++; save();
           await keepingFiles(n, 'stop', () => answer(x.dev.svc.stopFolder(x.folder!, true)));
           await settleSome(3);
         }
@@ -330,7 +332,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         { const was = x.removedHere; x.removedHere = false; const wasStopped = x.stopped; x.stopped = null;
           const ok = await answer(x.dev.svc.shareFolder(x.folder, { chosen: true }).then(() => true));
           if (!ok) { x.removedHere = was; x.stopped = wasStopped; }
-          if (stoppedAll) { await reconcile(n); if (shared(n)) breaks('stop-undone', `${n} switched on a project stopped for every computer, and the next look left it on`); x.stopped = x.folder; x.presses++; } }
+          // WHY not while the press never left the computer it was made on: nothing can know of it yet. That it holds once everyone is back is checked at the end.
+          if (stoppedAll && x.online && (!stopper || stopper.sent || s[stopper.n].online)) { await reconcile(n); if (shared(n)) breaks('stop-undone', `${n} switched on a project stopped for every computer, and the next look left it on`); x.stopped = x.folder; x.presses++; } }
         save(); break;
       case 'move-into': {
         if (!outside || !x.folder || x.movedIn || x.away || !(x.removedHere || x.stopped)) break;
@@ -476,8 +479,10 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     // (typed on a computer that syncs now, so it has had every chance to travel)
     if (!removed.has(t) && synced.includes(t[0] as N) && !r.shot.includes(`${t}\n`) && new Set(rows.map((y) => y.shot)).size === 1) breaks('line-not-everywhere', `${t} is missing on ${r.n}`);
   }
+  // (what each computer holds and was last told, printed with a failure that only shows under load)
+  const versions = async (): Promise<string> => (await Promise.all(synced.map(async (n) => { const p = s[n].dev.svc.sharedProject(s[n].folder!)!; const st = await p.status(); const q = p as unknown as { tookIn: Map<string, string>; behind: string[] }; return `${n}=${s[n].dev.svc.status().deviceId.slice(0, 6)} head ${st.head?.slice(0, 7)} told ${JSON.stringify(Object.entries(st.peers).map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} took ${JSON.stringify([...q.tookIn].map(([k, v]) => [k.slice(0, 6), v.slice(0, 7)]))} waits ${JSON.stringify(q.behind.map((k) => k.slice(0, 6)))}`; }))).join(' | ');
   // the same files everywhere: nobody is shown as waiting, not even for a computer that no longer keeps the project
-  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)}`); }
+  if (new Set(rows.map((r) => r.shot)).size === 1) for (const n of synced) { const w = s[n].dev.svc.waitingProjects(); if (w.length) breaks('same-files-still-waiting', `${n}: ${JSON.stringify(w)} ${await versions()}`); }
   for (const { chat, on } of chats) for (const n of synced) {
     const row = (await s[n].dev.svc.chats()).find((c) => c.chatId === chat);
     if (!row?.project) continue;

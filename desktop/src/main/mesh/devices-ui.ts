@@ -24,7 +24,7 @@ import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
 import type { MoveMark } from './move-mark';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshRenameNamesResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -827,6 +827,10 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     if (!project) return { ok: false, failure: { reason: 'cannot-start' } };
     try { await svc.resetupProject(project); return { ok: true }; } catch (cause) { reportFailure({ what: 'set up sync again for a project', cause, where: 'mesh.resetupProject' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  async renameForWindows(req: { project?: unknown; changes?: unknown }): Promise<MeshRenameNamesResult> {
+    const changes = Array.isArray(req.changes) ? (req.changes as Array<{ path?: unknown; to?: unknown }>).filter((c): c is { path: string; to: string } => typeof c?.path === 'string' && typeof c.to === 'string') : [];
+    try { return { ok: true, ...(await this.#svc.renameForWindows(String(req.project ?? ''), changes)) }; } catch (cause) { reportFailure({ what: 'rename files Windows cannot save', cause, where: 'mesh.renameForWindows' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
   async fetchProject(chatId: string, existing?: 'combine' | 'apart'): Promise<MeshFetchStartResult> {
