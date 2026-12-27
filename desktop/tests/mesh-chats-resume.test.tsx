@@ -304,6 +304,21 @@ describe('Resume for a chat whose device is off', () => {
     await waitFor(() => expect(mesh.continueHere).toHaveBeenCalled());
     expect(await screen.findByText('Continue on this device')).toBeInTheDocument();
   });
+  it('a chat whose computer was removed is resumed here by Resume itself: no popup first', async () => {
+    const { onResume, onClose, mesh } = mount([row('a', 'off one', { deviceOnline: false, needsContinue: 'removed' })]);
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(onResume).toHaveBeenCalled());
+    expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' });
+    expect(onResume.mock.calls[0][0]).toBe('moved');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+  it('and a refusal then appears with its sentence', async () => {
+    mount([row('a', 'off one', { deviceOnline: false, needsContinue: 'removed' })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'chat-unreachable' } }) });
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    expect(await screen.findByRole('dialog')).toHaveTextContent(/Try again|chat/i);
+  });
   it('Continue here takes the chat over, then resumes it here under the id the engine answers', async () => {
     const { onResume, onClose, mesh } = mount([row('a', 'off one', { deviceOnline: false })]);
     await open('off one');

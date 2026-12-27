@@ -30,7 +30,7 @@ function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; cha
   const svc = {
     presses: new Presses(),
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
-    roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
+    roster: { removedIds: () => new Set<string>(), activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
     chats: rows, chatList: rows, leftoverSessionsOf: () => [], hideableLeftoversOf: async () => [], unreadableLeftoversOf: async () => [], chatNotSent: () => false, watchChat,
     // the real service answers these from the project registry; with nothing copied it is the plain folder check

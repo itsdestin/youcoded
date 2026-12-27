@@ -14,12 +14,14 @@ import { confirmStarted } from './confirm-started';
 import { continueWhenArrived, stopFlag } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
+import { announce } from '../../utils/announce';
 import { isPending, isWait, startPending, usePending, type PendingAttempt } from './pending-move';
 import { MoveWaits } from './MoveWaits';
 import { moveWords } from './mesh-words';
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
-type Asked = { sessionId?: string; prompt: MeshPrompt };
+// `quiet`: nothing to ask (its computer was removed), so nothing is shown unless there is something to say
+type Asked = { sessionId?: string; prompt: MeshPrompt; quiet?: boolean };
 // what one question (and its wait) is about
 const keyOf = (a: Asked): string => a.sessionId ?? a.prompt.fact.chatId;
 
@@ -37,9 +39,26 @@ export default function ContinueAsk() {
   // a chat whose computer is off, pressed on another screen: asked here, over that screen
   const [elsewhere, setElsewhere] = useState<(ElsewhereQuestion & { kind: 'offline' | 'away' }) | null>(null);
   useEffect(() => {
-    setElsewhereAsker((q) => { const kind = resumeRoute(q.fact); if (kind !== 'offline' && kind !== 'away') return false; setElsewhere({ ...q, kind }); return true; });
+    setElsewhereAsker((q) => {
+      const kind = resumeRoute(q.fact); if (kind !== 'offline' && kind !== 'away') return false;
+      // a removed computer runs nothing: the chat is simply resumed here, like any ended chat
+      if (kind === 'offline' && q.fact.needsContinue === 'removed') {
+        const id = q.fact.chatId;
+        q.go();
+        // WHY guarded and said: no popup holds the screen here, so the same press again would start the chat twice
+        announce('Resuming…');
+        if (!bringing.current.has(id) && !isPending(id)) {
+          bringing.current.add(id);
+          void goRef.current?.({ prompt: { kind, fact: q.fact }, quiet: true }).finally(() => bringing.current.delete(id));
+        }
+        return true;
+      }
+      setElsewhere({ ...q, kind }); return true;
+    });
     return () => setElsewhereAsker(null);
   }, []);
+  const bringing = useRef(new Set<string>());
+  const goRef = useRef<((at: Asked) => Promise<void>) | null>(null);
   // the press being waited on; Cancel stops it
   const press = useRef(stopFlag());
   // the press whose question went away because the chat arrived by another route
@@ -95,9 +114,10 @@ export default function ContinueAsk() {
   };
   const go = async (at: Asked) => {
     const { sessionId, prompt } = at, chat = { chatId: prompt.fact.chatId };
-    const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
+    const { quiet } = at;
+    const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, quiet, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
     const mine = press.current = stopFlag();
-    setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
+    setAsked({ sessionId, quiet, prompt: { ...prompt, busy: true, failure: undefined } });
     // WHY only without a tab: such a chat must not be taken over by a computer that then cannot run it (the Resume list asks the same)
     const why = sessionId ? null : await refusedHere(chat.chatId);
     if (mine.stopped) return;
@@ -125,6 +145,7 @@ export default function ContinueAsk() {
     setAsked(null);
     await restart(sessionId, chat.chatId, r);
   };
+  goRef.current = go;
   if (choose) {
     if (choose.claude) {
       return <ResumeModelDialog layer={3} binding={null} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async () => undefined}
@@ -148,6 +169,7 @@ export default function ContinueAsk() {
   if (signInStop) return <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />;
   if (!asked) return null;
   const { prompt } = asked;
+  if (asked.quiet && prompt.busy && !prompt.waiting && !prompt.tooLate) return null;
   // one wait per chat: asked again while it waits, the wait is what shows
   if (pending && !prompt.busy) return <MoveWaits chatKey={keyOf(asked)} title={moveWords.here} onOk={() => setAsked(null)} />;
   return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(asked); }} onClose={() => { press.current.stopped = true; keepModelPick(prompt.fact.chatId, null); setAsked(null); }} />;
