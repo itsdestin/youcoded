@@ -984,6 +984,8 @@ export class MeshDevicesUi {
       // WHY (review): no relay address is the same clean answer "Add a device" gives, not a general error
       if (e instanceof NoRelayConfiguredError) return fail('relay-not-ready');
       if (e instanceof JoinRefused) return fail(refusalReason(e.why));
+      // the server could not be connected to at all (meeting-client.ts's own word); one that answered and refused or closed is not this
+      if (e instanceof Error && e.message === 'meeting-connect-failed') return fail('cannot-reach');
       return fail('error');
     }
   }
