@@ -171,7 +171,9 @@ export class ProjectFetcher {
     const moved = present || beside ? null : await this.#o.port.markedFolder?.(info.project!) ?? null;
     // WHY before the place the other device suggests: "Restore" puts a project whose folder is gone back where it was on THIS device
     const gone = moved || beside ? null : await this.#o.port.goneAt?.(info.project!) ?? null;
-    const wanted = moved ?? gone ?? (present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
+    // WHY an EMPTY folder that is here goes through destinationFor too: it is filled without a question, and its path was named by another device
+    const asked = present && await destinationState(local).then((st) => st === 'exists', () => true /* benign: the look at the destination below says what is wrong */);
+    const wanted = moved ?? gone ?? (asked ? local : present ? destinationFor(local, this.#o.home, this.#o.home, info.name!) : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
     let destination = wanted;
     // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
     if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
