@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
-import { PERSONAL_FILES_ID } from './internal-projects';
+import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
@@ -264,7 +264,7 @@ export class MeshProject {
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
     this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
-      extraIgnores: ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
+      extraIgnores: ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : []), ...(o.projectId === THEMES_ID ? themeExcludeLines(this.root) : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */

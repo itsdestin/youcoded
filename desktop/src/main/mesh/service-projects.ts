@@ -9,7 +9,7 @@ import { defaultProjectFolder } from './transcript-place';
 import { randomBytes } from 'crypto';
 import type { CopyStep } from './move-chat';
 import { offHolder } from './files/off-holder';
-import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
+import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID, SPECIALISTS_ID, THEMES_ID } from './files/internal-projects';
 import { liveStops, projectKey, stopKey, tokensOf } from './control/settings';
 import { SET_PREFS_KEY } from './control/settings';
 import fs from 'fs';
@@ -393,6 +393,7 @@ export class MeshProjects {
     this.#superProjects?.start();
     // WHY caught: an unreadable list is left exactly as it is, and the step below still marks the projects it named
     for (const [id, folder] of await ids.all().catch((cause) => { reportFailure({ what: 'read the list of projects this device syncs', cause, where: 'mesh.service' }); return [] as Array<[string, string]>; })) {
+      if (id === THEMES_ID) continue;   // the switch decides: its owner asks again at every start
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
       { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
@@ -521,6 +522,23 @@ export class MeshProjects {
     await fs.promises.mkdir(folder, { recursive: true });
     if (await this.oldSyncClaims(folder)) { this.mesh.o.log('personal-wait-older-sync', {}); return false; }
     await this.registerProject({ id: `project:${PERSONAL_FILES_ID}`, kind: 'project', root: folder }, PERSONAL_FILES_ID);
+    return true;
+  }
+  /** Carry the helpers the person made, as Personal files are. seedRoot: each device may already have some, so they need a common start. */
+  async syncSpecialists(folder: string): Promise<boolean> { return this.carryAppFolder(folder, SPECIALISTS_ID); }
+  /** Carry installed themes while the switch is on; off stops carrying and leaves every file where it is. */
+  async syncThemes(folder: string, on: boolean): Promise<boolean> {
+    if (on) return this.carryAppFolder(folder, THEMES_ID);
+    const real = await realOrResolved(folder);
+    if (this.heldAt(real)?.id === THEMES_ID) await this.unshareFolder(folder);
+    await this.#projectIds?.forget(real);
+    return true;
+  }
+  private async carryAppFolder(folder: string, id: string): Promise<boolean> {
+    if (!this.#files || !this.mesh.link) return false;
+    await fs.promises.mkdir(folder, { recursive: true });
+    if (await this.oldSyncClaims(folder)) return false;
+    await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { seedRoot: true });
     return true;
   }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.

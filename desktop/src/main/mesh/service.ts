@@ -365,6 +365,8 @@ export class MeshService {
   recheckAbsent(...a: Parameters<MeshProjects['recheckAbsent']>) { return this.projectOwner.recheckAbsent(...a); }
   syncPersonalPages(...a: Parameters<MeshProjects['syncPersonalPages']>) { return this.projectOwner.syncPersonalPages(...a); }
   syncPersonalFiles(...a: Parameters<MeshProjects['syncPersonalFiles']>) { return this.projectOwner.syncPersonalFiles(...a); }
+  syncSpecialists(...a: Parameters<MeshProjects['syncSpecialists']>) { return this.projectOwner.syncSpecialists(...a); }
+  syncThemes(...a: Parameters<MeshProjects['syncThemes']>) { return this.projectOwner.syncThemes(...a); }
   registerProject(...a: Parameters<MeshProjects['registerProject']>) { return this.projectOwner.registerProject(...a); }
   resetupProject(...a: Parameters<MeshProjects['resetupProject']>) { return this.projectOwner.resetupProject(...a); }
   onProjectAttention(...a: Parameters<MeshProjects['onProjectAttention']>) { return this.projectOwner.onProjectAttention(...a); }
