@@ -91,18 +91,18 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   };
 
   const keyOf = (row: string, item: string): string => `${PREFIX}${row}:${item}`;
-  const intact = (file: string): boolean => {
+  const intact = async (file: string): Promise<boolean> => {
     let text: string;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
+    try { text = await fs.promises.readFile(file, 'utf8'); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
     try { JSON.parse(text); return true; } catch { return false; /* benign: empty or damaged, which is what is asked */ }
   };
   /** WHY: a store started afresh would otherwise send "everything was removed" to every device. Forgetting what was agreed makes the values come back from them. */
-  function forgetReset(): void {
+  async function forgetReset(): Promise<void> {
     const s = load();
     const reset = new Set(takeStoreResets());
     for (const row of prefRows()) {
       const file = row.file?.();
-      if (!file || (!reset.has(file) && intact(file))) continue;
+      if (!file || (!reset.has(file) && await intact(file))) continue;
       const prefix = keyOf(row.name, '');
       for (const held of [s.seen, s.pending, s.untimed]) {
         for (const k of Object.keys(held)) if (k.startsWith(prefix)) { delete held[k]; s.fresh[row.name] = true; }
@@ -116,7 +116,7 @@ export function startPrefsSync(mesh: PrefsMesh, o: {
   /** This device's items of a row as keys and texts, `''` for one that was here before and is gone. */
   async function localOf(row: PrefRow): Promise<Map<string, string> | null> {
     let items = await row.read();
-    forgetReset();
+    await forgetReset();
     if (!items) return null;
     const prefix = keyOf(row.name, '');
     const synced = Object.keys(load().seen).some((k) => k.startsWith(prefix));
