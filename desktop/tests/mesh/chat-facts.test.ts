@@ -141,11 +141,13 @@ describe('the Resume list merge', () => {
     const here = chatFacts([chat('t6', SELF, { writer: SELF, mine: true }, { lastMessageMs: 7 })], on());
     expect(mergeMeshRows([{ ...past('t6'), lastModified: 20 }], here)[0].lastModified).toBe(7);   // exactly the mesh's figure
   });
-  it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
+  it('a chat this device runs with no file is listed once it is closed (openable while its lines are here, else marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));
     const closed = mergeMeshRows([], facts, new Set<string>());
     expect(closed.map((r) => r.sessionId)).toEqual(['closed-one']);
-    expect(closed[0]).toMatchObject({ notSyncedYet: true, mesh: { isThisDevice: true, transcriptHere: false } });
+    expect(closed[0]).toMatchObject({ mesh: { isThisDevice: true, transcriptHere: false, contents: 'here' } });
+    expect(closed[0].notSyncedYet).toBeUndefined();                                       // resume writes its file again
+    expect(mergeMeshRows([], facts.map((f) => ({ ...f, contents: 'away' as const })), new Set<string>())[0].notSyncedYet).toBe(true);
     expect(mergeMeshRows([], facts, new Set(['closed-one']))).toEqual([]);                 // open right now: left out as always
     const placed = facts.map((f) => ({ ...f, placedAs: 'fresh' }));
     expect(mergeMeshRows([], placed, new Set(['fresh']))).toEqual([]);                      // open under its placed name
