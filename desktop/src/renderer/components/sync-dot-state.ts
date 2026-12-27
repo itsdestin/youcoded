@@ -9,6 +9,8 @@ export interface SyncStatusData {
   enabled: boolean;
   /** The person's devices keep projects in step themselves. Older hosts don't send it. */
   devicesSync?: boolean;
+  /** No other device is in this one's list, so nothing the devices keep in step goes anywhere. */
+  alone?: boolean;
   /** Folders shared with other devices whose saves keep failing here. Older hosts don't send it. */
   failing?: Array<{ folder: string; why: string }>;
   /** Projects waiting for a device that is off. Older hosts don't send it. */
@@ -54,6 +56,7 @@ function latestEventFor(spaceId: string, status: SyncStatusData) {
 
 /** The device a project waits for; '' when nothing may be said about it (no network: main may not have noticed yet), null when it waits for none. */
 export const waitingOn = (folderPath: string, status: SyncStatusData | null): string | null => {
+  if (status?.alone && status.mesh?.some((m) => norm(m.root) === norm(folderPath))) return null;
   const device = status?.waiting?.find((w) => norm(w.folder) === norm(folderPath))?.device ?? null;
   return device && reachNow() === 'offline' ? '' : device;
 };
@@ -73,6 +76,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
   if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
   if (!space) return { color: 'gray', label: ONLY_HERE };
+  // a fact with nothing to press, like the home folder: there is nobody to sync with or to stop
+  if ('mesh' in space && status.alone) return { color: 'gray', label: ONLY_HERE, home: true };
   // WHY not "only here": Stop syncing leaves a copy on every device that had the project
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync paused' };
   const off = waitingOn(folderPath, status);
