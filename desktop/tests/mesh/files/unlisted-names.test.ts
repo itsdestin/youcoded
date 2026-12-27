@@ -41,6 +41,19 @@ describe('a name the disk answers to but its folder does not list (a Windows sho
     expect(w.read('B', rel)).toBe('only on B\n');
   });
 
+  // with no saved record of it (state lost, a restart): the save itself leaves it out
+  it.each(['ENV~1', 'CONFIG~1/local.json'])('%s is never saved or sent', async (rel) => {
+    const w = new FilesWorld(['A', 'B']);
+    await w.device('A');
+    await w.device('B', { windowsNames: true, listFolder: async (dir) => (await fs.promises.readdir(dir)).filter((n) => n !== rel.split('/')[0]) });
+    w.write('B', rel, 'only on B\n'); w.write('B', 'plain.txt', 'hello');
+    expect(await w.quiesce({ cap: 60 })).not.toBeNull();
+    w.write('B', rel, 'only on B, changed\n'); w.write('B', 'plain.txt', 'again');
+    expect(await w.quiesce({ cap: 60 })).not.toBeNull();
+    expect(w.read('A', 'plain.txt')).toBe('again');
+    expect(w.read('A', rel)).toBeNull();
+  });
+
   it('a file that really is named that way syncs and updates, on Windows too', async () => {
     const w = new FilesWorld(['A', 'B']);
     await w.device('A'); await w.device('B', { windowsNames: true });

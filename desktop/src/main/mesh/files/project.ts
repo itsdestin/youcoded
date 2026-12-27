@@ -1071,13 +1071,22 @@ export class MeshProject {
     }
     return out;
   }
+  /** What a save would take in through a name its folder does not list (see unlisted). Read from the disk, so it holds with no saved record. */
+  private async unlistedToSave(): Promise<string[]> {
+    if (!this.windowsNames) return [];
+    // (asked after the save has staged, so what it is about to commit is the staged list)
+    const staged = (await this.sgit.run(['diff', '--cached', '--name-only', '--no-renames', '-z'])).out.split('\0').filter((p) => p.includes('~'));
+    const out: string[] = [];
+    for (const p of staged) if (await this.unlisted(p)) out.push(p);
+    return out;
+  }
   private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
     for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
-    return [...r, ...waiting, ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
+    return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */

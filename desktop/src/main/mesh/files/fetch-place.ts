@@ -31,7 +31,7 @@ const segmentOk = (s: string): boolean => {
 /** Places (from home) whose contents a system runs by itself, and on Windows any short name, which may stand for one. */
 const RUNS_BY_ITSELF: Partial<Record<NodeJS.Platform, RegExp>> = {
   win32: /^(appdata|(onedrive[^/]*\/)?documents\/(windows)?powershell)(\/|$)|~\d/i,
-  darwin: /^(library\/launchagents|bin)(\/|$)/i,
+  darwin: /^(library|bin)(\/|$)/i,
   linux: /^bin(\/|$)/,
 };
 
