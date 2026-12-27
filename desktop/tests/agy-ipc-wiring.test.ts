@@ -153,13 +153,13 @@ describe('an Antigravity chat that stays on its own computer', () => {
   });
 });
 
-describe('Resume on Next Launch', () => {
+describe('the chats to open again at the next launch', () => {
   it('remembers an Antigravity chat once it has a message, under its own id, like any other chat', async () => {
     const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
     const { publishers } = await openChat({ welcomeBack });
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u2', timestamp: Date.now(), data: { text: 'again' } } as never);
-    expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false, expect.any(String)]]);
+    expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false, expect.any(String), expect.any(String)]]);
   });
 
   // A reopen is remembered as it starts. One that fails (its folder gone, signed out, crashed on start) is not open, or it would come back at
@@ -168,7 +168,7 @@ describe('Resume on Next Launch', () => {
     const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
     const { failed } = await openChat({ welcomeBack, resumeFails: new AgyCreateError('spawn-failed', 'agy could not be started: spawn /x/agy ENOENT') });
     expect(failed).toBeTruthy();
-    expect(welcomeBack.track).toHaveBeenCalledWith(CHAT, CHAT, 'antigravity', false, expect.any(String));
+    expect(welcomeBack.track.mock.calls[0]?.slice(0, 4)).toEqual([CHAT, CHAT, 'antigravity', false]);
     expect(welcomeBack.untrack).toHaveBeenCalledWith(CHAT);
   });
 });

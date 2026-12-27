@@ -57,6 +57,7 @@ import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPub
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled, ownConversation } from './mesh/active';
+import { reopenOpenChats } from './reopen-open-chats';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
 import { listPickerFolders } from './folders-service';
@@ -1104,7 +1105,8 @@ export function registerIpcHandlers(
   const trackWelcomeBack = (desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions = false) => {
     if (!welcomeBackStore || welcomeBackTracked.has(desktopId)) return;
     welcomeBackTracked.add(desktopId);
-    welcomeBackStore.track(desktopId, conversationId, provider, skipPermissions, instanceOf(desktopId));
+    const info = sessionManager.getSession(desktopId);
+    welcomeBackStore.track(desktopId, conversationId, provider, skipPermissions, instanceOf(desktopId), info?.projectNotHere ?? info?.cwd);
   };
   const untrackWelcomeBack = (desktopId: string) => {
     welcomeBackTracked.delete(desktopId);
@@ -1979,6 +1981,9 @@ export function registerIpcHandlers(
       }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
       publish(ended, IPC.SESSION_REPLACED, { oldId: ended, newId: focus, chatId: movedAway.get(ended) }, { everyPhone: true, windows: () => undefined }); } });
   }
+  // Last: every door a start goes through is bound by now.
+  if (welcomeBackStore) void reopenOpenChats(welcomeBackStore, (opts) => createSession(null, opts))
+    .catch((cause) => log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).
     remoteServer?.broadcast({ type: channel, payload });

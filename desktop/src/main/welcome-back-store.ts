@@ -1,4 +1,4 @@
-// "Welcome back": sessions open this run, and conversations to offer at next launch
+// The chats open in this run, so that the chats open at quit open again at the next launch (reopen-open-chats.ts)
 // (<userData>/welcome-back.json). Per-install and deliberately not synced. fs is injected for tests.
 import type { ReopenEntry, SessionProvider } from '../shared/types';
 import path from 'path';
@@ -8,8 +8,10 @@ import { log } from './logger';
 /** `shell` sessions have no conversation id. */
 export type WelcomeBackProvider = Exclude<SessionProvider, 'shell'>;
 
-interface WelcomeBackEntry {
+export interface WelcomeBackEntry {
   conversationId: string;
+  // The chat's folder, to start it again in.
+  cwd?: string;
   provider: WelcomeBackProvider;
   // Reopen with the same Skip permissions setting. Written only when true, so older files read "off".
   skipPermissions?: true;
@@ -40,6 +42,7 @@ function asEntry(value: unknown): WelcomeBackEntry | null {
   return {
     conversationId: e.conversationId,
     provider: e.provider as WelcomeBackProvider,
+    ...(typeof e.cwd === 'string' && e.cwd ? { cwd: e.cwd } : {}),
     ...(e.skipPermissions === true ? { skipPermissions: true as const } : {}),
     ...(typeof e.instance === 'string' && e.instance ? { instance: e.instance } : {}),
   };
@@ -75,8 +78,8 @@ function dedupeByConversationId(entries: WelcomeBackEntry[]): WelcomeBackEntry[]
 }
 
 // Used both directly and to replay onto the just-loaded file (see `ready`), so keep each one a set or filter.
-function applyTrack(s: WelcomeBackState, desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions: boolean, instance?: string): void {
-  s.open[desktopId] = { conversationId, provider, ...(skipPermissions ? { skipPermissions: true as const } : {}), ...(instance ? { instance } : {}) };
+function applyTrack(s: WelcomeBackState, desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions: boolean, instance?: string, cwd?: string): void {
+  s.open[desktopId] = { conversationId, provider, ...(cwd ? { cwd } : {}), ...(skipPermissions ? { skipPermissions: true as const } : {}), ...(instance ? { instance } : {}) };
 }
 function applyRemap(s: WelcomeBackState, desktopId: string, conversationId: string): void {
   const existing = s.open[desktopId];
@@ -112,8 +115,10 @@ export interface WelcomeBackStore {
   /** Once, before the first window: folds `open` into `offer` (union, so an unanswered offer
    *  survives a second crash). Resolves once durable. */
   startup(): Promise<void>;
+  /** What was open when the app last stopped, once `startup` has folded it in. Each stays listed until `forget`. */
+  atLaunch(): Promise<WelcomeBackEntry[]>;
   /** A session started resuming or sent its first message. `skipPermissions`: it was started with Skip permissions on. */
-  track(desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions?: boolean, instance?: string): void;
+  track(desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions?: boolean, instance?: string, cwd?: string): void;
   /** The conversation id changed (`/clear`, `/resume`); no-op if untracked. */
   remap(desktopId: string, conversationId: string): void;
   /** Only for a deliberate end (X, "don't resume", takeover), never a mere process exit. */
@@ -197,10 +202,8 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
     if (hadPendingWrite) await enqueueWrite();
   })();
 
-  return {
-    ready,
-
-    async startup(): Promise<void> {
+  let startedUp: Promise<unknown> = ready;
+  const foldOpenIntoOffer = async (): Promise<void> => {
       await ready;
       state = {
         version: 1,
@@ -208,11 +211,25 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
         open: {},
       };
       await enqueueWrite();
+  };
+
+  return {
+    ready,
+
+    startup(): Promise<void> {
+      const done = foldOpenIntoOffer();
+      startedUp = done.catch(() => { /* benign: the list in memory is still right; only the write failed */ });
+      return done;
     },
 
-    track(desktopId, conversationId, provider, skipPermissions = false, instance?: string): void {
-      if (!loaded) { pendingOps.push((s) => applyTrack(s, desktopId, conversationId, provider, skipPermissions, instance)); return; }
-      applyTrack(state, desktopId, conversationId, provider, skipPermissions, instance);
+    async atLaunch(): Promise<WelcomeBackEntry[]> {
+      await startedUp;
+      return state.offer.slice();
+    },
+
+    track(desktopId, conversationId, provider, skipPermissions = false, instance?: string, cwd?: string): void {
+      if (!loaded) { pendingOps.push((s) => applyTrack(s, desktopId, conversationId, provider, skipPermissions, instance, cwd)); return; }
+      applyTrack(state, desktopId, conversationId, provider, skipPermissions, instance, cwd);
       // Safe unawaited: see enqueueWrite.
       void enqueueWrite();
     },
