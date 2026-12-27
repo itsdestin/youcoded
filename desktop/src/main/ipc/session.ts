@@ -788,7 +788,9 @@ const sessionEntries: MainChannelDef[] = [
   }),
   // "Continue when my limit resets". The computer holds the timer, so a phone presses and cancels the same one.
   defineChannel({
-    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
+    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle', peerAllowed: true, scope: 'session',
+    // The wait belongs to the chat: a watching device's press goes to the device that holds the timer.
+    watched: forwarded(({ action }: { sessionId: string; action: string }) => ({ action }), () => ({ ok: false })),
     handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
   }),
 
