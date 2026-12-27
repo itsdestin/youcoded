@@ -4,13 +4,22 @@ import { Button } from '../ui/Button';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { basenameOf, useDocComments } from '../../state/doc-comments-store';
 import { genRefId, type ComposeRef } from '../context-menu/compose-ref';
+import { chatCopyFolder } from '../../utils/chat-shell';
+import { commentsAsText, pathInChatFolder } from './comments-as-text';
 
 /** Puts every open comment on `path` into the composer as pills and sends. */
-function useSendOpenComments(path: string, beforeSend?: () => void, sendVia?: (lead: string, refs: ComposeRef[]) => void, projectRoot?: string) {
+function useSendOpenComments(path: string, beforeSend?: () => void, sendVia?: (lead: string, refs: ComposeRef[]) => void, projectRoot?: string, watchedSession?: string) {
   const { comments } = useDocComments(path, projectRoot);
   const open = comments.filter((c) => !c.resolved);
   const send = () => {
     if (open.length === 0) return;
+    // a chat another device runs gets the comments' own words: that device has none of them (comments-as-text.ts)
+    if (watchedSession) {
+      const text = commentsAsText(pathInChatFolder(path, projectRoot, chatCopyFolder(watchedSession)), open);
+      beforeSend?.();
+      window.dispatchEvent(new CustomEvent('youcoded:compose-send-comments', { detail: { text } }));
+      return;
+    }
     // ONE chip for the whole set, not one per comment: it carries every comment id, so hover
     // lights them all and click jumps to the first. The assistant reads them with its tools.
     const fileName = basenameOf(path);
@@ -36,8 +45,8 @@ function useSendOpenComments(path: string, beforeSend?: () => void, sendVia?: (l
   return { openCount: open.length, send };
 }
 
-export function CommentsFloatingActions({ path, beforeSend, sendVia, projectRoot }: { path: string; beforeSend?: () => void; sendVia?: (lead: string, refs: ComposeRef[]) => void; projectRoot?: string }) {
-  const { openCount, send } = useSendOpenComments(path, beforeSend, sendVia, projectRoot);
+export function CommentsFloatingActions({ path, beforeSend, sendVia, projectRoot, watchedSession }: { path: string; beforeSend?: () => void; sendVia?: (lead: string, refs: ComposeRef[]) => void; projectRoot?: string; /** set for a chat another device runs */ watchedSession?: string }) {
+  const { openCount, send } = useSendOpenComments(path, beforeSend, sendVia, projectRoot, watchedSession);
   const askTitle = openCount === 0
     ? 'No open comments to ask about'
     : `Ask your assistant to work through ${openCount === 1 ? 'the open comment' : `the ${openCount} open comments`}`;

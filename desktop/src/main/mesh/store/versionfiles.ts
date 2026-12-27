@@ -1,0 +1,78 @@
+// Readers of a version's small files (split out of store.ts to keep it inside its line budget). Pure functions over the Fs
+// door. The rule they all follow (inventory.ts): a damaged or missing file has a NON-DESTRUCTIVE meaning; nothing here deletes anything.
+import * as nodePath from 'node:path';
+import { chainStep, type RuntimeKind } from './chain';
+
+import { isDiskFull } from './storeutil';
+import { StoreError } from './errors';
+import { type Fs } from './fsio';
+import { readSideFor, writeSideFor, keepBadSideFile, type SideRead } from './sidefile';
+import { REC, decodeRecord, recPos } from './records';
+import { chunkPathOf } from './recovery';
+import { isMeshChatKind } from '../../../shared/mesh-chat-kind';
+
+/** The version key a version folder belongs to (the folder name). */
+const keyOfDir = (dir: string): string => nodePath.basename(dir);
+
+async function readAt(fs: Fs, path: string, pos: number, len: number): Promise<Buffer> {
+  const f = await fs.open(path, { create: false });
+  try { return await f.read(pos, len); } finally { await f.close(); }
+}
+
+  /** The version's registration, from whichever of meta.json / meta.copy is intact; the damaged, foreign or missing one is rewritten from it. Null when neither file exists. */
+export async function readMeta(fs: Fs, dir: string): Promise<{ chatId: string; runtime: RuntimeKind; parent: string | null; createdMs: number } | null> {
+    const names = ['meta.json', 'meta.copy'];
+    const reads: SideRead[] = [];
+    for (const n of names) reads.push(await readSideFor(fs, nodePath.join(dir, n), { role: 'meta', key: keyOfDir(dir) }));
+    if (reads.every((r) => r.kind === 'absent')) return null;
+    // WHY the envelope does the identity check (review 5): a meta file copied in from ANOTHER version has a good checksum, but its sealed version key says it is foreign, so it counts as a
+    // bad copy and the other one is used (instead of the two "disagreeing" and the version becoming unreadable)
+    const norm = (r: SideRead) => (r.kind === 'ok' && r.value && typeof r.value.chatId === 'string' && isMeshChatKind(r.value.runtime)
+      ? { chatId: r.value.chatId as string, runtime: r.value.runtime as RuntimeKind, parent: (r.value.parent ?? null) as string | null, createdMs: Number(r.value.createdMs) || 0 } : null);
+    const ms = reads.map(norm);
+    if (ms[0] && ms[1]) {
+      if (ms[0].chatId !== ms[1].chatId || ms[0].runtime !== ms[1].runtime || ms[0].parent !== ms[1].parent) throw new StoreError('corrupt', 'meta.json and meta.copy disagree');
+      return ms[0];
+    }
+    const good = ms[0] ?? ms[1];
+    if (!good) throw new StoreError('corrupt', 'meta.json');
+    // heal the other copy: the damaged bytes are kept as *.bad-N first. Best effort: a read never fails because the disk is full.
+    const badName = ms[0] ? names[1] : names[0]; const goodRead = reads[ms[0] ? 0 : 1];
+    try {
+      const bp = nodePath.join(dir, badName);
+      if (await fs.exists(bp)) await keepBadSideFile(fs, bp);
+      await writeSideFor(fs, bp, { role: 'meta', key: keyOfDir(dir) }, (goodRead as { value: unknown }).value); // DESTRUCTIVE-OK(verified-record): the damaged copy was moved to *.bad-N above; the new bytes are the intact copy's
+    } catch (e) { if (!isDiskFull(e)) throw e; }
+    return good;
+  }
+
+  /** True when line `n`'s body bytes hash to the chain value in its index record. */
+export async function lineVerifies(fs: Fs, dir: string, chunks: number[], n: number, seed: Buffer): Promise<boolean> {
+  // a body that is not there (or short) does not verify; it is not an error here
+  try { return await lineVerifiesRaw(fs, dir, chunks, n, seed); } catch { return false; }
+}
+async function lineVerifiesRaw(fs: Fs, dir: string, chunks: number[], n: number, seed: Buffer): Promise<boolean> {
+    const r = decodeRecord(await readAt(fs, nodePath.join(dir, 'index.bin'), recPos(n), REC), 0);
+    if (!r) return false;
+    const prev = n > 0 ? decodeRecord(await readAt(fs, nodePath.join(dir, 'index.bin'), recPos(n - 1), REC), 0) : null;
+    if (n > 0 && !prev) return false;
+    const cs = chunks.filter((c) => c <= r.offset).pop();
+    if (cs === undefined) return false;
+    const line = await readAt(fs, chunkPathOf(dir, cs), r.offset - cs, r.len);
+    return line.length === r.len && chainStep(prev ? prev.h : seed, line).equals(r.h);
+  }
+
+export async function readScrubMark(fs: Fs, dir: string): Promise<{ lines: number; passEnd: number }> {
+    const r = await readSideFor(fs, nodePath.join(dir, 'scrub.json'), { role: 'scrub', key: keyOfDir(dir) });
+    const m = r.kind === 'ok' ? r.value : null;
+    if (m && Number.isSafeInteger(m.lines) && m.lines >= 0) return { lines: m.lines, passEnd: Number.isSafeInteger(m.passEnd) && m.passEnd >= m.lines ? m.passEnd : m.lines };
+    return { lines: 0, passEnd: 0 };   // absent, damaged or foreign: the pass starts over
+  }
+
+  /** The next unused aside name for this version: max existing number + 1 over BOTH kinds, never a name that exists (a deleted aside folder must not let a new copy merge into an old one). */
+export async function nextAsideName(fs: Fs, root: string, key: string, quarantined: boolean): Promise<string> {
+    const asideDir = nodePath.join(root, 'aside');
+    let max = 0;
+    for (const n of await fs.readdir(asideDir)) { const m = new RegExp(`^${key}-q?(\\d+)$`).exec(n); if (m) max = Math.max(max, parseInt(m[1], 10)); }
+    for (let v = max + 1; ; v++) { const name = `${key}-${quarantined ? 'q' : ''}${v}`; if (!(await fs.exists(nodePath.join(asideDir, name)))) return name; }
+  }

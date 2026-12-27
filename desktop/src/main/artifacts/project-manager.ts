@@ -1,10 +1,9 @@
 import { promises as fs } from 'fs';
-import { existsSync } from 'fs';
-import { join, basename } from 'path';
+import { basename } from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { newProjectId } from '../../shared/artifacts/ulid';
 import { readSidecarShared } from './artifact-store';
-import { sweepStaleTmp } from './cas-write';
+import { ensureYoucodedExcluded } from '../mesh/files/git-exclude';
 import { readIndex, upsertProject } from './central-index';
 import { CentralIndexProject } from '../../shared/artifacts/types';
 
@@ -113,24 +112,7 @@ export function resetProjectMemosForTests(): void {
 }
 
 export async function applyGitTreatment(projectRoot: string): Promise<void> {
-  if (!existsSync(join(projectRoot, '.git'))) return;
-  const gitignorePath = join(projectRoot, '.gitignore');
-  let current = '';
-  try {
-    current = await fs.readFile(gitignorePath, 'utf8');
-  } catch (e: any) {
-    if (e.code !== 'ENOENT') throw e;
-  }
-  if (/^\.youcoded\/?\s*$/m.test(current)) return;
-  const next = (current && !current.endsWith('\n') ? current + '\n' : current) + '.youcoded/\n';
-  // Lands in the user's project: sweep orphans and unlink on failure, or junk tmp files linger.
-  await sweepStaleTmp(projectRoot, '.gitignore');
-  const tmpPath = `${gitignorePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, next, 'utf8');
-    await fs.rename(tmpPath, gitignorePath);
-  } catch (e) {
-    try { await fs.unlink(tmpPath); } catch { /* already gone */ }
-    throw e;
-  }
+  // WHY git's private ignore file and never the project's `.gitignore` (owner review, run 3): this used to create or append to the person's own `.gitignore`, an unasked change to their files that showed
+  // as "untracked" in `git status` and that an assistant might commit. `.git/info/exclude` is not synced, not shown and not committed; it does nothing when `.youcoded` is already ignored some other way.
+  await ensureYoucodedExcluded(projectRoot);
 }

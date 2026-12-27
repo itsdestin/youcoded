@@ -24,7 +24,7 @@ export const VISIBILITY_RECHECK_MS = 30 * 60 * 1000;
  * answer pauses that cycle. Only "private" is cached (VISIBILITY_RECHECK_MS), so fixing a
  * public repo resumes sync next cycle.
  */
-export function makeRepoVisibilityChecker(api: Api, now: () => number = Date.now) {
+export function makeRepoVisibilityChecker(api: Api, now: () => number = Date.now, recheckMs: number = VISIBILITY_RECHECK_MS) {
   const okUntil = new Map<string, number>();
   return async function check(remoteUrl: string): Promise<void> {
     const repo = parseGithubRepoUrl(remoteUrl);
@@ -41,6 +41,6 @@ export function makeRepoVisibilityChecker(api: Api, now: () => number = Date.now
     if (res.status !== 200) throw repoUncheckedError(repo.name);
     if (res.json?.private === false) throw repoPublicError(repo.name);
     if (res.json?.private !== true) throw repoUncheckedError(repo.name);
-    okUntil.set(key, now() + VISIBILITY_RECHECK_MS);
+    okUntil.set(key, now() + recheckMs);
   };
 }

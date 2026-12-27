@@ -77,7 +77,7 @@ function pickInstallerAsset(
 }
 
 /** The well-formed assets of a release, ignoring anything GitHub shaped oddly. */
-function readAssets(release: ReleaseJson | null | undefined): ReleaseAssetJson[] {
+export function readAssets(release: ReleaseJson | null | undefined): ReleaseAssetJson[] {
   return Array.isArray(release?.assets)
     ? (release!.assets as unknown[]).filter((a): a is ReleaseAssetJson =>
         !!a && typeof (a as ReleaseAssetJson).name === 'string'

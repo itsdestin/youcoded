@@ -47,6 +47,8 @@ import { createRuntime } from '../src/main/create-runtime';
 import { createElectronPlatform } from '../src/main/electron-platform';
 import { IPC } from '../src/shared/types';
 import { createPublish } from '../src/main/publish';
+import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
+import { moveHost } from '../src/main/mesh/move-bridge';
 
 it('a failed window delivery cannot stop phones or following session bookkeeping', () => {
   const toSockets = vi.fn();
@@ -213,4 +215,17 @@ describe('the record keeps a session\'s terminal bytes only while phone access i
     expect(noter('s1', 'hello')).toMatchObject({ offset: 0 });
     expect(w.runtime.records.stats().ptyUnits).toBe(5);
   });
+});
+
+it('helpers that arrive under an open chat are drawn in the window that has it, for Claude Code and built-in chats', async () => {
+  const w = boot();
+  const step = (from: string) => ({ type: 'assistant-text', sessionId: SID, uuid: from, timestamp: 1, data: { text: from, parentAgentToolUseId: 'toolu_1' } });
+  h.watcher.helperEvents = vi.fn(async () => [step('claude')]);
+  w.runtime.nativeHost.helperEventsAsync = vi.fn(async () => [step('built-in')]);
+  bindMeshHost({ sessionIdForChat: () => SID, chatIdForSession: () => null } as never);
+  moveHost()!.helpersLanded!('claude-code:c1', ['side/subagents/agent-a1.jsonl', 'side/subagents/agent-a1.meta.json', 'side/tool-results/x.txt']);
+  moveHost()!.helpersLanded!('native:p1', ['helper/child-1.jsonl']);
+  await vi.waitFor(() => expect(w.sentTo(OWNER).filter((m) => m.channel === IPC.TRANSCRIPT_EVENT).map((m) => m.args[0].uuid)).toEqual(['claude', 'built-in']));
+  expect(h.watcher.helperEvents).toHaveBeenCalledWith(SID, new Set(['a1']));
+  expect(w.runtime.nativeHost.helperEventsAsync).toHaveBeenCalledWith(SID, new Set(['child-1']));
 });

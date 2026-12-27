@@ -38,7 +38,7 @@ export interface SyncChannelTypes {
   'sync:setup:create-repo': { request: { repoName: string }; response: Res<typeof SyncSetup.createGithubRepo> };
 
   // syncspaces:* — cross-device sync spaces (projects, leases, the devices list).
-  'syncspaces:status': { request: void; response: Res<typeof SpacesService.syncSpacesStatus> };
+  'syncspaces:status': { request: { sourcePath: string; name: string } | void; response: Res<typeof SpacesService.syncSpacesStatus> };
   'syncspaces:enable': { request: { enabled: boolean }; response: Res<typeof SpacesService.syncSpacesEnable> };
   'syncspaces:sync-now': { request: { spaceId?: string }; response: Res<typeof SpacesService.syncSpacesSyncNow> };
   'syncspaces:create-project': { request: { name: string }; response: Res<typeof SpacesService.syncSpacesCreateProject> };

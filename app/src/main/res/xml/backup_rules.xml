@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WHY: nothing of this app is backed up or copied to a new phone. The Mesh device keys and the secret that seals them are only
+     meaningful next to the Android Keystore key on THIS phone; a restored copy would be dead ciphertext at best. -->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

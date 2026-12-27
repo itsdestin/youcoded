@@ -38,6 +38,11 @@ export function conversationModelOf(data: unknown): string | null {
   return d.model;
 }
 
+/** The model to resume a chat on: the built-in short name when the id has one, else the person's own model name as it is. */
+export function resumeModelArg(modelId: string | null | undefined): string | undefined {
+  return modelId ? claudeAliasForModelId(modelId) ?? modelId : undefined;
+}
+
 /**
  * Map a raw model id (`claude-opus-5`, or a typed bare alias) onto an alias, or null.
  * Matched on the FAMILY word, not an id table that each new dated id would break. Null (incl. placeholders) means

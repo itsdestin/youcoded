@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { plainMessage } from '../utils/ipc-error';
 import { Button, ErrorState, FoldRow, RowStatus, SectionLabel } from './ui';
+import { RestoreDeletedFiles } from './mesh/RestoreDeletedFiles';
 
 /** Held by the popup, so the log survives the wizard or edit form being up. */
 export function useSyncLog() {
@@ -22,6 +23,7 @@ export function SyncLogSection({ log }: { log: ReturnType<typeof useSyncLog> }) 
   return (
     <div>
     <SectionLabel className="mb-2">History</SectionLabel>
+    <RestoreDeletedFiles />{/* design-2 S-3: phones only; renders nothing elsewhere */}
     <FoldRow
       title="Sync log"
       open={showLog}

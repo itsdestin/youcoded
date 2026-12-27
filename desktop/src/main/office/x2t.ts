@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile } from 'node:child_process';
 import { createReadStream, promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { scrubAppOnlyEnv } from '../child-env';
 
 // x2t format codes (AVS_OFFICESTUDIO_FILE_*).
 export const FORMAT = {
@@ -184,7 +185,7 @@ function applyNetworkEnv(env: NodeJS.ProcessEnv): void {
 /** One helper for translation and font list, so both report 'timeout' alike and are killed at quit. */
 async function runX2t(bin: string, args: string[], signal?: AbortSignal, cwd?: string): Promise<void> {
   // x2t's libraries are in its own folder (macOS uses rpath; Windows needs nothing).
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = scrubAppOnlyEnv({ ...process.env });
   if (process.platform === 'linux') env.LD_LIBRARY_PATH = bin;
   if (process.platform === 'darwin') env.DYLD_LIBRARY_PATH = bin;
   applyNetworkEnv(env);

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { COMPACT_CONTROL_TIMEOUT_MS, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult, type ClaudeControlState } from '../shared/claude-control-types'
 import { CLAUDE_CONTROL_PLUGIN_SOURCE } from './claude-control-plugin'
+import { log } from './logger'
 import type { ClaudeQueueTransport } from './claude-queue-transport'
 
 interface Tombstone { fingerprint: string; result?: ClaudeControlResult; promise?: Promise<ClaudeControlResult> }
@@ -36,6 +37,12 @@ interface Session {
 interface Options { maxPending?: number; maxSendIds?: number; operationTimeoutMs?: number; compactTimeoutMs?: number; leaseMs?: number; pollMs?: number }
 const rejected = (message: string): ClaudeControlResult => ({ status: 'rejected', message })
 const unknown = (message: string): ClaudeControlResult => ({ status: 'unknown', message })
+/**
+ * Host-only request (never accepted from a screen or phone: isClaudeControlRequest does not know it, so every outside door refuses it).
+ * Asks the helper to settle a Stop pressed before any reply (claude-control-plugin 'settle-stop').
+ */
+const SETTLE_STOP = Object.freeze({ kind: 'settle-stop' }) as unknown as ClaudeControlRequest
+
 const requiredCapabilities = ['send-text', 'stop', 'model', 'clear', 'compact']
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
 function bounded(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value) }
@@ -176,6 +183,11 @@ export class ClaudeControlBridge extends EventEmitter {
     return !!s && !s.closed && !s.sealed && !!s.incarnation && Date.now() - s.seen < this.leaseMs
   }
 
+  /** True while Claude Code's last report says a turn is running (a Stop's Esc may still be being handled). */
+  /** The opening prompt row of the turn the helper last reported running (null/undefined when none). */
+  turnUserUuid(sessionId: string): string | null | undefined { return this.sessions.get(sessionId)?.state.turnUserUuid }
+  turnActive(sessionId: string): boolean { return !!this.sessions.get(sessionId)?.state.turnId }
+
   executeQueueClear(sessionId: string, clearId: string): Promise<ClaudeControlResult> {
     const old = this.queueClears.get(sessionId)
     if (old?.clearId === clearId) return old.promise
@@ -187,8 +199,10 @@ export class ClaudeControlBridge extends EventEmitter {
     return promise
   }
 
+  settleStop(sessionId: string): Promise<ClaudeControlResult> { return this.execute(sessionId, SETTLE_STOP) }
+
   async execute(sessionId: string, request: ClaudeControlRequest, queueClearId?: string): Promise<ClaudeControlResult> {
-    if (!bounded(sessionId) || !isClaudeControlRequest(request)) return rejected('Invalid control request')
+    if (!bounded(sessionId) || (request !== SETTLE_STOP && !isClaudeControlRequest(request))) return rejected('Invalid control request')
     const s = this.getSession(sessionId)
     if (this.queueTransport && !this.queueTransport.canControl(sessionId)
       && !(request.kind === 'command' && request.command === 'clear' && queueClearId && this.queueTransport.canExecuteClear(sessionId, queueClearId))) return rejected('A queued delivery or composer quarantine must be resolved before this action')
@@ -365,12 +379,16 @@ export class ClaudeControlBridge extends EventEmitter {
     if (op.phase !== 'claimed' || !object(b.result)) { this.reply(res, 409, {}); return }
     const r = b.result
     let result: ClaudeControlResult
-    if (r.status === 'accepted' && Object.keys(r).every(key => ['status', 'model', 'claudeSessionId'].includes(key))
-      && (r.model === undefined || bounded(r.model)) && (r.claudeSessionId === undefined || bounded(r.claudeSessionId))) {
-      result = { status: 'accepted', requestId: op.requestId, ...(r.model ? { model: r.model as string } : {}), ...(r.claudeSessionId ? { claudeSessionId: r.claudeSessionId as string } : {}) }
-    } else if ((r.status === 'rejected' || r.status === 'unknown') && Object.keys(r).every(key => ['status', 'message'].includes(key))
-      && typeof r.message === 'string' && r.message.length > 0 && r.message.length <= 2048) {
+    if (r.status === 'accepted' && Object.keys(r).every(key => ['status', 'model', 'claudeSessionId', 'settledUuid'].includes(key))
+      && (r.model === undefined || bounded(r.model)) && (r.claudeSessionId === undefined || bounded(r.claudeSessionId)) && (r.settledUuid === undefined || bounded(r.settledUuid))) {
+      result = { status: 'accepted', requestId: op.requestId, ...(r.model ? { model: r.model as string } : {}), ...(r.claudeSessionId ? { claudeSessionId: r.claudeSessionId as string } : {}), ...(r.settledUuid ? { settledUuid: r.settledUuid as string } : {}) }
+    } else if ((r.status === 'rejected' || r.status === 'unknown') && Object.keys(r).every(key => ['status', 'message', 'why'].includes(key))
+      && typeof r.message === 'string' && r.message.length > 0 && r.message.length <= 2048
+      && (r.why === undefined || (typeof r.why === 'string' && r.why.length <= 300))) {
       result = { status: r.status, message: r.message }
+      // WHY: Claude Code's own error wording is for the main log only (never in the result that screens and paired devices see),
+      // and never for send-text, whose error could quote the person's words.
+      if (typeof r.why === 'string' && op.request.kind !== 'send-text') log('WARN', 'ClaudeControl', 'Claude Code refused a command', { sessionId: s.id, command: op.request.kind === 'command' ? op.request.command : op.request.kind, why: r.why })
     } else { this.reply(res, 400, {}); return }
     this.settle(s, op, result, true, true)
     this.reply(res, 200, {})

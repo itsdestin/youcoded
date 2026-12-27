@@ -113,7 +113,7 @@ export class SubagentWatcher {
    * Helper replay for one history page. `index` is a throwaway primed with the page's Agent calls, never the live
    * one. Reads run in parallel, but BINDING and output stay in directory order (same descriptions bind in order).
    */
-  async getHistory(index: SubagentIndex): Promise<TranscriptEvent[]> {
+  async getHistory(index: SubagentIndex, only?: ReadonlySet<string>): Promise<TranscriptEvent[]> {
     let names: string[];
     try { names = await fs.promises.readdir(this.subagentsDir); } catch { return []; }
     const agentIds = names.filter(isAgentJsonl).map(agentIdOf);
@@ -127,7 +127,7 @@ export class SubagentWatcher {
     });
     // Only helpers whose parent is on this page are read at all.
     const raws = await Promise.all(bound.map(({ agentId }) =>
-      fs.promises.readFile(path.join(this.subagentsDir, `agent-${agentId}.jsonl`), 'utf8').catch(() => null)));
+      only && !only.has(agentId) ? null : fs.promises.readFile(path.join(this.subagentsDir, `agent-${agentId}.jsonl`), 'utf8').catch(() => null)));
     const events: TranscriptEvent[] = [];
     bound.forEach(({ agentId, parentToolUseId }, i) => {
       const raw = raws[i];

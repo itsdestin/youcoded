@@ -1,0 +1,130 @@
+// SyncProblems.tsx — the quiet "Sync problem" mark under a project on a Resume row, and the list it opens (a project's own page says it on its sync label instead) (owner deck project-copy-3 Q-1: "a quiet mark under the project, and a list"; drawing q1a).
+// Built from the app's shared pieces (Dialog, Button, CARD_LEVEL_1, ErrorState) so it looks like the rest of the app. Sentences live in mesh-words.ts (problemWords).
+import { useCallback, useMemo, useState } from 'react';
+import { useScreenOpen } from '../../shoot-mode';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState } from '../ui';
+import { SameProjectCard } from './SameProjectCard';
+import { copyWords, QUIET_PROBLEMS, problemLine, problemWords as W, sameProjectWords as SW } from './mesh-words';
+import { pathKey, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
+import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
+
+/** A list of the user's own things is drawn one chunk at a time (renderer-lists rule): 50, then a button for more. */
+export const PROBLEM_CHUNK = 50;
+const STOPPED = 'project-root-gone:history-gone';
+
+/** What this project's own label and box say: every sentence, whether any of them turns the label red, and which way out applies. */
+export function projectProblems(all: readonly MeshSyncProblemProject[], folder: string, deviceNames: ReadonlyMap<string, string>) {
+  const key = pathKey(folder);
+  const project = all.find((p) => pathKey(p.folder) === key && p.items.length > 0);
+  if (!project) return null;
+  return {
+    project,
+    lines: distinctLines(project, deviceNames).map((l) => l.line),
+    red: project.items.some((i) => !QUIET_PROBLEMS.has(i.reason)),
+    setUp: project.items.some((i) => i.reason === STOPPED),
+    diverged: project.items.some((i) => i.reason === DIVERGED),
+    missing: project.items.every((i) => i.reason === 'project-root-gone:missing'),
+    unknown: project.items.some((i) => problemLine(i.reason, undefined, i) === W.general),
+  };
+}
+
+/** One sentence per distinct thing, in the order the engine gave them (the same reason for ten files is said once; two different devices are two sentences). */
+function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<string, string>): Array<{ key: string; line: string; stopped: boolean }> {
+  const seen = new Set<string>(); const out: Array<{ key: string; line: string; stopped: boolean }> = [];
+  for (const it of p.items) {
+    const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined, it);
+    if (!seen.has(line)) { seen.add(line); out.push({ key: line, line, stopped: it.reason === STOPPED }); }
+  }
+  return out;
+}
+
+const DIVERGED = 'diverged';
+
+const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProject; canResetup: boolean; deviceNames: ReadonlyMap<string, string>; onSetUp: (p: MeshSyncProblemProject) => void }) => {
+  const lines = distinctLines(p, deviceNames);
+  const stopped = lines.some((l) => l.stopped);
+  return (
+    <div className={`${CARD_LEVEL_1} rounded-lg p-3 space-y-1.5`} data-sync-problem={p.project}>
+      <div className="text-xs font-bold text-fg">{p.name}</div>
+      {lines.map((l) => <div key={l.key} className="text-xs text-fg-2 leading-relaxed">{l.line}</div>)}
+      {/* WHY only when the engine can do it (Q-5): a button for something that cannot happen would be a lie */}
+      {stopped && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{W.setUp}</Button>}
+      {/* the way out of "These copies have diverged": nothing is combined until the person answers */}
+      {p.items.some((i) => i.reason === DIVERGED) && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{SW.title}</Button>}
+    </div>
+  );
+};
+
+/** The question asked before sync is set up again, and "is this the same project?" for two copies that have gone apart. Nothing changes until it is answered. */
+export function SetUpQuestion({ project, onClose }: { project: MeshSyncProblemProject; onClose: () => void }) {
+  const { deviceNames } = useSyncProblems();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const apart = project.items.find((i) => i.reason === DIVERGED);
+  const go = useCallback(async () => {
+    setBusy(true); setFailed(false);
+    try {
+      const r = await window.claude?.mesh?.resetupProject?.({ project: project.project });
+      if (r?.ok) { onClose(); await refreshSyncProblems(); } else setFailed(true);
+    } catch (cause) { console.warn('[sync-problems] set up again failed', cause); setFailed(true); }
+    setBusy(false);
+  }, [project, onClose]);
+  if (apart) {
+    return (
+      <Dialog open onClose={onClose} busy={busy} layer={3} size="panel" title={SW.title} screen="chat/resume/sync-problems-confirm">
+        {/* "No" changes nothing: both copies stay as they are, and the problem stays listed */}
+        <SameProjectCard name={project.name} device={(apart.device && deviceNames.get(apart.device)) || copyWords.anotherDevice} copying={false} busy={busy} onYes={() => void go()} onNo={onClose}
+          error={failed ? { message: W.setUpFailed, onRetry: () => void go() } : undefined} />
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog open onClose={onClose} busy={busy} layer={3} size="panel" title={W.confirmTitle} screen="chat/resume/sync-problems-confirm"
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.setUp}</Button></div>}>
+      <div className="text-xs text-fg-2 leading-relaxed">{W.confirmBody(project.name)}</div>
+      {failed && <div className="mt-2"><ErrorState message={W.setUpFailed} onRetry={() => void go()} busy={busy} /></div>}
+    </Dialog>
+  );
+}
+
+/** The list popup. `projectName` narrows it to one project (the mark on a row opens its own project first); without it every project with a problem is shown. */
+export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open: boolean; onClose: () => void; only?: string; /** photo-only build: open straight on the set-up-again question */ startConfirm?: boolean }) {
+  const { projects, canResetup, deviceNames } = useSyncProblems();
+  const [shown, setShown] = useState(PROBLEM_CHUNK);
+  const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED || i.reason === DIVERGED)) ?? null : null));
+  const rows = useMemo(() => (only !== undefined ? projects.filter((p) => pathKey(p.folder) === only) : projects), [projects, only]);
+  return (
+    <>
+    <Dialog open={open} onClose={onClose} size="panel" title={W.title} screen="chat/resume/sync-problems">
+      <div className="space-y-2">
+        {rows.slice(0, shown).map((p) => <Card key={p.project} p={p} canResetup={canResetup} deviceNames={deviceNames} onSetUp={setConfirm} />)}
+        {rows.length > shown && <Button size="sm" variant="secondary" onClick={() => setShown((n) => n + PROBLEM_CHUNK)}>Show more</Button>}
+      </div>
+    </Dialog>
+      {confirm && <SetUpQuestion project={confirm} onClose={() => setConfirm(null)} />}
+    </>
+  );
+};
+
+/** The quiet mark: a small amber dot and two words under the project, pressed to open the list. Draws nothing unless this project has a problem. */
+export function SyncProblemMark({ projectPath, chatId }: { projectPath: string; /** the row's chat id: a row from another device is marked when ITS chat belongs to a local project with a problem (exact id, never a name) */ chatId?: string }) {
+  const { folders, chatIds, projects } = useSyncProblems();
+  const name = pathKey(projectPath);
+  const [open, setOpen] = useState<false | 'list' | 'confirm'>(false);
+  // WHY two screen openers (photo-only build, no-ops otherwise): `shoot` opens the list and its set-up-again question by name
+  // (only the rows that draw a mark register, or the last row in the list would take the name and draw nothing)
+  const byChat = !!chatId && chatIds.has(chatId);
+  const has = byChat || folders.has(name);
+  useScreenOpen('chat/resume/sync-problems', () => setOpen('list'), undefined, has);
+  useScreenOpen('chat/resume/sync-problems-confirm', () => setOpen('confirm'), undefined, has);
+  if (!has) return null;
+  return (
+    <>
+      <button type="button" className="flex items-center gap-1.5 text-2xs text-fg-muted mt-0.5 hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-accent rounded-sm"
+        data-sync-problem-mark onClick={(e) => { e.stopPropagation(); setOpen('list'); }}>
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-700" aria-hidden />{W.mark}
+      </button>
+      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? projectPath) : name} startConfirm={open === 'confirm'} />}
+    </>
+  );
+}

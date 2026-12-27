@@ -24,14 +24,17 @@ export interface StatusFeed<S> {
   copyingBackendIds?: string[];
 }
 
-export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, isAntigravity = false) {
+export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, isAntigravity = false, watched = false, watchedStatus: { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown } | null = null) {
   // Antigravity limits are per model group.
   const agyFamily = useAgySide(isAntigravity ? sessionId : null).config?.family.name;
+  // WHY `watched` never reads this device's feed (Destin, mesh parity audit row 24): this device's status feed describes THIS device's own chats and its own account's plan windows.
+  // For a chat another device runs it would show the wrong device's numbers, silently. Destin, watching deck W-13: full parity - the numbers shown are the ones the device RUNNING the chat sent
+  // for it (`watchedStatus`); until the first set has arrived (and while that device is unreachable) none are shown.
   // Null, never Claude's numbers, when the group is unknown.
-  const usage = isAntigravity ? agyGroupFor(feed.agyUsage, agyFamily) : onChatGptPlan ? feed.chatgptUsage : feed.usage;
-  const contextPercent = sessionId ? (feed.contextMap[sessionId] ?? null) : null;
-  const gitBranch = sessionId ? (feed.gitBranchMap[sessionId] ?? null) : null;
-  const sessionStats: S | null = sessionId ? (feed.sessionStatsMap[sessionId] ?? null) : null;
+  const usage = watched ? ((onChatGptPlan ? watchedStatus?.chatgptUsage : watchedStatus?.usage) ?? null) as typeof feed.usage : isAntigravity ? agyGroupFor(feed.agyUsage, agyFamily) : onChatGptPlan ? feed.chatgptUsage : feed.usage;
+  const contextPercent = watched ? (watchedStatus?.contextPercent ?? null) : sessionId ? (feed.contextMap[sessionId] ?? null) : null;
+  const gitBranch = watched ? (watchedStatus?.gitBranch ?? null) : sessionId ? (feed.gitBranchMap[sessionId] ?? null) : null;
+  const sessionStats: S | null = watched ? ((watchedStatus?.sessionStats ?? null) as S | null) : sessionId ? (feed.sessionStatsMap[sessionId] ?? null) : null;
   const { updateStatus, announcement, syncWarnings, copyingBackendIds } = feed;
   return useMemo(
     () => ({ usage, updateStatus, announcement, contextPercent, gitBranch, sessionStats, syncWarnings, copyingBackendIds }),

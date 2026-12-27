@@ -1,0 +1,25 @@
+{
+  "start": {
+    "scenario": "site",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=watch&watch=local&seed=none"
+  },
+  "steps": [
+    { "do": "expect", "text": "This computer" },
+    { "do": "click", "target": { "role": "button", "label": "This chat runs on this device. Devices" } },
+    { "do": "expect", "text": "Manage devices…" },
+    { "do": "expect", "text": "Laptop (offline)" },
+    { "do": "click", "target": { "role": "menuitemradio", "label": "Phone" } },
+    { "do": "expect", "text": "Move to Phone" },
+    { "do": "click", "target": { "role": "button", "label": "Cancel" } },
+    { "do": "expect", "text": "Move to Phone", "not": true },
+    { "do": "click", "target": { "role": "button", "label": "This chat runs on this device. Devices" } },
+    { "do": "click", "target": { "role": "menuitemradio", "label": "Phone" } },
+    { "do": "click", "target": { "role": "button", "label": "Move to Phone" } },
+    { "do": "expect", "text": "Move to Phone", "not": true }
+  ]
+}

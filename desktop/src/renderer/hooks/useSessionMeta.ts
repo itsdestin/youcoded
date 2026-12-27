@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { META_UNSUPPORTED_FALLBACK, type SessionFlagName, type SessionMetaResult } from '../../shared/types';
+import type { TagRecord } from '../../shared/tags';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 import { plainMessage } from '../utils/ipc-error';
 import { announceFailed } from '../utils/announce';
 
 export interface SessionMetaApi {
   tags: Set<string>;   // applied tag ids
+  /** Name/colour of the applied tags as the answering device knows them (a watched chat's tags may not be in this device's own list). */
+  tagDefs: TagRecord[];
   note: string;
   /** Reserved flags set. A host that does not report them means none. */
   flags: Partial<Record<SessionFlagName, boolean>>;
@@ -22,6 +25,7 @@ export interface SessionMetaApi {
 export function useSessionMeta(sessionId: string | null): SessionMetaApi {
   const [tags, setTags] = useState<Set<string>>(new Set());
   const [flags, setFlags] = useState<Partial<Record<SessionFlagName, boolean>>>({});
+  const [tagDefs, setTagDefs] = useState<TagRecord[]>([]);
   const [note, setNoteState] = useState('');
   // True so controls do not flash disabled.
   const [supported, setSupported] = useState(true);
@@ -70,6 +74,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
         if (mine !== readSeq.current) return;
         if (m?.unreadable) { markUnreadable(m.unreadable); return; }
         setTags(new Set(m?.tags ?? []));
+        setTagDefs(Array.isArray(m?.tagDefs) ? m.tagDefs : []);
         confirmedTags.current = new Set(m?.tags ?? []);   // server truth is the rollback target
         // An older peer omits the field.
         setFlags(m?.flags ?? {});
@@ -156,5 +161,5 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
     } catch { /* backend logs */ }
   }, [sessionId, noteRefusal, sayRefused]);
 
-  return { tags, flags, note, supported, unsupportedReason, setTag, setNote, setFlag };
+  return { tags, tagDefs, flags, note, supported, unsupportedReason, setTag, setNote, setFlag };
 }

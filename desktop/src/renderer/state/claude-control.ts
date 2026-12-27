@@ -3,6 +3,7 @@ import { announce } from '../utils/announce';
 import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
 import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../utils/notice-words';
+import { onWatchRefused, isWatchedChat } from './watch-state';
 
 /** Says in that chat's strip how a control action ended uncleanly. `raw` goes to the console,
  *  never the screen. The chat's own id: the person may have moved on. */
@@ -46,6 +47,19 @@ function routeControl(sessionId: string, request: ClaudeControlRequest, fallback
 
 /** Raw terminal and menu bytes never go through this. */
 export function sendClaudeCommand(sessionId: string, text: string, notice?: 'model-switch'): void {
+  // A chat another device runs: /fast and /effort go as the closed `mode:set` call (that device types the command itself). Any other raw text would reach no terminal here, so it is refused loudly, never sent into nothing.
+  if (isWatchedChat(sessionId)) {
+    const m = /^\/(fast|effort)[ \t]+(\S+)\r$/.exec(text);
+    const value = m ? (m[1] === 'fast' ? (/^(on|true|1)$/i.test(m[2]) ? 'on' : 'off') : m[2].toLowerCase()) : null;
+    if (m && value) {
+      void window.claude.mesh?.watchCall?.(sessionId, 'mode:set', { setting: m[1], value }).then((r) => {
+        const done = r.ok && (r.result as { status?: string } | null)?.status === 'done';
+        if (!done) raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandRefused(`/${m[1]}` as never));
+      }).catch(() => raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandUnsure(`/${m[1]}` as never)));
+      return;
+    }
+    if (!/^\/(model|clear|compact)(?:[ \t]+[^\r\n]*)?\r$/.test(text)) { raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandRefused('/command' as never)); return; }
+  }
   const match = /^\/(model|clear|compact)(?:[ \t]+([^\r\n]*))?\r$/.exec(text);
   if (!match) { window.claude.session.sendInput(sessionId, text, notice); return; }
   if (match[1] === 'clear' && typeof window.claude.session.queue?.action === 'function') {
@@ -81,4 +95,15 @@ export async function setAutoCompactSize(sessionId: string, size: number): Promi
     return 'done';
   }
   return result.status === 'rejected' && result.message === AUTO_COMPACT_BUSY ? 'busy' : 'failed';
+}
+
+// ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
+// A stop / retry / continue / "end command" pressed on a chat another device runs has no answer the button waits for, so the main process tells the window when the host did NOT take it.
+// Never a quiet nothing: Stop uses the same two strip sentences as a local stop that was not confirmed; the others a plain "did not take that" (placeholder words until the watching notices deck settles them).
+const WATCH_CONTROL_NOT_TAKEN = 'The device running this chat did not take that. Try again.';
+if (typeof window !== 'undefined') {
+  onWatchRefused((sessionId, refused) => {
+    if (refused.what === 'stop') reportControlTrouble(sessionId, 'Stop', refused.reason === 'no-answer' ? 'unsure' : 'refused');
+    else raiseNotice(sessionId, 'warn', 'watch-control-refused', WATCH_CONTROL_NOT_TAKEN);
+  });
 }

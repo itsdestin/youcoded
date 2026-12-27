@@ -32,7 +32,7 @@ export function bindSyncSpacesDeps(next: SyncSpacesDeps): void { deps = next; }
 const wiring = () => deps?.leaseWiring;
 
 export const syncSpacesChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.SYNC_SPACES_STATUS, kind: 'handle', handler: () => syncSpacesStatus() }),
+  defineChannel({ name: IPC.SYNC_SPACES_STATUS, kind: 'handle', handler: (p) => syncSpacesStatus(p?.sourcePath ? { sourcePath: String(p.sourcePath), name: String(p.name ?? '') } : undefined) }),
   defineChannel({ name: IPC.SYNC_SPACES_ENABLE, kind: 'handle', handler: (p) => syncSpacesEnable(!!p?.enabled) }),
   // spaceId (optional) narrows the sync to one space for the Project View "Sync now" button;
   // SyncPanel calls with no arg = sync everything.

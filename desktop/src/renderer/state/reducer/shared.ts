@@ -237,7 +237,9 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
   // Only assistant-text is uuid-deduped: it merges by partId, so a redelivery would append the
   // text again. tool-use/result dedup by toolUseId, and a repeat-uuid tool-use carries a growing
   // input. Checked AFTER the parent-card bail, or a dropped event would be marked seen.
-  if (action.type === 'TRANSCRIPT_ASSISTANT_TEXT' && session.seenUuids.has(action.uuid)) {
+  // Reasoning too (helpers are replayed when their files arrive after the chat opened), under its own key: one line can carry both
+  const seenKey = action.type === 'TRANSCRIPT_ASSISTANT_TEXT' ? action.uuid : action.type === 'TRANSCRIPT_ASSISTANT_REASONING' ? `think:${action.uuid}` : null;
+  if (seenKey && session.seenUuids.has(seenKey)) {
     return state;
   }
 
@@ -353,10 +355,8 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
   const toolCalls = new Map(session.toolCalls);
   const updated: ToolCallState = { ...parent, subagentSegments: segments };
   toolCalls.set(parentId, updated);
-  // Only assistant-text grows seenUuids (see the dedup check above).
-  const seenUuids = action.type === 'TRANSCRIPT_ASSISTANT_TEXT'
-    ? markSeen(session, action.uuid)
-    : session.seenUuids;
+  // Only text and reasoning grow seenUuids (see the dedup check above).
+  const seenUuids = seenKey ? markSeen(session, seenKey) : session.seenUuids;
   // A specialist's edits are the session's, and live in subagentSegments. Counted once: require
   // the pre-update segment with no patch yet. An orphan result with no segment is not counted
   // (a duplicate would invent a number).

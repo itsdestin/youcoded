@@ -21,7 +21,7 @@ This README is the "how to write more of these" guide. Read it before adding a n
 Also here (each file's header comment says what it does and how to run it):
 
 - **Run by CI as drift checks** (`.github/workflows/cc-*-drift.yml`): `check-startup-drift.mjs` (with `capture-startup-dialogs.mjs`, `startup-scenarios.mjs`, `startup-dialog-shape.mjs`), `check-popup-drift.mjs` (with `capture-popup-corpus.mjs`), `check-send-drift.mjs`. Shared helpers: `cc-capture-lib.mjs`.
-- **Offline measurement probes** (fake API, no account): `probe-composer-fill.mjs`, `probe-composer-long.mjs`, `probe-queue-attachment-wording.mjs`, `probe-queue-long-message.mjs`, `probe-terminal-widths.mjs` (replayed by `check-terminal-widths.mjs`), `capture-plan-menu.mjs`.
+- **Offline measurement probes** (fake API, no account): `probe-composer-fill.mjs`, `probe-composer-long.mjs`, `probe-queue-attachment-wording.mjs`, `probe-queue-long-message.mjs`, `probe-resume-endings.mjs` (resuming a moved chat that ends unanswered, cut off, or mid-tool), `probe-terminal-widths.mjs` (replayed by `check-terminal-widths.mjs`), `capture-plan-menu.mjs`.
 - **Smoke tests against the real CLI**: `test-claude-control-bridge.mjs`, `test-claude-queue-transport.mjs`, `test-attention-states.mjs`, `test-attention-false-match.mjs`, `test-spinner-fullcapture.mjs`.
 
 ## The testing model

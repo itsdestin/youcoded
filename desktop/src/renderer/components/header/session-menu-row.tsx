@@ -7,7 +7,8 @@ import { ProviderIcon } from '../ProviderIcon';
 import type { SessionStatusColor } from '../StatusDot';
 import type { TagRecord } from '../../../shared/tags';
 import { sessionRuntimeLabel } from './session-runtime-label';
-import { FolderMark, PinMark, SessionTagMarks, StatusPill, type SessionEntry } from './session-marks';
+import { ProjectName } from '../ProjectName';
+import { FolderMark, projectFolderName, PinMark, SessionTagMarks, StatusPill, type SessionEntry } from './session-marks';
 
 // The close "x" takes no room until its row is hovered (a reserved gap reads as a ragged edge); touch cannot hover, so there it always shows.
 const CLOSE_X_CLASS = 'shrink-0 h-5 w-0 opacity-0 overflow-hidden flex items-center justify-center rounded-sm text-fg-faint hover:text-red-400 hover:bg-inset transition-[width,opacity] duration-150 motion-reduce:transition-none group-hover/row:w-5 group-hover/row:opacity-100 group-focus-within/row:w-5 group-focus-within/row:opacity-100 pointer-coarse:w-5 pointer-coarse:opacity-100';
@@ -56,7 +57,7 @@ export function SessionRowBody({ session: s, color, isActive, name, tagsById, fo
       <span className="flex items-center gap-2 min-w-0">
         <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${folderClassName}`}>
           <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-          <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
+          <ProjectName name={projectFolderName(s)} missing={!!s.projectNotHere} />
         </span>
         <Tooltip text={rt.text}>
           <span className={`shrink-0 min-w-0 ${runtimeMaxWidth} flex items-center gap-1 text-3xs text-fg-muted`}>

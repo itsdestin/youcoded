@@ -10,12 +10,14 @@ type OriginalSize = { width: number; height: number };
 /** `user-message` event data for a send. `modelAttachments` and `originalSizes` are persisted only when a
  * prepared copy stood in (reopen writes the same "downscaled" note without re-reading the original);
  * a failed preparation persists the original so reopen re-gates it. */
-export function userMessageData(text: string, attachments: string[], modelAttachments?: ModelAttachment[]):
-  { text: string; attachments?: string[]; modelAttachments?: string[]; originalSizes?: Array<OriginalSize | null> } {
-  if (!attachments.length) return { text };
+export function userMessageData(text: string, attachments: string[], modelAttachments?: ModelAttachment[], sendId?: string):
+  { sendId?: string; text: string; attachments?: string[]; modelAttachments?: string[]; originalSizes?: Array<OriginalSize | null> } {
+  // WHY on the line: a screen that typed this into the chat knows its own words by it, never by guessing from equal text
+  const named = sendId ? { sendId } : {};
+  if (!attachments.length) return { text, ...named };
   const persisted = modelAttachments?.map((m) => typeof m === 'string' ? m : m.path);
   const sizes = modelAttachments?.map((m): OriginalSize | null => typeof m !== 'string' && 'original' in m ? { width: m.original.width, height: m.original.height } : null);
-  return { text, attachments,
+  return { text, attachments, ...named,
     ...(persisted && persisted.some((p, i) => p !== attachments[i]) ? { modelAttachments: persisted } : {}),
     ...(sizes?.some(Boolean) ? { originalSizes: sizes } : {}) };
 }
@@ -24,6 +26,8 @@ export interface BusyMessage {
   id: string;
   text: string;
   attachments: string[];
+  /** The typing screen's id for the send. */
+  sendId?: string;
   // A queued message must still reach the model as its prepared copy.
   modelAttachments?: ModelAttachment[];
   restore?: () => void;

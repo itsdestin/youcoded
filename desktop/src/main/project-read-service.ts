@@ -4,8 +4,8 @@ import { listProjectConversations } from './project-conversations';
 import { getRepoInfo } from './project-repo';
 import { listContext, readContextFile } from './project-context';
 
-export async function listConversations(projectPath: string) {
-  return { ok: true, conversations: await listProjectConversations(projectPath) };
+export async function listConversations(projectPath: string, visit = false) {
+  return { ok: true, conversations: await listProjectConversations(projectPath, visit) };
 }
 
 export async function repoInfo(projectPath: string) {

@@ -27,6 +27,13 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       return next;
     }
 
+    case 'SEND_STARTED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      next.set(action.sessionId, { ...session, sendsInFlight: [...(session.sendsInFlight ?? []).slice(-4), { sendId: action.sendId, landed: [] }] });
+      return next;
+    }
+
     case 'SEND_TRANSPORT':
     case 'SEND_NOTE': {
       const session = next.get(action.sessionId);

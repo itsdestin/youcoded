@@ -1,0 +1,101 @@
+// The permission mode a chat has when it moves to another device, through the REAL services (two devices, in-memory relay): the mode is named in the hand-over, the taking device reads it once, an older looser value never applies,
+// and a chat taken over while the other device is off uses the latest recorded mode only within this device's own default. The app's own parts (sessions, window) are stand-ins.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cc } from './support/store/fixtures';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { applyCarriedMode } from '../../src/main/carried-start';
+import { serviceWorld } from './service-world';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
+
+const SESSION = '7d1e2b71-8d3a-4f5b-a610-7c2d9e1f0a56';
+const CHAT = `claude-code:${SESSION}`;
+const APP_SESSION = 'app-desktop-9';
+/** What device A's live session says its mode is right now (the app's own record of it). */
+let aMode: string | null = 'plan';
+
+async function setup() {
+  aMode = 'plan';
+  W = serviceWorld(['A', 'B']);
+  const A = await W.boot('A'); const B = await W.boot('B');
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+  const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('quince', { sessionId: SESSION, cwd: os.tmpdir() }), cc.block('c1', 'end_turn', 'text', { sessionId: SESSION })]));
+  await A.svc.chatFeedPoke();
+  await W.until(async () => { const r = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!r && r.hostDeviceName === 'A' && r.lines === 2; }, 'B holds the whole chat', 10_000);
+  let live = true;
+  (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+  bindMeshHost({
+    sessionIdForChat: (c: string) => (c === CHAT && live ? APP_SESSION : null), chatIdForSession: (s: string) => (s === APP_SESSION && live ? CHAT : null),
+    instanceOf: () => null, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined,
+  } as never);
+  bindMoveHost({
+    hasSession: (c) => c === CHAT && live, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
+    modeOf: (c) => (c === CHAT && live ? aMode : null),
+    endSession: async (c) => { if (c === CHAT && live) live = false; return { windowId: 7 }; },
+    canStart: async () => null, startSession: async () => true,
+  });
+  return { A, B };
+}
+// What device B's own start does with what the chat brought (ipc-handlers.ts startSession)
+const startOn = async (carried: Awaited<ReturnType<import('../../src/main/mesh/service').MeshService['carriedModeFor']>>) =>
+  applyCarriedMode({ provider: 'claude', resumeSessionId: SESSION, cwd: '/p', skipPermissions: false } as { provider: string; resumeSessionId: string; cwd: string; skipPermissions: boolean; startMode?: string }, carried, {
+    setNativeMode: async () => undefined, log: () => undefined });
+
+describe('the permission mode moves with the chat', () => {
+  it('A moves the chat to B: B starts it in the mode the chat had at that moment, and only once', async () => {
+    const { A, B } = await setup();
+    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
+    const carried = await B.svc.carriedModeFor(CHAT);
+    expect(carried).toEqual({ mode: 'plan', sealed: true });
+    expect((await startOn(carried)).startMode).toBe('plan');
+    expect(await B.svc.carriedModeFor(CHAT)).toBeNull();   // consumed: a later restart never re-applies it over a change the person made since
+  }, 180_000);
+
+  it('an older, looser value never applies: the mode at the moment of the move is the one carried', async () => {
+    const { A, B } = await setup();
+    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass');   // recorded before the person tightened it
+    aMode = 'normal';
+    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
+    expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'normal', sealed: true });
+  }, 180_000);
+
+  it('a chat that was in bypass starts in bypass, the way a new Skip-permissions chat does, on any device', async () => {
+    const { A, B } = await setup();
+    aMode = 'bypass';
+    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
+    const carried = await B.svc.carriedModeFor(CHAT);
+    expect(carried).toEqual({ mode: 'bypass', sealed: true });
+    expect((await startOn(carried)).skipPermissions).toBe(true);
+  }, 180_000);
+
+  it('Continue here while A is on: B asks A, and A names its mode in the hand-over', async () => {
+    const { B } = await setup();
+    expect((await B.svc.moveChatTo(B.svc.status().deviceId, CHAT, false, undefined, { start: false })).ok).toBe(true);
+    expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'plan', sealed: true });
+  }, 180_000);
+
+  it('Continue here with A off (nothing handed over): the latest recorded mode, carried exactly', async () => {
+    const { A, B } = await setup();
+    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass');          // what A's session last reported (ipc-handlers.ts records every change)
+    await W.until(async () => (await B.svc.settingsOf(CHAT)).permissionMode === 'bypass', 'B has the recorded mode', 20_000);
+    await W.stop('A');
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    const carried = await B.svc.carriedModeFor(CHAT);
+    expect(carried).toEqual({ mode: 'bypass', sealed: false });
+    expect((await startOn(carried)).skipPermissions).toBe(true);
+  }, 180_000);
+
+  it('a chat with nothing recorded starts the ordinary way', async () => {
+    const { B } = await setup();
+    aMode = null;
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    expect(await B.svc.carriedModeFor(CHAT)).toBeNull();
+  }, 180_000);
+});

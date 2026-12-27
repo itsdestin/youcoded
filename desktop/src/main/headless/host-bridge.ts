@@ -34,6 +34,8 @@ delete process.env.YOUCODED_HOST_TOKEN;
  *  not enough; YOUCODED_HOST_OS lets a laptop test imitate a phone. */
 export function hostOs(): 'android' | 'ios' | null {
   const said = process.env.YOUCODED_HOST_OS;
+  // WHY (Mesh): the Linux super-host runs this same headless backend with a port set, and is a computer, not a phone (headless/host-os.ts).
+  if (process.env.YOUCODED_HEADLESS_PLATFORM === 'linux') return null;
   if (said === 'ios' || said === 'android') return said;
   if ((process.platform as string) === 'ios') return 'ios';
   return hasHost() || process.env.YOUCODED_HEADLESS_PORT ? 'android' : null;

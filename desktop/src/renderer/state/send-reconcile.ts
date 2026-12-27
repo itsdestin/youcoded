@@ -5,6 +5,7 @@
 // hooks/useSendReconcile.ts.
 import type { SendOutcomesReply } from '../../shared/send-outcome-types';
 import { noteFor } from './send-ids';
+import type { ChatAction } from './chat-types';
 
 /** Ask for a fresh check now (a send whose answer never came, on a connection that may be fine). */
 export const SEND_CHECK_EVENT = 'youcoded:check-sends';
@@ -17,6 +18,10 @@ export interface ReconcileDeps {
   /** Say it on the message. */
   apply(sessionId: string, sendId: string, note: 'unsure' | 'not-sent' | null): void;
 }
+
+/** How an answer from the record lands on the message. "Received" settles it for good: nothing flags it again. */
+export const applySendCheck = (dispatch: (a: ChatAction) => void): ReconcileDeps['apply'] => (sessionId, sendId, note) =>
+  dispatch({ type: 'SEND_NOTE', sessionId, sendId, note, ...(note === null ? { accepted: true as const } : {}) });
 
 /** Never throws or sends: a failed ask leaves the notes as they are. */
 export async function reconcileSends(deps: ReconcileDeps): Promise<void> {

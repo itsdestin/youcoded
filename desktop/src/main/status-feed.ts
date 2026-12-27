@@ -19,6 +19,7 @@ import { gitBranchLabel } from './git/git-branch-label';
 import { setSyncHealthGate, getCopyingBackendIds, type SyncWarning } from './sync-state';
 import { getLastSyncByDevice, getSelfLastSyncEpochMs, isSyncSpacesSyncing } from './sync-spaces/service';
 import { deriveSelfLastSyncEpochSec } from './sync-spaces/self-sync-status';
+import { notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 
 export interface StatusFeedDeps {
   /** Desktop session id -> Claude session id (session-state.ts). */
@@ -131,9 +132,14 @@ export function createStatusFeed(deps: StatusFeedDeps) {
       if (state) attentionMap[desktopId] = state;
     }
 
+    // WHY (two-computer test: a watching device kept showing "AUTO MODE" while the chat's own device was in normal mode): plain mode draws no footer, so a watcher never heard "normal".
+    // The device's own record of each session's mode rides the status push, and a watcher shows that one.
+    const permissionModeMap: Record<string, string> = {};
+    for (const [desktopId] of sessionIdMap) { const m = sessionManager.getSession(desktopId)?.permissionMode; if (m) permissionModeMap[desktopId] = m; }
+
     const chatgptUsage = runtime.chatgptAuth?.usageForStatus() ?? null;
 
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, copyingBackendIds, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime.agy.usageForStatus() ?? null, agyNotice: await runtime.agy.notice() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
+    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, copyingBackendIds, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime.agy.usageForStatus() ?? null, agyNotice: await runtime.agy.notice() ?? null, permissionModeMap }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
   }
 
   // Single-flight: an attention change during the 10 s build joins it, so an older payload never lands after a newer.
@@ -145,7 +151,8 @@ export function createStatusFeed(deps: StatusFeedDeps) {
   // Every 10 s while anyone can see it, deduplicated (rules: status-push-gate.ts).
   const statusPush = startStatusPushGate({
     build: buildShared,
-    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
+    // The Mesh sends the same numbers to a device watching a chat (does nothing while the Mesh is off).
+    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); notifyMeshStatus(data as never); },
     deliverTo: (windowId, data) => { const wc = webContents.fromId(windowId); if (wc && !wc.isDestroyed()) wc.send(IPC.STATUS_DATA, data); },
     mainWindow, windowRegistry, remoteServer,
   });

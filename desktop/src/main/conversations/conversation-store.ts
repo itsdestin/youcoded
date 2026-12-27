@@ -21,9 +21,10 @@ export interface ConversationStore {
   upsert(partial: UpsertInput): Promise<ConversationRecord>;
   get(provider: string, id: string): Promise<ConversationRecord | null>;
   list(provider: string): Promise<ConversationRecord[]>;
-  setFlag(provider: string, id: string, flag: string, value: boolean): Promise<void>;
+  /** `at`: when the value was really set, for one that arrives from another device (default: now). */
+  setFlag(provider: string, id: string, flag: string, value: boolean, at?: string): Promise<void>;
   setTitle(provider: string, id: string, title: string): Promise<void>;
-  setNote(provider: string, id: string, note: string): Promise<void>;
+  setNote(provider: string, id: string, note: string, at?: string): Promise<void>;
   root(): string;
 }
 
@@ -297,14 +298,14 @@ export function createConversationStore(conversationsRoot: string): Conversation
       return read.filter((r): r is ConversationRecord => r !== null);
     },
 
-    async setFlag(provider, id, flag, value) {
+    async setFlag(provider, id, flag, value, at) {
       await mutateRecord(provider, id, (existing) => {
         // A flag can be set before the first turn is recorded.
         const base = existing ?? toRecord({ id, provider });
         const flags: Record<string, FlagState> = {
           ...base.flags,
           // Fresh updatedAt so this value wins a later merge.
-          [flag]: { value, updatedAt: new Date().toISOString() },
+          [flag]: { value, updatedAt: at ?? new Date().toISOString() },
         };
         return { ...base, flags };
       });
@@ -319,11 +320,11 @@ export function createConversationStore(conversationsRoot: string): Conversation
       });
     },
 
-    async setNote(provider, id, note) {
+    async setNote(provider, id, note, at) {
       // An empty note is valid: it is how a user clears one.
       await mutateRecord(provider, id, (existing) => {
         const base = existing ?? toRecord({ id, provider });
-        return { ...base, note, noteUpdatedAt: new Date().toISOString() };
+        return { ...base, note, noteUpdatedAt: at ?? new Date().toISOString() };
       });
     },
   };

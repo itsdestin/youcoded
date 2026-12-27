@@ -20,6 +20,8 @@ export interface QueueItem extends QueuePayload {
   checkout?: QueueCheckout;
   /** Host classified this new intent as idle-ready; not a time-based visibility delay. */
   immediate?: boolean;
+  /** A Stop caught this message: it is never sent unless the person presses Send now on it. Saved, so a restart keeps it. */
+  held?: boolean;
   /** Fresh deliberate intent may run independently of older paused waiting messages. */
   pauseBypass?: boolean;
   /** Admission is the native CAS claim, NOT successful next(e) acceptance. */

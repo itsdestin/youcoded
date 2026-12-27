@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk, preloadImages,
+  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk, preloadImages, setTravelledCopy,
   imageDimensions, patchCount, withinImageLimits, imageNote, parseImageNote, IMAGE_PATCH_PX, type ImageNote,
 } from '../src/main/harness/image-support';
 import { IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
@@ -46,6 +46,18 @@ describe('image-support', () => {
     // Answered from what the preload read: the file can vanish and the answer stands (the sync reader would say missing).
     fs.rmSync(a);
     expect(read(a)).toMatchObject({ ok: true, mediaType: 'image/png' });
+  });
+
+  it('a picture that is not at its path is read from the copy that travelled from the person\'s other device', async () => {
+    const d = mkTmpDir('yc-travelled-');
+    const copy = path.join(d, 'copy.png'); fs.writeFileSync(copy, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const theirs = path.join(d, 'other-device', 'shot.png');
+    setTravelledCopy(async (p) => (p === theirs ? copy : null));
+    try {
+      const read = await preloadImages([theirs, path.join(d, 'none.png')]);
+      expect(read(theirs)).toMatchObject({ ok: true, mediaType: 'image/png' });
+      expect(read(path.join(d, 'none.png'))).toEqual({ ok: false, reason: 'missing' });
+    } finally { setTravelledCopy(null); }
   });
 
   it('readImageFromDisk reads a real file and says why on missing/undeliverable', () => {

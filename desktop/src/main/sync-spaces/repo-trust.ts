@@ -4,10 +4,10 @@
 // or send the token elsewhere. Anything beyond the few settings this app writes means refuse.
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileViaRunner } from '../proc-runner/proc-runner';
 
-const execFileAsync = promisify(execFile);
+// WHY the runner (card #377): this runs before the first git call of every sync round whose repository settings changed; see proc-runner.ts
+const execFileAsync = execFileViaRunner;
 
 const SYNC_REPO_UNTRUSTED_ERROR_CODE = 'sync-repo-untrusted';
 
@@ -88,7 +88,7 @@ export async function inspectSyncRepo(gd: string, root: string): Promise<string 
 /** The plain-language refusal the sync panel shows (docs/error-message-standards.md). */
 export function untrustedRepoError(reason: string): Error {
   const e: any = new Error(
-    'This folder came with its own hidden sync data that YouCoded did not create, so sync is paused for it. ' +
+    'This folder came with its own hidden sync data that YouCoded did not create, so it isn\'t syncing. ' +
     'If you trust the folder, delete or rename the ".youcoded" folder inside it and sync will start fresh. ' +
     `(${reason})`,
   );

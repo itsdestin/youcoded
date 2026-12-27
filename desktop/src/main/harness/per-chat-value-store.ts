@@ -34,4 +34,12 @@ export class PerChatValueStore<T extends string> {
       [this.key]: { ...this.valuesOf(current), [sessionId]: latest() },
     }));
   }
+
+  /** Forget this chat's saved value. WHY (Mesh): a chat that moved in from another device starts from the default, not from an older value this device once held for it. */
+  async clear(sessionId: string): Promise<void> {
+    await this.home.mutateJson(this.file, (current) => {
+      const values = this.valuesOf(current); delete values[sessionId];
+      return { v: 1, [this.key]: values };
+    });
+  }
 }

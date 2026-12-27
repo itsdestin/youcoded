@@ -73,3 +73,23 @@ describe('Ask your assistant with a draft in the message box', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Ask your assistant on a watched chat: the comments arrive as words', () => {
+  beforeEach(() => { (global as any).ResizeObserver = NoopResizeObserver; });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+  const words = () => window.dispatchEvent(new CustomEvent('youcoded:compose-send-comments', { detail: { text: 'Please work through these comments on a.md:\n1. line 3: fix' } }));
+
+  it('sends them from an empty box, and only adds them to a draft', async () => {
+    const send = vi.fn().mockResolvedValue({ status: 'accepted' });
+    const box = mountComposer(send);
+    act(() => words());
+    await nextFrames();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(send.mock.calls[0])).toContain('1. line 3: fix');
+    fireEvent.change(box, { target: { value: 'wait' } });
+    act(() => words());
+    await nextFrames();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(box.value).toBe('wait\n\nPlease work through these comments on a.md:\n1. line 3: fix');
+  });
+});

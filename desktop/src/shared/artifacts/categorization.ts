@@ -46,6 +46,7 @@ const GROUP_LABELS: Record<FileTypeGroup, string> = {
   document: 'Document', image: 'Image', sheet: 'Spreadsheet', code: 'Code',
 };
 export function fileTypeLabel(path: string): string {
+  if (fileKind(path) === 'video') return 'Video';
   return GROUP_LABELS[fileTypeGroup(path)];
 }
 

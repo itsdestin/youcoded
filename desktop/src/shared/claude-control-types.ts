@@ -18,11 +18,15 @@ export interface AutoCompactState {
 /** The computer's refusal while a reply is being written; the popup has its own sentence for it. */
 export const AUTO_COMPACT_BUSY = 'turn-in-flight'
 
+/** Mesh watching: a line typed in a window that only WATCHES a chat was not taken by the host. `reason` is the host's or the link's own word (host-offline,
+ *  no-answer, ...); the text must stay in the box (`keepText`). Absent on every ordinary result. */
+interface WatchNotSent { reason: string; keepText: true }
+
 export type ClaudeControlResult =
-  | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }
+  | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string; settledUuid?: string }
   | { status: 'unavailable' }
-  | { status: 'rejected'; message: string }
-  | { status: 'unknown'; message: string }
+  | { status: 'rejected'; message: string; notSent?: WatchNotSent }
+  | { status: 'unknown'; message: string; notSent?: WatchNotSent }
 
 /**
  * How long a started /compact may run before the app stops waiting. WHY not the ordinary 60 s: Claude Code answers only

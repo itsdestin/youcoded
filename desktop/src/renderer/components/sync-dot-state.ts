@@ -1,7 +1,14 @@
 // Per-project sync state derived from syncSpaces.status(). Also ships to the Android WebView: no fs/path.
 
+import { copyWords, watchWords } from './mesh/mesh-words';
+import { reachNow } from './mesh/reach';
+
 export interface SyncStatusData {
   enabled: boolean;
+  /** Folders shared with other devices whose saves keep failing here. Older hosts don't send it. */
+  failing?: Array<{ folder: string; why: string }>;
+  /** Projects waiting for a device that is off. Older hosts don't send it. */
+  waiting?: Array<{ folder: string; device: string }>;
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
   // `lastSyncAt` = last completed real sync (null = never). Optional for payloads from an older host.
   spaces: Array<{
@@ -17,6 +24,8 @@ export interface SyncStatusData {
   oversize?: Array<{ spaceId: string; files: string[] }>;
   /** Projects removed from every device; githubUrl null when the account is unknown. Older hosts don't send it. */
   removed?: Array<{ name: string; displayName: string; githubUrl: string | null }>;
+  /** Projects kept in step between the person's own devices; not in `spaces`, which are GitHub's. Older hosts don't send it. */
+  mesh?: Array<{ id: string; kind: 'project'; root: string; displayName?: string; description?: string | null; state?: 'active' | 'stopped'; mesh: true }>;
   oversizeLimitMb?: number;
 }
 
@@ -26,7 +35,8 @@ const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCas
 
 export function findSpaceFor(folderPath: string, status: SyncStatusData | null): SyncStatusData['spaces'][number] | null {
   if (!status) return null;
-  return status.spaces.find((s) => norm(s.root) === norm(folderPath)) ?? null;
+  const at = (s: { root: string }): boolean => norm(s.root) === norm(folderPath);
+  return status.spaces.find(at) ?? status.mesh?.find(at) ?? null;
 }
 
 function latestEventFor(spaceId: string, status: SyncStatusData) {
@@ -38,13 +48,35 @@ function latestEventFor(spaceId: string, status: SyncStatusData) {
   return null;
 }
 
+/** The device a project waits for; '' when nothing may be said about it (no network: main may not have noticed yet), null when it waits for none. */
+export const waitingOn = (folderPath: string, status: SyncStatusData | null): string | null => {
+  const device = status?.waiting?.find((w) => norm(w.folder) === norm(folderPath))?.device ?? null;
+  return device && reachNow() === 'offline' ? '' : device;
+};
+
+/** The sentence inside a waiting project's box; '' when there is none to give. */
+export const waitingSentence = (device: string): string => device ? copyWords.waitingDetail(device) : reachNow() === 'offline' ? watchWords.offlineHere : '';
+
+export const failingSave = (folderPath: string, status: SyncStatusData | null) => status?.failing?.find((f) => norm(f.folder) === norm(folderPath)) ?? null;
+
+/** The words for a project no other device has. */
+export const ONLY_HERE = 'Only on this device';
+
 export function syncDotFor(folderPath: string, status: SyncStatusData | null): SyncDot | null {
   if (!status) return null; // status() rejected (e.g. Android): no dot
   const space = findSpaceFor(folderPath, status);
-  if (!space) return { color: 'gray', label: 'Only on this computer' };
-  // A stopped project is detached on every device: never an error.
+  // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
+  if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
+  if (!space) return { color: 'gray', label: ONLY_HERE };
+  // WHY not "only here": Stop syncing leaves a copy on every device that had the project
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
-  if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you turn on Sync in Settings' };
+  const off = waitingOn(folderPath, status);
+  if (off !== null) return { color: 'gray', label: off ? copyWords.waiting(off) : 'Waiting' };
+  // WHY before anything about GitHub sync: these travel between the devices without it
+  if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
+  // with Sync off, a project that never had an online copy is only here; one that did may be on other devices
+  if (!status.enabled && space.remote === null) return { color: 'gray', label: ONLY_HERE };
+  if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you enable Sync in Settings' };
   const last = latestEventFor(space.id, status);
   if (last?.type === 'error') return { color: 'red', label: "Sync isn't working — open Manage projects" };
   return { color: 'green', label: 'Syncs across your devices' };
@@ -58,9 +90,10 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   if (!dot) return null;
   if (dot.color === 'green') return { tone: 'ok', short: 'Synced', detail: dot.label };
   if (dot.color === 'red') return { tone: 'danger', short: 'Sync problem', detail: dot.label };
-  const space = findSpaceFor(folderPath, status);
-  if (!space) return { tone: 'neutral', short: 'Not synced', detail: dot.label };
-  if (space.state === 'stopped') return { tone: 'neutral', short: 'Sync stopped', detail: dot.label };
+  const off = waitingOn(folderPath, status);
+  if (off !== null && dot.label === (off ? copyWords.waiting(off) : 'Waiting')) return { tone: 'neutral', short: 'Waiting', detail: waitingSentence(off) };
+  if (dot.label === ONLY_HERE) return { tone: 'neutral', short: ONLY_HERE, detail: dot.label };
+  if (findSpaceFor(folderPath, status)?.state === 'stopped') return { tone: 'neutral', short: 'Sync paused', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };
 }
 

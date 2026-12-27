@@ -1,0 +1,81 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=flow"
+  },
+  "steps": [
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Settings",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Devices This device and 3 others",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Add a device",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "K7M2-X9QD-4TPA-W6RB-3HN"
+    },
+    {
+      "do": "expect",
+      "text": "It should show this number:"
+    },
+    {
+      "do": "expect",
+      "text": "472918"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Pair",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Tablet was paired."
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Not now",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Done",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Connected \u00b7 Android device"
+    }
+  ]
+}

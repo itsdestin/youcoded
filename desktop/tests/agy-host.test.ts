@@ -90,6 +90,14 @@ describe('AgyHost start and a streamed turn', () => {
     expect(r.states).toEqual(['idle', 'running', 'idle']) // the initial 'starting' is the constructor state, not a change;
   });
 
+  it('the message\'s line names the files attached to it and the send that typed it, so they open again later and on other devices', async () => {
+    const r = rig([S1], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('hello', [], ['/tmp/up/shot.png'], 'send-1');
+    await vi.waitFor(() => expect(types(r)).toContain('user-message'));
+    expect(r.events.find((e) => e.type === 'user-message')!.data).toEqual({ text: 'hello', sendId: 'send-1', attachments: ['/tmp/up/shot.png'] });
+  });
+
   it('routes the title and usage to the side callback, not the timeline', async () => {
     const r = rig([S1], { modelId: MODEL }); // the recording gates on set_model
     await r.host.start();
@@ -123,7 +131,7 @@ describe('AgyHost tool calls and permissions', () => {
   it('shows an Allow as the agent\'s own option, then draws the file write with its diff', async () => {
     const r = rig([S2], { modelId: MODEL });
     const ask = await untilAsk(r);
-    expect(ask).toMatchObject({ requestId: 'agy:yc-1:1', toolName: 'Bash', options: [{ optionId: 'allow' }, { optionId: 'deny' }] });
+    expect(ask).toMatchObject({ requestId: expect.stringMatching(/^agy-/), toolName: 'Bash', options: [{ optionId: 'allow' }, { optionId: 'deny' }] });
     expect(r.host.respondPermission(ask.requestId, 'allow')).toBe(true);
     await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
     expect(r.sent().find((m) => m.result && m.id === '1')!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });

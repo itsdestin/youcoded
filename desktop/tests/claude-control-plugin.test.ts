@@ -72,6 +72,138 @@ describe('standalone Claude control mod', () => {
     expect(h.results.find(r => r.requestId === 'clear').result.status).toBe('accepted')
   })
 
+  it('carries Claude Code\'s own error text in a separate field, cut short, leaving the message as it was', async () => {
+    const h = harness([op('clear', { kind: 'command', command: 'clear' })])
+    h.$.command.run.mockImplementationOnce(async () => { throw Object.assign(new Error('cannot clear\nwhile busy ' + 'x'.repeat(400)), { name: 'CommandRefused' }) })
+    await h.start()
+    await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'clear')).toBeTruthy())
+    const r = h.results.find(r => r.requestId === 'clear').result
+    expect(r.status).toBe('unknown')
+    expect(r.message).toBe('Control operation may have executed; its receipt is unknown')
+    expect(r.why).toMatch(/^CommandRefused: cannot clear while busy x+$/); expect(r.why.length).toBeLessThanOrEqual(200)
+  })
+  it('never attaches an error reason to a send-text result (it could quote the person\'s words)', async () => {
+    const h = harness([op('say', { kind: 'send-text', text: 'my secret words', sendId: 'one' })])
+    h.$.prompt.submit.mockImplementationOnce(async () => { throw new Error('could not submit: my secret words') })
+    await h.start()
+    await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'say')).toBeTruthy())
+    const r = h.results.find(r => r.requestId === 'say').result
+    expect(r).toEqual({ status: 'unknown', message: 'Control operation may have executed; its receipt is unknown' })
+    expect(JSON.stringify(h.results)).not.toContain('secret')
+  })
+  it('calls Claude Code\'s "stopped and nobody has sent input" refusal a clean refusal, not unknown', async () => {
+    const h = harness([op('clear', { kind: 'command', command: 'clear' })])
+    h.$.command.run.mockImplementationOnce(async () => { throw Object.assign(new Error('youcoded-control-bridge: $.command.run: the session was stopped and nobody has sent input since'), { name: 'HooksError' }) })
+    await h.start()
+    await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'clear')).toBeTruthy())
+    expect(h.results.find(r => r.requestId === 'clear').result).toEqual({ status: 'rejected', message: 'Claude Code refused: the session was stopped and nobody has sent input since' })
+  })
+  describe('settling a Stop pressed before any reply', () => {
+    const SENT = 'Write a 3000 word story about a ferry pilot named Quillon, slowly.'
+    async function stoppedEarly(opts: { box?: string; reply?: boolean; sent?: unknown } = {}) {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      const fills: any[] = []; let box = opts.box ?? SENT
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { fills.push(a); box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'user-1', message: { type: 'user', message: { content: opts.sent ?? SENT } } })
+      await h.event('turn.start', { turnId: 'turn-1' })
+      if (opts.reply) await h.event('session.append', { message: { type: 'assistant', message: { content: [{ type: 'text', text: 'Once' }] } } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      return { h, fills, result: h.results.find(r => r.requestId === 'settle').result, box: () => box }
+    }
+    it('clears the box when the turn had no reply and the box holds exactly the message that opened it', async () => {
+      const { fills, result, box, h } = await stoppedEarly()
+      expect(result.status).toBe('accepted'); expect(fills).toEqual([{ text: '', mode: 'replace' }]); expect(box()).toBe('')
+      // The helper no longer reports that turn running.
+      await vi.waitFor(() => expect(h.$.http.fetch.mock.calls.some(([u, i]: any) => String(u).endsWith('/state') && JSON.parse(i.body).state.turnId === null)).toBe(true))
+    })
+    it('works for the SECOND turn of a chat, after a first turn that was answered, and when the helper never saw a turn start', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'Reply with just the word: plum'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', message: { content: 'Reply with just the word: pear' } } })
+      await h.event('turn.start', { turnId: 't1' })
+      await h.event('session.append', { message: { type: 'assistant', message: { content: [{ type: 'text', text: 'pear' }] } } })
+      await h.event('turn.complete', { turnId: 't1' })
+      // Second turn: its user row is written, then nothing (no turn.start reaches the helper at all).
+      await h.event('session.append', { door: 'prompt', uuid: 'u2', message: { type: 'user', message: { content: 'Reply with just the word: plum' } } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
+    it.each([
+      ['the helper\'s own shape: the message with a list of text blocks', { type: 'user', content: [{ type: 'text', text: 'Reply with just the word: plum' }] }],
+      ['a message whose content is a plain string', { type: 'user', content: 'Reply with just the word: plum' }],
+    ])('reads %s, with attachment and bookkeeping rows written after it', async (_n, message) => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'Reply with just the word: plum'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', origin: { kind: 'human' }, message })
+      for (const type of ['attachment', 'attachment', 'last-prompt', 'mode', 'api-request']) await h.event('session.append', { door: 'attachment', uuid: 'x-' + type, message: { type, content: [{ type: 'attachment-data' }] } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
+    it('a helper agent\'s or meta user row never replaces the last human message', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'my real message'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', content: 'my real message' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u2', agentId: 'sub-1', message: { type: 'user', content: 'briefing for a helper' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u3', message: { type: 'user', isMeta: true, content: 'a note that is not the person\'s' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u4', message: { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't' }] } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
+    it('answers with the id (never the words) of the message it judged by', async () => {
+      const { result } = await stoppedEarly()
+      expect(result).toMatchObject({ status: 'accepted', settledUuid: 'user-1' }); expect(JSON.stringify(result)).not.toContain('Quillon')
+    })
+    it('a slash-command row is never taken as the last human message', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = '/clear'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'cmd-1', message: { type: 'user', content: '/clear' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'cmd-2', message: { type: 'user', content: '<command-name>/compact</command-name>\n<command-message>compact</command-message>' } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('rejected'); expect(box).toBe('/clear')
+    })
+    it('skips the clear when the box changed between its two reads', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      const reads = ['hello there', 'hello there plus typing']; let n = 0; const fills: any[] = []
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: reads[Math.min(n++, 1)] }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { fills.push(a); return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', content: 'hello there' } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result).toMatchObject({ status: 'rejected' }); expect(fills).toEqual([])
+    })
+    it('names why it declined, without any chat text', async () => {
+      const a = await stoppedEarly({ reply: true }); expect(a.result.message).toBe('Nothing to settle: the last message has a reply')
+      const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toMatch(/^Nothing to settle: the message box holds something else \(box \d+ characters, message \d+\)$/)
+      const c = await stoppedEarly({ sent: [{ type: 'image' }] }); expect(c.result.message).toBe('Nothing to settle: the last message is not plain text (list of 1 (image))')
+      expect(JSON.stringify([a.result, b.result, c.result])).not.toContain('Quillon')
+    })
+    it('touches nothing when the box holds anything else (the person may have typed there)', async () => {
+      const { fills, result, box } = await stoppedEarly({ box: SENT + ' plus my own words' })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([]); expect(box()).toContain('my own words')
+    })
+    it('touches nothing when the turn had begun to reply', async () => {
+      const { fills, result } = await stoppedEarly({ reply: true })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([])
+    })
+    it('touches nothing when the opening message was not plain text (attachments, images)', async () => {
+      const { fills, result } = await stoppedEarly({ sent: [{ type: 'image' }], box: '[Image #1]' })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([])
+    })
+  })
   it('keeps controls alive when session.end gives any other reason and Claude Code carries on', async () => {
     // Switching the helper off would make every later send fail with "Queue identity is not ready".
     const h = harness([op('end', { kind: 'command', command: 'compact' }), op('after', { kind: 'send-text', text: 'still here', sendId: 'after' })])

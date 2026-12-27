@@ -2,6 +2,7 @@
 // and size-gated: the space copy is durable (CC cleanup or /clear must never delete or shrink it),
 // and local files are never deleted or overwritten by a smaller or equal copy.
 import fs from 'node:fs';
+import { isOldChatSyncOff } from './old-sync-flag';
 import path from 'node:path';
 
 export interface MirrorResult { copied: boolean; shrunk?: boolean }
@@ -130,6 +131,7 @@ export function runSerializedTranscriptDestination<T>(dest: string, op: () => Pr
 
 // Local → space: only when strictly larger or absent.
 export function mirrorIn(opts: { localJsonlPath: string; spaceTranscriptPath: string }): Promise<MirrorResult> {
+  // WHY not gated by the switch-over flag any more: after the switch the GitHub backup (push-only) must keep receiving new chats; only the copy OUT of the space (materializeOut) stays off.
   return runSerializedTranscriptDestination(opts.spaceTranscriptPath, async () => {
     const localSize = await sizeOf(opts.localJsonlPath);
     // Local gone: never propagate deletion.
@@ -148,6 +150,7 @@ export function mirrorIn(opts: { localJsonlPath: string; spaceTranscriptPath: st
 // WHY `shouldCommit`: a session can resume during the awaits, and renaming over a transcript CC is
 // appending to loses turns.
 export function materializeOut(opts: { spaceTranscriptPath: string; localJsonlPath: string; shouldCommit?: () => boolean }): Promise<MirrorResult> {
+  if (isOldChatSyncOff()) return Promise.resolve({ copied: false });
   return runSerializedTranscriptDestination(opts.localJsonlPath, async () => {
     const spaceSize = await sizeOf(opts.spaceTranscriptPath);
     // Never delete the local one.

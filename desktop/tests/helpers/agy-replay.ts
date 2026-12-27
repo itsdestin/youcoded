@@ -192,7 +192,7 @@ const promptText = (prompt: AcpContentBlock[]): string => prompt.map((b) => (b.t
 
 /** What the recorder answered to this ask. The card id ends in agy's own request id (AcpTranslator.permissionRequest). */
 function recordedAnswer(recording: RecordedLine[], ask: AgyPermissionAsk): string | undefined {
-  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf(':') + 1);
+  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf('-') + 1);
   const reply = recording.find((l) => l.dir === 'out' && l.msg.method === undefined && String(l.msg.id) === rpcId)?.msg.result;
   const outcome = isRecord(reply) && isRecord(reply.outcome) ? reply.outcome : undefined;
   if (!outcome) return undefined;
@@ -200,7 +200,7 @@ function recordedAnswer(recording: RecordedLine[], ask: AgyPermissionAsk): strin
 }
 
 function recordedQuestionAnswer(recording: RecordedLine[], ask: AgyQuestionAsk): AgyQuestionAnswer {
-  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf(':') + 1);
+  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf('-') + 1);
   const reply = recording.find((l) => l.dir === 'out' && l.msg.method === undefined && String(l.msg.id) === rpcId)?.msg.result;
   return reply ? { reply: reply as AgyQuestionReply, shown: 'recorded answer' } : QUESTION_DISMISSED;
 }
