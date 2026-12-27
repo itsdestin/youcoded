@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NewestValues } from '../../src/main/mesh/newest';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import type { LinkFrame } from '../../src/main/mesh/link';
@@ -154,5 +154,12 @@ describe('newest-only values between real services', () => {
       await W.until(async () => JSON.stringify(await see(d)) === JSON.stringify(want), `${d.name} reads the latest`, 120_000, 500);
       expect((await (d.svc.chatOwner as unknown as { ctl: ControlLog }).ctl.entries(chat)).map((e) => e.body?.kind)).toEqual(['claim']);
     }
+    // a value from a clock that is wrong still shows where it is the only one, and loses to any sensible one
+    const said = (title: string, at: number) => ({ name: 'summary', value: JSON.stringify({ title, projectId: null, projectName: null, lastLineAt: 1, lines: 1, replyEndLines: 1, model: null }), at });
+    const held = vi.spyOn(A.svc.chatOwner.newest!, 'all').mockReturnValue([said('Ahead', 9e15)]);
+    expect((await ctl.row(chat)).title).toBe('Ahead');
+    held.mockReturnValue([said('Ahead', 9e15), said('Sensible', 1)]);
+    expect((await ctl.row(chat)).title).toBe('Sensible');
+    held.mockRestore();
   }, 180_000);
 });
