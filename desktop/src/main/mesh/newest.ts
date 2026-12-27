@@ -1,0 +1,216 @@
+// Values where only the newest counts (an automation's run list, totals and results). WHY not in the records log: that log keeps every entry for good, so a value
+// rewritten at every run grows it without end and a newly paired device gets all of it. Here there is one signed value per (key, name, writing device) and a newer
+// one replaces the old on disk. ONLY the writer writes its own value, so there is nothing to merge and an older copy (a restored backup, a device that was off) loses
+// by its time. The set's membership and removals are never kept here.
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { asArray, asBytes, asMap, asText, asUint, type CborValue } from './crypto/cbor';
+import { encodeEntry, parseEntry, signEntry, verifyEntry, type SignedEntry } from './crypto/roster';
+import type { DeviceIdentity } from './crypto/identity';
+import { writeFileDurable } from './fs-durable';
+import type { LinkFrame } from './link';
+
+const KIND_PUT = 'new.put';
+const KIND_SUM = 'new.sum';
+const KIND_HAVE = 'new.have';
+export const isNewestKind = (kind: string): boolean => kind === KIND_PUT || kind === KIND_SUM || kind === KIND_HAVE;
+const ENTRY = 'newest';
+const MAX_KEY = 128;
+const MAX_NAME = 64;
+const MAX_VALUE = 16_000;
+/** More from one device than this is not kept: a member must not be able to fill the others' disks. */
+const MAX_PER_WRITER = 100_000;
+const PER_FRAME = 128;
+const FRAME_BYTES = 256 * 1024;
+const PER_LIST = 4_000;
+/** A time further ahead than this is from a wrong clock: it is not waited past. */
+const AHEAD_MS = 86_400_000;
+const STORED_MS = 10_000;
+
+export interface NewestValue { name: string; writer: string; value: string; at: number }
+export interface NewestLink {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<unknown>;
+}
+export interface NewestOptions {
+  dir: string; identity: DeviceIdentity; link: NewestLink; group: string;
+  signKeyFor: (device: Buffer) => Buffer | null | undefined;
+  now: () => number;
+  setTimeout: (fn: () => void, ms: number) => { cancel(): void };
+  onChange: (key: string) => void;
+}
+interface Held { key: string; name: string; writer: string; value: string; entry: SignedEntry }
+
+const slotOf = (key: string, name: string, writer: string): string => createHash('sha256').update(`${key}\0${name}\0${writer}`).digest('hex').slice(0, 32);
+
+export class NewestValues {
+  readonly #held = new Map<string, Held>();
+  readonly #byKey = new Map<string, Set<string>>();
+  readonly #perWriter = new Map<string, number>();
+  /** Slots this device wrote in this run. */
+  readonly #mine = new Set<string>();
+  #queue: Promise<unknown> = Promise.resolve();
+  constructor(private readonly o: NewestOptions) {}
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(fn, fn);
+    this.#queue = run.catch(() => undefined /* benign: the caller of `run` hears it */);
+    return run;
+  }
+
+  start(): Promise<void> {
+    return this.serial(async () => {
+      const files = await fs.promises.readdir(this.o.dir).catch(() => [] as string[]) /* benign: nothing kept yet */;
+      for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(async (f) => {
+        try {
+          const h = this.read(parseEntry(await fs.promises.readFile(path.join(this.o.dir, f))));
+          if (slotOf(h.key, h.name, h.writer) === f) this.hold(f, h);
+        } catch { /* benign: a damaged or half-written file is as if not held, and another device sends it again */ }
+      }));
+    });
+  }
+
+  private hold(slot: string, h: Held): void {
+    if (!this.#held.has(slot)) {
+      this.#perWriter.set(h.writer, (this.#perWriter.get(h.writer) ?? 0) + 1);
+      (this.#byKey.get(h.key) ?? this.#byKey.set(h.key, new Set()).get(h.key)!).add(slot);
+    }
+    this.#held.set(slot, h);
+  }
+
+  private read(entry: SignedEntry): Held {
+    if (entry.kind !== ENTRY) throw new RangeError('kind');
+    const b = asMap(entry.body, ENTRY);
+    return { key: asText(entry.chat, 'key', MAX_KEY), name: asText(b.name, 'name', MAX_NAME), writer: entry.device.toString('hex'), value: asText(b.value, 'value', MAX_VALUE), entry };
+  }
+
+  private ofKey(key: string): Held[] { return [...(this.#byKey.get(key) ?? [])].map((s) => this.#held.get(s)!); }
+
+  all(key: string): NewestValue[] {
+    return this.ofKey(key).filter((h) => h.value !== '').map((h) => ({ name: h.name, writer: h.writer, value: h.value, at: h.entry.at }));
+  }
+
+  /** Saved here first, then sent. True: the server holds it. */
+  async put(key: string, name: string, value: string): Promise<boolean> {
+    const e = await this.save(key, name, value);
+    return new Promise<boolean>((resolve) => {
+      const t = this.o.setTimeout(() => resolve(false), STORED_MS);
+      this.send([e]).then(() => { t.cancel(); resolve(true); }, () => { t.cancel(); resolve(false); /* benign: not stored; the next comparison carries it */ });
+    });
+  }
+
+  /** As `put`, without waiting for the server. */
+  async set(key: string, name: string, value: string): Promise<SignedEntry> {
+    const e = await this.save(key, name, value);
+    void this.send([e]).catch(() => undefined /* benign: the next comparison carries it */);
+    return e;
+  }
+
+  private save(key: string, name: string, value: string): Promise<SignedEntry> {
+    if (!key || key.length > MAX_KEY || !name || name.length > MAX_NAME || value.length > MAX_VALUE) throw new RangeError('that value cannot be held');
+    return this.serial(() => this.write(key, name, value, 0));
+  }
+
+  private async write(key: string, name: string, value: string, above: number): Promise<SignedEntry> {
+    const slot = slotOf(key, name, this.o.identity.deviceId.toString('hex'));
+    // later than every value of this name seen from any device, so a reader that takes the latest takes this one
+    const now = this.o.now();
+    const seen = this.ofKey(key).reduce((m, h) => (h.name === name && h.entry.at <= now + AHEAD_MS ? Math.max(m, h.entry.at) : m), 0);
+    const at = Math.max(now, (this.#held.get(slot)?.entry.at ?? 0) + 1, seen + 1, above + 1);
+    const entry = signEntry(this.o.identity, { kind: ENTRY, chat: key, body: { name, value }, at });
+    await this.keep(slot, this.read(entry));
+    this.#mine.add(slot);
+    return entry;
+  }
+
+  private async keep(slot: string, h: Held): Promise<void> {
+    await fs.promises.mkdir(this.o.dir, { recursive: true });
+    await writeFileDurable(path.join(this.o.dir, slot), encodeEntry(h.entry));   // on disk before it counts, is sent or acknowledged
+    this.hold(slot, h);
+    this.o.onChange(h.key);
+  }
+
+  private send(entries: SignedEntry[], to?: Buffer): Promise<unknown> {
+    const sends: Promise<unknown>[] = []; let page: Buffer[] = []; let bytes = 0;
+    const flush = (): void => {
+      if (page.length) sends.push(this.o.link.sendDurable({ group: this.o.group, kind: KIND_PUT, body: { entries: page }, ...(to ? { to } : {}) }));
+      page = []; bytes = 0;
+    };
+    for (const e of entries) {
+      const raw = Buffer.from(encodeEntry(e));
+      if (page.length >= PER_FRAME || bytes + raw.length > FRAME_BYTES) flush();
+      page.push(raw); bytes += raw.length;
+    }
+    flush();
+    return Promise.all(sends);
+  }
+
+  /** What is held, in 256 parts by the first byte of the slot, each as one short digest: equal parts cost nothing more. */
+  private parts(): Array<Array<[string, number]>> {
+    const out: Array<Array<[string, number]>> = Array.from({ length: 256 }, () => []);
+    for (const [slot, h] of this.#held) out[parseInt(slot.slice(0, 2), 16)].push([slot, h.entry.at]);
+    return out;
+  }
+  private static digest(part: Array<[string, number]>): Buffer {
+    return part.length ? createHash('sha256').update(part.map(([s, at]) => `${s}:${at}`).sort().join()).digest().subarray(0, 8) : Buffer.alloc(8);
+  }
+
+  /** "This is what I hold", in short. Whoever differs says which values it holds there, and each side sends what the other lacks or has older. */
+  announce(to?: Buffer): void {
+    // (holding nothing, it says nothing unasked: whoever holds something announces, and is answered)
+    if (!to && !this.#held.size) return;
+    const d = Buffer.concat(this.parts().map(NewestValues.digest));
+    this.o.link.sendLive({ group: this.o.group, kind: KIND_SUM, body: { d }, ...(to ? { to } : {}), yields: true, keep: `newest/${to?.toString('hex') ?? ''}` });
+  }
+
+  private sendHave(parts: number[], mine: Array<Array<[string, number]>>, ask: boolean, to: Buffer): void {
+    let at = 0;
+    do {
+      const p: number[] = []; const have: CborValue[] = [];
+      while (at < parts.length && (!p.length || have.length + mine[parts[at]].length <= PER_LIST)) { p.push(parts[at]); have.push(...mine[parts[at]] as CborValue[]); at++; }
+      this.o.link.sendLive({ group: this.o.group, kind: KIND_HAVE, body: { p, have, ask }, to, yields: true, keep: `newest/${to.toString('hex')}/${ask}/${p[0]}` });
+    } while (at < parts.length);
+  }
+
+  async onFrame(f: LinkFrame): Promise<void> {
+    if (f.group !== this.o.group) return;
+    if (f.header.kind === KIND_PUT) {
+      for (const raw of asArray(asMap(f.body, KIND_PUT).entries, 'entries', PER_FRAME)) await this.serial(() => this.take(asBytes(raw, 'entry')));
+      return;
+    }
+    const body = asMap(f.body, f.header.kind);
+    if (f.header.kind === KIND_SUM) {
+      const d = asBytes(body.d, 'd', 256 * 8);
+      await this.serial(async () => {
+        const mine = this.parts();
+        const differ = mine.flatMap((part, i) => (NewestValues.digest(part).equals(d.subarray(i * 8, i * 8 + 8)) ? [] : [i]));
+        if (differ.length) this.sendHave(differ, mine, true, f.header.from);
+      });
+      return;
+    }
+    const parts = asArray(body.p, 'p', 256).map((v) => asUint(v, 'part'));
+    const theirs = new Map(asArray(body.have, 'have', MAX_PER_WRITER).map((v) => { const [s, at] = asArray(v, 'slot', 2); return [asText(s, 'slot', 32), asUint(at, 'at')] as const; }));
+    await this.serial(async () => {
+      const mine = this.parts();
+      const lacking = parts.flatMap((i) => mine[i] ?? []).filter(([slot, at]) => (theirs.get(slot) ?? -1) < at).map(([slot]) => this.#held.get(slot)!.entry);
+      if (lacking.length) void this.send(lacking, f.header.from).catch(() => undefined /* benign: their next list asks again */);
+      if (body.ask === true && [...theirs].some(([slot, at]) => (this.#held.get(slot)?.entry.at ?? -1) < at)) this.sendHave(parts, mine, false, f.header.from);
+    });
+  }
+
+  private async take(raw: Uint8Array): Promise<void> {
+    let h: Held;
+    try {
+      const entry = parseEntry(raw); const key = this.o.signKeyFor(entry.device);
+      if (!key || !verifyEntry(entry, key)) return;
+      h = this.read(entry);
+    } catch { return; /* benign: not a value this build can hold; the others in the frame still count */ }
+    const slot = slotOf(h.key, h.name, h.writer); const mine = this.#held.get(slot);
+    if (mine && mine.entry.at >= h.entry.at) return;
+    // WHY: this device is the only writer of its own values. A higher time than one written this run is from before a clock was put right or a backup restored.
+    if (mine && this.#mine.has(slot)) { if (mine.value !== h.value) void this.send([await this.write(mine.key, mine.name, mine.value, h.entry.at)]).catch(() => undefined /* benign: the next comparison carries it */); return; }
+    if (!mine && (this.#perWriter.get(h.writer) ?? 0) >= MAX_PER_WRITER) return;
+    await this.keep(slot, h);
+  }
+}

@@ -234,6 +234,12 @@ function bodyValue(n: NewEntry): CborValue {
   }
 }
 
+/** A chat's summary as kept beside the log (beside.ts): read and cleaned like an entry's body; null when it does not read. */
+export function summaryOf(v: unknown): SummaryBody | null {
+  try { return readBody(KIND_SUMMARY, v as CborValue) as SummaryBody; } catch { return null; /* benign: another build's or a broken value: no summary */ }
+}
+export function summaryValue(n: Extract<NewEntry, { kind: 'summary' }>): CborValue { return bodyValue(n); }
+
 /** Sign one entry for `chat`. `seen` is the log's current heads (fold.ts `headsOf`), which is what makes this entry LATER than everything its author has seen. */
 export function makeEntry(identity: DeviceIdentity, chat: string, n: NewEntry, seen: Buffer[], at: number): SignedEntry {
   // WHY refuse here as well as on arrival: an entry this device would itself refuse must never be made, stored and sent.
