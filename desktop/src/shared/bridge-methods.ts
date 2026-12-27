@@ -102,7 +102,7 @@ export function bridgeMethods(wire: BridgeWire) {
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
       limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
       // Only `userClose` tells the person's other devices; the rest are plain local teardowns (SessionEnd).
-      destroy: (sessionId: string, what?: SessionEnd) => {
+      destroy: (sessionId: string, what: SessionEnd) => {
         const w = what as { userClose?: boolean; only?: 'view' | 'running' } | undefined; // tolerant at run time
         return call('session:destroy', { sessionId, userClose: w?.userClose === true, only: w?.only });
       },

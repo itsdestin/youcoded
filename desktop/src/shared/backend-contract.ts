@@ -1140,7 +1140,7 @@ interface SessionBridge {
   onRefill(cb: (sessionId: string) => void): () => void;
   /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
   onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
-  destroy(sessionId: string, what?: SessionEnd): Promise<boolean>;
+  destroy(sessionId: string, what: SessionEnd): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */
   canSend(): boolean;
