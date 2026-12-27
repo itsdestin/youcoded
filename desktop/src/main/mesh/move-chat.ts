@@ -137,6 +137,8 @@ export interface MoveTargetPort {
   replyWhy?(chat: string): string;
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
+  /** Mark what is still waiting "not sent", so none of it starts here and it goes with the chat. */
+  holdWaiting?(chat: string): Promise<void>;
   providerOf(chat: string): string | null;
   /** The provider this device last ran the chat on, for a chat not open here. */
   savedProvider?(chat: string): Promise<string | null>;
@@ -415,6 +417,8 @@ export class ChatMover {
       }
       // WHY waited before it is judged: a start under way ends by itself, and refusing it would tell a person the computer is busy
       await this.started(chat);
+      // WHY held at the press, before "is a reply running": a move waits for that reply only. Left waiting, the next message would start here when it ends.
+      if (!check) await p.holdWaiting?.(chat);
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       if (!check) this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');

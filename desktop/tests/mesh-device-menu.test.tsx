@@ -224,19 +224,18 @@ describe('a reply being written makes the move wait (it does not block)', () => 
   const WAITS = 'The switch waits for a running reply to end.';
   const startReply = (): void => { act(() => { chatStore.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 1, sendId: 'a' } as never); }); };
   const busyThenFree = (): void => { moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'reply-running' } }); };
-  it('the main button is enabled with the reply running; confirming moves nothing yet, shows the wait with OK and Cancel, and the move happens by itself when the device says it is idle', async () => {
+  it('the main button is enabled with the reply running; confirming asks at once (the running device holds what is waiting), shows the wait with OK and Cancel, and the move happens by itself when the device says it is idle', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await openMenu('This computer');
     startReply();
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     expect(await screen.findByText(WAITS)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move to Phone' })).not.toBeDisabled();
+    busyThenFree();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    expect(moveChat).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'OK' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    busyThenFree();
-    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(moveChat).toHaveBeenCalledTimes(1); expect(destroy).not.toHaveBeenCalled();   // still refused: stays waiting, no failure box
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
@@ -249,6 +248,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     startReply();
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     await screen.findByText(WAITS);
+    busyThenFree();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -259,7 +259,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(moveChat).not.toHaveBeenCalled(); expect(destroy).not.toHaveBeenCalled();
+    expect(moveChat).toHaveBeenCalledTimes(1); expect(destroy).not.toHaveBeenCalled();   // only the press itself; nothing after Cancel
   });
   it('a move that finds the reply running at the very moment of the tap also waits (no error box) and then goes through', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -279,13 +279,14 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     startReply();
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     await screen.findByText(WAITS);
-    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    busyThenFree();
     moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'chat-too-big' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(await screen.findByText(/too big/)).toBeInTheDocument();
     expect(destroy).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(moveChat).toHaveBeenCalledTimes(1);   // it stopped trying
+    expect(moveChat).toHaveBeenCalledTimes(2);   // it stopped trying
   });
   it('a chat brought here from another device waits the same way', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -296,8 +297,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     fireEvent.click(row('This computer')); await screen.findByRole('dialog');
     expect(await screen.findByText(WAITS)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Continue here' }));
-    expect(continueHere).not.toHaveBeenCalled();
-    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(continueHere).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     // two tries to bring it here, then (the window having started it) one question: did it come up?
@@ -353,9 +353,8 @@ describe('bringing a chat that runs on another device here', () => {
 describe('the lines of the popup', () => {
   const base: MoveSituation = { fromHere: true, from: 'this device', to: 'Phone', replyRunning: false, commandsRunning: 0, helpersRunning: 0 };
   it('says nothing for a move that costs nothing', () => { expect(moveLines(base)).toEqual([]); });
-  it('a reply being written, or a message waiting, adds the decided sentence first (the move waits; it does not refuse)', () => {
+  it('a reply being written adds the decided sentence first (the move waits; it does not refuse)', () => {
     expect(moveLines({ ...base, replyRunning: true, commandsRunning: 2 })).toEqual(['The switch waits for a running reply to end.', '2 commands running in the background will stop.']);
-    expect(moveLines({ ...base, messageWaiting: true })).toEqual(['The switch waits for a running reply to end.']);
   });
   it('a chat running here: its commands and helpers stop', () => {
     expect(moveLines({ ...base, commandsRunning: 2, helpersRunning: 1 })).toEqual([

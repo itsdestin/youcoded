@@ -62,15 +62,14 @@ export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace
 }
 
 /** What the window itself knows about the chat, LIVE: a reply being written, commands and helpers still running. The popup follows it, so a reply that finishes while the popup is open enables its button by itself. */
-function useRunningFacts(sessionId: string): { replyRunning: boolean; messageWaiting: boolean; commandsRunning: number; helpersRunning: number } {
+function useRunningFacts(sessionId: string): { replyRunning: boolean; commandsRunning: number; helpersRunning: number } {
   const store = useChatStore();
   const helpers = useSpecialistSummary(sessionId).working;
   const sub = useCallback((cb: () => void) => store.subscribeSession(sessionId, cb), [store, sessionId]);
   const replyRunning = useSyncExternalStore(sub, () => !!store.getSession(sessionId).isThinking);
   // WHY a command that belongs to a helper is not counted a second time: the helper line already says the helper's work stops.
   const commandsRunning = useSyncExternalStore(sub, () => backgroundCommandList(store.getSession(sessionId)).filter((c) => c.status === 'running' && !c.ownerHelper && !c.viewOnly).length);
-  const messageWaiting = useSyncExternalStore(sub, () => store.getSession(sessionId).queuedMessages.length > 0);
-  return { replyRunning, messageWaiting, commandsRunning, helpersRunning: helpers };
+  return { replyRunning, commandsRunning, helpersRunning: helpers };
 }
 
 
@@ -196,7 +195,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const situation: MoveSituation = {
     fromHere, from: fromName, to: toHere ? 'this device' : target.name,
     // WHY nothing is said about a device that is off: what it was doing is not known, and the chat can only be taken from its last finished reply
-    ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, messageWaiting: false, commandsRunning: 0, helpersRunning: 0 }),
+    ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, commandsRunning: 0, helpersRunning: 0 }),
   };
   // WHY the running device's own answer counts too: for a chat that runs elsewhere it is the authority (the window's mirror of the chat may lag a moment)
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
@@ -295,7 +294,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const attempt = useCallback((model?: string, binding?: ModelBinding): PendingAttempt => () => (toHere ? continueHere(binding, model) : moveAway(model)), [toHere, continueHere, moveAway]);
   const pending = usePending(sessionId);
   // WHY known from two places: the window's own chat state (live) and the running device's answer to the popup's question; either one means a reply is going
-  const waitingNow = !!situation.replyRunning || !!situation.messageWaiting;
+  const waitingNow = !!situation.replyRunning;
   const [model, setModel] = useState<string | null>(null);
   const [binding, setBinding] = useState<ModelBinding | null>(null);
   const [chosen, setChosen] = useState(false);
@@ -322,7 +321,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const go = (): void => {
     const attempted = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap
-    if (waitingNow) { startPending(sessionId, attempted, undefined, giveUp); return; }
+    if (waitingNow) { startPending(sessionId, attempted, undefined, giveUp, 0); return; }
     void attempted().then((r) => { if (r === 'retry') startPending(sessionId, attempted, undefined, giveUp); });
   };
   const retry = (): void => {
