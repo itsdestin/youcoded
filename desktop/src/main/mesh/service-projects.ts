@@ -423,7 +423,7 @@ export class MeshProjects {
         const s = await this.mesh.settingsOf(projectKey(name));
         return liveStops(s).length > 0 || s.removed === true;
       },
-    });
+    }, () => this.mesh.now());
     if (home) this.#superProjects = new SuperHostProjects({
       holdsRole: () => this.mesh.holdsRole(),
       catchingUp: () => this.#catchingUp() === true,
