@@ -97,6 +97,15 @@ describe('the claim in the synced record', () => {
     expect((await during(port('B').records(), 'records')).caughtUp).toBe(true);
   }, 180_000);
 
+  it('the last runs reach the other device, and the list can be emptied', async () => {
+    await two();
+    const runs = JSON.stringify([{ at: 1000, by: id('A'), ok: true }]);
+    expect(await during(port('A').write('job_1', { runs }), 'runs')).toBe(true);
+    await W.until(async () => (await get('B', 'job_1'))?.runs === runs, 'B lists the run', 60_000);
+    await during(port('B').write('job_1', { runs: '' }), 'emptied');
+    await W.until(async () => (await get('A', 'job_1'))?.runs === '', 'A sees it empty', 60_000);
+  }, 180_000);
+
   it('only rises, whatever order or clock the writers had', async () => {
     await two();
     await during(port('A').write('job_1', { claimed: '5000', claimedBy: id('A') }), 'claim');
