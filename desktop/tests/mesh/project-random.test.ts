@@ -7,7 +7,7 @@
 import { liveStops } from '../../src/main/mesh/control/settings';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
@@ -318,6 +318,19 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         save(); break;
       }
       case 'damage': {
+        // the project's hidden history, a third of the time: contents removed, the index garbled, or the branch slipped back to an earlier version
+        const hist = x.folder && !x.away ? path.join(x.folder, '.youcoded', 'sync.git') : null;
+        if (hist && st.n % 3 === 0 && fs.existsSync(path.join(hist, 'HEAD'))) {
+          const how = Math.floor(st.n / 3) % 3;
+          trace?.(`    damaged history: ${['objects', 'index', 'slipped back'][how]}`);
+          if (how === 0) { fs.rmSync(path.join(hist, 'objects'), { recursive: true, force: true }); fs.mkdirSync(path.join(hist, 'objects')); }
+          else if (how === 1) fs.writeFileSync(path.join(hist, 'index'), 'garbage');
+          else {
+            const git = (...args: string[]): string => execFileSync('git', args, { env: { PATH: env.PATH!, GIT_DIR: hist, GIT_CONFIG_GLOBAL: '/dev/null' }, encoding: 'utf8' }).trim();
+            try { const older = git('rev-list', 'main').split('\n'); if (older.length > 1) git('update-ref', 'refs/heads/main', older[1 + (st.n % (older.length - 1))]); } catch { /* benign: nothing to slip back to */ }
+          }
+          await restart(n); break;
+        }
         const mesh = path.join(world.dirs[n], 'mesh');
         const under = (d: string): string[] => { try { return fs.readdirSync(d).map((f) => path.join(d, f)); } catch { return []; } };
         const targets = [...under(path.join(mesh, 'files', 'stopped')), ...under(path.join(personal(n), 'ProjectSync')).filter((f) => f.endsWith('.json')), ...under(mesh).filter((f) => /mesh-settings\.json/.test(f))];

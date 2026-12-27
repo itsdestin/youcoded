@@ -126,6 +126,15 @@ export class HistoryRepo {
     const [p1, p2] = [keep, other].sort();
     return (await this.git.out(['commit-tree', k.tree, '-p', p1, '-p', p2, '-m', 'mesh merge'], { env })).trim();
   }
+  /** Joins two histories that share nothing against a list of files both sides once held: a file one side changed or deleted since follows that side. The list's own file contents may be gone. */
+  async joinOn(a: string, b: string, base: Map<string, { mode: string; oid: string }>): Promise<{ id: string; copies: string[] }> {
+    const tree = await this.buildTree(EMPTY_TREE, [...base].map(([p, e]) => `${e.mode} ${e.oid}\t${p}`), true);
+    const [p1, p2] = [a, b].sort();
+    const merged = await this.mergeTrees(tree, p1, p2, false);
+    const at = Math.max((await this.meta(p1)).at, (await this.meta(p2)).at);
+    const env = { ...MESH_AUTHOR, GIT_AUTHOR_DATE: `${at} +0000`, GIT_COMMITTER_DATE: `${at} +0000` };
+    return { id: (await this.git.out(['commit-tree', merged.tree, '-p', p1, '-p', p2, '-m', 'mesh merge'], { env })).trim(), copies: merged.copies };
+  }
   /** Are all NON-MERGE commits reachable from `a` also reachable from `b`? */
   async covered(a: string, b: string): Promise<boolean> {
     return (await this.git.out(['rev-list', '--no-merges', '--max-count=1', a, `^${b}`])) === '';
@@ -167,6 +176,8 @@ export class HistoryRepo {
 
   /** Text merge of one file: the merged blob id, or null when it conflicts, is binary or fails (all of which are a clash). */
   private async lineMerge(base: string, a: string, b: string): Promise<string | null> {
+    // (the base of a re-joined history can name contents that were lost with the old one: both versions are kept then)
+    if ((await this.git.run(['cat-file', '-e', base], { ok: true })).code !== 0) return null;
     // WHY never: two large-file notes blended line by line would name a file that exists nowhere
     for (const oid of [base, a, b]) if (await this.notes.of(oid)) return null;
     const dir = await this.tmp('mf-');
@@ -181,13 +192,13 @@ export class HistoryRepo {
   }
 
   /** Build a tree from `t1` with `lines` applied ("mode oid\tpath", mode 0 removes), through a throwaway index. */
-  private async buildTree(t1: string, lines: string[]): Promise<string> {
+  private async buildTree(t1: string, lines: string[], missingOk = false): Promise<string> {
     const dir = await this.tmp('ix-');
     const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
     try {
       await this.git.run(['read-tree', t1], { env });
       if (lines.length) await this.git.run(['update-index', '--index-info'], { env, input: lines.join('\n') + '\n' });
-      return (await this.git.run(['write-tree'], { env })).out.trim();
+      return (await this.git.run(['write-tree', ...(missingOk ? ['--missing-ok'] : [])], { env })).out.trim();
     } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
   }
 
