@@ -25,9 +25,11 @@ type MarkerAnchor = { turnId: string; index: number; timelineIndex?: number; too
 export function markerAnchor(session: SessionChatState, uuid: string, toolUseId?: string): MarkerAnchor | undefined {
   const row = session.timeline.findIndex(entry => (entry.kind === 'user' && entry.uuid === uuid)
     || (entry.kind === 'skill-invocation' && entry.id === `skill-${uuid}`)
-    || (entry.kind === 'system-marker' && entry.marker.id === `compact-done-${uuid}`));
+    || (entry.kind === 'system-marker' && (entry.marker.id === `compact-done-${uuid}` || entry.marker.id === uuid)));
   if (row >= 0) return { turnId: '', index: 0, timelineIndex: row };
   for (const [turnId, turn] of session.assistantTurns) {
+    const divider = turn.segments.findIndex(segment => segment.type === 'system-marker' && segment.marker.id === uuid);
+    if (divider >= 0) return { turnId, index: divider + 1 };
     if (turn.sourceCompletionUuid === uuid) return { turnId, index: turn.segments.length };
     const index = turn.segments.findIndex(segment => (segment.type === 'text' || segment.type === 'reasoning')
       && (segment.sourceUuid === uuid || segment.lastSourceUuid === uuid));
