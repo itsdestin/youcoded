@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { HoldRefused } from '../../src/main/mesh/link';
@@ -93,7 +93,9 @@ describe('a change reaches a device that was asleep', () => {
     t.write('A', 'a.txt', 'second\n');
     await storedBy(t, 'A', () => t.stored() === 3, 'only a note so far');
     t.D.A.svc.quitPort().poke();
-    await W.until(() => t.D.A.svc.quitPort().waiting() === 0 && t.stored() === 2, 'the quit wait stored the second', 60_000);
+    await W.until(() => t.stored() === 2, 'the quit wait stored the second', 60_000);
+    // (the folder watcher runs on real time, so what quitting waits for ends on real time too)
+    await vi.waitFor(() => expect(t.D.A.svc.quitPort().waiting()).toBe(0), { timeout: 120_000, interval: 200 });
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return t.read('B', 'a.txt') === 'second\n'; }, 'the second arrives', 120_000);
   }, 400_000);
