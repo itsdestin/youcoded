@@ -84,7 +84,7 @@ export interface ControlLogOptions {
   log?: (event: string, fields?: Record<string, string | number | boolean>) => void;
 }
 
-export interface Beside {
+interface Beside {
   set(key: string, name: string, value: string): Promise<SignedEntry>;
   all(key: string): Array<{ name: string; value: string; at: number }>;
 }
