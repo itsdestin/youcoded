@@ -1579,7 +1579,7 @@ export class MeshProject {
       if (done) {
         // WHY `done` only for a real import (review S3): it tells the sender to delete its cut and mark the head as sent. After a refusal or a parked bundle the receiver does NOT hold the update, so it answers "nothing held" (a start-over); the sender then recuts from scratch
         const took = await this.importBundle(done.sender, done.file, done.newTip);
-        if (took) this.tookIn.set(done.sender, done.newTip);
+        if (took) await this.took(done.sender, done.newTip);
         if (took) { this.state.took = [...(this.state.took ?? []), transfer].slice(-TOOK_KEPT); await this.saveState(); }
         reply(Buffer.alloc(0), took); return took;
       }
@@ -1630,7 +1630,7 @@ export class MeshProject {
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++;
-        this.tookIn.set(sender, t.head);
+        await this.took(sender, t.head);
         // (a report, not a hello: it asks for no answer; the other device states its own head when its folder moves)
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, true), to: Buffer.from(sender, 'hex') });
         if (t.head === await this.head()) return false;
@@ -2236,6 +2236,12 @@ export class MeshProject {
   /** peer -> the newest version IT has said it took in, until it says anything newer about itself (a hello, or a different head). Never a note of what was sent to it: a device put back from
    *  an old copy says an old version again and is sent everything since. */
   private readonly tookIn = new Map<string, string>();
+  /** (never older than what it last stated: a bundle or a "done" can arrive after a newer tip) */
+  private async took(peer: string, head: string): Promise<void> {
+    const said = this.state.peerHeads[peer];
+    if (said && said !== head && (await this.hist.has(said)) && (await this.hist.isAnc(head, said))) return;
+    this.tookIn.set(peer, head);
+  }
 
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
