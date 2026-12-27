@@ -655,6 +655,8 @@ export class MeshProjects {
     // WHY first of all: the older sync keeps its history in the same hidden place; a folder it manages (or one inside or above such a folder) is never shared by both
     if (await this.oldSyncClaims(space.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
     // WHY the identity checked again here: the folder was looked at a moment ago (the sharing check); a folder replaced by a link or by another folder since must not be registered
+    // WHY a person's own choice forgets the earlier look: they mean the folder that is there now (deleted and copied back, it is a new one)
+    if (chosen) this.#verified.delete(this.foldKey(space.root));
     await this.assertSameFolder(space.root);
     // WHY (M1): a mark that names ANOTHER project is never written over and never shared under this id; it is refused here by name rather than failing every later round
     { const m = await readMeshMarkerId(space.root); if (m && m !== projectId) throw new Error('duplicate-of-shared-project'); }
