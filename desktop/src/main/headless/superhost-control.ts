@@ -33,17 +33,20 @@ const MAX_LINE = 4096;
 
 /** Run one command against a service (the server's whole behaviour; also what the tests call directly). */
 export function serviceTarget(svc: MeshService, onQuit: () => void = () => undefined): PairTarget {
+  // The rule `youcoded-superhost pair` applies before it asks, held here too: only a device that is alone joins another set.
+  const taken = (): boolean => svc.status().inSet && !svc.isSetOfOne();
   return {
     status: async () => { const s = svc.status(); return { waiting: svc.superHostWaitingProjects(), holds: svc.superHostId() === s.deviceId, inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, canPair: svc.hasRelayServer(), holder: svc.superHostElsewhere(), online: s.relay === 'ready', deviceId: s.deviceId }; },
     // WHY the move's own question: setup must not invent a second idea of "signed in"
     claude: async () => ({ refusal: (await moveHost()?.signInRefusal?.('claude-code')) ?? null }),
     join: async (code) => {
+      if (taken()) return { ok: false, error: 'already-in-a-set' };
       try { await svc.joinWithCode(code); return { ok: true }; }
       // a fixed phrase per cause, never the thrown text (a wrong code must not be echoed back anywhere)
       catch (e) { return { ok: false, error: e instanceof Error && /invalid-code/.test(e.message) ? 'invalid-code' : e instanceof Error && /already in a set/.test(e.message) ? 'already-in-a-set' : 'could-not-join' }; }
     },
     joinStatus: async () => svc.joinStatus(),
-    joinDecide: async (yes) => { svc.joinDecide(yes); },
+    joinDecide: async (yes) => { svc.joinDecide(yes && !taken()); },
     makeSuperHost: async () => { const r = await svc.makeSuperHost(); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     stopSuperHost: async () => ({ ok: (await svc.stopSuperHost()).ok }),
     // WHY a short delay: the answer reaches the terminal before the process starts closing the socket it is answering on
