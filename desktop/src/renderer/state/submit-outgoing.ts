@@ -25,6 +25,7 @@ import { raiseNotice } from './raise-notice';
 import { appendDraft, isGone, tabShowing } from './chat-draft';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, QUEUE_REFUSED, attachmentGone } from '../utils/notice-words';
 import { announce } from '../utils/announce';
+import { holdStartingSend } from './starting-sends';
 import { isWatchedChat, onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
@@ -99,18 +100,28 @@ const QUEUE_STARTING_WAIT_MS = 60_000;
  * Nothing is sent while asking.
  */
 const identityWaits = new Map<string, Promise<ConversationQueueReply>>();
-function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> {
+const startingListeners = new Map<string, Set<() => void>>();
+// WHY no time limit while `starting`: Claude Code is waiting on a question only the person can answer, and the message goes when they have.
+function readyQueueIdentity(sessionId: string, onStarting: () => void): Promise<ConversationQueueReply> {
+  const listeners = startingListeners.get(sessionId) ?? new Set<() => void>();
+  startingListeners.set(sessionId, listeners.add(onStarting));
   const waiting = identityWaits.get(sessionId);
   if (waiting) return waiting;
   const wait = (async () => {
-    const began = Date.now();
+    let began = Date.now();
+    let held = false;
+    let waited = 0;
     for (;;) {
       const reply = await window.claude.session.queue.action(sessionId, { kind: 'identity' });
-      const wait = 'starting' in reply && reply.starting ? QUEUE_STARTING_WAIT_MS : QUEUE_READY_WAIT_MS;
-      if (!('retryable' in reply && reply.retryable) || Date.now() >= began + wait) return reply;
+      const starting = 'starting' in reply && !!reply.starting;
+      if (starting) { held = true; began = Date.now(); for (const tell of listeners) tell(); }
+      // it ended while it was held (the person chose "No, exit"): never fall back to typing into what is left
+      if (held && reply.status === 'unavailable') return { status: 'rejected' as const, message: 'The chat ended before it started.' };
+      // a watched chat's own start has its own limit, so the answer is the other device's, not a guess of ours
+      if (!('retryable' in reply && reply.retryable) || (!starting && Date.now() >= began + QUEUE_READY_WAIT_MS) || (starting && isWatchedChat(sessionId) && (waited += QUEUE_READY_RETRY_MS) >= QUEUE_STARTING_WAIT_MS)) return reply;
       await new Promise(resolve => setTimeout(resolve, QUEUE_READY_RETRY_MS));
     }
-  })().finally(() => identityWaits.delete(sessionId));
+  })().finally(() => { identityWaits.delete(sessionId); startingListeners.delete(sessionId); });
   identityWaits.set(sessionId, wait);
   return wait;
 }
@@ -137,11 +148,15 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
-    if(o.drawNow&&!(o.originalText??o.ptyText).trimStart().startsWith('/')){drawnSendId=request?.payload.sendId??sendId;o.dispatch({type:'USER_PROMPT',sessionId:o.sessionId,content:o.content,timestamp:Date.now(),attachments:o.paths,sendId:drawnSendId,sendTransport:'queue'});}
+    const draw=()=>{if(o.drawNow&&!(o.originalText??o.ptyText).trimStart().startsWith('/')){drawnSendId=request?.payload.sendId??sendId;o.dispatch({type:'USER_PROMPT',sessionId:o.sessionId,content:o.content,timestamp:Date.now(),attachments:o.paths,sendId:drawnSendId,sendTransport:'queue'});}};
+    draw();
     if(!request){
      allowLegacyFallback=true;
-     const identity = await readyQueueIdentity(o.sessionId);
+     let held: ReturnType<typeof holdStartingSend> | undefined;
+     const identity = await readyQueueIdentity(o.sessionId, () => { if (!held) { undraw(); held = holdStartingSend({ sessionId: o.sessionId, sendId, text: o.originalText ?? o.ptyText, content: o.content, paths: o.paths }); } }).finally(() => held?.release());
      allowLegacyFallback=false;
+     if (held?.cancelled()) return; // the person threw the waiting message away
+     if (held && identity.status === 'identity') draw();
      if (identity.status === 'unavailable') { undraw(); sendToClaudeLegacy(o,sendId); return; }
      if (identity.status !== 'identity') {
       // Plain words on screen; the computer's own reason (written for diagnosis) goes to the log, or stuck chats

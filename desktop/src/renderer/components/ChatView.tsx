@@ -19,6 +19,7 @@ import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
 import { useUnsentQueued } from '../state/unsent-here';
+import { useStartingSends } from '../state/starting-sends';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
 import type { PromptCardButton } from './PromptCard';
@@ -790,7 +791,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Measure the real strip with review-only rows too, keeping the composer clearance.
   const queuePreview = workbenchQueuePreview();
   const unsentHere = useUnsentQueued(sessionId);
-  const queued = unsentHere.length ? [...unsentHere, ...queuedRows] : queuedRows;
+  const startingHere = useStartingSends(sessionId);
+  const queued = unsentHere.length || startingHere.length ? [...unsentHere, ...startingHere, ...queuedRows] : queuedRows;
   const hasQueuedMessages = queued.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
   useEffect(() => {
     const root = chatRootRef.current;

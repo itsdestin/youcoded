@@ -294,6 +294,9 @@ export class ClaudeQueueRuntime {
  }
  async action(id: string, action: ConversationQueueAction): Promise<ConversationQueueReply> {
   const b = this.bindings.get(id);
+  // WHY before everything, the missing link included: until its first hook Claude Code may be on a start question, and "unavailable" sends the words
+  // to the terminal, which types them into it. `starting` makes the sender hold them and ask again.
+  if ((action.kind === 'identity' || action.kind === 'enqueue') && !this.closed && this.options.manager.getSession?.(id)?.awaitingStart) return { status: 'rejected', message: 'Claude Code is still starting.', retryable: true, starting: true };
   if (action.kind === 'stop' && !this.closed && this.options.manager.getSession(id)) {
    // WHY: deliberate cancellation must not wait for bridge health, binding IO or cleanup replies.
    this.options.manager.sendInput(id,'\x1b');

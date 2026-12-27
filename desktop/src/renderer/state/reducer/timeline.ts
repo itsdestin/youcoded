@@ -51,6 +51,9 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
         next.set(action.sessionId, session);
       }
 
+      // The computer says an open card again and again (session-screens.ts): the same showing changes nothing, answered or not.
+      if (action.instance && session.timeline.some((e) => e.kind === 'prompt' && e.prompt.promptId === action.promptId && e.prompt.instance === action.instance)) return state;
+
       const timeline = appendAbovePending(
         session.timeline.filter((e) => !(e.kind === 'prompt' && e.prompt.promptId === action.promptId)),
         {

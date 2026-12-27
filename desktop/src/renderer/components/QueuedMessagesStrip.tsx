@@ -7,6 +7,7 @@ import { fileNameOf } from './AttachmentChip';
 import { refsAsLabels } from './context-menu/compose-ref';
 import { FileKindIcon } from './project-view/icons';
 import { fileKind } from '../../shared/artifacts/categorization';
+import { STARTING_PREFIX, cancelStartingSend } from '../state/starting-sends';
 
 // Messages the native host queued behind an in-flight turn, docked at the bottom
 // of the chat, NOT in the timeline: a bubble appended at enqueue time would sit
@@ -116,6 +117,8 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
     >
       {queuedMessages.map((q) => {
         const hasNote = !!q.notice || q.status === 'uncertain';
+        // Held by this screen while the chat starts (starting-sends.ts): it can only be thrown away. "Send now" would type it into the question.
+        const starting = q.queueId.startsWith(STARTING_PREFIX);
         return (
         <div
           key={q.queueId}
@@ -154,13 +157,13 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
           {q.status !== 'delivering' && (onEdit || onCancel || onSendNow) && (
             <div className="flex items-center gap-0.5 shrink-0 ml-auto">
               {/* The quick chips' edit button. */}
-              {onEdit && q.status !== 'uncertain' && <EditPencilButton plain label="Edit queued message" onClick={() => onEdit(q.queueId, q.content)} />}
+              {onEdit && !starting && q.status !== 'uncertain' && <EditPencilButton plain label="Edit queued message" onClick={() => onEdit(q.queueId, q.content)} />}
               {onCancel && q.status !== 'uncertain' && (
                 <Button
                   variant="ghost"
                   size="icon"
                   aria-label="Cancel queued message"
-                  onClick={() => onCancel(q.queueId)}
+                  onClick={() => { if (starting) cancelStartingSend(q.queueId); else onCancel(q.queueId); }}
                   className="w-6 h-6 rounded-full text-fg-dim hover:text-fg text-xs leading-none"
                 >
                   <TrashGlyph />
@@ -169,7 +172,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
               {q.status === 'uncertain' && (!preview || proposed) && (onCancel || proposed) && (
                 <Button variant="secondary" size="sm" aria-label="Dismiss without resending" onClick={() => { if (preview) setDismissed(true); else onCancel?.(q.queueId); }}>Dismiss</Button>
               )}
-              {onSendNow && <SendNowButton paused={q.paused} uncertain={q.status === 'uncertain'} onClick={() => { if (!preview) onSendNow(q.queueId); }} />}
+              {onSendNow && !starting && <SendNowButton paused={q.paused} uncertain={q.status === 'uncertain'} onClick={() => { if (!preview) onSendNow(q.queueId); }} />}
             </div>
           )}
         </div>
