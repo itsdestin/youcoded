@@ -32,7 +32,11 @@ export function deleteZeroByteObjects(gitDir: string): number {
 
 /** `<gitDir>.broken-<ISO time>`, colons replaced (Windows paths). */
 export function brokenBackupName(gitDir: string, now: Date): string {
-  return `${gitDir}.broken-${now.toISOString().slice(0, 19).replace(/:/g, '-')}`;
+  const base = `${gitDir}.broken-${now.toISOString().slice(0, 19).replace(/:/g, '-')}`;
+  // (two repairs inside one second: the second must not fail on the first one's folder)
+  let name = base;
+  for (let i = 2; fs.existsSync(name); i++) name = `${base}-${i}`;
+  return name;
 }
 
 /** Keep only the newest broken-repo backup: each is a full repo and corruption can recur. */
