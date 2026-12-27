@@ -4,6 +4,7 @@
 //
 // SECURITY: read roots and the write boundary are enforced inside read-service.ts and
 // write-authorization.ts; do not add a second copy here.
+import { activeMeshUi } from '../mesh/active';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -15,6 +16,7 @@ import {
 } from '../artifacts/artifact-store';
 import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
+import { isVisit } from '../mesh-lists';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
 import { sweepStaleTmp, renameReplacing, tmpPathFor } from '../artifacts/cas-write';
@@ -32,6 +34,9 @@ import { getFileVersions } from '../artifacts/file-versions';
 import { getConversationStore, resolveSessionName } from '../conversations/service';
 import { isRealSessionName } from '../../shared/session-title';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { remoteChats } from '../mesh-remote-chats';
+import { sessionOpsWhenReady } from './session';
+import { MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 import { isVisitor, refuseProtectedWrite, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
 import { originalFileName } from '../../shared/upload-name';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -57,11 +62,24 @@ const phoneFolderGate = async (p: { projectRoot?: unknown } | undefined, ctx: Ma
 const readFailure = (e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) });
 const badRequest = { ok: false, error: 'bad-request' };
 
+/** The Mesh chat a tab of a chat another device runs shows ("kind:id"). Null: that is not known. */
+const watchedChatOf = (sessionId: string): string | null => activeMeshUi()?.chatOfVersion(remoteChats()?.versionOf(sessionId) ?? '') ?? null;
+
 /** A Claude Code session's conversation id when it differs from its desktop id. */
 const conversationIdFor = (ctx: MainChannelCtx, id: string): string | undefined => {
+  // a watched tab is named by the OTHER device's session id: its files are filed under the chat's own id, which outlives that session
+  if (remoteChats()?.owns(id)) { const chat = watchedChatOf(id); const own = chat?.slice(chat.indexOf(':') + 1); return own && own !== id ? own : undefined; }
   const mapped = ctx.runtime?.sessionState.sessionIdMap.get(id);
   return mapped && mapped !== id ? mapped : undefined;
 };
+
+/** A chat another device runs is listed from ONE folder of this device: its synced copy of that chat's project. WHY: the other device's own folder path may also exist here, holding different files. */
+async function mayList(sessionId: string, projectRoot: string): Promise<boolean> {
+  if (!remoteChats()?.owns(sessionId)) return true;
+  const chat = watchedChatOf(sessionId);
+  const copy = chat ? await activeMeshUi()?.watchedFiles(chat, []) : undefined;
+  return !!copy?.ok && canonicalize(copy.folder, null) === canonicalize(projectRoot, null);
+}
 
 /** Include/exclude entries are stored as canonical ABSOLUTE paths; FilesTab passes either kind. */
 const toCanonicalAbs = (projectRoot: string, p: string): string => {
@@ -101,6 +119,23 @@ async function recordFile(projectRoot: string, artifactId: string) {
 // A crashed or closed renderer never sends unwatch; release its refs on destroy.
 const watchedSenders = new Set<number>();
 
+/** A file attached to a message on another device (or since swept from this one's temp folder) is named in the chat by its old path; the copy the Mesh holds is offered beside the
+ *  ordinary answer. A phone or browser reads the copy like any file (private names are still refused at the read). `chats`: only that chat's own copies. */
+async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unknown, filePath: string, asked: { at?: unknown; sessionId?: unknown }, answer: T): Promise<T | (T & { copy?: string; use?: boolean; arriving?: boolean })> {
+  if (typeof filePath !== 'string') return answer;
+  // no folder = the asker wants only the copy (a watched or saved chat): the path itself is not looked at
+  const found = await activeMeshUi()?.attachmentCopy(filePath, { at: typeof asked.at === 'number' ? asked.at : undefined, chats: chatsOf(ctx, asked.sessionId), lookAtPath: !!root });
+  return found ? { ...answer, ...found } : answer;
+}
+
+/** The ids the chat in a window may be kept under in the Mesh. Undefined: the asker named none. */
+function chatsOf(ctx: MainChannelCtx, sessionId: unknown): string[] | undefined {
+  const ui = activeMeshUi(); if (!ui || typeof sessionId !== 'string' || !sessionId) return undefined;
+  if (remoteChats()?.owns(sessionId)) { const chat = watchedChatOf(sessionId); return chat ? [chat] : []; }
+  const id = sessionId.replace(/^preview:/, '');      // a saved chat being read
+  return MESH_CHAT_KINDS.map((kind) => ui.chatKeyFor(kind, conversationIdFor(ctx, id) ?? id));
+}
+
 /** The file an import would write: it can replace one already there. */
 const writtenFile = (p: { sourcePath?: unknown; destDir?: unknown } | undefined): string | undefined =>
   (typeof p?.sourcePath === 'string' && typeof p.destDir === 'string' ? path.join(p.destDir, originalFileName(p.sourcePath)) : undefined);
@@ -109,14 +144,22 @@ export const artifactsChannels: MainChannelDef[] = [
   // ── Reads ────────────────────────────────────────────────────────────────────
 
   defineChannel({
-    name: IPC.ARTIFACTS_LIST_SESSION, kind: 'handle',
+    name: IPC.ARTIFACTS_LIST_SESSION, kind: 'handle', peerAllowed: true, scope: 'session', watched: 'watch-call',
     remoteOnError: readFailure,
     // records: true — a session's own folder counts.
     remoteGuard: async (p, ctx) => {
       if (typeof p?.sessionId !== 'string') return badRequest;
+      // (a paired device watching the chat names no folder: the handler takes it from the session)
+      if (ctx.peer) return undefined;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    handler: ({ sessionId, projectRoot }, ctx) => listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)),
+    handler: async ({ sessionId, projectRoot }, ctx) => {
+      if (ctx.peer) {
+        const own = (await sessionOpsWhenReady(ctx)).sessionManager.getSession(sessionId)?.cwd;
+        return own ? listSessionFiles(sessionId, own, conversationIdFor(ctx, sessionId)) : { ok: true, artifacts: [] };
+      }
+      return (await mayList(sessionId, projectRoot)) ? listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)) : { ok: true, artifacts: [] };
+    },
   }),
 
   // Tracked sidecar records only (no disk discovery). Tombstones ARE returned; callers filter.
@@ -152,22 +195,24 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => {
       if (typeof p?.path !== 'string' || p.path.length === 0) return badRequest;
+      // no folder: only a kept copy of an attached file is looked up, never the path
+      if (p.projectRoot === '') return undefined;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    handler: ({ projectRoot, path: filePath, sessionId }, ctx) =>
-      resolveArtifactPath(projectRoot, filePath, {
+    handler: async ({ projectRoot, path: filePath, sessionId, at }, ctx) =>
+      withAttachedCopy(ctx, projectRoot, filePath, { at, sessionId }, projectRoot === '' ? { ok: false as const, error: 'not-found' } : await resolveArtifactPath(projectRoot, filePath, {
         refusePrivate: isVisitor(ctx),
         // A path relative to a folder the assistant `cd`d into is also tried beside this chat's files.
         ...(typeof sessionId === 'string' && sessionId
           ? { nearSession: { sessionId, conversationId: conversationIdFor(ctx, sessionId) } }
           : {}),
-      }),
+      })),
   }),
 
   defineChannel({
     name: IPC.ARTIFACTS_LIST_PROJECTS_INDEX, kind: 'handle',
     remoteOnError: readFailure,
-    handler: (opts) => listProjectsIndex(opts),
+    handler: (opts, ctx) => listProjectsIndex(opts, isVisit(ctx)),
   }),
 
   // `full` opts into a BIGGER read, not an unbounded one (FULL_READ_MAX_BYTES).
@@ -335,6 +380,10 @@ export const artifactsChannels: MainChannelDef[] = [
       return (await isPhoneDeniedFile(target)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
     },
     handler: async ({ projectRoot, sessionId, args }, ctx) => {
+      // WHY (two-computer test, 2026-12-12): watching a chat that runs on ANOTHER computer replays its file writes here with THAT computer's folder path.
+      // Recording one made this computer create the missing folder (plus a hidden .youcoded inside), and an empty folder at that path counts as "the project is here":
+      // "Continue here" then skipped the "Enable sync and download" offer and the project never arrived. A folder that is not on this computer is never created for a record.
+      if (!(await fs.promises.stat(projectRoot).then((st) => st.isDirectory(), () => false /* benign: no such folder = not this computer's project */))) return { ok: false, project: undefined as never };
       // A tapped path can name anything (`/dev/zero`). The assistant's own were files when made.
       if (args.type === 'read' && args.author === 'user') {
         const st = await fs.promises.stat(args.absolutePath ?? path.join(projectRoot, args.path)).catch(() => null); // benign: a file that is gone is still recorded (above)
