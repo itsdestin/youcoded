@@ -2100,6 +2100,8 @@ export class MeshProject {
         continue;
       }
       const base = has ?? (known && !this.forceFull.has(peer) ? ph : shared);
+      // WHY the head as well as any update: the other device must know it is behind for as long as the update takes to reach it
+      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
       const t = this.out.get(peer);
       // WHY whatever has changed since: a transfer under way is never replaced by a newer version, or a slow link would finish none. The difference follows once it is taken in.
       if (t) {
@@ -2115,8 +2117,6 @@ export class MeshProject {
         } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
         await this.dropTransfer(peer);   // the slow retry: a fresh cut below
       }
-      // WHY the head as well as the update: the other device must know it is behind for as long as the update takes to reach it
-      if (owed) this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') });
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -2163,7 +2163,7 @@ export class MeshProject {
   private async noteBehind(head: string | null): Promise<void> {
     const now: string[] = [];
     for (const p of this.o.peers()) {
-      const tip = this.state.peerHeads[p];
+      const tip = this.tookIn.get(p) ?? this.state.peerHeads[p];
       if (!head || !tip || /^0+$/.test(tip) || tip === head || this.state.diverged?.[p] || this.state.refused[tip]) continue;
       if (this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
       // one that no longer keeps the project is not waited for
