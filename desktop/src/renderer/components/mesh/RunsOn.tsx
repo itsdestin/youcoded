@@ -10,6 +10,7 @@ import { ErrorState, LoadingState, Select, Toggle } from '../ui';
 import type { NewSessionFormState } from '../NewSessionForm';
 import { NO_FOLDER_CWD } from '../../../shared/no-folder';
 import { deviceNoun } from '../../platform';
+import { newId } from '../../utils/new-id';
 import { MonitorIcon, PhoneIcon } from './MonitorIcon';
 import { deviceLabel, failureWords, watchWords } from './mesh-words';
 import { useReach } from './reach';
@@ -29,7 +30,6 @@ const STALE: readonly MeshNewChatFailure[] = ['project-missing', 'model-missing'
 const MAYBE_STARTED: readonly MeshNewChatFailure[] = ['no-answer', 'unknown-result', 'device-offline'];
 const requests = new Map<string, string>();
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const newId = () => crypto.randomUUID().replace(/-/g, '');
 
 interface Theirs { project: string; choice: ModelChoice | null }
 
@@ -149,7 +149,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
     let sessionId: string | undefined;
     let reason: MeshNewChatFailure | null = null;
     for (;;) {
-      const request = requests.get(key) ?? newId();
+      const request = requests.get(key) ?? newId().replace(/-/g, '');
       requests.set(key, request);
       try {
         const r = await window.claude.mesh!.startChatOn!({ device, request, wish: asked });

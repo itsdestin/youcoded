@@ -419,7 +419,7 @@ describe('a project that stays shared while the run of syncing rises', () => {
 });
 
 describe('an update a device cannot take', () => {
-  it('is sent ever more rarely, is said as "Sync problem", and "Try again" sends it at once', async () => {
+  it.each(['"Try again" sends it at once', 'it has it some other way'])('is sent ever more rarely and said as "Sync problem" until %s', async (end) => {
     const { A, B, ra, rb } = await pair();
     const pa = A.svc.sharedProject(ra)!; const pb = B.svc.sharedProject(rb)!;
     const inbox = (pb as unknown as { inbox: { accept: (...a: unknown[]) => Promise<unknown> } }).inbox;
@@ -436,6 +436,13 @@ describe('an update a device cannot take', () => {
     expect(later).toBeGreaterThan(0);   // never given up
     expect(later).toBeLessThan(first / 2);
     expect(A.svc.failingProjects().map((f) => f.folder)).toEqual([fs.realpathSync(ra)]);
+    if (end === 'it has it some other way') {
+      // what its hello says once a third device has given it the files: the same version as here
+      await pa.onTip(B.svc.status().deviceId, { project: ID, tip: await pa.head(), count: 1, ack: false } as never);
+      await pa.pump();
+      expect(A.svc.failingProjects()).toEqual([]);
+      return;
+    }
     inbox.accept = real;
     const before = sends.mock.calls.length;
     await A.svc.retryProject(ra); await pa.pump();

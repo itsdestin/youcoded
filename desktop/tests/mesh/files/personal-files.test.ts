@@ -21,10 +21,11 @@ const ID = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b0001';
 /** One file the app writes in each of its folders, and one under each shape. */
 const APP_FILES: Record<(typeof APP_PERSONAL_FOLDERS)[number], string> = { Conversations: `claude/${ID}.json`, ConversationNames: 'kept.json', Tags: `tag_${ID}.json`, ProjectSync: 'kept.json', Devices: `${ID}.json`, Handoffs: `claude/${ID}.json`, Leases: `${ID}.json`, Pages: 'kept.json' };
 const APP = [...APP_PERSONAL_FOLDERS];
-/** The person's own files (not the app's folders, not hidden ones), as relative paths. */
-const own = (root: string): string[] => (fs.readdirSync(root, { recursive: true, withFileTypes: true }) as fs.Dirent[])
-  .filter((d) => d.isFile()).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
-  .filter((p) => !p.startsWith('.') && !isAppPersonalPath(p)).sort();
+/** The person's own files (not the app's folders, not hidden ones), as relative paths.
+ *  WHY walked by hand: hidden folders are never entered, because sync's own history changes while it is being read. */
+const own = (root: string, at = ''): string[] => fs.readdirSync(path.join(root, at), { withFileTypes: true })
+  .filter((d) => at !== '' || !d.name.startsWith('.'))
+  .flatMap((d) => { const rel = at ? `${at}/${d.name}` : d.name; return d.isDirectory() ? own(root, rel) : d.isFile() && !isAppPersonalPath(rel) ? [rel] : []; }).sort();
 const historyPaths = (root: string): string[] => execFileSync('git', ['--git-dir', path.join(root, '.youcoded', 'sync.git'), 'log', '--all', '--format=', '--name-only', '-m'], { encoding: 'utf8' }).split('\n').filter(Boolean);
 const folder = (name: string): string => { const r = path.join(tmp(`personal-${name}-`), 'Personal'); fs.mkdirSync(r, { recursive: true }); return r; };
 
