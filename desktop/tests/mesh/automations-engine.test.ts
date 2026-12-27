@@ -41,7 +41,7 @@ async function set(skewB = 0) {
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => W.devs.A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both', 60_000);
   const a = engine('A', () => 0); const b = engine('B', () => skewB);
-  a.jobs.set('j1', { id: 'j1', enabled: true, start: { kind: 'schedule', every: 'hour' }, late: 'run' });
+  a.jobs.set('j1', hourly);
   await during(a.e.saved('j1'));
   await W.until(async () => (await W.devs.B.svc.automations.records()).list.length === 1, 'B has it', 60_000);
   await during(b.e.sync());
@@ -50,6 +50,8 @@ async function set(skewB = 0) {
 // just past the next full hour, so nothing else comes due before the test ends
 const nextHour = () => W.elapse(HOUR - (W.clock.now() % HOUR) + 60_000, 60_000);
 const both = async (a: ReturnType<typeof engine>, b: ReturnType<typeof engine>) => { await during(Promise.all([a.e.tick(), b.e.tick()])); await W.elapse(20_000, 1_000); await during(Promise.all([a.e.tick(), b.e.tick()])); };
+
+const hourly: any = { id: 'j1', name: 'J', instruction: 'x', links: [], start: { kind: 'schedule', every: 'hour' }, model: 'm', subscription: true, tools: [], whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true };
 
 describe('one run, one device', () => {
   it('runs each due time once', async () => {
@@ -95,7 +97,7 @@ describe('never twice, never silently', () => {
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => W.devs.A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both', 60_000);
     const a = engine('A', () => skew.A); const b = engine('B', () => skew.B);
-    a.jobs.set('j1', { id: 'j1', enabled: true, start: { kind: 'schedule', every: 'hour' }, late: 'run' });
+    a.jobs.set('j1', hourly);
     await during(a.e.saved('j1'));
     await W.until(async () => (await W.devs.B.svc.automations.records()).list.length === 1, 'B has it', 60_000);
     await during(b.e.sync());
@@ -125,7 +127,7 @@ describe('one automation seen from two devices', () => {
     dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
     mesh: { peers: () => W.devs[n].svc.automations.peers(), records: (q?: boolean) => W.devs[n].svc.automations.records(q), forget: (i: string) => W.devs[n].svc.automations.forget(i), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() },
   });
-  const job: any = { id: 'j2', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: false, limit: 1, maxRunsPerDay: 5, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
+  const job: any = { id: 'j2', name: 'J', instruction: 'x', links: [], start: { kind: 'button', label: 'Go' }, model: 'm', subscription: false, limit: 1, maxRunsPerDay: 5, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
   it('a waiting run is answered and stopped from the other device, and the limits count both', async () => {
     W = serviceWorld(['A', 'B']);
     const A = await W.boot('A'); await W.boot('B');
@@ -189,7 +191,7 @@ describe('what a run said, on the other device', () => {
       mesh: { peers: () => W.devs[n].svc.automations.peers(), records: (q?: boolean) => W.devs[n].svc.automations.records(q), forget: (i: string) => W.devs[n].svc.automations.forget(i), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() } });
     const a = mk('A', dirA, (run: any) => ({ done: (async () => { await run.spent(0, 7); fs.mkdirSync(path.dirname(a.transcriptFor('j3', run.runId)), { recursive: true }); fs.writeFileSync(a.transcriptFor('j3', run.runId), JSON.stringify({ type: 'user-message', sessionId: run.runId, uuid: 'u1', timestamp: 1, data: { text: 'do it' } }) + '\n'); return { summary: said }; })(), stop: () => {} }));
     const b = mk('B', tmp('auto-B-'), () => ({ done: new Promise(() => {}), stop: () => {} }));
-    const job: any = { id: 'j3', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: true, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
+    const job: any = { id: 'j3', name: 'J', instruction: 'x', links: [], start: { kind: 'button', label: 'Go' }, model: 'm', subscription: true, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
     await during(a.save(job));
     await during(a.runner.start('j3', 'manual'));
     await W.elapse(5_000, 500);

@@ -13,7 +13,7 @@ const START = Date.UTC(2027, 0, 4);
 
 const job = (over: Partial<StoredAutomation> = {}): StoredAutomation => ({
   id: 'j1', name: 'Job', instruction: 'x', links: [], start: { kind: 'schedule', every: 'hour', hours: 1 }, model: 'm', subscription: true, tools: [],
-  whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', enabled: true, maxRunsPerDay: null, limit: null, ...over,
+  whenAsk: 'skip', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', enabled: true, maxRunsPerDay: null, limit: null, unlisted: { sites: 'never', commands: 'never' }, notify: { needs: true, news: true, fails: true }, ...over,
 } as StoredAutomation);
 
 // Every claim ever written is kept, as the Mesh keeps every entry.
@@ -265,6 +265,35 @@ describe('the last runs, on every device', () => {
   }
   const run = (id: string, outcome: string, summary: string) => ({ id, startedAt: START - HOUR, outcome, summary, tokens: 9 });
 
+  it('an entry this build would not make itself is left out, and the others still arrive', async () => {
+    const good = JSON.stringify({ job: job({ id: 'ok' }), zone: 'UTC', since: 0 });
+    const bad: [string, string][] = [
+      ['a/b', JSON.stringify({ job: job({ id: 'a/b' }), zone: 'UTC', since: 0 })],
+      ['odd', JSON.stringify({ job: { ...job({ id: 'odd' }), tools: [{ id: 't', label: 'l', source: 's', mode: 'sometimes' }] }, zone: 'UTC', since: 0 })],
+      ['zone', JSON.stringify({ job: job({ id: 'zone' }), zone: 'Nowhere/Here', since: 0 })],
+    ];
+    const saved: string[] = [];
+    const engine = new MeshRuns({
+      mesh: { peers: async () => ({ self: 'a', devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
+        records: async () => ({ caughtUp: true, list: [...bad.map(([id, d]) => ({ id, fields: { def: d } })), { id: 'ok', fields: { def: good } }] }), write: async () => true, ask: async () => null, answerWith: () => {}, leftSet: async () => false, forget: async () => {} },
+      store: { list: async () => [], get: async () => undefined, save: async (j) => { saved.push(j.id); }, remove: async () => {} }, now: () => START, zone: 'UTC',
+      runs: async () => [], counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: true }), transcript: async () => ({ ok: false, error: 'x' }), changed: async () => {},
+      start: async () => ({ started: true, runId: 'r' }), noteMissed: async () => {}, running: () => false, cannotRun: async () => null,
+      unsent: { list: async () => [], add: async () => {}, remove: async () => {} },
+    });
+    await engine.sync();
+    expect(saved).toEqual(['ok']);
+  });
+
+  it('a conversation said to come in very many pieces is given up', async () => {
+    const rec = { def, runs: JSON.stringify([{ id: 'r1', at: 1, by: 'b', outcome: 'done' }]) };
+    const engine = usedBy(rec, 'a', { runsToday: 0, dollars: 0, tokens: 0 });
+    let asked = 0;
+    (engine as any).d.mesh.ask = async () => { asked++; return { ok: true, data: 'x', parts: 1e9 }; };
+    expect(await engine.farTranscript('j1', 'r1')).toEqual({ ok: false, error: 'Too long to show here.' });
+    expect(asked).toBe(1);
+  });
+
   it('a run made on one device is listed on the other, with its result', async () => {
     const w = pair();
     w.a.local.set('j1', job({ start: { kind: 'button', label: 'Run' } }));
@@ -307,7 +336,7 @@ describe('the last runs, on every device', () => {
 });
 
 const LATER = Date.UTC(2027, 0, 15, 12);
-const def = JSON.stringify({ job: { id: 'j1', enabled: true, start: { kind: 'manual' } }, zone: 'UTC', since: 0 });
+const def = JSON.stringify({ job: job(), zone: 'UTC', since: 0 });
 function usedBy(record: Record<string, any>, self: string, mine: { runsToday: number; dollars: number; tokens: number }) {
   return new MeshRuns({
     mesh: { peers: async () => ({ self, devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),

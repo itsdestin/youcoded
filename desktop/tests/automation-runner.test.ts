@@ -81,6 +81,18 @@ describe('automation runner', () => {
     expect(await r.start('one', 'manual')).toMatchObject({ started: true });
   });
 
+  it('finds the step behind the very question named, with two runs waiting', async () => {
+    await store.save(job({ overlap: 'both' }));
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    await r.start('one', 'manual'); await r.start('one', 'manual');
+    void runs[0].run.ask({ action: 'A', detail: 'short', toolId: 'send' });
+    void runs[1].run.ask({ action: 'B', detail: 'the second one', toolId: 'send' });
+    const second = (r as unknown as { liveFor(id: string): { waiting: { id: string; detail?: string }[] }[] }).liveFor('one')[1].waiting[0].id;
+    expect(r.askedDetail('one', second)).toBe('the second one');
+    r.stop('one', 'done');
+  });
+
   it('waits for the person, shows the question, and passes their answer and note to the run', async () => {
     await store.save(job());
     const { engine, runs } = handEngine();

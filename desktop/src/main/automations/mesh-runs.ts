@@ -8,6 +8,9 @@
 //    the relay keeps no claims, so more than half of all devices must say yes and remember it.
 import type { AutomationRun, AutomationTranscript, AutomationWaiting } from '../../shared/automation-types';
 import type { StoredAutomation, StoredRun } from './automation-store';
+import { mayLookAt } from '../peer-folder';
+import { reportFailure } from '../report-failure';
+import { checkJob } from './check-job';
 import { historyRows, mergeHistory, mergeUsed, ownResults, ownUse, packResult, readHistory, readResults, readUsed, totalUse, writeUsed, type Counts, type Question, type Used } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
 import { dueSince, nextDue, wordWhen } from './schedule';
@@ -78,6 +81,7 @@ export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { 
 
 /** A conversation is sent in pieces of this many characters, each well inside one message. */
 const PIECE = 200_000;
+const MAX_PIECES = 100;
 /** A device whose clock is further off than this is not agreed with. */
 const CLOCK_SLACK_MS = 5 * 60_000;
 /** Far enough back for a weekly schedule's last time. */
@@ -95,11 +99,23 @@ const CLOCKS = 'the clocks disagree';
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
 
+/** The record's definition, or null when it does not pass the same check as one made here: it is then left alone. */
 function shared(f: Fields): Shared | null {
   try {
     const v = JSON.parse(String(f.def)) as Shared;
-    return v && typeof v.job?.id === 'string' && typeof v.since === 'number' && typeof v.zone === 'string' ? v : null;
-  } catch { return null; /* benign: not an automation this build can read: it is left alone */ }
+    const job = checkJob(v?.job);
+    if (!job || !Number.isFinite(v.since) || typeof v.zone !== 'string') return null;
+    new Intl.DateTimeFormat('en', { timeZone: v.zone }); // throws for a zone that cannot be worked with
+    delete job.offHere; // this device's own note, never another's
+    return { job, zone: v.zone, since: v.since };
+  } catch { return null; /* benign: not an automation this build can read */ }
+}
+/** A folder another device wrote may only be looked at under peer-folder's rule; one already kept here stays. */
+const foldersMayBeUsed = (job: StoredAutomation, have?: StoredAutomation): boolean =>
+  job.tools.every((t) => t.kind !== 'folder' || !t.exact || mayLookAt(t.exact) || !!have?.tools.some((x) => x.exact === t.exact));
+/** One record that cannot be handled is left out; the others go on. */
+async function alone(what: string, work: () => Promise<unknown>): Promise<void> {
+  try { await work(); } catch (cause) { reportFailure({ what, cause, where: 'Automations' }); }
 }
 /** By the server's time: a device that is off has no say in what runs. */
 const wrongClock = (set: MeshPeers, now: number): boolean => set.serverNow !== undefined && Math.abs(now - set.serverNow) > CLOCK_SLACK_MS;
@@ -177,20 +193,20 @@ export class MeshRuns {
       if (!(await this.d.mesh.peers())?.devices.length) return;
       await this.send();
       const records = (await this.d.mesh.records()).list;
-      for (const r of records) {
+      for (const r of records) await alone('take an automation from your other devices', async () => {
         const have = await this.d.store.get(r.id);
         if (r.fields.deleted === true) {
           if (have) { await this.d.store.remove(r.id); await this.d.changed(r.id); }
           await this.d.mesh.forget(r.id);
-          continue;
+          return;
         }
         const s = shared(r.fields);
-        if (!s || s.job.id !== r.id) continue;
+        if (!s || s.job.id !== r.id || !foldersMayBeUsed(s.job, have)) return;
         const job = { ...s.job, enabled: r.fields.on !== false };
-        if (JSON.stringify(have) === JSON.stringify(job)) continue;
+        if (JSON.stringify(have) === JSON.stringify(job)) return;
         await this.d.store.save(job);
         await this.d.changed(r.id);
-      }
+      });
       // What was made here before the device joined the others.
       for (const job of await this.d.store.list()) {
         if (records.some((r) => r.id === job.id)) continue;
@@ -211,8 +227,10 @@ export class MeshRuns {
     }
     await this.sync();
     for (const job of await this.d.store.list()) {
-      if (job.enabled && job.start.kind === 'schedule') await this.consider(job);
-      await this.publish(job.id);
+      await alone('look at an automation’s schedule', async () => {
+        if (job.enabled && job.start.kind === 'schedule') await this.consider(job);
+        await this.publish(job.id);
+      });
     }
     return true;
   }
@@ -279,10 +297,13 @@ export class MeshRuns {
     if (!set || !line || line.by === set.self) return null;
     const failed: AutomationTranscript = { ok: false, error: `Couldn’t reach ${set.devices.find((d) => d.id === line.by)?.name ?? 'that device'}.` };
     let data = '';
+    // (the other device says how many pieces there are: it is not taken at its word)
+    const tooLong: AutomationTranscript = { ok: false, error: 'Too long to show here.' };
     for (let part = 0, parts = 1; part < parts; part++) {
       const a = await this.d.mesh.ask(line.by, JSON.stringify({ t: 'transcript', id, run, part, ...(before === undefined ? {} : { before }) }));
       if (!a?.ok || a.data === undefined) return failed;
       data += a.data; parts = a.parts ?? 1;
+      if (parts > MAX_PIECES || data.length > MAX_PIECES * PIECE) return tooLong;
     }
     try { return JSON.parse(data) as AutomationTranscript; } catch { return failed; /* benign: a piece was from another reading; Try again reads afresh */ }
   }

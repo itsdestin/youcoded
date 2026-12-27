@@ -328,6 +328,11 @@ export class AutomationRunner {
     this.opts.onChanged();
   }
 
+  /** What the step behind one waiting question would do, as `answer` finds that question. */
+  askedDetail(jobId: string, question: string): string | undefined {
+    return this.liveFor(jobId).find((r) => r.waiting[0]?.id === question)?.waiting[0]?.detail;
+  }
+
   /** The person answered the question shown on an automation (its oldest). The first answer wins; a later
    *  one from another window finds either the next question or nothing waiting. */
   async answer(jobId: string, allow: boolean, note?: string, fromNowOn?: boolean, question?: string): Promise<boolean> {

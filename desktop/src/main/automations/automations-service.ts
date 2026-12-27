@@ -12,6 +12,7 @@ import { readTranscriptPage } from '../transcript-page';
 import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
 import type { AutomationRun, AutomationSummary, AutomationTranscript, AutomationWaiting } from '../../shared/automation-types';
+import { checkJob } from './check-job';
 import { SHOWN_DETAIL } from './mesh-history';
 import { AutomationStore, type StoredAutomation } from './automation-store';
 import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
@@ -91,10 +92,10 @@ export class AutomationsService {
       transcript: (id, run, before) => this.transcriptHere(id, run, before),
       control: async (id, what) => {
         if (what.what === 'stop') { this.runner.stop(id, 'Stopped by you.'); this.changed(); return { ok: true }; }
-        const now = (await this.question(id))?.ask;
-        // a step too long to show over there is only allowed here
-        const unseen = what.allow === true && (now?.detail?.length ?? 0) > SHOWN_DETAIL;
-        return !unseen && typeof what.question === 'string' && await this.answerHere(id, what.allow === true, what.note, what.fromNowOn === true, what.question) ? { ok: true } : { ok: false, reason: 'no longer waiting' };
+        if (typeof what.question !== 'string') return { ok: false, reason: 'no longer waiting' };
+        // a step too long to show over there is only allowed here (looked up for the very question being answered)
+        const unseen = what.allow === true && (this.runner.askedDetail(id, what.question)?.length ?? 0) > SHOWN_DETAIL;
+        return !unseen && await this.answerHere(id, what.allow === true, what.note, what.fromNowOn === true, what.question) ? { ok: true } : { ok: false, reason: 'no longer waiting' };
       },
       start: (id, reason, extra) => this.runner.start(id, reason, extra),
       noteMissed: (id, dueAt, why) => this.runner.noteMissed(id, dueAt, why),
@@ -150,7 +151,10 @@ export class AutomationsService {
   }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
-    try { await this.store.save({ ...stored(job), ...(job.enabled ? { offHere: undefined } : {}) }); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
+    const checked = checkJob(stored(job));
+    if (!checked) throw new Error('This automation could not be saved.');
+    if (checked.enabled) delete checked.offHere;
+    try { await this.store.save(checked); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
 
