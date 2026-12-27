@@ -328,19 +328,20 @@ describe('append-version', () => {
     m.ensureProjectCoalesced.mockResolvedValue({ project: { id: 'pid', name: 'Proj' } });
   });
   it('records, invalidates caches after the append, and announces a real edit with the real artifact id', async () => {
+    const root = mkTemp('append-root-');
     m.appendVersion.mockResolvedValue({ committed: true, deduped: false, artifactId: 'art-1' });
     const order: string[] = [];
     m.appendVersion.mockImplementation(async () => { order.push('append'); return { committed: true, deduped: false, artifactId: 'art-1' }; });
     m.invalidateSidecarIdCache.mockImplementation(() => order.push('invalidate'));
     const ctx = desktopCtx();
     ctx.runtime.sessionState.sessionIdMap.set('s', 'conv');
-    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args }, ctx);
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: root, sessionId: 's', args }, ctx);
     expect(r).toEqual({ ok: true, project: { id: 'pid', name: 'Proj' } });
-    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'pid', 'Proj', expect.objectContaining({ sessionId: 's', conversationId: 'conv', toolUseId: 'tu1' }));
+    expect(m.appendVersion).toHaveBeenCalledWith(root, 'pid', 'Proj', expect.objectContaining({ sessionId: 's', conversationId: 'conv', toolUseId: 'tu1' }));
     // The stale-map invalidate must come AFTER the queued append resolves.
     expect(order.lastIndexOf('invalidate')).toBeGreaterThan(order.indexOf('append'));
-    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith('/p');
-    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'art-1', kind: 'create', by: 'claude' });
+    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith(root);
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'art-1', kind: 'create', by: 'claude' });
   });
   // A tapped path can name anything on the computer; what can never be shown must not be left in the chat's file list.
   it.skipIf(process.platform === 'win32')('a tapped path that is not a regular file is refused and leaves no record', async () => {
@@ -370,10 +371,19 @@ describe('append-version', () => {
 
   it('a deduped (replayed) append announces nothing, and a blank toolUseId is dropped', async () => {
     m.appendVersion.mockResolvedValue({ committed: false, deduped: true, artifactId: 'art-1' });
-    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: mkTemp('append-root-'), sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());
     expect(r.ok).toBe(false);
     expect(sendToWindows).not.toHaveBeenCalled();
     expect(m.appendVersion.mock.calls[0][3].toolUseId).toBeUndefined();
+  });
+  // WHY: a chat watched from another computer replays its writes with that computer's folder path; recording one used to create the folder here, which made "Continue here" think the project was present.
+  it('never creates a folder that is not on this computer', async () => {
+    const missing = path.join(mkTemp('append-root-'), 'other-computers-project');
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: missing, sessionId: 's', args }, desktopCtx());
+    expect(r).toEqual({ ok: false, project: undefined });
+    expect(fs.existsSync(missing)).toBe(false);
+    expect(m.ensureProjectCoalesced).not.toHaveBeenCalled();
+    expect(m.appendVersion).not.toHaveBeenCalled();
   });
 });
 
@@ -623,5 +633,22 @@ describe('restoring an earlier version', () => {
     m.appendVersion.mockResolvedValue({ committed: true, artifactId: 'a1' });
     await chan(IPC.ARTIFACTS_RESTORE_VERSION).handler({ projectRoot: '/p', artifactId: 'a1', versionId: 'v1' }, desktopCtx());
     expect(m.appendVersion).toHaveBeenCalledWith('/p', 'p1', 'garden', expect.objectContaining({ path: 'notes.txt', type: 'edit', author: 'user' }));
+  });
+});
+
+describe('resolve-path and a file attached on another device', () => {
+  it('a screen is offered the copy held of the version that message sent, from that chat only; with no folder the path is not looked at', async () => {
+    const { activeMeshUi, setActiveMeshUi } = await import('../src/main/mesh/active');
+    const before = activeMeshUi(); const asked: unknown[] = [];
+    setActiveMeshUi({ chatKeyFor: (kind: string, id: string) => `${kind}:${id}`, attachmentCopy: async (_p: string, o: { at?: number }) => { asked.push(o); return { copy: `/mesh/copy/${o.at ?? 'newest'}.png`, use: true }; } } as never);
+    try {
+      const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
+      m.resolveArtifactPath.mockResolvedValue({ ok: false, error: 'outside-project' });
+      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png', at: 7 }, desktopCtx())).toEqual({ ok: false, error: 'outside-project', copy: '/mesh/copy/7.png', use: true });
+      m.resolveArtifactPath.mockClear();
+      expect(await c.handler({ projectRoot: '', path: '/not/here/shot.png', sessionId: 'preview:abc' }, remoteCtx())).toEqual({ ok: false, error: 'not-found', copy: '/mesh/copy/newest.png', use: true });
+      expect(m.resolveArtifactPath).not.toHaveBeenCalled();
+      expect(asked.at(-1)).toMatchObject({ lookAtPath: false, chats: expect.arrayContaining(['claude-code:abc', 'native:abc']) });
+    } finally { setActiveMeshUi(before as never); }
   });
 });

@@ -11,8 +11,11 @@ import { noteModelUsed } from '../conversations/service';
 import { pluginsRoot } from '../plugin-home';
 import { isBundledSkill } from '../../shared/bundled-plugins';
 import { skillsDeps } from './skills';
+import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { controlled, forwarded, ifWatched, movingWords, watchFailureText } from './watched';
 import { promptBlocks } from '../agy/attachments';
+import { activeMeshUi } from '../mesh/active';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -110,6 +113,10 @@ async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<
   if (ref) noteModelUsed(sessionId, ref);
 }
 
+/** Sends another device made, by chat + send id, with a digest of the words and files: a repeat of the same send is recognised, the same id with other words is refused. In memory, bounded (the host's record is in memory too). */
+const peerSends = new Map<string, string>();
+const sendDigest = (text: unknown, files: string[]): string => createHash('sha256').update(String(text ?? '')).update('\0').update(JSON.stringify(files)).digest('hex');
+
 /**
  * One message to an Antigravity chat, answered in native:send's own vocabulary.
  *  delivered -> 'sent' (a mid-turn steer is also 'sent': agy folds it in, nothing queues on our side);
@@ -124,10 +131,12 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
     await previous;
     const prepared = await promptBlocks(files, runtime.imagePreparer);
     // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
-    return prepared.ok ? { answer: runtime.agy.send(sessionId, text, prepared.blocks) } : prepared;
+    if (!prepared.ok) return prepared;
+    if (files.length) activeMeshUi()?.keepAttachments('antigravity', sessionId, files);   // for the person's other devices (side-files)
+    return { answer: runtime.agy.send(sessionId, text, prepared.blocks, files, sendId) };
   };
   // A plain message with nothing ahead goes out at once.
-  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };
+  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, [], [], sendId) };
   if (!('answer' in handed)) return { status: 'failed' as const, reason: handed.reason, file: handed.file };
   const result = await handed.answer;
   if (result.status === 'uncertain') throw new Error(result.reason);
@@ -138,13 +147,20 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
   return { status: 'sent' as const };
 }
 
+/** Only text paths reach the host. */
+const textPaths = (attachments: unknown): string[] => (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
+
 export const nativeChannels: MainChannelDef[] = [
   // Answers {status:'sent'|'queued'|'failed'} for truthful bubbles; send() never throws.
   defineChannel({
-    name: IPC.NATIVE_SEND, kind: 'handle',
+    name: IPC.NATIVE_SEND, kind: 'handle', peerAllowed: true, scope: 'session',
+    personSaid: () => true,
+    // A watched chat: the message (its attachments already uploaded to the device running it) goes there. Never to a local runtime, which has no such session.
+    watched: ({ sessionId, text, attachments, sendId }) => ifWatched(sessionId, (w, id) => w.nativeSend(id, String(text ?? ''), textPaths(attachments), typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`)),
+    // A moving chat takes no NEW message, from a window, a phone or a paired device: the words stay in the box and the sentence names the device.
+    holdWhileMoving: { answer: (to) => (to.why === 'moving' ? { status: 'failed' as const, reason: 'moving' as const, to: to.to } : { status: 'failed' as const, reason: to.why === 'update' ? 'update-needed' as const : 'changed' as const }) },
     handler: async ({ sessionId, text, attachments, sendId }, ctx) => {
-      // Only text paths reach the host.
-      const files = (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
+      const files = textPaths(attachments);
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
       if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, files, sendId);
@@ -161,12 +177,26 @@ export const nativeChannels: MainChannelDef[] = [
       preparing.set(sessionId, waiting.add(callOff));
       const turn = previous.then(async () => {
         if (calledOff) return stopped;
+        // A repeat of a message another device already sent (it asked again after a slow answer): the same id AND the same words is NOT delivered twice; `queued` draws nothing on the sender, the host's own transcript shows it once.
+        // The same id with DIFFERENT words is refused loudly (never answered "queued", which would swallow the new words).
+        if (ctx.peer && typeof sendId === 'string') {
+          const seen = peerSends.get(`${sessionId}\0${sendId}`);
+          if (seen !== undefined) return seen === sendDigest(text, files) ? { status: 'queued' as const, queueId: sendId } : { status: 'failed' as const, reason: 'send-id-reused' as const };
+        }
+        // (a message this computer took in from the one now sending it, under the same id: it goes once)
+        if (ctx.peer && typeof sendId === 'string' && runtime.nativeHost.claimTakenIn(sessionId, sendId)) return { status: 'queued' as const, queueId: sendId };
+        // Pictures are prepared (shrunk to a cached copy when over the model's limits) BEFORE the synchronous send.
         const modelFiles = await modelPathsFor(runtime, sessionId, files);
         if (!runtime.nativeHost.inputAdmissionCurrent(sessionId, admission)) return { status: 'failed' as const, reason: 'changed' as const };
         if (calledOff) return stopped;
-        const result = runtime.nativeHost.send(sessionId, text, files, modelFiles);
-        // Note accepted sends so a phone that lost the answer can learn so; a 'failed' one was not received.
-        if (sendId !== undefined && result && result.status !== 'failed') runtime.records.noteSend(sessionId, sendId);
+        const result = runtime.nativeHost.send(sessionId, text, files, modelFiles, sendId);
+        // The host took it (sent now, or queued behind the running turn): note the id so a phone that lost the answer can learn so (R5-4b).
+        // A 'failed' answer is NOT noted: the host did not accept it, which is exactly what "not received" means.
+        if (sendId !== undefined && result && result.status !== 'failed') {
+          runtime.records.noteSend(sessionId, sendId);
+          if (ctx.peer) { peerSends.set(`${sessionId}\0${sendId}`, sendDigest(text, files)); if (peerSends.size > 500) peerSends.delete(peerSends.keys().next().value as string); }
+        }
+        // The setup staircase's last step (deck U-2); an in-memory check after the first send.
         if (result && result.status !== 'failed') noteMilestone('first_message');
         return result;
       });
@@ -176,18 +206,18 @@ export const nativeChannels: MainChannelDef[] = [
       }));
     },
   }),
-  defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false }),
-  defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false }),
+  defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', peerAllowed: true, scope: 'session', watched: controlled('queue-remove', ({ queueId }: { sessionId: string; queueId: string }) => ({ queueId })), handler: ({ sessionId, queueId }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false) }),
+  defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', peerAllowed: true, scope: 'session', watched: controlled('queue-send-now', ({ queueId }: { sessionId: string; queueId: string }) => ({ queueId })), holdWhileMoving: { answer: () => false }, handler: ({ sessionId, queueId }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false) }),
   // Fire-and-forget: the host never throws for an unknown id.
-  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => {
+  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', peerAllowed: true, scope: 'session', watched: controlled('stop'), handler: ({ sessionId }, ctx) => {
     if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
     // While a reply runs, Stop means the reply: a message on its way to the queue still goes there.
     if (ctx.runtime?.nativeHost.isIdle(sessionId)) for (const callOff of preparing.get(sessionId) ?? []) callOff();
     ctx.runtime?.nativeHost.interrupt(sessionId);
   } }),
-  defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
-  // Try again / Keep going; the host refuses unless idle.
-  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'handle', handler: ({ sessionId }, ctx) => ctx.runtime?.nativeHost.continueTurn(sessionId) ?? false }),
+  defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', peerAllowed: true, scope: 'session', watched: controlled('retry'), holdWhileMoving: { answer: () => undefined }, handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
+  // Try again / Keep going on an ended turn; the host refuses it unless the session is idle.
+  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'handle', peerAllowed: true, scope: 'session', watched: controlled('continue'), holdWhileMoving: { answer: () => false }, handler: ({ sessionId }, ctx) => ctx.runtime?.nativeHost.continueTurn(sessionId) ?? false }),
   defineChannel({ name: IPC.NATIVE_STARTUP_ACTION, kind: 'handle', handler: ({ sessionId, attemptId, action }, ctx) => {
     const host = ctx.runtime?.nativeHost;
     const ok = host?.startupAction(sessionId, attemptId, action) ?? false;
@@ -195,7 +225,9 @@ export const nativeChannels: MainChannelDef[] = [
   } }),
   // Never throws across the bridge: a failure is a coded reason.
   defineChannel({
-    name: IPC.NATIVE_COMPACT, kind: 'handle',
+    name: IPC.NATIVE_COMPACT, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: forwarded(({ focus }: { sessionId: string; focus?: string }) => (focus === undefined ? {} : { focus }), (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })),
+    holdWhileMoving: { answer: (to) => ({ ok: false as const, reason: 'error', detail: movingWords(to) } as any) },
     handler: async ({ sessionId, focus }, ctx) => {
       if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.compact(sessionId, focus);
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
@@ -204,7 +236,9 @@ export const nativeChannels: MainChannelDef[] = [
   }),
   // /clear and /skill-name, deliberately open to a phone.
   defineChannel({
-    name: IPC.NATIVE_CLEAR, kind: 'handle',
+    name: IPC.NATIVE_CLEAR, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: forwarded(() => ({}), (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })),
+    holdWhileMoving: { answer: (to) => ({ ok: false as const, reason: 'error', detail: movingWords(to) } as any) },
     handler: ({ sessionId }, ctx) => {
       if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.clear(sessionId);
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
@@ -212,7 +246,9 @@ export const nativeChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle',
+    name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: forwarded(({ skill, args }: { sessionId: string; skill: string; args?: string }) => ({ skill, ...(args === undefined ? {} : { args }) }), (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })),
+    holdWhileMoving: { answer: (to) => ({ ok: false as const, reason: 'error', detail: movingWords(to) } as any) },
     handler: async ({ sessionId, skill, args }, ctx) => {
       try {
         const result = await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args);
@@ -228,7 +264,9 @@ export const nativeChannels: MainChannelDef[] = [
 
   // The picker's switch; the model-used write happens only once it really switched.
   defineChannel({
-    name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle',
+    name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle', peerAllowed: true, scope: 'session',
+    // the running device checks the model against ITS OWN list and does the switch; a refusal comes back as the picker's own "failed" answer (it never closes as if it changed)
+    watched: forwarded(({ binding, summarize }: { sessionId: string; binding: unknown; summarize?: boolean }) => ({ binding, ...(summarize === undefined ? {} : { summarize }) }), (r) => ({ status: 'failed' as const, reason: 'error' as const, detail: watchFailureText(r) })),
     handler: async ({ sessionId, binding, summarize }, ctx) => {
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
@@ -269,6 +307,8 @@ export const nativeChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.NATIVE_SET_BINDING, kind: 'handle',
+    // WHY: the chat is moving with the model it has; a change now would be lost or split the two devices
+    holdWhileMoving: { answer: () => false },
     handler: async ({ sessionId, binding }, ctx) => {
       const ok = ctx.runtime ? await ctx.runtime.nativeHost.setBinding(sessionId, binding) : false;
       if (ok) await recordModelUsed(ctx, sessionId);
@@ -277,11 +317,14 @@ export const nativeChannels: MainChannelDef[] = [
   }),
   // setPermissionMode THROWS on an unknown mode, so no false "applied".
   defineChannel({
-    name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle',
+    name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session',
+    // The mode of a chat another device runs is changed by that device (its own list of modes). A refusal, or a chat that is moving, THROWS, which the chip reads as "leave the mode as it was".
+    watched: forwarded(({ mode }: { sessionId: string; mode: string }) => ({ mode }), (r) => { throw new Error(watchFailureText(r)); }),
+    holdWhileMoving: { answer: (to) => { throw new Error(movingWords(to)); } },
     handler: ({ sessionId, mode }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any,
   }),
-  // 'ask' is the host's own default for an unknown id.
-  defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', handler: ({ sessionId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask' }),
+  // Read-only, never throws; 'ask' is the host's own default for an unknown or non-live id.
+  defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session', watched: forwarded(() => ({}), (r) => { throw new Error(watchFailureText(r)); }), handler: ({ sessionId }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask') }),
   defineChannel({ name: IPC.NATIVE_GET_CONTEXT_PREFERENCES, kind: 'handle', handler: (_p, ctx) => requireNativeEnabled(ctx).contextSettings.read() }),
   defineChannel({
     name: IPC.NATIVE_SET_CONTEXT_PREFERENCES, kind: 'handle',
@@ -297,8 +340,11 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.NATIVE_SET_AUTO_CHECK, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateAutoCheck(value === true) : null }),
 
   defineChannel({ name: IPC.NATIVE_SESSIONS_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.nativeHost.listAsync() : [] }),
-  defineChannel({ name: IPC.NATIVE_KILL_SHELL, kind: 'handle', handler: ({ sessionId, shellId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.killShell(sessionId, shellId) : { ok: false as const, reason: 'not-live' } }),
-  // The password is handed straight to the host: never retain, log or echo it. Bad input answers false.
+  // G-1: the Bash card's Stop button, on every surface.
+  defineChannel({ name: IPC.NATIVE_KILL_SHELL, kind: 'handle', peerAllowed: true, scope: 'session', watched: controlled('kill-shell', ({ shellId }: { sessionId: string; shellId: string }) => ({ shellId })), handler: ({ sessionId, shellId }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.killShell(sessionId, shellId) : { ok: false as const, reason: 'not-live' }) }),
+  // The password never leaves this expression: it is read once, handed to the host, and nothing here (and
+  // nothing the table logs, which is only an error's message) retains or prints it. A non-string or empty one
+  // is refused as `false`, the host's own "unknown or expired ask" answer, rather than thrown at.
   defineChannel({
     name: IPC.NATIVE_SUBMIT_ADMIN_PASSWORD, kind: 'handle',
     handler: (payload, ctx) => ctx.runtime && typeof payload?.password === 'string' && payload.password.length > 0
