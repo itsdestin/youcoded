@@ -1,5 +1,5 @@
 // Mounts the REAL App against the workbench fake backend with one Antigravity chat already open (the same lightweight mount
-// tests/app-welcome-back-gating.test.tsx uses). The chat is seeded straight into the fake's session list, so no `agy` process
+// the busy app does not). The chat is seeded straight into the fake's session list, so no `agy` process
 // is involved. Callers must `vi.mock` the four xterm modules themselves (vi.mock is hoisted per test file).
 import React from 'react';
 import { act, render } from '@testing-library/react';

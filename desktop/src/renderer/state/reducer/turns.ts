@@ -26,7 +26,7 @@ function visibleText(s: string): string {
 
 /** Whether a recorded user line is the message a pending bubble drew. Attachment paths and
  *  Claude Code's `[Image #N]` placeholders are set aside, or the bubble never confirms. */
-function sameUserMessage(message: { content: string; attachments?: string[] }, recorded: string): boolean {
+export function sameUserMessage(message: { content: string; attachments?: string[] }, recorded: string): boolean {
   if (message.content === recorded) return true;
   // Spacing is ignored: Claude Code can record it changed (see docs/chat-reducer.md).
   if (visibleText(message.content) === visibleText(recorded)) return true;
@@ -168,7 +168,8 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       let queuedMessages = session.queuedMessages;
       // Rows with an epoch are host identities that only QUEUE_SYNCED retires: a fresh "hi"
       // must not hide a paused "hi".
-      const queuedIdx = queuedMessages.findIndex((q) => !q.sendEpoch && q.content === action.text);
+      // (a line that names its send takes only that send's row)
+      const queuedIdx = queuedMessages.findIndex((q) => !q.sendEpoch && (action.sendId ? q.queueId === `agy-${action.sendId}` : q.content === action.text));
       if (queuedIdx !== -1) {
         queuedMessages = [
           ...queuedMessages.slice(0, queuedIdx),
@@ -184,6 +185,11 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       // Queue sends are confirmed by identity: Claude Code records the queue's wording.
       confirmedIdx = boundPendingIndex(session.timeline, action.uuid);
       if (confirmedIdx >= 0) confirmedEntry = session.timeline[confirmedIdx] as Extract<TimelineEntry, { kind: 'user' }>;
+      // A line that names its send is that bubble's and no other's.
+      if (action.sendId && confirmedIdx < 0) {
+        confirmedIdx = session.timeline.findIndex((e) => e.kind === 'user' && e.pending === true && e.sendId === action.sendId);
+        if (confirmedIdx >= 0) confirmedEntry = session.timeline[confirmedIdx] as Extract<TimelineEntry, { kind: 'user' }>;
+      }
       // Waiting bubbles first, given-up ones after, or a retyped "yes" confirms the lost one.
       for (let k = 0, n = session.timeline.length; confirmedIdx < 0 && k < 2 * n; k++) {
         const i = k % n, entry = session.timeline[i];
@@ -193,6 +199,8 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           // A refused native draft was never accepted, so older identical history can't
           // confirm it; other send notes may still be corrected by a real echo.
           !entry.sendRefused &&
+          // words only for a line that names no send (Claude Code, and a computer on an older release)
+          !action.sendId &&
           sameUserMessage(entry.message, action.text)
         ) {
           confirmedIdx = i;
@@ -209,6 +217,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           message: entry.message,
           pending: false,
           uuid: action.uuid,
+          ...(action.sendId ? { sendId: action.sendId } : {}),
         };
         // Placed where the transcript recorded it (see appendAbovePending).
         const timeline = appendAbovePending(
@@ -300,6 +309,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       const suppressBubble = isCompactCommandEcho(action.text)
         || (action.slashCommand === true && /^\/clear(\s|$)/.test(action.text.trim()));
 
+      const sendsInFlight = action.sendId ? undefined : session.sendsInFlight?.map((f) => ({ ...f, landed: [...f.landed.slice(-9), action.text] }));
       // No pending match (a drained queue message, a remote client, terminal typing).
       const message = recordedUserMessage(nextMessageId(), action);
 
@@ -307,10 +317,11 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
         ...session,
         // A host-injected turn has no optimistic bubble, so `injected` only lands here.
         timeline: suppressBubble ? session.timeline : appendAbovePending(session.timeline, {
-          kind: 'user', message, pending: false, uuid: action.uuid,
+          kind: 'user', message, pending: false, uuid: action.uuid, ...(action.sendId ? { sendId: action.sendId } : {}),
           ...(action.injected ? { injected: action.injected } : {}),
           ...(action.injectedMeta ? { injectedMeta: action.injectedMeta } : {}),
         }),
+        ...(sendsInFlight ? { sendsInFlight } : {}),
         seenUuids,
         queuedMessages,
         // A slash command starts no turn: many get no reply.

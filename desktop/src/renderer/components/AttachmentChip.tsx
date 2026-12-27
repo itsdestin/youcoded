@@ -9,12 +9,13 @@ import { fileExtension, fileKind, previewKind } from '../../shared/artifacts/cat
 import { READ_HEAD_DEFAULT_BYTES, type ReadHeadResult } from '../../shared/read-head';
 import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
-import { Tooltip } from './ui';
+import { Tooltip, FieldError } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
 import { isRemoteMode } from '../platform';
 import { fileUrlFromPath } from '../utils/sounds';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 import { originalFileName } from '../../shared/upload-name';
+import BrailleSpinner from './BrailleSpinner';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -142,16 +143,20 @@ interface Props {
   imageSrc?: string;
   /** Makes the card itself a button. */
   onOpen?: () => void;
+  /** Destin, watching deck W-13, 2026-12-07: full parity. A file going to the device that runs a chat this window only watches: `uploading` (spinner over the card) or `failed` (the reason and a way to try again). Absent = an ordinary attachment. */
+  upload?: { state: 'uploading' } | { state: 'failed'; message: string; onRetry: () => void };
+  /** Where to read the preview from when the attachment's own path is on ANOTHER device (the file's copy on this one). */
+  previewPath?: string;
 }
 
-export function AttachmentChip({ path, name, onRemove, imageSrc, onOpen }: Props) {
+export function AttachmentChip({ path, name, onRemove, imageSrc, onOpen, upload, previewPath }: Props) {
   // A saved paste's file name is the app's bookkeeping, never shown.
   const label = isPastedTextPath(path) ? PASTED_TEXT_LABEL : name ?? fileNameOf(path);
   const kind = fileKind(path);
   const face = (
     <>
       <div className="flex-1 min-h-0 bg-inset overflow-hidden">
-        <Preview path={path} imageSrc={imageSrc} />
+        <Preview path={previewPath ?? path} imageSrc={imageSrc} />
       </div>
       <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
         <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
@@ -168,6 +173,24 @@ export function AttachmentChip({ path, name, onRemove, imageSrc, onOpen }: Props
         {onOpen
           ? <button type="button" onClick={onOpen} aria-label={`Open ${label}`} className="flex-1 min-h-0 flex flex-col text-left">{face}</button>
           : face}
+        {upload?.state === 'uploading' && (
+          // the card is dimmed and a braille spinner (the app's own "working" mark) sits over it; Send waits for it (InputBar)
+          <div className="absolute inset-0 bottom-5 flex items-center justify-center gap-1.5 bg-panel/70 text-2xs text-fg-muted" role="status" data-testid="chip-uploading">
+            <BrailleSpinner size="xs" /><span>Sending…</span>
+          </div>
+        )}
+        {upload?.state === 'failed' && (
+          // WHY the shared FieldError (the app's red-tinted notice box) on a plain panel fill: the chip draws no tint of its own, and the fill keeps the preview from showing through the notice. Send stays blocked until it is retried or removed
+          <div className="absolute inset-0 bottom-5 flex items-center justify-center p-0.5 bg-panel" data-testid="chip-upload-failed">
+            {/* WHY the inner wrapper: FieldError owns its own spacing (design lint), so the stacked layout lives on a plain div inside it */}
+            <FieldError as="div" className="w-full">
+              <div className="flex flex-col items-center gap-0.5 text-center">
+                <span className="line-clamp-2">{upload.message}</span>
+                <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+              </div>
+            </FieldError>
+          </div>
+        )}
         {/* In-card remover (CloseButton's 28px would cover too much), always visible with a fill so
             it reads over a photo. Shared raised + icon-xs variants keep the touch hit area. */}
         <Button

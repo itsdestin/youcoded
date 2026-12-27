@@ -3,7 +3,6 @@ import { useThemeMascot } from '../hooks/useThemeMascot';
 import { useTheme } from '../state/theme-context';
 import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { MascotRig, type RigMotion } from './mascot/MascotRig';
-import { MascotScene } from './mascot/MascotScene';
 import { defaultMascotPaint } from './mascot/default-mascot-paint';
 import type { PoseName } from './mascot/mascot-poses';
 import type { MascotVariant } from '../themes/theme-types';
@@ -348,10 +347,6 @@ interface ThemeMascotProps {
   variant: MascotVariant;
   fallback: React.ComponentType<IconProps>;
   className?: string;
-  /** Render the theme's scene companions (sun, motes, sparkles) around the
-   *  mascot. Only for big-canvas hero surfaces (welcome screen) — satellites
-   *  orbit well outside the mascot box and would clip or clutter tiles. */
-  scene?: boolean;
 }
 
 // Never dragging here, so only pose transforms and blink run.
@@ -368,13 +363,12 @@ const VARIANT_POSE: Record<MascotVariant, PoseName> = {
 
 /** Renders a themed mascot: the rig when the theme ships one (rig first),
  *  else the flat variant image, else the built-in fallback glyph. */
-export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6', scene = false, small = true }: ThemeMascotProps) {
+export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6', small = true }: ThemeMascotProps) {
   const { theme, activeTheme, reducedEffects } = useTheme();
   const overrideSrc = useThemeMascot(variant);
   // Where a rig's drawing cannot be fetched (`themeRigs`), the flat image is used.
   const desktop = getCapabilities().themeRigs;
   const rigSrc = desktop ? activeTheme?.mascot?.rig ?? null : null;
-  const companions = scene && desktop ? activeTheme?.companions ?? [] : [];
   // A picture this page can't load shows the default mascot, not a broken image.
   // A browser paired to an older computer gets theme-asset:// addresses, which it can't load. Keyed on the address.
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
@@ -412,13 +406,6 @@ export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6'
     mascot = <span data-default-mascot="icon" data-soft-palette={!!paint['--default-icon-body']} style={{ display: 'contents', ...paint }}><Fallback className={className} /></span>;
   }
 
-  if (companions.length) {
-    return (
-      <MascotScene companions={companions} reducedEffects={reducedEffects}>
-        {mascot}
-      </MascotScene>
-    );
-  }
   return mascot;
 }
 

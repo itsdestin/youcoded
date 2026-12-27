@@ -3,7 +3,12 @@ import type { InputBarHandle } from '../components/InputBar';
 import type { ToastAction } from '../components/ui/Toast';
 import { createQueuedEditActions } from './queued-edit-actions';
 import { queueEditStorage } from './queue-transfer-storage';
-import { RESTORE_UNSENT_EVENT } from './submit-outgoing';
+import { RESTORE_UNSENT_EVENT, sendToClaudeCode, sendToNative } from './submit-outgoing';
+import { sendsThroughNativeChannel } from '../../shared/session-capabilities';
+import { forgetUnsent, unsentRow, UNSENT_PREFIX } from './unsent-here';
+import { getWatchState } from './watch-state';
+import { noteNotSent } from './watch-not-sent';
+import type { SessionProvider } from '../../shared/types';
 import { nativeQueuedDraft } from '../components/native-send';
 import { raiseNotice } from './raise-notice';
 import { QUEUE_ACTION_UNSURE, QUEUE_EDIT_DONE, QUEUE_EDIT_UNSURE, QUEUE_TOO_LATE } from '../utils/notice-words';
@@ -41,8 +46,18 @@ export function createConversationQueueActions(o: Options) {
   return ok;
  };
  // Each refuses while disconnected: the bridge would hold the press and run it on reconnect, long after.
+ // A message kept here for a chat that runs elsewhere (state/unsent-here.ts): it is in no queue of the running device.
+ const sendKept = async (sid: string,id: string) => {
+  const row=unsentRow(sid,id); if(!row)return;
+  if(getWatchState(sid)?.state!=='live'){noteNotSent(sid,'host-offline');return;}
+  // WHY the kept message's own id: the computer that runs the chat may hold a copy of it too, and must send it once (main/mesh/waiting-words.ts).
+  const send={sessionId:sid,sendId:row.id,provider:o.provider(sid) as SessionProvider|undefined,ptyText:row.text,originalText:row.text,content:row.content,paths:row.attachments,dispatch:o.dispatch};
+  if(sendsThroughNativeChannel(o.provider(sid))){if((await sendToNative(send)).status==='failed')return;}else sendToClaudeCode(send);
+  await forgetUnsent(sid,id);
+ };
  return {
   cancel: async (sid: string,id: string) => {
+   if(id.startsWith(UNSENT_PREFIX)){await forgetUnsent(sid,id);return;}
    if(refusedWhileDisconnected())return;
    if(o.provider(sid)==='native'){if(await removeNative(sid,id)===false)tooLate(sid,QUEUE_TOO_LATE.cancel);return;}
    try{const kind=o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.status==='uncertain'?'dismiss':'remove';const r=await action(sid,{kind,itemId:id});if(r.status==='rejected'&&r.reason==='not-waiting'){tooLate(sid,QUEUE_TOO_LATE.cancel);return;}if(r.status!=='done')throw Error('message'in r?r.message:'Queue removal was not confirmed.');
@@ -53,6 +68,12 @@ export function createConversationQueueActions(o: Options) {
      if(kept)o.dispatch({type:'UNSENT_RETAINED',sessionId:sid,content:kept.content,timestamp:Date.now(),attachments:detail.paths,sendId:KEPT_ID_PREFIX+newSendId(),note:'unsure'});}}catch(e){failure(sid,e);}
   },
   edit: async (sid: string,id: string,text: string) => {
+   if(id.startsWith(UNSENT_PREFIX)){
+    const row=unsentRow(sid,id); if(!row)return;
+    const detail:{sessionId:string;text:string;paths:string[];restored?:boolean}={sessionId:sid,text:row.text,paths:[...row.attachments]};window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
+    if(detail.restored)await forgetUnsent(sid,id);else o.toast('Finish or clear your current draft first.');
+    return;
+   }
    if(refusedWhileDisconnected())return;
    if(o.provider(sid)==='native'){
     if(o.composer()?.hasDraft()){o.toast(DRAFT_IN_THE_WAY);return;}
@@ -77,6 +98,7 @@ export function createConversationQueueActions(o: Options) {
   },
   sendNow: async (sid: string,id: string) => {
    if(refusedWhileDisconnected())return;
+   if(id.startsWith(UNSENT_PREFIX)){await sendKept(sid,id);return;}
    if(o.provider(sid)==='native'){const ok=await window.claude.native.queueSendNow(sid,id).catch(()=>null);if(ok===false)tooLate(sid,QUEUE_TOO_LATE.send);else if(ok!==true)failure(sid,'native queueSendNow not confirmed');return;}
    try{const r=await action(sid,{kind:'send-now',itemId:id});if(r.status==='rejected'&&r.reason==='not-waiting'){tooLate(sid,QUEUE_TOO_LATE.send);return;}if(r.status!=='done')throw Error('message'in r?r.message:'Send now was not confirmed.');}catch(e){failure(sid,e);}
   },

@@ -344,7 +344,7 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           // the perm- prefix, which real tools also get.
           const isBudgetGate = tool.toolName === 'max_steps' || tool.toolName === 'doom_loop';
           // Its clock starts at the answer: the wait was the person's, not the step's.
-          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined, startedAt: Date.now() });
+          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined, answeredRequestId: action.requestId, startedAt: Date.now() });
           break;
         }
       }
@@ -474,7 +474,16 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           requestId: undefined,
           answeredElsewhere: isBudgetGate || silent ? undefined : true,
           resolvedRequestId: isBudgetGate ? undefined : tool.requestId,
+          // Destin, watching deck W-12: kept on the card so its opened view can say which device answered.
+          ...(action.type === 'PERMISSION_RESOLVED_ELSEWHERE' && action.answeredFrom && !isBudgetGate ? { answeredFrom: action.answeredFrom } : {}),
         });
+      }
+      // The screen that answered has already moved its card on: it still says which device's answer counted.
+      if (action.type === 'PERMISSION_RESOLVED_ELSEWHERE' && action.answeredFrom) {
+        for (const [id, tool] of session.toolCalls) {
+          if (tool.status === 'awaiting-approval' || tool.answeredRequestId !== action.requestId) continue;
+          (toolCalls ??= new Map(session.toolCalls)).set(id, { ...tool, answeredFrom: action.answeredFrom });
+        }
       }
       // Nested asks too: none may keep live-looking buttons.
       if (pending) {

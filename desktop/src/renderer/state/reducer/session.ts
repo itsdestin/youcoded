@@ -27,7 +27,8 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       // Also kept: unechoed sends (the echo confirms them, not a second copy) and the failure card,
       // which no page brings back.
       const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
-      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending } : {}) });
+      const shownBeforeReset = pending.some((e) => e.kind === 'user') ? (prev!.shownBeforeReset ?? prev!.seenUuids) : undefined;
+      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending, shownBeforeReset, sendsInFlight: prev.sendsInFlight } : {}) });
       return next;
     }
 
@@ -54,7 +55,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
     case 'SESSION_STATE_MOVE': {
       const moving = next.get(action.from);
       if (!moving) return state;
-      next.delete(action.from);
+      if (!action.keep) next.delete(action.from);
       next.set(action.to, moving);
       return next;
     }
@@ -70,6 +71,11 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       // Background helpers and commands die with the process and no notice will say so.
       const toolCalls = stopRunningBackground(session.toolCalls, () => true);
       const backgroundCommands = stopRunningCommands(session.backgroundCommands, () => true);
+      // WHY: ended on purpose with its tab kept (a chat that needs an update): the turn reads as stopped, not as a crash
+      if (action.onPurpose && hadInFlight) {
+        next.set(action.sessionId, { ...session, toolCalls, backgroundCommands, ...endTurn({ ...session, toolCalls }, 'Turn interrupted') });
+        return next;
+      }
       if (action.exitCode === 0 && !hadInFlight) {
         if (session === exited && toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
         next.set(action.sessionId, { ...session, toolCalls, backgroundCommands });

@@ -61,8 +61,8 @@ describe('youcoded:resume-here', () => {
     const ended: Array<(...a: unknown[]) => void> = [];
     await mountAgyApp({ sessions: [], beforeRender: () => {
       const claude = (window as any).claude; const real = claude.on;
-      const hear = (cb: (...a: unknown[]) => void) => { ended.push(cb); return real.sessionDestroyed(cb); };
-      const on = new Proxy(real, { get: (t, k) => (k === 'sessionDestroyed' ? hear : t[k]) });
+      const hear = (cb: (...a: unknown[]) => void) => { ended.push(cb); return () => {}; };
+      const on = new Proxy(real, { get: (t, k) => (k === 'sessionReplaced' ? hear : t[k]) });
       (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
     } });
     const [one, two] = (window as any).__workbenchStore.getState().past.map((p: any) => p.sessionId);
@@ -79,11 +79,11 @@ describe('youcoded:resume-here', () => {
     await act(async () => { fireEvent.change(document.querySelector('textarea')!, { target: { value: 'half typed' } }); });
     for (const filePath of ['/home/me/sent.txt', '/home/me/going.txt']) await act(async () => { window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } })); });
     if (how === 'moved') {
-      // as the main process does it: a session of the chat starts here, then the watched tab is ended naming it
+      // as the main process does it: a session of the chat starts here, then the watched tab is named as replaced by it
       await act(async () => { await resumeHere(two, ''); });
       await act(async () => {
         const made = tabs().find((t) => t !== tab);
-        for (const cb of ended) cb(tab, 0, made);
+        for (const cb of ended) cb(tab, made);
         await new Promise((r) => setTimeout(r, 300));
       });
     } else {

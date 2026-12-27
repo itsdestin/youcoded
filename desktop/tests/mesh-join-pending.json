@@ -1,16 +1,7 @@
 {
   "_why": "What the joined Mesh still lacks. A package that fills its stand-in removes the tag in the code and the line here; one that makes a test type-check removes it from pendingTests and from tsconfig.tests.json.",
   "standins": [
-    "P12 desktop/src/main/ipc/session.ts",
-    "P6 desktop/src/renderer/App.tsx",
-    "P7 desktop/src/renderer/state/submit-outgoing.ts"
+    "P12 desktop/src/main/ipc/session.ts"
   ],
-  "pendingTests": [
-    "src/renderer/components/InputBar.watched.test.tsx",
-    "src/renderer/state/watch-parity-send.test.ts",
-    "tests/app-chat-moves-away-screens.test.tsx",
-    "tests/mesh-move-draft-app.test.tsx",
-    "tests/mesh-watch-quiet.test.tsx",
-    "tests/mesh/close-everywhere.test.ts"
-  ]
+  "pendingTests": []
 }

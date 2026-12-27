@@ -91,15 +91,17 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     const hits: string[] = [];
     const walk = (dir: string): void => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) && !f.includes('/dev/')) { fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (/claude\.session\.destroy\(/.test(l) && !/^\s*\/\//.test(l)) hits.push(`${path.relative(root, f)}:${l.includes('userClose: true') ? 'travels' : 'local'}`); }); } } };
     walk(root);
-    // MoveChat appears twice: the move's old copy, and the same offer's "Continue on this device" (local, same reason as WatchChat)
+    // Every `local` one tears down this device's tab only and tells no other device anything.
     expect(hits.sort()).toEqual([
-      'App.tsx:local',                              // a leftover old tab of a moved chat, closed without telling other devices (closeLeftoverTab); an abandoned start (pending tab), "Continue here" closing the watched copy, and the project-copy switch closing the restricted tab (and the new tab when its folder-trust question was declined) (a local close: nothing is told to other devices; the same chat is reopened at once)
+      'App.tsx:local', 'App.tsx:local', 'App.tsx:local', // an abandoned handoff tab, a new chat whose tab was closed while it was made, dismissing a chat that ended by itself
       'components/buddy/BuddyChat.tsx:travels',     // the buddy's X is the person's own close
-      'components/mesh/MoveChat.tsx:local',         // a move closing the old copy
+      'components/mesh/MoveChat.tsx:local', 'components/mesh/MoveChat.tsx:local', 'components/mesh/MoveChat.tsx:local', // a move closing the old copy, and the offer's "Continue on this device"
       'components/mesh/StuckStrip.tsx:local',       // "Send back": only this device's tab, replaced by the watch of the device it went to
-      'components/mesh/WatchChat.tsx:local',        // "Continue on this device" (project missing): the engine started the chat HERE, so only this device's watching copy closes. WHY local: it must NOT close the chat on the person's other devices (the host still has it; the person did not close it)
+      'components/mesh/WatchChat.tsx:local',        // "Continue on this device" (project missing): the engine started the chat HERE, so only this device's watching copy closes
+      'components/mesh/use-resume-here.ts:local', 'components/mesh/use-resume-here.ts:local', 'components/mesh/use-resume-here.ts:local', // "Continue here" and the project-copy switch closing the tab they replace
+      'components/mesh/use-tab-replaced.ts:local',  // the leftover tab of a chat that moved away
       'hooks/usePhoneSessionActions.ts:travels',    // the session dropdown / tab X / close prompt / a phone
-    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x, x] : [x])).sort());
+    ].sort());
   });
 });
 
@@ -174,7 +176,8 @@ describe('a pending move does not outlive the tab', () => {
     vi.advanceTimersByTime(500);
     expect(attempt).not.toHaveBeenCalled();
     const app = fs.readFileSync(path.join(__dirname, '../../src/renderer/App.tsx'), 'utf8');
-    expect(app).toMatch(/forgetNativeStartup\(id\);\s*\n[^\n]*\n\s*cancelPendingMove\(id\);/);
+    expect(app).toMatch(/forgetNativeStartup\(id\);\s*\n\s*const replaced = tabs\.onEnding\(id,/);
+    expect(fs.readFileSync(path.join(__dirname, '../../src/renderer/components/mesh/use-tab-replaced.ts'), 'utf8')).toMatch(/cancelPendingMove\(id\);/);
   });
 });
 
