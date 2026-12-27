@@ -1,2 +1,6 @@
-// The Mesh's start check throws a code, not words for a person: the plain sentence alone says it.
-export const sayableReason = (err: unknown): unknown => ((err as { message?: string } | null)?.message?.includes('mesh-start-check-failed') ? null : err);
+// The start checks throw codes, not words for a person. One says nothing the plain sentence does not; the other has its own words.
+export const sayableReason = (err: unknown): unknown => {
+  const said = (err as { message?: string } | null)?.message;
+  if (said?.includes('mesh-start-check-failed')) return null;
+  return said?.includes('project-missing') ? new Error('its project folder is not on this computer') : err;
+};
