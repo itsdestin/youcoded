@@ -29,7 +29,7 @@ function engine(n: string, skew: () => number) {
     mesh, now: () => W.clock.now() + skew(), zone: 'UTC',
     store: { list: async () => [...jobs.values()], get: async (i) => jobs.get(i), save: async (j) => { jobs.set(j.id, j); }, remove: async (i) => { jobs.delete(i); } },
     start: async (id) => { runs.push(`${n} ${id}`); return { started: true, runId: 'r' }; },
-    noteMissed: async (_i, _at, why) => { missed.push(`${n} ${why ?? ''}`); }, counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
+    noteMissed: async (_i, _at, why) => { missed.push(`${n} ${why ?? ''}`); }, counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }), running: () => false, runs: async () => [], cannotRun: async () => null, changed: async () => {},
     unsent: { list: async () => [...unsent], add: async (i) => { unsent.add(i); }, remove: async (i) => { unsent.delete(i); } },
   });
   return { e, jobs };
@@ -146,7 +146,12 @@ describe('one automation seen from two devices', () => {
     const there = await seen();
     expect([there?.waiting?.action, there?.going, there?.usage.dollars, there?.runsToday]).toEqual(['Send it', true, 2, 2]);
     expect([there?.lastRun?.outcome, there?.lastRun?.where]).toEqual(['waiting', { ranOn: expect.any(String) }]);
-    await during(b.answer('j2', true));
+    // a yes naming another question does nothing
+    await expect(during(b.answer('j2', true, undefined, false, 'another'))).rejects.toThrow();
+    expect(answers).toEqual([]);
+    // the result and the conversation of a run done there
+    expect((await during(b.transcript('j2', there!.waiting!.runId))).ok).toBe(false);
+    await during(b.answer('j2', true, undefined, false, there!.waiting!.question));
     await W.elapse(1_000, 500);
     expect(answers).toEqual([true]);
     await during(b.stopRuns('j2'));
@@ -168,5 +173,35 @@ describe('the Mesh switched on again', () => {
     expect([a.jobs.get('j1')?.enabled, b.jobs.get('j1')?.enabled]).toEqual([true, true]);
     await nextHour(); await both(a, b);
     expect(runs).toHaveLength(1);
+  }, 600_000);
+});
+
+describe('what a run said, on the other device', () => {
+  it('reads the conversation from the device that ran it', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => W.devs.A.svc.status().rosterCount >= 3 && W.devs.B.svc.status().rosterCount >= 3, 'both', 60_000);
+    const said = 'done';
+    const dirA = tmp('auto-A-'); 
+    const mk = (n: string, dir: string, engine: any) => new AutomationsService({ dir: () => dir, now: () => W.clock.now(), broadcast: () => {}, engineFor: () => engine,
+      mesh: { peers: () => W.devs[n].svc.automations.peers(), records: () => W.devs[n].svc.automations.records(), write: (i: string, f: any) => W.devs[n].svc.automations.write(i, f), ask: (d: string, b: string) => W.devs[n].svc.automations.ask(d, b), answerWith: (fn: any) => W.devs[n].svc.automations.answerWith(fn), leftSet: () => W.devs[n].svc.automations.leftSet() } });
+    const a = mk('A', dirA, (run: any) => ({ done: (async () => { await run.spent(0, 7); fs.mkdirSync(path.dirname(a.transcriptFor('j3', run.runId)), { recursive: true }); fs.writeFileSync(a.transcriptFor('j3', run.runId), JSON.stringify({ type: 'user-message', sessionId: run.runId, uuid: 'u1', timestamp: 1, data: { text: 'do it' } }) + '\n'); return { summary: said }; })(), stop: () => {} }));
+    const b = mk('B', tmp('auto-B-'), () => ({ done: new Promise(() => {}), stop: () => {} }));
+    const job: any = { id: 'j3', name: 'J', instruction: 'x', links: [], start: { kind: 'button' }, model: 'm', subscription: true, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'both', unlisted: { sites: 'never', commands: 'never' }, notify: { needs: false, news: false, fails: false }, enabled: true, usage: { dollars: 0, tokens: 0 } };
+    await during(a.save(job));
+    await during(a.runner.start('j3', 'manual'));
+    await W.elapse(5_000, 500);
+    await during(a.tick());
+    await W.until(async () => (await W.devs.B.svc.automations.records()).list.some((r) => String(r.fields.runs).includes('"k":7')), 'B has the run', 60_000);
+    const [row] = await during(b.runs('j3'));
+    expect([row.summary, row.tokens, row.where]).toEqual(['', 7, { ranOn: 'A' }]);
+    const there = await during(b.transcript('j3', row.id));
+    const here = await during(a.transcript('j3', row.id));
+    expect(there.ok).toBe(true);
+    expect(there).toEqual(here);
+    W.devs.A.carrier.setOnline(false);
+    expect(await during(b.transcript('j3', row.id))).toEqual({ ok: false, error: 'Couldn’t reach A.' });
+    a.stop(); b.stop();
   }, 600_000);
 });

@@ -24,7 +24,7 @@ describe("a page's automation button", () => {
     const jobs = [
       job({}),
       job({ id: 'two', name: 'Going', lastRun: run('running') }),
-      job({ id: 'three', name: 'Waiting', lastRun: run('running'), waiting: { runId: 'r', action: 'Send', asked: 'Asked just now', until: '' } }),
+      job({ id: 'three', name: 'Waiting', lastRun: run('running'), waiting: { runId: 'r', question: 'q1', action: 'Send', asked: 'Asked just now', until: '' } }),
       job({ id: 'four', name: 'Capped', maxRunsPerDay: 20, runsToday: 20 }),
       job({ id: 'five', name: 'Elsewhere', links: [{ kind: 'page', id: 'other', name: 'Other' }] }),
     ];

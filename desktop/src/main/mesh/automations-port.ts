@@ -9,6 +9,7 @@ import { asMap, asText, type CborValue } from './crypto/cbor';
 import { toHex } from './crypto/bytes';
 import { encodeEntry } from './crypto/roster';
 import { AUTOMATION_PREFIX } from './control/settings';
+import { mergeUsed, readUsed, writeUsed, type Used } from '../automations/mesh-history';
 import type { LinkFrame } from './link';
 import type { MeshService } from './service';
 
@@ -25,7 +26,7 @@ const AHEAD_MS = 5 * 60_000;
 /** There while this device is in a set with others, so that is known when the Mesh cannot start. */
 const inSetFile = (userData: string): string => path.join(userData, 'mesh', 'in-a-set');
 
-export interface MeshAnswer { ok: boolean; reason?: string }
+export interface MeshAnswer { ok: boolean; reason?: string; data?: string; parts?: number }
 export interface MeshPeers {
   self: string; devices: { id: string; name: string; phone: boolean }[]; superHost: string | null; online: string[]; cloudCaching: boolean;
   /** Which connection to the server this is; null when there is none. A new number after every drop. */
@@ -35,7 +36,7 @@ export interface MeshPeers {
 }
 export interface AutomationMesh {
   peers(): Promise<MeshPeers | null>;
-  records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: Answerer): void;
@@ -54,6 +55,9 @@ const connectionOf = new WeakMap<object, number>();
 export class AutomationsPort implements AutomationMesh {
   #answer: Answerer | null = null;
   readonly #waiting = new Map<string, (a: MeshAnswer) => void>();
+  /** What each request was answered: one sent again because the answer was slow is not acted on again. */
+  readonly #asked = new Map<string, Promise<MeshAnswer>>();
+  readonly #used = new Map<string, { newest: string; all: Used }>();
   constructor(private readonly svc: MeshService) {}
 
   answerWith(fn: Answerer): void { this.#answer = fn; }
@@ -105,11 +109,11 @@ export class AutomationsPort implements AutomationMesh {
     return 'left';
   }
 
-  async records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }> {
+  async records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }> {
     const log = this.svc.chatOwner.records; const link = this.svc.link;
     const caughtUp = !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
-    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map(async (r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: await this.claimedByNow(r.key, r.settings) }));
-    return { caughtUp, list: await Promise.all(list) };
+    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map(async (r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: await this.usedByAll(r.key, await this.claimedByNow(r.key, r.settings)) }));
+    return { caughtUp, self: this.svc.status().deviceId, list: await Promise.all(list) };
   }
   /** `claimed` as this device reads it: the largest claim that is not ahead of its clock. WHY not the record's largest: one device with a clock far ahead would outrank every later claim, for good. */
   private async claimedByNow(key: string, settings: Record<string, string | boolean>): Promise<Record<string, string | boolean>> {
@@ -122,6 +126,21 @@ export class AutomationsPort implements AutomationMesh {
       if (b?.kind === 'setting' && b.known && b.field === 'claimed' && Number(b.value) <= limit) best = Math.max(best, Number(b.value));
     }
     return best ? { ...rest, claimed: String(best) } : rest;
+  }
+
+  /** WHY every entry and not the newest: a device that had not heard of another's figure writes the field without it. */
+  private async usedByAll(key: string, settings: Record<string, string | boolean>): Promise<Record<string, string | boolean>> {
+    if (!settings.used) return settings;
+    let have = this.#used.get(key);
+    if (have?.newest !== settings.used) { // (walked again only when something was written)
+      let all: Used = have?.all ?? {};
+      for (const e of await this.svc.chatOwner.records!.entries(key)) {
+        const b = e.body;
+        if (b?.kind === 'setting' && b.known && b.field === 'used') all = mergeUsed(all, readUsed(b.value, this.svc.now()));
+      }
+      this.#used.set(key, have = { newest: String(settings.used), all });
+    }
+    return { ...settings, used: writeUsed(have.all) };
   }
 
   async write(id: string, fields: Record<string, string | boolean>): Promise<boolean> {
@@ -159,14 +178,21 @@ export class AutomationsPort implements AutomationMesh {
   async onFrame(f: LinkFrame): Promise<void> {
     const m = asMap(f.body as CborValue, f.header.kind); const id = asText(m.id, 'id', 64);
     if (f.header.kind === KIND_ANSWER) {
-      this.#waiting.get(`${toHex(f.header.from)}|${id}`)?.({ ok: m.ok === true, ...(m.reason === undefined ? {} : { reason: asText(m.reason, 'reason', 1000) }) });
+      this.#waiting.get(`${toHex(f.header.from)}|${id}`)?.({ ok: m.ok === true, ...(m.reason === undefined ? {} : { reason: asText(m.reason, 'reason', 1000) }), ...(m.data === undefined ? {} : { data: asText(m.data, 'data', 800_000), parts: Number(m.parts) || 1 }) });
       return;
     }
     const fn = this.#answer ?? appAnswer; if (!fn) return;
     const body = asText(m.body, 'body', 4000);
     // WHY not awaited: answering reads and writes the records, whose entries arrive on the very queue this frame came from
-    void fn(toHex(f.header.from), body).then((a) => {
-      this.svc.link?.sendLive({ group: GROUP_AUTOMATION, kind: KIND_ANSWER, body: { id, ok: a.ok, ...(a.reason ? { reason: a.reason.slice(0, 1000) } : {}) }, to: Buffer.from(f.header.from) });
+    const from = toHex(f.header.from);
+    let done = this.#asked.get(`${from}|${id}`);
+    if (!done) {
+      done = fn(from, body);
+      this.#asked.set(`${from}|${id}`, done);
+      this.svc.clock.setTimeout(() => this.#asked.delete(`${from}|${id}`), TRY_MS * (TRIES + 1));
+    }
+    void done.then((a) => {
+      this.svc.link?.sendLive({ group: GROUP_AUTOMATION, kind: KIND_ANSWER, body: { id, ok: a.ok, ...(a.reason ? { reason: a.reason.slice(0, 1000) } : {}), ...(a.data === undefined ? {} : { data: a.data, parts: a.parts ?? 1 }) }, to: Buffer.from(f.header.from) });
     }, (cause) => this.svc.o.log('automation-answer-failed', { reason: cause instanceof Error ? cause.name : 'error' }));
   }
 }

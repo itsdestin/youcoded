@@ -6,13 +6,13 @@
 //  - It reads what is claimed, asks every device that is on, writes its claim, and starts only once the claim is safe.
 //  - Safe means the relay stored it, on a connection that never dropped since before the reading. With cloud caching off
 //    the relay keeps no claims, so more than half of all devices must say yes and remember it.
-import type { AutomationRun, AutomationWaiting } from '../../shared/automation-types';
+import type { AutomationRun, AutomationTranscript, AutomationWaiting } from '../../shared/automation-types';
 import type { StoredAutomation, StoredRun } from './automation-store';
-import { historyRows, mergeHistory, mergeUsed, othersUse, ownUse, readHistory, readUsed, writeUsed, type Counts, type Question, type Used } from './mesh-history';
+import { historyRows, mergeHistory, mergeUsed, ownUse, readHistory, readUsed, totalUse, writeUsed, type Counts, type Question, type Used } from './mesh-history';
 import type { StartReason, StartResult } from './automation-runner';
 import { dueSince, nextDue, wordWhen } from './schedule';
 
-export interface MeshAnswer { ok: boolean; reason?: string }
+export interface MeshAnswer { ok: boolean; reason?: string; data?: string; parts?: number }
 
 export interface MeshPeers {
   self: string;
@@ -33,7 +33,7 @@ export interface AutomationMesh {
   /** Null: the Mesh is off, or there is no other device. */
   peers(): Promise<MeshPeers | null>;
   /** The automations' synced records. `caughtUp` false: they could not be read to the end. */
-  records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }>;
+  records(): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
   /** Saved on this device when it resolves; true once the relay has stored it too (false if it has not within seconds). */
   write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
   /** Null: no answer. */
@@ -56,6 +56,8 @@ export interface MeshRunsDeps {
   question(id: string): Promise<Question | undefined>;
   /** Stop or answer asked for from another device. */
   control(id: string, what: Control): Promise<MeshAnswer>;
+  /** A run's conversation as this device kept it. */
+  transcript(id: string, run: string, before?: number): Promise<AutomationTranscript>;
   /** Why this device cannot run it (no model, not signed in, folder missing), or null. */
   cannotRun(job: StoredAutomation): Promise<string | null>;
   /** Automations arrived or went: tell the runner and the screens. */
@@ -66,11 +68,13 @@ export interface MeshRunsDeps {
   zone?: string;
 }
 
-/** `run` and `action` name the question that was on the screen: a yes never lands on a later one. */
-export type Control = { what: 'stop' } | { what: 'answer'; run: string; action: string; allow: boolean; note?: string; fromNowOn?: boolean };
+/** `question` names the one that was on the screen: a yes never lands on another. */
+export type Control = { what: 'stop' } | { what: 'answer'; question: string; allow: boolean; note?: string; fromNowOn?: boolean };
 /** Runs of it on other devices that are on. */
 export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { on: { id: string; name: string }; ask: AutomationWaiting }; /** Another device's run, when it is newer than any here. */ last?: AutomationRun }
 
+/** A conversation is sent in pieces of this many characters, each well inside one message. */
+const PIECE = 200_000;
 /** A device whose clock is further off than this is not agreed with. */
 const CLOCK_SLACK_MS = 5 * 60_000;
 /** Far enough back for a weekly schedule's last time. */
@@ -118,6 +122,8 @@ export class MeshRuns {
   private readonly blocked = new Map<string, { slot: number; why: string }>();
   private readonly seenRuns = new Map<string, string>();
   private readonly heard = new Map<string, Used>();
+  /** The conversation each asking device is being sent. */
+  private readonly sending = new Map<string, { key: string; data: string }>();
   private queue: Promise<unknown> = Promise.resolve();
   private pressSeq = 0;
   private readonly zone: string;
@@ -222,8 +228,8 @@ export class MeshRuns {
     const text = lines.length ? JSON.stringify(lines) : '';
     if (text && text !== f.runs) await this.d.mesh.write(id, { runs: text });
     const counts = await this.d.counts(id);
-    const used = this.used(id, f);
-    if (counts.runsToday || counts.dollars || counts.tokens) used[set.self] = ownUse(counts, this.d.now());
+    // the higher of the record and this device's own file, which may have been restored from an older one
+    const used = counts.runsToday || counts.dollars || counts.tokens ? mergeUsed(this.used(id, f), { [set.self]: ownUse(counts, this.d.now()) }) : this.used(id, f);
     const spent = Object.keys(used).length ? writeUsed(used) : '';
     if (spent && spent !== f.used) await this.d.mesh.write(id, { used: spent });
     // WHY only the others' lines: this device's own changes already reach its screens, and telling them again from here loops
@@ -232,7 +238,8 @@ export class MeshRuns {
   }
 
   private used(id: string, f: Fields): Used {
-    const all = mergeUsed(this.heard.get(id) ?? {}, readUsed(f.used));
+    const now = this.d.now();
+    const all = mergeUsed(readUsed(writeUsed(this.heard.get(id) ?? {}), now), readUsed(f.used, now));
     this.heard.set(id, all);
     return all;
   }
@@ -240,12 +247,29 @@ export class MeshRuns {
   /** Tell the other devices now rather than at the next look. */
   async note(id: string): Promise<void> { await this.publish(id); }
 
-  /** What the other devices have run and spent: the limits are for all of them together. */
-  async others(id: string): Promise<Counts> {
+  /** What every device has run and spent: the limits are for all of them together. Counted when this one is alone too. */
+  async total(id: string, own: Counts): Promise<Counts> {
+    const read = await this.d.mesh.records();
+    const self = read.self ?? (await this.d.mesh.peers())?.self;
+    const f = read.list.find((r) => r.id === id)?.fields;
+    if (!self || !f) return own;
+    const used = mergeUsed(this.used(id, f), { [self]: ownUse(own, this.d.now()) });
+    return totalUse(used, readHistory(f.runs), self, this.d.now());
+  }
+
+  /** The conversation of a run another device did, asked for now and kept nowhere here; null when no other device did it. */
+  async farTranscript(id: string, run: string, before?: number): Promise<AutomationTranscript | null> {
     const set = await this.d.mesh.peers();
-    if (!set?.devices.length) return { runsToday: 0, dollars: 0, tokens: 0 };
-    const f = await this.fields(id);
-    return othersUse(this.used(id, f), readHistory(f.runs), set.self, this.d.now());
+    const line = readHistory((await this.fields(id)).runs).find((l) => l.id === run);
+    if (!set || !line || line.by === set.self) return null;
+    const failed: AutomationTranscript = { ok: false, error: `Couldn’t reach ${set.devices.find((d) => d.id === line.by)?.name ?? 'that device'}.` };
+    let data = '';
+    for (let part = 0, parts = 1; part < parts; part++) {
+      const a = await this.d.mesh.ask(line.by, JSON.stringify({ t: 'transcript', id, run, part, ...(before === undefined ? {} : { before }) }));
+      if (!a?.ok || a.data === undefined) return failed;
+      data += a.data; parts = a.parts ?? 1;
+    }
+    try { return JSON.parse(data) as AutomationTranscript; } catch { return failed; /* benign: a piece was from another reading; Try again reads afresh */ }
   }
 
   async elsewhere(id: string): Promise<Elsewhere> {
@@ -264,9 +288,9 @@ export class MeshRuns {
     return out;
   }
 
-  /** False when that device did not take it. */
-  async control(device: string, id: string, what: Control): Promise<boolean> {
-    return !!(await this.d.mesh.ask(device, JSON.stringify({ t: 'control', id, ...what })))?.ok;
+  /** null when that device did not answer. */
+  async control(device: string, id: string, what: Control): Promise<MeshAnswer | null> {
+    return this.d.mesh.ask(device, JSON.stringify({ t: 'control', id, ...what }));
   }
 
   /** The run list the person sees: this device's runs with what the others did. */
@@ -376,16 +400,29 @@ export class MeshRuns {
   // ---- questions from the others -----------------------------------------------------------------------------
 
   private async answer(from: string, body: string): Promise<MeshAnswer> {
-    let q: { t?: unknown; id?: unknown; slot?: unknown; n?: unknown; reason?: unknown };
+    let q: { t?: unknown; id?: unknown; slot?: unknown; n?: unknown; reason?: unknown; run?: unknown; part?: unknown; before?: unknown };
     try { q = JSON.parse(body) as typeof q; } catch { return { ok: false, reason: 'unreadable' }; }
     const set = await this.d.mesh.peers();
     if (!set || typeof q.id !== 'string') return { ok: false, reason: 'unreadable' };
     const id = q.id;
     const job = await this.d.store.get(id);
     if (q.t === 'control') {
-      const done = await this.d.control(id, q as unknown as Control);
-      await this.publish(id);
+      const done = this.d.control(id, q as unknown as Control);
+      // not waited for: the asker's patience is for the press, not for telling everyone
+      void done.then(() => this.publish(id));
       return done;
+    }
+    if (q.t === 'transcript' && typeof q.run === 'string') {
+      const part = Number(q.part) || 0;
+      const key = `${id}/${q.run}/${q.before ?? ''}`;
+      let held = this.sending.get(from);
+      if (part === 0 || held?.key !== key) {
+        held = { key, data: JSON.stringify(await this.d.transcript(id, q.run, typeof q.before === 'number' ? q.before : undefined)) };
+        this.sending.set(from, held);
+      }
+      const parts = Math.ceil(held.data.length / PIECE);
+      if (part >= parts - 1) this.sending.delete(from);
+      return { ok: true, data: held.data.slice(part * PIECE, (part + 1) * PIECE), parts };
     }
     if (q.t === 'press' && typeof q.n === 'string') {
       // WHY remembered: the same press arriving twice starts one run.

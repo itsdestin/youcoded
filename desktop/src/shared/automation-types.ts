@@ -133,6 +133,11 @@ export type AutomationTranscript =
 
 export interface AutomationWaiting {
   runId: string;
+  /** Names this one question: a yes is only for the one that was on the screen. */
+  question: string;
+  /** On another device's copy: the detail was too long to carry whole, so it can only be allowed there. */
+  cut?: boolean;
+  on?: string;
   /** What it wants to do, in words: "Send a reply to Sam Lee". */
   action: string;
   /** The detail it would send or run, shown so the yes is an informed one. */
@@ -158,7 +163,7 @@ export interface AutomationsBridge {
   stop(id: string): Promise<AutomationSummary[]>;
   /** Plan deck S-answer: an answer may carry a note for the assistant; Don't allow needs one, so
    *  the run knows what to do instead rather than trying again. */
-  answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]>;
+  answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean, question?: string): Promise<AutomationSummary[]>;
   /** Delete an automation with its settings and saved runs (review deck S-delete). */
   remove(id: string): Promise<AutomationSummary[]>;
   /** A page's own button (`job`: an id or a name) or event. Only automations linked to that page start.

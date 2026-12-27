@@ -32,7 +32,7 @@ export const automationsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.AUTOMATIONS_STOP, kind: 'handle', handler: async (p) => (await getAutomationsService()?.stopRuns(str(p?.id))) ?? [] }),
   defineChannel({
     name: IPC.AUTOMATIONS_ANSWER, kind: 'handle',
-    handler: async (p) => (await getAutomationsService()?.answer(str(p?.id), p?.allow === true, typeof p?.note === 'string' ? p.note : undefined, p?.fromNowOn === true)) ?? [],
+    handler: async (p) => (await getAutomationsService()?.answer(str(p?.id), p?.allow === true, typeof p?.note === 'string' ? p.note : undefined, p?.fromNowOn === true, typeof p?.question === 'string' ? p.question : undefined)) ?? [],
   }),
   // A page's own button (`job`) or event (`event`). `pageId` comes from the app's page host, never from the
   // page's code, and the service starts only automations linked to that page.
