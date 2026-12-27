@@ -10,6 +10,15 @@ const make = () => { const dir = tmp('refs-'); const refs = new ProjectRefs(); r
 const WIN = 'C:\\Users\\kim\\Projects\\Garden'; const MAC = '/Users/kim/Projects/Garden';
 
 describe('where a chat recorded elsewhere lives here', () => {
+  it('knows a path leads to a project kept here, under either computer\'s path (so a "home" mark on it is not believed)', async () => {
+    const { dir, refs, ids } = make(); const here = path.join(dir, 'Garden');
+    await ids.adopt('p1', here);
+    refs.add(MAC, 'p1', ''); refs.add(MAC, 'home-folder', '');
+    await ids.alias(WIN, here);
+    expect([MAC, WIN, here, path.join(here, 'web')].map((x) => ids.linked(x))).toEqual([true, true, true, true]);
+    refs.add('/Users/kim', 'home-folder', '');
+    expect(ids.linked('/Users/kim')).toBe(false);
+  });
   it('the project it names, from any computer; a subfolder; after the folder was moved', async () => {
     const { dir, refs, ids } = make(); const here = path.join(dir, 'Garden');
     await ids.adopt('p1', here);
