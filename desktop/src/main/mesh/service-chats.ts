@@ -47,7 +47,8 @@ import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import { firstMessageName } from './first-message';
-import fs, { renameSync, statSync } from 'fs';
+import fs, { renameSync } from 'fs';
+import { stat } from 'fs/promises';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { Eraser, eraseFlag } from './version-erase';
@@ -1373,8 +1374,8 @@ export class MeshChats {
     }
     if (own && dest) {
       const { local, lines: total } = own;
-      const size = (): number => statSync(dest!, { throwIfNoEntry: false })?.size ?? -1;
-      const was = size();
+      const size = (): Promise<number> => stat(dest!).then((s) => s.size, () => -1 /* benign: not there */);
+      const was = await size();
       // WHY written beside and swapped in here, in one tick: a file that appeared or grew meanwhile (the program started, or another copy arrived) is never written over
       const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);
       await placeTranscript(fs, staged, async (write) => {
@@ -1384,7 +1385,7 @@ export class MeshChats {
           await write(Buffer.concat(got));
         }
       });
-      if (moveHost()?.hasSession(chat) || size() !== was) { await fs.unlink(staged); return; }
+      if ((await size()) !== was || moveHost()?.hasSession(chat)) { await fs.unlink(staged); return; }
       renameSync(staged, dest);
       this.mesh.o.log('swept-chat-restored', {});
       await this.#feed?.rebind(chat);
