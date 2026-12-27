@@ -26,6 +26,7 @@ import { appendDraft, isGone, tabShowing } from './chat-draft';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, QUEUE_REFUSED, attachmentGone } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { holdStartingSend } from './starting-sends';
+import { choseExit } from './declined-exit';
 import { isWatchedChat, onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
@@ -159,7 +160,9 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       // Plain words on screen; the computer's own reason (written for diagnosis) goes to the log, or stuck chats
       // cannot be told apart.
       console.warn('[queue] not ready:', identity);
-      elsewhere = noteIfNotSent(o.sessionId, identity);
+      // A message that waited out "No, exit" goes to its chat's box. WHY not a bubble: the chat closes and a bubble goes
+      // with it, while a resumed chat opened again takes over the box's words.
+      elsewhere = noteIfNotSent(o.sessionId, identity) || (!!held && choseExit(o.sessionId));
       throw new QueueSendNotice('retryable' in identity && identity.retryable
         ? CHAT_NOT_ANSWERING
         : CHAT_COULDNT_TAKE_MESSAGE, false);
