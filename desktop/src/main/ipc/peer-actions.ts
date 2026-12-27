@@ -6,15 +6,54 @@ import { IPC } from '../../shared/backend-contract';
 import { claudeModels, noModels, nativeModels, type HostModels, type HostModes, antigravityModels } from '../host-models';
 import { defineChannel } from './channel-def';
 import { sessionOpsWhenReady } from './session';
-import { movingWords } from './watched';
+import { meshMoveHold, movingWords } from './watched';
 import { findChannel } from './channel-table';
 import { byKind, meshKindOf } from '../../shared/mesh-chat-kind';
+import { isPrintableKey, terminalKeyBytes } from '../../shared/terminal-keys';
 
 export type { HostModels } from '../host-models';
 
 const DRAFT_REFUSED = { status: 'refused' as const, reason: 'draft-in-terminal', message: 'Something is already typed in the message box on the device running this chat, so nothing was changed.' };
 
+/** More presses than a held arrow key sends; past it something other than a person is pressing. */
+const KEYS_PER_SECOND = 30;
+const pressed = new Map<string, number[]>();
+function overRate(sessionId: string, now: number): boolean {
+  const recent = (pressed.get(sessionId) ?? []).filter((t) => now - t < 1000);
+  if (recent.length < KEYS_PER_SECOND) recent.push(now); else return true;
+  pressed.set(sessionId, recent);
+  return false;
+}
+
+const keyRefused = (reason: string, message: string) => ({ status: 'refused' as const, reason, message });
+
 export const peerActionChannels = [
+  // One key pressed in a watched chat's terminal. A permission question open HERE refuses every key, judged when the key arrives, so a late press can never approve something its sender had not seen.
+  defineChannel({
+    name: IPC.TERMINAL_KEY, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',
+    holdWhileMoving: { answer: (held) => keyRefused('moving', movingWords(held)) },
+    handler: async ({ sessionId, key }, ctx) => {
+      const ops = await sessionOpsWhenReady(ctx);
+      const bytes = terminalKeyBytes(key);
+      const info = ops.sessionManager.getSession(sessionId);
+      // only Claude Code's screen is read for questions; without that reading no key is safe to press
+      if (!bytes || !info || !isClaudeCode(info.provider) || !ops.screens) return keyRefused('not-a-claude-chat', 'This chat\'s terminal can only be used on the device running it.');
+      // WHY the wait, and every check after it: a question already printed but not yet read must count
+      await ops.screens.flush(sessionId);
+      const moving = meshMoveHold(sessionId);
+      if (moving) return keyRefused('moving', movingWords(moving));
+      const target = ops.screens.keyTarget(sessionId);
+      if (target === 'question') return keyRefused('question', 'Claude Code is waiting for an answer. Answer it on its card.');
+      if (target === 'no-screen') return keyRefused('unreachable', 'The device running this chat could not take that.');
+      // words go through the message box; a single character is only a menu's letter or number
+      if (isPrintableKey(key) && target !== 'menu') return keyRefused('not-a-menu', 'Type in the message box.');
+      if (overRate(sessionId, Date.now())) return keyRefused('too-fast', 'Keys are arriving too fast.');
+      if (!ops.sessionManager.getSession(sessionId)) return keyRefused('unreachable', 'The device running this chat could not take that.');
+      // the same code as a key typed at this computer, so everything that follows typing here follows this too
+      findChannel(IPC.SESSION_INPUT)!.handler({ sessionId, text: bytes } as never, ctx);
+      return { status: 'done' as const };
+    },
+  }),
   // One press of Claude Code's mode cycle (Shift+Tab), made by THIS device the way its own screen makes it. Never raw keys from the other device: it names the step, this device types it.
   defineChannel({
     name: IPC.MODE_CYCLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',

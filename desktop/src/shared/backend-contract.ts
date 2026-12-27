@@ -157,6 +157,7 @@ export const IPC = {
   MODELS_AVAILABLE: 'models:available',
   MODE_CYCLE: 'mode:cycle',
   MODE_SET: 'mode:set',
+  TERMINAL_KEY: 'session:terminal-key',
   // Broadcast when session metadata changes (carries a flag + value)
   SESSION_META_CHANGED: 'session:meta-changed',
   // Custom session tags (registry CRUD + application) and per-session notes.

@@ -13,6 +13,7 @@ import { screenTextOf, visibleScreenTextOf, type ScreenBuffer } from '../shared/
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tracker';
 import { PromptCardReader } from '../shared/prompt-card-reader';
 import { readBoxDraft, readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
+import { parseInkSelect, HELD_MESSAGE_TITLE } from '../shared/ink-select-parser';
 
 /** The checks read at most 40 rows, so 60 is plenty (1,000 cost 4x the memory). */
 const SCREEN_SCROLLBACK_ROWS = 60;
@@ -93,6 +94,17 @@ const fresh = (): PerSession => ({
 
 /** Why queue automation may not type into a session (SessionScreens.queueInputBlock). */
 export type QueueInputBlock = 'no-terminal' | 'updating' | 'question' | 'screen';
+
+/** What a key pressed now would reach (another device's key presses are judged by it). */
+export type KeyTarget = 'no-screen' | 'question' | 'menu' | 'box' | 'other';
+
+/** A menu that approves something, told by its shape: the screen can draw it before the hook that reports the question arrives. */
+function isApprovalMenu(screen: string): boolean {
+  const menu = parseInkSelect(screen);
+  if (!menu) return false;
+  if (menu.title === HELD_MESSAGE_TITLE) return true;
+  return menu.options.some((o) => /^yes\b/i.test(o)) && menu.options.some((o) => /^no\b/i.test(o));
+}
 
 export class SessionScreens {
   private readonly per = new Map<string, PerSession>();
@@ -179,6 +191,22 @@ export class SessionScreens {
   screenText(sessionId: string): string | null {
     const s = this.per.get(sessionId);
     return s ? this.readScreen(s) : null;
+  }
+  /** Resolves once everything this session has printed so far is on the screen read. */
+  flush(sessionId: string): Promise<void> {
+    const term = this.per.get(sessionId)?.term;
+    return term ? new Promise((resolve) => term.write('', resolve)) : Promise.resolve();
+  }
+  keyTarget(sessionId: string): KeyTarget {
+    const s = this.per.get(sessionId); const need = this.deps.records.screenNeed(sessionId);
+    if (!s?.term || !need) return 'no-screen';
+    // every open question, whoever asked and whether or not its hook is still waiting: it is answered on its card
+    if (need.permissionCard || need.holdsMessageBox) return 'question';
+    const screen = this.readScreen(s);
+    if (!screen) return 'no-screen';
+    const focus = readInputFocus(screen).kind;
+    if (focus === 'popup') return isApprovalMenu(screen) ? 'question' : 'menu';
+    return focus === 'message-box' ? 'box' : focus === 'unknown' ? 'no-screen' : 'other';
   }
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
