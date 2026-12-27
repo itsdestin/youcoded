@@ -16,6 +16,7 @@ import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-s
 import { resetChatDraftForTests, syncTabs } from '../src/renderer/state/chat-draft';
 import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
 import { raiseMovedAway, closeLeftoverTab, MOVED_NOTICE_MS } from '../src/renderer/state/hand-over-follow';
+import { CHAT_MOVED_AWAY, MESSAGE_UNSURE } from '../src/renderer/utils/notice-words';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 let queueAction: ReturnType<typeof vi.fn> = vi.fn();
@@ -94,7 +95,7 @@ describe('a message sent as the chat moves away is never lost (run 19 chunk B)',
     act(() => tabs.ended('X'));          // the old tab has ended (and is still listed, marked ended) while the answer was on its way
     await send.answer(GONE);
     act(() => tabs.create('W', 'X')); act(() => tabs.replaced('X', 'W'));
-    await vi.waitFor(() => expect(document.body.textContent).toMatch(/can.t tell if your message was sent/i));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(MESSAGE_UNSURE));
     expect(document.body.textContent).not.toMatch(/wasn.t sent/i);          // the host may well have recorded it
     expect(getChatNotice('W')?.key).toBe('send-unconfirmed');
   });
@@ -443,7 +444,7 @@ describe('rig M4: the watch tab could not be opened at all (refused "gone"): no 
     const open = vi.fn();
     raiseMovedAway('X', 'claude-code:c1', open);
     const n = getChatNotice('X')!;
-    expect(n.text).toBe("This chat moved to another device, so it can't take messages here.");
+    expect(n.text).toBe(CHAT_MOVED_AWAY);
     expect(n.actions).toHaveLength(1);
     n.actions![0].onClick();
     expect(open).toHaveBeenCalledWith('X', 'claude-code:c1');
