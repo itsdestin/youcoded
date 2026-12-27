@@ -237,10 +237,10 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
   'large-deletion': 15 * 60_000, 'file-kept-changing': 15 * 60_000, 'transfer-stopped': 30 * 60_000,
   'history-rebuilt': 30 * 60_000, 'update-never-arrived': 60 * 60_000,
 };
-/** How often the same version from the same starting point is sent to one device with nothing new from it. */
-const SAME_SENDS = 3;
-/** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
+/** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). The wait doubles at each further stop until one of our updates
+ *  is taken in: a device that goes on refusing (disk full, damaged history) is not sent the whole project every few minutes for ever, and still gets it once it can. */
 const STOPPED_RETRY_MS = 5 * 60_000;
+const STOPPED_RETRY_MAX_MS = 60 * 60_000;
 
 /** An update waiting in `out` for a device to confirm it, named so that it can go on after a restart: `<device>-<transfer id>-<head>-<base or all>.bundle`. */
 const OUT_NAME = /^([0-9a-f]{32})-([0-9a-f]{32})-([0-9a-f]{40})-([0-9a-f]{40}|all)\.bundle$/;
@@ -280,7 +280,7 @@ export class MeshProject {
   /** The bundle in flight to each peer (at most one: a newer snapshot REPLACES it, the new bundle holds everything the old one did). */
   private readonly out = new Map<string, Transfer>();
   private readonly offlineNoted = new Set<string>();
-  private readonly stopReported = new Set<string>();
+  private readonly stopReported = new Map<string, number>();
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
   private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number; told?: boolean }>();
@@ -1503,7 +1503,6 @@ export class MeshProject {
       if (!HEX32.test(sender)) return;
       // WHY not for an answer that repeats the same head: a device that holds our update and cannot write it yet answers that way, and would be sent it for ever
       if (!b.ack || this.state.peerHeads[sender] !== b.tip) this.tookIn.delete(sender);
-      if (!b.ack) this.sentSame.delete(sender);
       this.state.peerHeads[sender] = b.tip;
       // WHY remembered apart: an all-zero tip from a tip frame means "this device holds the project and has nothing in it"; the same zeros are also a placeholder written when a device only ASKED us for something (onWant), which says nothing about its history
       if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
@@ -1535,10 +1534,11 @@ export class MeshProject {
     void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
       .catch((cause) => reportFailure({ what: 'note that another device holds this project', cause, where: 'mesh.files', scope: this.o.projectId }));
     this.tookIn.delete(sender);   // it does not hold what it said it took in
-    this.sentSame.delete(sender);
     // WHY not cut again: cutting again starts over, and on a slow link that never ends. What is on its way is finished; its missing pieces are sent again
     const t = this.out.get(sender);
-    if (t && !t.stopped) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
+    // WHY a stopped one is left to its wait: a device that cannot take the update goes on asking for it
+    if (t?.stopped) return;
+    if (t) { t.lastMove = -Infinity; t.unanswered = 0; this.log(`asked to send again by ${sender.slice(0, 8)}: finishing what is on its way`); return; }
     void this.dropTransfer(sender);
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
@@ -1674,7 +1674,9 @@ export class MeshProject {
         t.have.clear(); this.freeRoom(t);
         if (++t.restarts > MAX_RESTARTS) {
           t.stopped = true; this.syncStoppedAttention();
-          if (!this.stopReported.has(sender)) { this.stopReported.add(sender); reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files', scope: this.o.projectId }); }   // once per device until one of our updates is taken in
+          const before = this.stopReported.get(sender);
+          this.stopReported.set(sender, Math.min(2 * (before ?? STOPPED_RETRY_MS / 2), STOPPED_RETRY_MAX_MS));
+          if (before === undefined) { reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files', scope: this.o.projectId }); }   // once per device until one of our updates is taken in
           this.log(`${sender.slice(0, 8)} keeps refusing the update (${t.restarts - 1} starts over): stopped; a fresh cut is tried later`);
         }
         return false;
@@ -2052,9 +2054,6 @@ export class MeshProject {
     await this.serial(async () => { await this.loadState(); this.state.kept = undefined; await this.saveState(); });
   }
 
-  /** WHY: whatever is wrong, the same pieces must not go to the same device for ever. Counted per device for one version from one starting point; a hello, a request or its going off starts again. */
-  private readonly sentSame = new Map<string, { what: string; times: number }>();
-
   /** With no history: say hello (the all-zero head) only to peers that never reported to us, or that told us where they are and are waiting for an answer. Nothing is sent once both know. */
   private async helloUnheard(): Promise<void> {
     for (const p of this.o.peers()) {
@@ -2118,7 +2117,7 @@ export class MeshProject {
       }
       const known = ph && (await this.hist.has(ph));
       if (known && (this.state.lastHeld ??= {})[peer] !== ph) { this.state.lastHeld[peer] = ph; await this.saveState(); }
-      if (this.o.online && !this.o.online(peer)) { this.tookIn.delete(peer); this.sentSame.delete(peer); }   // it may come back holding less
+      if (this.o.online && !this.o.online(peer)) { this.tookIn.delete(peer); }   // it may come back holding less
       const has = this.forceFull.has(peer) ? null : await this.heldOr(this.tookIn.get(peer));
       if ((known && (await this.hist.isAnc(head, ph))) || (has && (await this.hist.isAnc(head, has)))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -2163,12 +2162,9 @@ export class MeshProject {
             cutFailures++; this.log(`could not go on sending to ${peer.slice(0, 8)}: ${(e as Error).message}`);
             if ((e as NodeJS.ErrnoException).code !== 'ENOENT') continue;   // the prepared file is gone: it is cut again below
           }
-        } else if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
+        } else if (this.now() - t.lastMove < (this.stopReported.get(peer) ?? STOPPED_RETRY_MS)) continue;
         await this.dropTransfer(peer);   // the slow retry: a fresh cut below
       }
-      const what = `${head}:${base ?? ''}`; const last = this.sentSame.get(peer);
-      if (last?.what === what && last.times >= SAME_SENDS) continue;
-      this.sentSame.set(peer, { what, times: last?.what === what ? last.times + 1 : 1 });
       try { await this.sendBundle(peer, head, base); sent++; if (base === null) this.forceFull.delete(peer); }
       catch (e) { cutFailures++; this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -2610,11 +2606,13 @@ export class MeshProject {
   /** The person asked to try again: a history that was repaired, or looked sound, earlier in this run is looked at afresh. */
   async tryAgain(): Promise<void> {
     this.repairSpent = false; this.readChecked = false;
+    // the person asked: a transfer that was waiting is cut again at the next round
+    await this.serial(async () => { for (const [peer, t] of [...this.out]) if (t.stopped) await this.dropTransfer(peer); this.syncStoppedAttention(); });
     await this.rootOurs();
     if (await this.lstatOrNull(path.join(this.histDir, 'HEAD'))) await this.repairIfDamaged(new CarrierGitError(['try-again'], 1, ''));
   }
   /** A device that is on keeps refusing this one's changes: they are not getting across, whatever the last round here said. */
-  get notGettingAcross(): boolean { return [...this.stopReported].some((d) => this.o.online?.(d) ?? true); }
+  get notGettingAcross(): boolean { return [...this.stopReported.keys()].some((d) => this.o.online?.(d) ?? true); }
   /** What a power cut leaves (an empty HEAD or branch file, an empty newest object): the branch goes back to the newest place in git's own log of it that can still be read. The folder is untouched, so
    *  whatever was newer than that place is simply saved again. WHY this matters: replacing the history instead brings deleted files back and keeps changed ones twice. */
   private async rewindToLogged(): Promise<void> {
