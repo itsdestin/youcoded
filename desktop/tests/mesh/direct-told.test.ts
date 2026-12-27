@@ -1,7 +1,7 @@
 // Two devices that never hear each other's announcements connect because each is told, through the relay, where the other listens.
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
-import { sameNetworkPair, parseWhere, networkMark, sameNetworkMark } from '../../src/main/mesh/direct/where';
+import { sameNetworkPair, parseWhere, networkMark, sameNetworkMark, portsForMinute } from '../../src/main/mesh/direct/where';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -59,6 +59,15 @@ describe('devices told where each other are through the relay', () => {
     expect(sameNetworkMark(a, home('192.168.1.21', ['2001:db8:1:2::5']))).toBe(false);
     expect(sameNetworkMark(a, home('192.168.1.20', ['2001:db8:9:9::5']))).toBe(false);       // same numbers, another router
     expect(networkMark('10.0.0.1', {})).toBeNull();
+  });
+  it('each minute has its own pair of call ports, which both sides work out alike', () => {
+    for (let m = 29_800_000; m < 29_800_009; m++) {
+      const mineSide = portsForMinute(50_000, 30_000, m); const theirSide = portsForMinute(30_000, 50_000, m);
+      expect(mineSide).toEqual({ theirs: theirSide.mine, mine: theirSide.theirs });
+    }
+    const seen = new Set(Array.from({ length: 8 }, (_, i) => portsForMinute(50_000, 30_000, 29_800_000 + i).mine));
+    expect(seen.size).toBe(8);                                                               // longer than a firewall's two minutes before one comes round
+    expect(portsForMinute(65_535, 30_000, 7).theirs).toBe(65_535);
   });
   it('only an address inside one of my own networks is ever called', () => {
     const ifaces = { lan0: [{ family: 'IPv4', address: '192.168.4.46', netmask: '255.255.252.0' }] } as never;

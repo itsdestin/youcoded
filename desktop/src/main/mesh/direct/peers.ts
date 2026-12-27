@@ -22,7 +22,7 @@ import type { DeviceIdentity } from '../crypto/identity';
 import type { Carrier } from '../link';
 import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
 import { encodeAsk, parseAsk, type Ask } from './messages';
-import { MAX_WHERE_HOSTS, sameNetworkPair, networkMark, sameNetworkMark, type Where } from './where';
+import { MAX_WHERE_HOSTS, sameNetworkPair, networkMark, sameNetworkMark, portsForMinute, type Where } from './where';
 import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
 
 export interface DirectLimits {
@@ -423,7 +423,9 @@ export class DirectCarrier implements Carrier {
       if (this.hasPeer(hex)) continue;
       const same = !!here && sameNetworkMark(r.net, here);
       this.log('direct-recall', { why: same ? 'calling' : here ? 'other-network' : 'network-unknown' });
-      if (same) this.call(hex, r.where, r.mine);
+      if (!same || !r.mine) continue;
+      const ports = portsForMinute(r.where.punch, r.mine, slot);
+      this.call(hex, { ...r.where, punch: ports.theirs }, ports.mine);
     }
   }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
